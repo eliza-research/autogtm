@@ -271,3 +271,11 @@ test("reserves explicit proof digests across manual entries and first-party impo
   expect(() => run("attribute",{...manual,actionId:post.actionId,evidence})).toThrow(/proof/);
   expect(() => commit([{...signup,ref:sha("distinct"),proof:evidence}])).toThrow(/already attributed/);
 });
+
+test("first-party reports identify the selected target adapter", () => {
+  const { w } = setup();
+  const adapter: unknown = JSON.parse(readFileSync(new URL("../../../examples/targets/contribution.json", import.meta.url), "utf8"));
+  const id = "contributor-community";
+  w.create({ brief: { ...brief, id }, limits }, adapter);
+  expect(outcomes(w, id)).toMatchObject({ op: "report", motion: "contribution" });
+});

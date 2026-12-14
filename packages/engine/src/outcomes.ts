@@ -185,7 +185,7 @@ export function outcomes(w: Workspace, productId: string, value: unknown = {}) {
     const tables = w.tables(productId);
     const at = w.now();
     const product = tables.products.get(productId);
-    const motion = product.brief.motion ?? "product";
+    const motion = product.brief.target?.id ?? product.brief.motion ?? "product";
     const scope = { motion, simulated: w.simulated, currency: "USD" as const };
     const actions = new Map(tables.actions.list().filter(row => row.packet.productId === productId &&
       attributable(row.packet.kind, row.state.phase === "Confirmed")).map(row => [row.packet.id, row]));

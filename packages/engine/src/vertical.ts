@@ -2,6 +2,9 @@
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { Schema as S } from "effect";
+import { parse, requireThat } from "./ledger.ts";
+import { id, target, type Target } from "./records.ts";
+import { targetStep, validateTarget } from "./targets.ts";
 
 const opt = S.optionalKey;
 const line = S.String.check(S.isMaxLength(2048));
@@ -173,7 +176,11 @@ const venture = S.Struct({
   motion: S.Literal("fundraise"), observedOn: field, thesisFit: opt(finding), stageFit: opt(finding),
   checkFit: opt(finding), introduction: opt(finding),
 });
-const intake = S.Union([sale, search, agency, compute, venture]);
+const custom = S.Struct({
+  motion: S.Literal("custom"), target: id, observedOn: field,
+  facts: S.Record(id, S.Struct({ ...finding.fields, through: field })),
+});
+const intake = S.Union([sale, search, agency, compute, venture, custom]);
 const decodeIntake = S.decodeUnknownOption(intake, { onExcessProperty: "error" });
 
 function example<T>(name: string, schema: S.Decoder<T>): T {
@@ -284,11 +291,26 @@ export function opportunityDetails(value: unknown) {
   return result.value;
 }
 
-export function inspectOpportunity(value: unknown, today = new Date().toISOString().slice(0, 10)) {
+export function inspectOpportunity(value: unknown, today = new Date().toISOString().slice(0, 10), adapter?: Target) {
   const input = opportunityDetails(value);
+  requireThat(!adapter || input.motion === "custom", "Use this target's custom opportunity fields");
   const list = checklist();
   let review: string;
   switch (input.motion) {
+    case "custom": {
+      requireThat(adapter && adapter.id === input.target, "Choose the matching target adapter");
+      validateTarget(adapter);
+      const required = new Set(adapter.requirements.map(item => item.key));
+      requireThat(Object.keys(input.facts).every(key => required.has(key)), "Unknown target evidence key");
+      for (const { key, requirement } of adapter.requirements) {
+        const item = Object.hasOwn(input.facts, key) ? input.facts[key] : undefined;
+        const observed = item?.observedOn ?? input.observedOn ?? today;
+        const through = item?.through ?? today;
+        list.confirm(key, requirement, day(observed) && day(through) && observed <= today && today <= through ? item : undefined);
+      }
+      review = "Review the next milestone toward " + adapter.outcome + ".";
+      break;
+    }
     case "product":
       list.fact("buyer", "Identify the team responsible for the purchase.", input.buyer);
       list.fact("need", "Cite a specific buyer problem.", input.need);
@@ -313,5 +335,36 @@ export function inspectOpportunity(value: unknown, today = new Date().toISOStrin
       break;
   }
   const gaps = list.items.filter(item => !item.met).map(item => item.requirement);
-  return { scope: "checklist", motion: input.motion, ready: gaps.length === 0, gaps, nextStep: gaps[0] ?? review, checklist: list.items };
+  return { scope: "checklist", motion: input.motion === "custom" ? input.target : input.motion,
+    ready: gaps.length === 0, gaps, nextStep: gaps[0] ?? review, checklist: list.items };
+}
+
+export function testTarget(value: unknown, cases?: unknown) {
+  const adapter = parse(target, value);
+  validateTarget(adapter);
+  const { id: key, stages, requirements } = adapter;
+  const facts = Object.fromEntries(requirements.map(({ key }) => [key, { confirmed: true, source: "record:sample", fact: "Sample" }]));
+  const complete = { motion: "custom", target: key, facts };
+  const examples = cases === undefined ? [
+    { id: "complete", details: complete, ready: true },
+    ...requirements.map(({ key }) => ({ id: "missing-" + key, ready: false,
+      details: { ...complete, facts: Object.fromEntries(Object.entries(facts).filter(([name]) => name !== key)) } })),
+  ] : parse(S.NonEmptyArray(S.Struct({ id, details: custom, ready: S.Boolean })), cases);
+  const checks = examples.map(row => {
+    const review = inspectOpportunity(row.details, undefined, adapter);
+    requireThat(review.ready === row.ready, "Unexpected qualification result for " + row.id);
+    return { id: row.id, ready: review.ready, gaps: review.gaps };
+  });
+  const transitions = stages.slice(1).map((to, index) => {
+    const from = stages[index];
+    requireThat(targetStep(adapter, from, to, true) && !targetStep(adapter, from, to, false)
+      && !targetStep(adapter, to, from, true) && targetStep(adapter, from, "lost", false)
+      && stages.slice(index + 2).every(later => !targetStep(adapter, from, later, true)),
+    "Unsupported transition from " + from + " to " + to);
+    return { from, to };
+  });
+  const win = stages[stages.length - 1];
+  requireThat([win, "lost"].every(from => [...stages, "lost"].every(to => !targetStep(adapter, from, to, true))),
+    "A closed target cannot advance again");
+  return { scope: "checklist", target: key, outcome: adapter.outcome, checks, transitions };
 }

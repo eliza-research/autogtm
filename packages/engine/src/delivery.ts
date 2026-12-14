@@ -163,6 +163,7 @@ async function issue(workspace: Workspace, productId: string, input: unknown, se
   const tables = workspace.tables(productId);
   const action = tables.actions.get(args.id);
   const { packet } = action;
+  requireThat(!packet.tracking, "Use mail-draft to render the approved tracked email");
   requireThat(!packet.community, "Community replies have a dedicated release path");
   const provider = !!packet.provider;
   const memberPost = provider && packet.channel === "linkedin";

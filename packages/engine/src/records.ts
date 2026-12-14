@@ -10,9 +10,28 @@ const flag = S.Boolean;
 const opt = S.optionalKey;
 const list = S.mutable(S.Array(label));
 export const motion = S.Literals(["product", "job", "recruit", "gpu", "fundraise"]);
+export const role = S.Literals(["buyer", "investor", "media", "partner", "creator", "customer", "candidate", "employer", "recruiter", "writer"]);
+export const play = S.Struct({
+  id, title: label, trigger: label, instructions: text, deliverables: S.NonEmptyArray(id),
+  metric: label, stop: label, source: label,
+});
+export const target = S.Struct({
+  id, name: label, outcome: label, guidance: text,
+  roles: S.NonEmptyArray(role), stages: S.Array(id).check(S.isBetweenLength(2, 32)),
+  requirements: S.NonEmptyArray(S.Struct({ key: id.check(S.isMaxLength(64)), requirement: label })).check(S.isMaxLength(32)),
+  plays: opt(S.NonEmptyArray(play).check(S.isMaxLength(20))),
+});
+export type Target = typeof target.Type;
+const events = ["visit", "signup", "activation", "meeting", "sale", "refund", "retained", "referral", "citation", "application", "interview", "offer", "hire", "commitment", "funded"] as const;
+export const experiment = S.Struct({
+  id: id.check(S.isMaxLength(60)), campaign: id, audience: label, hypothesis: text,
+  channels: S.mutable(S.NonEmptyArray(id)), successMetric: S.Literals([...events, "outcome"]),
+});
+export type Experiment = typeof experiment.Type;
 export const brief = S.Struct({
   id, motion: opt(motion), name: label, url: label, description: text, audience: text, goals: strings, markets: list,
   channels: list, evidence: opt(strings), exclusions: opt(strings),
+  target: opt(target), audiences: opt(S.mutable(S.NonEmptyArray(experiment).check(S.isMaxLength(100)))),
 });
 
 export const limits = S.Struct({
@@ -30,7 +49,6 @@ export const accountInput = S.Struct({
   postalAddress: opt(label), risk: amount, linkFree: flag, suspended: flag,
 });
 const account = S.Struct({ ...accountInput.fields, productId: id, takeover: flag, created: amount });
-export const role = S.Literals(["buyer", "investor", "media", "partner", "creator", "customer", "candidate", "employer", "recruiter", "writer"]);
 export const permissionScope = S.Struct({ channel:id, campaign:opt(id), expiresAt:opt(amount) });
 export const prospect = S.Struct({
   id, name: label, company: label, segment: label, role, title: opt(label), industry: opt(label),
@@ -46,6 +64,17 @@ const contact = S.Struct({
 export type Contact = typeof contact.Type;
 
 export const scenario = S.Literals(["positive", "negative", "stop", "bounce", "silent", "timeout", "takeover", "reject"]);
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+export const tracking = S.Struct({
+  token: S.String.check(S.isPattern(/^[a-zA-Z0-9_-]{43}$/)), origin: label, destination: opt(label),
+});
+const analyticsSource = S.Struct({
+  id, campaign: id, audience: S.NullOr(id), origin: label, actionId: opt(id), destination: opt(label),
+  contactHash: opt(id), recipientHash: opt(id), evidenceHash: id, expiresAt: amount, revoked: flag,
+});
+const analyticsCounts = S.Struct({
+  raw: amount, accepted: amount, duplicate: amount, network: amount, host: amount, agent: amount, preload: amount,
+});
 export const kind = S.Literals(["research", "generate", "message", "post", "reply", "comment", "edit", "archive", "submit", "ad", "record"]);
 export const draft = S.Struct({
   id, accountId: id, channel: id, kind, body: text, subject: opt(label),
@@ -53,7 +82,7 @@ export const draft = S.Struct({
   amountCents: opt(amount), rights: opt(text), review: opt(text), scenario: opt(scenario),
   altText:opt(text), link:opt(text), original:opt(S.Boolean),
   provider: opt(S.Boolean), privacy: opt(S.Literals(["public","private","unlisted"])), imageUrl: opt(label), videoUrl: opt(label), madeForKids: opt(flag), synthetic: opt(flag),
-  dueAt: opt(amount), asset: opt(id), parent: opt(id),
+  dueAt: opt(amount), asset: opt(id), parent: opt(id), tracking: opt(tracking),
 });
 export const communityBinding = S.Struct({ key:id, digest:id, fingerprint:id, transport:label });
 const packet = S.Struct({ ...draft.fields, community:opt(communityBinding), briefHash:opt(id), opportunityHash:opt(id), productId: id, sender: label, target: label, accountHash:id, assetHash:opt(id) });
@@ -84,7 +113,7 @@ const work = S.Struct({
 const block = S.Struct({ at: amount, reason: label });
 const usage = S.Struct({ turns: amount });
 export const resultInput = S.Struct({
-  id, actionId: id, event: S.Literals(["visit", "signup", "activation", "meeting", "sale", "refund", "retained", "referral", "citation", "application", "interview", "offer", "hire", "commitment", "funded"]),
+  id, actionId: id, event: S.Literals(events),
   valueCents: opt(amount), evidence: text, originalId: opt(id),
 });
 const result = S.Struct({ ...resultInput.fields, at: amount, subject: opt(S.String.check(S.isPattern(/^[a-f0-9]{64}$/u))) });
@@ -94,7 +123,7 @@ export const videoMetrics = S.Struct({
   actionId:id, views:S.NullOr(amount), completions:opt(amount), watchSeconds:opt(amount),
   likes:opt(amount), comments:opt(amount), shares:opt(amount), evidence:text, observed:amount,
 });
-const opportunity = S.Struct({id, motion, contactId:opt(id), revision:opt(amount), provenance:opt(S.Json), milestone:opt(S.Json), ready:flag, details:S.Json, stage:id, updated:amount, cents:amount, evidence:text});
+const opportunity = S.Struct({id, motion:id, campaign:opt(id), contactId:opt(id), revision:opt(amount), provenance:opt(S.Json), milestone:opt(S.Json), ready:flag, details:S.Json, stage:id, updated:amount, cents:amount, evidence:text});
 export type Opportunity = typeof opportunity.Type;
 
 export function collections(store: Ledger, scope: string) {
@@ -140,6 +169,9 @@ export function collections(store: Ledger, scope: string) {
     opportunities: store.collection(scope, "opportunity", opportunity),
     outcomeKeys: store.collection("workspace", "outcome-key", S.Struct({ claim: id })),
     results: store.collection(scope, "result", result),
+    analyticsSources: store.collection(scope, "analytics-source", analyticsSource),
+    analyticsCounts: store.collection(scope, "analytics-counts", analyticsCounts),
+    analyticsSeen: store.collection(scope, "analytics-seen", S.Literal(true)),
   };
 }
 export type Tables = ReturnType<typeof collections>;

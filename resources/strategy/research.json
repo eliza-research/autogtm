@@ -1,6 +1,6 @@
 {
   "reviewedOnUtc": "2026-12-14",
-  "scope": "Source review for AutoGTM's product-independent planning, research and operator workflows. The Network is the migration baseline. The additional public repositories are design references. This review did not run their installers, issue outreach or verify vendor services.",
+  "scope": "Source review for AutoGTM's product-independent planning, research and operator workflows. The Network is a historical design reference and optional product example. The additional public repositories are design references. This review did not run their installers, issue outreach or verify vendor services.",
   "method": [
     "Pin each reviewed repository to a commit. Read the entry point and trace a representative workflow into skills, implementation and test evidence where available. Resolve paths from the repository root at the listed commit.",
     "Compare the evidence used to select an audience, the interface for the next worker, the approval boundary, duplicate and failure handling, and the outcome that would support another action.",

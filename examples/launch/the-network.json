@@ -1,0 +1,44 @@
+{
+  "brief": {
+    "id": "the-network",
+    "name": "The Network",
+    "url": "https://ntwrk.party",
+    "description": "An invitation-only community for adults in New York City interested in mutually agreed introductions and gatherings.",
+    "markets": ["New York City"],
+    "audience": "Adults who have asked to hear about local introductions or gatherings",
+    "goals": ["Confirm requested invitations while respecting the privacy of participants"],
+    "channels": ["email", "events", "referral"],
+    "audiences": [
+      {
+        "id": "gatherings",
+        "campaign": "nyc-gatherings",
+        "audience": "NYC adults who opt in to local gathering invitations",
+        "hypothesis": "Sharing the format and group size up front will increase confirmed invitations.",
+        "channels": ["email", "events"],
+        "successMetric": "outcome"
+      },
+      {
+        "id": "introductions",
+        "campaign": "nyc-introductions",
+        "audience": "NYC adults who explicitly request introductions",
+        "hypothesis": "Explaining how both people agree before an introduction will increase confirmed invitations.",
+        "channels": ["email", "referral"],
+        "successMetric": "outcome"
+      }
+    ],
+    "target": {
+      "id": "invitation",
+      "name": "Confirmed invitation",
+      "outcome": "An eligible adult confirms a requested invitation",
+      "guidance": "Use an opt-in route. Review availability and mutual agreement separately before arranging any introductions.",
+      "roles": ["customer", "partner"],
+      "stages": ["research", "requested", "invited", "confirmed"],
+      "requirements": [
+        { "key": "eligibility", "requirement": "Verify adult eligibility and NYC availability without storing identity documents." },
+        { "key": "permission", "requirement": "Verify a current request for the specific invitation." }
+      ]
+    },
+    "evidence": ["https://ntwrk.party"],
+    "exclusions": ["Minors", "Private membership lists", "Unrequested introductions"]
+  }
+}

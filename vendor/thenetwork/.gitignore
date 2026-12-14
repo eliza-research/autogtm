@@ -1,4 +1,0 @@
-/runs/
-!/packages/core/src/generated/
-!/packages/core/src/vibe/generated/
-/tools/vibestack/node_modules

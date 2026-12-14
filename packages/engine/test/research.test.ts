@@ -94,6 +94,21 @@ it("reads public market evidence and company references without following links 
   expect(network.get).not.toHaveBeenCalled();
 });
 
+it("keeps adjacent public restrictions without promoting hidden material, neighboring panels or footers", async () => {
+  const paragraph = "Order individual tickets here.";
+  const primary = "<h1>Walking tours</h1><p>" + paragraph + "</p>";
+  const longer = "Visible notice ".repeat(45);
+  const html = "<main>" + primary + "</main><p>We serve school groups.</p>" +
+    "<p hidden>Invisible restriction</p><p aria-hidden='TRUE'>Unlisted visitors</p>" +
+    "<p style='display:none'>Hidden notice</p><p>Private visitor@example.org</p><p>" + longer + "</p>" +
+    "<aside><p>Sidebar promotion</p></aside><footer><p>Footer promotion</p></footer><nav><p>Navigation text</p></nav>";
+  const page = await inspectHtml(source, html);
+  expect(page.summary).toBe(paragraph);
+  expect(page.facts).toEqual(["Walking tours", paragraph, "We serve school groups.", longer.slice(0, 400)]);
+  expect(network.lookup).not.toHaveBeenCalled();
+  expect(network.get).not.toHaveBeenCalled();
+});
+
 it("distinguishes quoted claims from SEO and answer suggestions on incomplete pages", async () => {
   const page = await inspectHtml(source, `
     <meta name="robots" content="NOINDEX, nosnippet">

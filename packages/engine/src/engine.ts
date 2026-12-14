@@ -4,6 +4,7 @@ import { assistantCampaigns } from "./assistant-outreach.ts";
 import { attest, queue } from "./agents.ts";
 import { reviewBrief, revisionHash, verifyReferences } from "./revisions.ts";
 import { forgetCommunity } from "./conversations.ts";
+import { forgetAnalytics } from "./analytics.ts";
 import { campaign } from "./campaign.ts";
 import { reviewAsset } from "./assets.ts";
 import { campaignHealth, campaignOutcome, campaignOutcomeClaim } from "./spending.ts";
@@ -12,7 +13,7 @@ import { addContact, block, canonical, isSuppressed, receive, reviewContact, sou
 import { approve, propose, reserved, settle } from "./dispatch.ts";
 import { enrichment } from "./enrichment.ts";
 import { fingerprint, Ledger, parse, requireThat } from "./ledger.ts";
-import { amount, brief, clock, collections, defaults, id, label, limits, text, product as productRecord, type Tables } from "./records.ts";
+import { amount, brief, clock, collections, defaults, id, label, limits, target, text, product as productRecord, type Tables } from "./records.ts";
 import { attribute, measure, observePerformance, snapshot } from "./report.ts";
 import { inspectHtml, inspectPages, type PageEvidence } from "./research.ts";
 import { planLaunch } from "./strategy.ts";
@@ -55,9 +56,10 @@ export class Workspace {
   close() { this.store.close(); }
   now() { return this.meta.get("clock").time || Date.now(); }
 
-  create(value: unknown) {
+  create(value: unknown, adapter?: unknown) {
     const input = parse(S.Struct({ brief, limits: S.optionalKey(limits) }), value);
-    const info = input.brief;
+    requireThat(adapter === undefined || !input.brief.target, "Supply one target adapter");
+    const info = adapter === undefined ? input.brief : { ...input.brief, target: parse(target, adapter) };
     const tables = collections(this.store, info.id);
     sourceUrl(info.url);
     requireThat(info.id !== "workspace" && launchReady(info.name, info.audience, info.markets.length, info.goals.length, info.channels.length),
@@ -117,8 +119,8 @@ export class Workspace {
 
   // spec/engine/index.md, "Story: Coordinate parallel agents"
   claim(productId: string, value: unknown) {
-    const input = parse(S.Struct({ agent: label, taskId: S.optionalKey(id) }), value);
-    return this.store.transaction(() => queue(this.tables(productId), productId, this.now()).claim(input.agent, input.taskId));
+    const input = parse(S.Struct({ agent: label, taskId: S.optionalKey(id), audienceId: S.optionalKey(id) }), value);
+    return this.store.transaction(() => queue(this.tables(productId), productId, this.now()).claim(input.agent, input.taskId, input.audienceId));
   }
 
   run(productId: string, command: string, value: unknown = {}) {
@@ -149,7 +151,13 @@ export class Workspace {
           const {url} = parse(S.Struct({url:label}),value);
           return tables.captures.list().filter(entry => entry.url === url);
         }
-        case "plan": return queue(tables, productId, at).tasks;
+        case "audiences": return product.brief.audiences ?? [];
+        case "plan": {
+          const { audienceId } = parse(S.Struct({ audienceId: S.optionalKey(id) }), value);
+          const tasks = queue(tables, productId, at).tasks.filter(task => !audienceId || task.audienceId === audienceId);
+          requireThat(tasks.length, "Unknown audience for this product");
+          return tasks;
+        }
         case "replan": {
           const version = revisionHash(planLaunch(product.brief),product.revision);
           requireThat(parse(S.Struct({ version: id }), value).version === version, "Review the current plan version first");
@@ -196,6 +204,7 @@ export class Workspace {
           requireThat(!related.some(reserved), "Reconcile pending actions before erasing");
           block(tables, contact.profiles, at, "erased");
           forgetCommunity(this,productId,contactId,at);
+          forgetAnalytics(tables,contactId,at);
           const targets = new Set(Object.values(contact.profiles).map(v => canonical("email",v)));
           for (const account of tables.accounts.list()) {
             if (!account.mail) continue;

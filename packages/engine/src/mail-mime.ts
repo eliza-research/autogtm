@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { Schema as S } from "effect";
 import { canonical } from "./contacts.ts";
 import { fingerprint, requireThat } from "./ledger.ts";
-import { amount, id, label, text, type Action } from "./records.ts";
+import { amount, id, label, text, tracking, type Action } from "./records.ts";
 
 const channels = new Set(["email", "sales", "vc", "press", "partners", "creators", "podcast", "referral"]);
 const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -29,13 +29,18 @@ export function reviewed(action: Action) {
   const { packet, state, reservedAt } = action;
   requireThat(!action.erased && action.reviewedBy && state.attempts === 1 && S.is(amount)(reservedAt) &&
     action.fingerprint === fingerprint(packet), "Expected the exact reviewed mail action");
-  return { actionId: packet.id, fingerprint: action.fingerprint, ...mailContent(packet) };
+  return { actionId: packet.id, fingerprint: action.fingerprint, ...mailFields(packet) };
 }
 
 export function mailContent(packet: Action["packet"]) {
+  requireThat(!packet.tracking, "Use mail-draft to render the approved tracked email");
+  return mailFields(packet);
+}
+
+function mailFields(packet: Action["packet"]) {
   requireThat(channels.has(packet.channel) && packet.contactId && ["message", "reply"].includes(packet.kind) &&
-    !packet.provider && !packet.asset && !packet.assetHash && !packet.imageUrl && !packet.amountCents,
-  "Expected a direct plain-text mail action");
+    !packet.provider && !packet.asset && !packet.assetHash && !packet.imageUrl && !packet.videoUrl && !packet.amountCents,
+  "Expected a direct mail action without attachments");
   const { sender, target, subject, body } = packet;
   requireThat(mailbox(sender) && mailbox(target) && canonical("email", sender) !== canonical("email", target),
     "Expected distinct single mailboxes");
@@ -65,6 +70,31 @@ function canonicalBody(value: string) {
   return Buffer.from(value.replaceAll(/\r?\n/gu, "\r\n"));
 }
 
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+function content({ packet, fingerprint: digest }: Action) {
+  const part = (format: string, body: string) => [
+    "Content-Type: text/" + format + "; charset=UTF-8", "Content-Transfer-Encoding: base64",
+    "", ...(canonicalBody(body).toString("base64").match(/.{1,76}/g) ?? []), "",
+  ];
+  const plain = part("plain", packet.body);
+  if (!packet.tracking) return plain;
+  const { origin, token, destination } = packet.tracking;
+  const url = URL.parse(origin);
+  requireThat(S.is(tracking)(packet.tracking) && packet.channel === "email" && packet.kind === "message" &&
+    url?.protocol === "https:" && url.origin === origin && (!destination || URL.parse(destination)?.origin === origin),
+  "Invalid first-party measurement binding");
+  const base = origin + "/gtm/" + token;
+  const html = packet.body.split(/\r?\n/).map(line => {
+    const safe = line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    return line === destination ? '<a href="' + base + '/click">' + safe + '</a>' : safe;
+  }).join("<br>\r\n");
+  const beacon = '<img src="' + base + '/open.gif" alt="" width="1" height="1">';
+  const boundary = "autogtm-" + digest.slice(0, 40);
+  return ['Content-Type: multipart/alternative; boundary="' + boundary + '"', "",
+    "--" + boundary, ...plain, "--" + boundary, ...part("html", "<html><body>" + html + beacon + "</body></html>"),
+    "--" + boundary + "--", ""];
+}
+
 function compose(action: Action, unsent: boolean, parent?: MailThread) {
   const { reservedAt, packet } = action;
   requireThat(action.state.phase === "Reserved" && reservedAt !== undefined, "Reserve the approved action before drafting");
@@ -77,12 +107,10 @@ function compose(action: Action, unsent: boolean, parent?: MailThread) {
   } else requireThat(!parent && !packet.parent, "New mail cannot select a parent");
   const date = new Date(reservedAt).toUTCString().replace(/GMT$/, "+0000");
   const mid = "<" + fingerprint([identity.fingerprint, reservedAt]) + "@" + sender.split("@")[1] + ">";
-  const body = canonicalBody(packet.body).toString("base64");
   const bytes = Buffer.from([
     "Date: " + date, "From: " + sender, "To: " + target, "Subject: " + subjectLine(subject), "Message-ID: " + mid,
     ...(parent ? ["In-Reply-To: " + parent.messageId, "References: " + parent.messageId] : []),
-    ...(unsent ? ["X-Unsent: 1"] : []), "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64",
-    "", ...(body.match(/.{1,76}/g) ?? []), "",
+    ...(unsent ? ["X-Unsent: 1"] : []), "MIME-Version: 1.0", ...content(action),
   ].join("\r\n"));
   return { bytes, identity, mid };
 }
@@ -95,6 +123,7 @@ export function mailContentDigest(sender: string, target: string, subject: strin
 
 export function submission(action: Action) {
   requireThat(action.packet.kind === "message" && action.packet.channel === "email", "Direct mail needs a new email message");
+  requireThat(!action.packet.tracking, "Use mail-draft to render the approved tracked email");
   const { bytes, identity, mid } = compose(action, false);
   const { sender, target, subject } = identity;
   const digest = mailContentDigest(sender, target, subject, action.packet.body);

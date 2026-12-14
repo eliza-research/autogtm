@@ -19,7 +19,7 @@
         "https://github.com/eliza-research/thenetwork/blob/6ebc064c7baeeb648bf6e16cba290ab13761fc37/emulators/manifest.json"
       ],
       "finding": "The source includes Gmail challenges, an inbox, social accounts, paid auction simulations, contract captures and an isolated Playwright runner.",
-      "decision": "Keep the upstream manifest and capture provenance under vendor/thenetwork. Use its own audit and parity tests for those contracts. Rehearse product-independent accounts, replies, receipt loss and campaign actions separately in AutoGTM."
+      "decision": "Use the historical comparison as a design reference. Rehearse accounts, replies, receipt loss and campaign actions using AutoGTM’s own emulator registry."
     },
     {
       "subject": "Outreachr",
@@ -89,7 +89,7 @@
     "BOARDS_BASE_URL=http://127.0.0.1:47836 serves the example Greenhouse, Lever and Ashby boards. The paged Lever fixture has 53 roles. See resources/boards/providers.json for the observed public GET contracts.",
     "COMMUNITY_BASE_URL=http://127.0.0.1:47837 supports Instagram and YouTube comment rehearsal. Pass an already confirmed example-account post and {origin} to seedCommunityPost in community-emulator.ts. The helper selects only that post with POST /__control/seed. Each of up to 100 posts per channel gets a workshop question and a separate STOP. Repeating a seed preserves existing reply state.",
     "MAIL_BASE_URL=http://127.0.0.1:47838 uses studio@field-notes.example for Gmail profile and draft rehearsal. Keep test content fictional. The service retains up to 100 drafts and 100 messages in memory. Draft-only access cannot submit. The operator-only mail-send rehearsal uses a separate capability to exercise synthetic Sent and matching replies. The mail tests preload synthetic thread messages in process.",
-    "Run pnpm --filter @autogtm/engine test for application journeys. The imported suite has separate setup, audit and parity commands under pnpm network.",
+    "Run pnpm --filter @autogtm/engine test for application journeys.",
     "After reviewing changed contracts, run node emulators/register.mjs to refresh unverified fingerprints. Keep prior verification stamps attached to the exact source they verified until new independent evidence is available."
   ]
 }

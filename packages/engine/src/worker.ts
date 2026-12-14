@@ -13,6 +13,7 @@ import { id } from "./records.ts";
 const config = S.Struct({
   agent: S.Literals(["codex","claude"]),
   taskId: S.optionalKey(id),
+  audienceId: S.optionalKey(id),
   model: S.optionalKey(id),
   parallel: S.optionalKey(S.Int.check(S.isBetween({ minimum:1, maximum:4 }))),
   turns: S.optionalKey(S.Int.check(S.isBetween({ minimum:1, maximum:100 }))),
@@ -58,7 +59,8 @@ export async function work(workspace: Workspace, productId: string, value: unkno
   const finished: unknown[] = [];
   while (finished.length < limit) {
     const tasks = queue(workspace.tables(productId), productId, workspace.now()).tasks;
-    const batch = tasks.filter(task => options.taskId ? task.id === options.taskId : task.status === "available")
+    const batch = tasks.filter(task => (!options.audienceId || task.audienceId === options.audienceId) &&
+      (options.taskId ? task.id === options.taskId : task.status === "available"))
       .slice(0,Math.min(options.parallel ?? 1, limit - finished.length));
     if (!batch.length) break;
     const outcomes = await Promise.allSettled(batch.map(async task => {

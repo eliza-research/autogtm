@@ -1,7 +1,8 @@
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
-import { attributable, capCharge, mayReconcile, responseBase, responseBps, videoSample } from "../gen/engine.ts";
+import { attributable, audienceMatch, capCharge, mayReconcile, responseBase, responseBps, videoSample } from "../gen/engine.ts";
 import { measuredAsset } from "./assets.ts";
 import { queue } from "./agents.ts";
+import { analyticsReport } from "./analytics.ts";
 import { isSuppressed } from "./contacts.ts";
 import { reserved, summarizeCost } from "./dispatch.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
@@ -166,8 +167,27 @@ export function snapshot(tables: Tables, productId: string, at: number, simulate
   }));
   const tasks = queue(tables, productId, at).tasks.map(({ title, status, agent }) => ({ title, status, ...(agent ? { agent } : {}) }));
   const alertRows = all.filter(reserved).map(row => reservationAlert(row, at));
+  const analytics = analyticsReport(tables,productId);
+  const win = brief.target?.stages.at(-1) ??
+    (brief.motion === "job" || brief.motion === "recruit" ? "accepted" : brief.motion === "fundraise" ? "committed" : "won");
+  // spec/engine/index.md, "Story: Plan a launch from product evidence"
+  const audiences = (brief.audiences ?? []).map(experiment => {
+    const { campaign, successMetric } = experiment;
+    const rows = all.filter(({ packet }) =>
+      audienceMatch(campaign, packet.campaign, experiment.channels.includes(packet.channel)));
+    const ids = new Set(rows.map(row => row.packet.id));
+    const successes = successMetric === "outcome"
+      ? opportunities.filter(row => audienceMatch(campaign, row.campaign ?? "", true) && row.stage === win).length
+      : results.filter(row => ids.has(row.actionId) && row.event === successMetric).length;
+    return {
+      id:experiment.id, audience:experiment.audience, campaign, hypothesis:experiment.hypothesis,
+      successMetric, goal:successMetric === "outcome" ? brief.target?.outcome ?? win : successMetric,
+      successes, ...measures(rows),
+    };
+  });
   return {
-    product: brief.name, motion: brief.motion ?? "product", simulated, asOf: new Date(at).toISOString(),
+    product: brief.name, motion: brief.target?.name ?? brief.motion ?? "product", simulated, asOf: new Date(at).toISOString(),
+    audiences, analytics,
     metricNote: "Use measuredSpendCents, measuredResponseBps and measuredPositiveBps for reporting. Legacy spendCents uses the authorization for missing costs. Legacy responseBps and positiveBps are raw ratios. Budget exposure includes holds and the higher of authorized and measured cost per confirmed placement.",
     totals: {
       sent: outgoing.length, ...measures(all), stopped,

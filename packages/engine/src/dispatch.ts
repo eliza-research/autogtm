@@ -1,8 +1,10 @@
 import { currentBrief, revisionHash } from "./revisions.ts";
 import { Schema as S } from "effect";
+import { audienceMatch } from "../gen/engine.ts";
 import { apply, pinEligible, xVideoEligible, distinctSentProof, mayReconcile, decodeEvent, decodeState, initial, publishable, sameAccount } from "../gen/engine.store.ts";
 import { canSendOutreach } from "../gen/engine__marketingPolicy.ts";
 import { requireCampaignEvidence } from "./agents.ts";
+import { checkTracking } from "./analytics.ts";
 import { checkAsset, publishedAsset } from "./assets.ts";
 import { active, identity, useDevice } from "./authority.ts";
 import { opportunityBinding } from "./opportunities.ts";
@@ -31,6 +33,17 @@ export function recordTransition(tables: Tables, row: Action, input: unknown, at
 const directChannels = new Set(["email", "vc", "sales", "press", "partners", "creators", "podcast", "sms", "whatsapp", "referral"]);
 const creative = new Set(["post", "ad", "submit", "edit"]);
 const guarded = new Set(["craigslist", "hackernews"]);
+
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
+function checkOriginal(tables: Tables, packet: Action["packet"]) {
+  if (packet.kind !== "edit" && packet.kind !== "archive") return;
+  const original = tables.actions.get(packet.target);
+  requireThat(original.state.phase === "Confirmed" && original.packet.accountId === packet.accountId &&
+    ["post","record","ad"].includes(original.packet.kind), "Change the original on the same account");
+  requireThat(!tables.products.get(packet.productId).brief.audiences ||
+    audienceMatch(original.packet.campaign, packet.campaign, original.packet.channel === packet.channel),
+  "Keep edits and archives tied to the original campaign");
+}
 
 // spec/engine/index.md, "Story: Review one exact action before release"
 export function previewAction(tables: Tables, productId: string, value: unknown, at: number, simulated: boolean, community?:typeof communityBinding.Type) {
@@ -93,11 +106,6 @@ export function previewAction(tables: Tables, productId: string, value: unknown,
   if (input.contactId) checkPermission(tables,productId,tables.contacts.get(input.contactId),input.channel,input.campaign,at);
   const target = input.contactId ? targetFor(tables.contacts.get(input.contactId), input.channel) : input.target;
   requireThat(target, "No target");
-  if (input.kind === "edit" || input.kind === "archive") {
-    const original = tables.actions.get(target);
-    requireThat(original.state.phase === "Confirmed" && original.packet.accountId === input.accountId &&
-      ["post","record","ad"].includes(original.packet.kind), "Change the original on the same account");
-  }
   const asset = input.asset && tables.media.get(input.asset);
   if (input.provider && input.channel === "instagram") {
     if (input.videoUrl) requireThat(asset && asset.format === "video/mp4" && input.videoUrl.endsWith("/" + asset.digest + ".mp4"),
@@ -108,6 +116,8 @@ export function previewAction(tables: Tables, productId: string, value: unknown,
   const opportunityHash = opportunityBinding(tables,productId,input,at);
   const packet = { ...input, briefHash:revisionHash(tables.products.get(productId).brief,tables.products.get(productId).revision), ...(opportunityHash ? { opportunityHash } : {}), ...(community ? {community} : {}), target, productId, sender: account.sender, accountHash:identity(account),
     ...(asset ? { assetHash: asset.digest } : {}) };
+  checkOriginal(tables, packet);
+  checkTracking(tables, packet, at);
   const issue = validateAction(packet);
   requireThat(!issue, issue ?? "Invalid action");
   return { packet, fingerprint:fingerprint(packet), state:initial, created:at };
@@ -122,6 +132,8 @@ export function propose(tables: Tables, productId:string, value:unknown, at:numb
 export function approve(tables: Tables, input: unknown, at: number) {
   const decision = parse(S.Struct({ id, fingerprint: id, reviewer: label }), input);
   const row = tables.actions.get(decision.id);
+  checkOriginal(tables, row.packet);
+  checkTracking(tables, row.packet, at);
   requireThat(currentBrief(tables.products.get(row.packet.productId),row.packet.briefHash), "Product brief changed after drafting");
   if (row.packet.contactId) checkPermission(tables,row.packet.productId,tables.contacts.get(row.packet.contactId),row.packet.channel,row.packet.campaign,at);
   requireCampaignEvidence(tables, row.packet, at);
@@ -138,6 +150,8 @@ export function reserve(tables: Tables, productId: string, actionId: string, at:
   options: {token?:string; reading?: unknown; community?:string} = {}) {
   const row = tables.actions.get(actionId);
   const { packet } = row;
+  checkOriginal(tables, packet);
+  checkTracking(tables, packet, at);
   const account = tables.accounts.get(packet.accountId);
   const product = tables.products.get(productId);
   requireThat(!packet.community || (options.token && options.community === packet.community.fingerprint), "Community approval required");

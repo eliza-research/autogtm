@@ -5,12 +5,13 @@ import { currentEvidence, motionStage, qualifiedOutreach } from "../gen/engine.t
 import { evidence } from "./agents.ts";
 import { day, isSuppressed } from "./contacts.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
-import { amount, id, label, text, type Contact, type Opportunity, type Tables } from "./records.ts";
+import { amount, id, label, motion as builtin, text, type Contact, type Opportunity, type Tables, type Target } from "./records.ts";
 import { parseSource, type TaskReport } from "./strategy.ts";
+import { experimentFor, targetStep, terminal } from "./targets.ts";
 import { inspectOpportunity, motionExamples, opportunityDetails } from "./vertical.ts";
 
 const opt = S.optionalKey;
-const qualification = S.Struct({ id, contactId: opt(id), details: S.Json, evidence: text });
+const qualification = S.Struct({ id, contactId: opt(id), campaign: opt(id), details: S.Json, evidence: text });
 const proof = S.Struct({ url: text, observedOn: label, claim: text });
 const progress = S.Struct({
   id, stage: id, cents: opt(amount), details: opt(S.Json), evidence: text,
@@ -19,7 +20,6 @@ const progress = S.Struct({
 const fact = S.Struct({ source: S.String, fact: S.String, observedOn: opt(S.String) });
 const references = S.decodeUnknownOption(S.Struct({ sources: S.Array(S.Struct({ id, reference: id })) }));
 const personal = new Set(["contact", "application", "interview", "introduction", "milestone"]);
-const final = new Set(["won", "committed", "lost", "accepted"]);
 const asOf = (at: number) => new Date(at).toISOString().slice(0, 10);
 const dayOf = (value: string) => {
   const timestamp = Date.parse(value);
@@ -28,10 +28,10 @@ const dayOf = (value: string) => {
 type Details = ReturnType<typeof opportunityDetails>;
 type Source = TaskReport["sources"][number];
 type Citation = Source & { origin: string; supported: boolean; current: boolean; validThrough: string | null };
-type Intent = { kind: string; contactId?: string; opportunityId?: string; parent?: string };
+type Intent = { kind: string; campaign: string; channel: string; contactId?: string; opportunityId?: string; parent?: string };
 
 function fixture(tables: Tables, row: Opportunity) {
-  return !row.contactId && tables.mode.get("clock").simulated &&
+  return S.is(builtin)(row.motion) && !row.contactId && tables.mode.get("clock").simulated &&
     fingerprint(row.details) === fingerprint(motionExamples[row.motion]);
 }
 
@@ -41,8 +41,9 @@ function roleKey(details: Details) {
   return role?.url && role.title ? fingerprint([role.url, role.title, role.provider, role.id]) : undefined;
 }
 
-function matches(contact: Contact, details: Details) {
+function matches(contact: Contact, details: Details, adapter?: Target) {
   switch (details.motion) {
+    case "custom": return adapter?.roles.includes(contact.role);
     case "job": return contact.role === "recruiter" || contact.role === "employer";
     case "recruit": return ["candidate", "employer", "recruiter"].includes(contact.role);
     case "gpu": return ["buyer", "partner", "customer"].includes(contact.role);
@@ -55,7 +56,7 @@ function matches(contact: Contact, details: Details) {
 function subject(product: string, row: Opportunity, details: Details) {
   const target = row.contactId ? " for contact " + row.contactId : "";
   const job = (details.motion === "job" || details.motion === "recruit") && details.role?.url ? " at " + details.role.url : "";
-  return row.motion + " opportunity " + row.id + " in " + product + target + job;
+  return row.motion + " opportunity " + row.id + " in " + product + target + job + (row.campaign ? " under campaign " + row.campaign : "");
 }
 
 function stageProof(tables: Tables, product: string, row: Opportunity, input: typeof progress.Type, at: number) {
@@ -87,9 +88,11 @@ export function stageSource(tables: Tables, product: string, value: unknown, at:
 function review(tables: Tables, product: string, row: Opportunity, at: number, assess = evidence(tables, product).assess) {
   const { brief } = tables.products.get(product);
   const details = opportunityDetails(row.details);
-  requireThat(details.motion === row.motion && row.motion === (brief.motion ?? "product"), "Opportunity belongs to a different workflow");
+  const motion = details.motion === "custom" ? details.target : details.motion;
+  requireThat(motion === row.motion && row.motion === (brief.target?.id ?? brief.motion ?? "product") &&
+    (details.motion === "custom") === !!brief.target, "Opportunity belongs to a different workflow");
   const today = asOf(at);
-  const shape = inspectOpportunity(details, today);
+  const shape = inspectOpportunity(details, today, brief.target);
   const sample = fixture(tables, row);
   const required: Citation[] = [];
   const gaps = [...shape.gaps];
@@ -112,6 +115,11 @@ function review(tables: Tables, product: string, row: Opportunity, at: number, a
   }
 
   const keys = new Set(shape.checklist.filter(item => item.met).map(item => item.key));
+  if (details.motion === "custom") {
+    for (const [key, item] of Object.entries(details.facts)) {
+      if (keys.has(key)) cite(key, item.source, item.fact, item.observedOn, item.through);
+    }
+  }
   for (const [key, entry] of Object.entries<unknown>(details)) {
     if (keys.has(key) && S.is(fact)(entry) && !["mandate", "application", "interview"].includes(key) &&
       !(key === "introduction" && details.motion === "recruit")) {
@@ -120,7 +128,9 @@ function review(tables: Tables, product: string, row: Opportunity, at: number, a
   }
 
   if (row.contactId && !sample) {
-    if (!person || !matches(person, details) || person.minor || person.banned || isSuppressed(tables, person.profiles)) {
+    const audience = brief.audiences?.find(item => item.campaign === row.campaign);
+    if (!person || !matches(person, details, brief.target) || (audience && person.segment !== audience.id) ||
+      person.minor || person.banned || isSuppressed(tables, person.profiles)) {
       gaps.push("Match the opportunity to an eligible contact and the required role or introduction.");
     }
     if (person) {
@@ -205,7 +215,7 @@ export function forgetQualifications(tables: Tables, contactId: string, at: numb
     if (sources._tag === "None") continue;
     for (const { id, reference } of sources.value.sources) {
       if (!affected.has(row.id)) keep.add(reference);
-      else if (personal.has(id)) detach.add(reference);
+      else if (personal.has(id) || !S.is(builtin)(row.motion)) detach.add(reference);
     }
   }
   for (const key of detach) {
@@ -225,13 +235,14 @@ function save(tables: Tables, row: Opportunity, prior: Opportunity | undefined, 
   return tables.opportunities.put(row.id, row, row.updated, why);
 }
 
-function prepare(tables: Tables, row: Opportunity, old?: Opportunity) {
-  requireThat(!old || !final.has(old.stage), "Terminal opportunity cannot be changed");
+function prepare(tables: Tables, row: Opportunity, old?: Opportunity, adapter?: Target) {
+  requireThat(!old || !terminal(old.stage, adapter), "Terminal opportunity cannot be changed");
   const details = opportunityDetails(row.details);
   if (old) {
     const prior = opportunityDetails(old.details);
     requireThat(!roleKey(prior) || roleKey(prior) === roleKey(details), "Use a separate opportunity for another role");
     requireThat(!old.contactId || row.contactId === old.contactId, "Opportunity contact cannot change");
+    requireThat(old.campaign === row.campaign, "Opportunity campaign cannot change");
   }
   if (details.observedOn === undefined && !fixture(tables, row)) {
     return { ...row, details: parse(S.Json, { ...details, observedOn: asOf(row.updated) }) };
@@ -242,12 +253,15 @@ function prepare(tables: Tables, row: Opportunity, old?: Opportunity) {
 export function qualify(tables: Tables, product: string, value: unknown, at: number) {
   const data = parse(qualification, value);
   const old = tables.opportunities.find(data.id);
-  const motion = opportunityDetails(data.details).motion;
+  const { brief } = tables.products.get(product);
+  const details = opportunityDetails(data.details);
+  const motion = details.motion === "custom" ? details.target : details.motion;
+  experimentFor(brief, data.campaign ?? old?.campaign);
   if (data.contactId) tables.contacts.get(data.contactId);
   const candidate = prepare(tables, {
     ...old, ...data, motion, stage: old?.stage ?? "research", updated: at,
     ready: false, revision: (old?.revision ?? 0) + 1, cents: old?.cents ?? 0,
-  }, old);
+  }, old, brief.target);
   const result = review(tables, product, candidate, at);
   const row = save(tables, { ...candidate, ready: result.ready, provenance: result.provenance }, old, "qualification reviewed");
   return { row, review: result };
@@ -265,14 +279,15 @@ function current(tables: Tables, product: string, row: Opportunity, at: number, 
 
 export function advance(tables: Tables, product: string, value: unknown, at: number) {
   const input = parse(progress, value);
+  const { target } = tables.products.get(product).brief;
   const old = tables.opportunities.get(input.id);
   const { stage, cents = 0 } = input;
   let row = prepare(tables, {
     ...old, details: input.details ?? old.details, updated: at, evidence: input.evidence,
     stage, cents, revision: (old.revision ?? 0) + 1,
-  }, old);
+  }, old, target);
   const sample = fixture(tables, row);
-  requireThat(cents === 0 || stage === "won" || stage === "committed", "Only realized amounts belong on closing milestones");
+  requireThat(cents === 0 || (!target && (stage === "won" || stage === "committed")), "Only realized amounts belong on closing milestones");
   const { assess } = evidence(tables, product);
   if (!sample || input.source) {
     const source = stageProof(tables, product, old, input, at);
@@ -284,7 +299,8 @@ export function advance(tables: Tables, product: string, value: unknown, at: num
     if (old.milestone) requireThat(assess({ id: "prior", ...parse(proof, old.milestone) }).supported, "Verify the prior milestone");
   }
   const result = review(tables, product, row, at, assess);
-  requireThat(motionStage(old.motion, old.stage, stage, result.ready, cents), "Invalid or unsupported milestone");
+  requireThat(target ? targetStep(target, old.stage, stage, result.ready) :
+    motionStage(old.motion, old.stage, stage, result.ready, cents), "Invalid or unsupported milestone");
   return save(tables, { ...row, ready: result.ready, provenance: result.provenance }, old, "milestone verified");
 }
 
@@ -297,16 +313,23 @@ export function listOpportunities(tables: Tables, product: string, at: number) {
 }
 
 export function opportunityBinding(tables: Tables, product: string, input: Intent, at: number) {
-  const motion = tables.products.get(product).brief.motion ?? "product";
+  const { brief } = tables.products.get(product);
+  const motion = brief.target?.id ?? brief.motion ?? "product";
+  const audience = experimentFor(brief, input.campaign, input.channel);
+  if (audience && input.contactId) {
+    requireThat(tables.contacts.get(input.contactId).segment === audience.id, "Recipient segment does not match the campaign audience");
+  }
   const direct = !!input.contactId || input.kind === "message" || input.kind === "reply";
   const row = input.opportunityId ? tables.opportunities.get(input.opportunityId) : undefined;
   const ready = row && current(tables, product, row, at).ready;
-  const matched = row && !!input.contactId && row.motion === motion && row.contactId === input.contactId;
-  requireThat(qualifiedOutreach(motion, direct, !!row, !!ready, !!matched, !!row && final.has(row.stage)),
+  const matched = row && !!input.contactId && row.motion === motion && row.contactId === input.contactId &&
+    ((!audience && !row.campaign) || row.campaign === input.campaign);
+  requireThat(qualifiedOutreach(motion, direct, !!row, !!ready, !!matched, !!row && terminal(row.stage, brief.target)),
     "Outreach requires a current, qualified opportunity for this contact");
   if (input.kind === "reply" && input.parent) {
     const parent = tables.actions.get(input.parent).packet;
     requireThat(parent.opportunityId === input.opportunityId, "Keep replies tied to the original opportunity");
+    requireThat(!audience || parent.campaign === input.campaign, "Keep replies tied to the original campaign");
   }
   return row ? fingerprint(row) : undefined;
 }

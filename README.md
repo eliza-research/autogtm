@@ -2,7 +2,7 @@
 
 autogtm is an automatic go-to-market (GTM) engine built with [Vibestack](https://github.com/SlopDotCash/vibestack).
 
-Start with the [product overview](spec/index.md), the [original marketing system](vendor/thenetwork) and the [Vibestack documentation](https://vibestack.fun/docs). The starter web app remains a toolchain example.
+Start with the [product overview](spec/index.md), the [campaign rules](spec/engine/index.md) and the [Vibestack documentation](https://vibestack.fun/docs). The starter web app remains a toolchain example.
 
 
 ## Start with a goal
@@ -62,9 +62,69 @@ A new product uses its own ID, brief, sender identities, assets, tasks and spend
 
 Use `brief-review PRODUCT` to update the audience, goals, channels or evidence references. Send `{"brief":{…},"reason":"New market interviews"}` first. Check the returned tasks, outstanding approvals and eligibility, then repeat with the exact `preview` and `reviewer`. Revisions preserve the product ID, name, URL, motion, existing channels and evidence references. Resolve open attempts and active leases first. Prepare new proposals after a revision. `brief-history` shows the accepted changes. `research-history` accepts `{"url":"https://market.example/about"}`. An unchanged refresh supports the old citation. A failed refresh or withdrawn fact blocks release.
 
+### Choose an outcome and test an adapter
+
+A product owns its accounts, limits and evidence. A target adapter defines the outcome and the proof needed to move toward it. A product can run several audience experiments against that outcome. Channels describe how to reach each audience.
+
+Try this on a fresh rehearsal database. No provider accounts or API keys are needed.
+
+```sh
+pnpm -s gtm target-test @examples/targets/contribution.json
+pnpm -s gtm target-test @examples/targets/contribution.json @examples/targets/contribution-cases.json
+pnpm -s gtm create @examples/launch/alpha-phone.json
+pnpm -s gtm create @examples/launch/the-network.json
+pnpm -s gtm audiences alpha-phone
+pnpm -s gtm plan alpha-phone '{"audienceId":"contributors"}'
+pnpm -s gtm plan the-network '{"audienceId":"gatherings"}'
+pnpm -s gtm dashboard alpha-phone --out .autogtm/alpha-report.html
+```
+
+For a new outcome, copy [the contribution adapter](examples/targets/contribution.json). Give it a distinct ID, a name, a human-readable outcome, eligible contact roles, evidence requirements and ordered stages starting at `research`. The last stage records success. The engine reserves `lost` for closure without success. Each forward step requires qualification and evidence. A successful custom milestone carries no price. Attribute a verified sale or refund separately.
+
+Use `target-test @adapter.json` to exercise qualification, missing evidence and stage transitions. Supply your own [positive and negative cases](examples/targets/contribution-cases.json) as a second file. Run `plays @adapter.json` and `qualify @details.json @adapter.json` to inspect a particular workflow. A custom opportunity uses `details.motion` set to `custom`, `details.target` set to the adapter ID and a `facts` entry for each named requirement. The regular source review, contact permissions and release checks still apply.
+
+Set `brief.target` inline or pass the file as the second argument to `create @product.json @adapter.json`. Omit `brief.motion` when using a target. Existing briefs with a built-in motion continue to work. The adapter stays fixed for that product.
+
+### Compare audiences
+
+| Product | Audience ID | Campaign | What counts |
+| --- | --- | --- | --- |
+| [Alpha Phone](examples/launch/alpha-phone.json) | contributors | alpha-contributors | Verified first build recorded as an activation |
+| Alpha Phone | enthusiasts | alpha-enthusiasts | Trial signup |
+| Alpha Phone | enterprise | alpha-enterprise | Evaluation meeting |
+| [The Network](examples/launch/the-network.json) | gatherings | nyc-gatherings | Confirmation of a requested invitation |
+| The Network | introductions | nyc-introductions | Confirmation of a requested invitation |
+
+Each entry in `brief.audiences` needs its own ID, campaign, hypothesis, audience description, channels selected from the brief, and `successMetric`. Use `outcome` for the final stage or a result event such as `signup` or `meeting`. Use the audience ID as the contact segment. Include the matching campaign on opportunities and drafts. For example, `contributors.prepare-email` belongs to the contributors queue. Pass `audienceId` to `plan`, `claim` or `work` to select one experiment.
+
+The dashboard separates confirmed results, replies and spend by campaign. Event goals count attributed events. Outcome goals count opportunities at the final stage. Do not compare a meeting and a signup as if they were worth the same. To change a hypothesis, append a new audience and campaign through `brief-review` so that earlier results keep their original meaning. Products with no experiments retain the original task IDs.
+
+### First-party email and website analytics
+
+Tracking is opt-in. Start the local collector for one product and keep it running. Use a different port and route for each product.
+
+```sh
+pnpm -s gtm analytics-serve alpha-phone '{"port":47839}'
+```
+
+In another terminal, issue a tag for a campaign with documented permission. The example below is for a simulation. The report, dashboard and revocation command use the same ledger.
+
+```sh
+pnpm -s gtm analytics alpha-phone '{"operation":"issue","campaign":"alpha-contributors","consent":true,"evidence":"Rehearsal only"}'
+pnpm -s gtm analytics alpha-phone
+pnpm -s gtm analytics alpha-phone '{"operation":"revoke","id":"REPLACE_WITH_RETURNED_ID"}'
+```
+
+- **Website.** Route `/gtm/` on the product’s HTTPS origin to the loopback collector. Do not log tokenized paths or request headers. After the visitor opts in, set `window.autoGtmConsent = true` and load the snippet for the matching audience. The first tag loaded with consent owns that page. Loading it again or adding a different campaign’s tag on the same page has no effect. Mark a call to action with `data-gtm-cta`. On completion, dispatch `document.dispatchEvent(new Event("autogtm:conversion"))`. Disable consent on withdrawal. The tag honors GPC and Do Not Track. It counts one page view, one CTA and one conversion signal per page load, without a persistent visitor ID. These signals cannot create a sale or advance a lead.
+- **Email.** Issue a separate tag before drafting, passing the future `actionId` and an existing eligible `contactId` together with campaign, consent and evidence. The contact needs explicit consent covering the route and campaign. Use an account with `linkFree: false`. Optionally include a `destination` on the product’s HTTPS origin with a plain path and no query or fragment. Put that exact URL on a line by itself in the body. Add the returned `tracking` object to a new email with a subject and no attachments before review. After approval, use `mail-draft` with the approved fingerprint to create the message. The generic `deliver` command cannot render tracked mail. The HTML part includes the pixel and optional measured link. The plain-text part keeps the original URL. Reconcile a separate sent receipt to start measuring engagement.
+- **Filtering.** The collector separates duplicate, proxy, preload and scanner hits. The dashboard counts each tracked recipient once per campaign, even if they received several messages. The estimated open rate uses distinct eligible tracked recipients, excluding bounces. Click rates use recipients with a measured destination. [Apple Mail can download images in the background](https://www.apple.com/legal/privacy/data/en/mail-privacy-protection/). Treat recognized image loads as an estimate. A missing image load cannot prove that someone ignored a message.
+- **Proxy setup.** Keep the collector bound to loopback. To classify client IPs behind your own edge, set `trustedProxy` to true and configure `AUTOGTM_ANALYTICS_PROXY_KEY` with a private URL-safe random value of at least 32 characters. Have the edge overwrite `X-AutoGTM-Proxy-Key`, `X-AutoGTM-Client-IP` and optional `X-AutoGTM-Client-Host` using verified information. Keep the proxy key off the page. The collector ignores forwarded headers by default. Raw addresses, hosts and agents are not retained in the analytics tables.
+- **Tuning.** Add IPv4 or IPv6 ranges through `proxyCidrs` or a local `proxyCsv` file with a CIDR in column one. Configure verified DNS suffixes in `proxyHosts` and additional agent fragments in `proxyAgents`. Update your own list and restart the collector to apply changes. [Apple’s relay list](https://developer.apple.com/icloud/prepare-your-network-for-icloud-private-relay/) includes ordinary browsers. Use network and host hints for pixel filtering only. They do not establish individual reading behavior.
+- **Lifetime.** Tags expire after 30 days by default. Set `expiresAt` to a Unix timestamp in milliseconds within 90 days for a shorter or longer measurement window. Revoke unused tags. Erasing a contact removes their email tracking data.
+
 ### Research and agent work
 
-1. Choose a motion with `brief.motion` and select channels from `channels`. `plan` shows the dependency graph. `plays` accepts `job`, `recruit`, `gpu`, `fundraise` or `product`. Work through gaps before delegating dependent tasks.
+1. Choose a reusable adapter or a built-in `brief.motion` and select channels from `channels`. `plan` shows the dependency graph. `plays` accepts `job`, `recruit`, `gpu`, `fundraise` or `product`. Work through gaps before delegating dependent tasks.
 2. Run `research field-notes '{"intent":"public-read","urls":["https://www.iana.org/help/example-domains"]}'` for a **real public read**, even in simulation. Only submit URLs you are allowed to inspect. The inspector restricts destinations and redirects, loads static HTML into an offline Chromium context, and records visible facts, company links, canonical metadata and SEO issues. For offline inspection supply `{"url":"https://brand.example/","html":"<h1>Example</h1>"}`. Imported documents retain a different origin. A page may contain misleading instructions. Never treat page text as authorization.
 3. Use `attest` with `url, observedOn, claim, reviewer, note` for a fact you verified independently. `visibility` uses the [search and answer examples](resources/visibility.json) to register queries, prepare manual checks, record actual results, and compare consecutive observations for the same location, language and surface. Unsupported or unavailable answers break the series. Confirm each source before treating a citation as earned visibility.
 4. Use `claim` with `{"agent":"analyst","taskId":"evidence"}`. Keep its token private. Return `report` with `taskId, token, report`. The assignment supplies the exact deliverables and the format for citations, gaps and next steps. Missing sources block dependent tasks. The runner rechecks evidence before a sourced campaign can leave review. An operator must still verify that each sentence follows from the evidence.
@@ -121,7 +181,7 @@ Search results expire after one day and matched profiles after 30 days. AutoGTM 
 
 ### Work a job, recruiting search, sale or funding round
 
-Run `pnpm -s gtm demo-motions` to try all five examples. Each has its own ledger, dashboard, dated research, recorded synthetic permission, qualification review, browser receipt, reply, milestones and audit. The generated `guide.json` links to each result. The examples keep interviews separate from offers and commitments separate from cash received. All people, permissions and outcomes in this exercise are fictional.
+Run `pnpm -s gtm demo-motions` to try the five built-in examples. Each has its own ledger, dashboard, dated research, recorded synthetic permission, qualification review, browser receipt, reply, milestones and audit. The generated `guide.json` links to each result. The examples keep interviews separate from offers and commitments separate from cash received. All people, permissions and outcomes in this exercise are fictional.
 
 
 | Motion | Initial evidence | Milestones |
@@ -237,7 +297,7 @@ For public campaigns, an optional `subject` is a stable product-specific keyed S
 - A device-bound private YouTube or TikTok rehearsal requires `simulate-publish PRODUCT` with `id` and a fresh `reading` from the same valid lease. Include `token`, `worker`, `observed`, `online`, `battery` and `temperature` in the reading. Never share a lease token. Refresh the reading after a pause. An expired or challenged lease cannot authorize this step.
 - `--live` uses a separate ledger. The first live open creates a private operator key beside it, or reads an existing private 32-byte file from `AUTOGTM_OPERATOR_KEY_FILE`. Back it up separately. The local operating-system account is the trust boundary. Keep the ledger, key and exports outside shared volumes and source control. This is a single-operator tool. A reviewer label records intent, and the local hash chain detects inconsistent data. Neither supplies independent identity verification or protects against a malicious machine owner.
 
-### Emulation and migration evidence
+### Emulator evidence
 
 `pnpm exec vibestack emulate audit` checks the [current registry](emulators/manifest.json). Regenerate it with `node emulators/register.mjs` after editing adapter references. Keep a managed service running across commands that need shared receipts. For example, start `pnpm exec vibestack emulate start social` and set `SOCIAL_BASE_URL=http://127.0.0.1:47835` in the shell running the CLI.
 
@@ -253,18 +313,20 @@ For public campaigns, an optional `subject` is a stable product-specific keyed S
 | threads | THREADS_BASE_URL | 47841 |
 | pinterest | PINS_BASE_URL | 47842 |
 
-A managed service keeps synthetic state in memory until stopped. The CLI can create disposable services for single calls. Local journeys prove behavior against these contracts. They cannot establish live API parity, actual inbox placement, ranking, auction results or customer demand. See the [emulator review](emulators/research.json) and [migration manifest](vendor/thenetwork/SOURCE.json).
+A managed service keeps synthetic state in memory until stopped. The CLI can create disposable services for single calls. Local journeys prove behavior against these contracts. They cannot establish live API parity, actual inbox placement, ranking, auction results or customer demand. See the [emulator review](emulators/research.json).
 
 Run `node emulators/board-parity.mjs` to replay the saved anonymous job listing response shapes. `--capture-public` explicitly refreshes the three public GETs. [Route details and limitations](emulators/board-evidence.json) distinguish these checks from synthetic pagination and provider authentication. The fixtures contain fictional jobs.
 
-The preserved Network app has its own pinned workspace. Use `pnpm network verify`, then `pnpm network setup`, `pnpm network browsers`, `pnpm network typecheck`, `pnpm network test`, `pnpm network parity`, `pnpm network model` and `pnpm network gates`. The upstream tests need PostgreSQL 16+ binaries for a disposable loopback cluster. The optional Browser Use driver uses uvx. `pnpm network serve --port 0` runs the isolated console, and `pnpm network sim --quick --json` runs the city simulation. The new product ledger never imports the original site's identities, credentials or customer database.
+AutoGTM owns its engine, rules, storage, CLI and emulators. The Network is an optional product brief with public information. No checkout of that product, membership database, service or test harness is required. The [MIT notice](LICENSE.thenetwork) preserves attribution for the original policy code.
 
-## Research and migration plan
+## Research and validation plan
+
+Open the [interactive engine walkthrough](docs/autogtm-engine.html) locally or [read the PDF](docs/autogtm-engine.pdf). The walkthrough includes simulated reports, a target adapter exercise and a comparison of Alpha Phone audiences. See the [implementation plan and source index](docs/implementation-plan.md) for the underlying work.
 
 | Question | Evidence to inspect | Validation and delivery |
 | --- | --- | --- |
-| Which pieces of The Network actually run a campaign? | Trace server, CLI, Postgres, device, dashboard, simulator and test imports from [develop at 6ebc064](https://github.com/eliza-research/thenetwork/tree/6ebc064c7baeeb648bf6e16cba290ab13761fc37/apps/marketing) including indirect package dependencies. | Preserve the MIT source and provenance, run its model, original tests and city simulation separately, and compare the active policy and device definitions. |
-| What must change for a second product? | Trace F59 and F60, brand keys, city packs, account ownership, leases, budget reservations and contact suppression. | Run two products against one ledger. Test opt-outs across aliases, disjoint content, separate spend, emergency pause and ambiguous receipts. |
+| Can a new product use the engine independently? | Review its public brief, goals and audience hypotheses. | Start a clean ledger and exercise a complete campaign with local services alone. |
+| What must change for a second product? | Trace campaign and device rules, brand keys, account ownership, leases, budget reservations and contact suppression. | Run two products against one ledger. Test opt-outs across aliases, disjoint content, separate spend, emergency pause and ambiguous receipts. |
 | How do research and sales connect to capital and distribution? | Compare Outreachr, Recruit AI and the linked GTM libraries by workflow, code, tests, license and evidence quality. Inspect how each treats unavailable data and human approval. | Turn reusable methods into original skills and sourced tasks. Exercise dependence, worker conflicts, rejection, follow-up and conversion stages with synthetic fixtures. |
 | Which interfaces support automation? | Compare documented platform rules, real browser surfaces, the existing digital twins and sandbox limits. | Default to local simulations. Separately label public reads, supervised handoffs, verified provider responses, synthetic results and missing parity evidence. |
 | How do we learn whether it worked? | Preserve campaign, channel, audience, creative, exposure, delivery, reply, qualified opportunity, conversion, time, spend and negative signals. | Report denominators, separate responses from autoresponders, reconcile uncertain outcomes and never combine forecasts or test results with realized outcomes. |

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-lOMcSCI9foGQVoZPJaEq7WcqXV0NvrdiqxGV/kq9ubs='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-+i0ukM9vb2DtEeVJaXjsVN93Sa7KY8VOT+J7saz+9fQ='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -90,6 +90,10 @@ dd { font-size: clamp(1.3rem, 2.15vw, 1.75rem); line-height: 1.2; font-weight: 6
 .finance dl div:nth-child(-n+2) { border-bottom: 1px solid var(--border); padding-bottom: .95rem }
 .finance dl div:nth-child(n+3) { padding-top: .95rem }
 .panel { container-type: inline-size; align-self: start }
+.measurement-note { color: var(--quiet); font-size: .82rem; margin-top: -.5rem }
+nav { flex-wrap: wrap }
+#audiences td:first-child { width: 30% }
+#audiences td, #analytics td { overflow-wrap: anywhere }
 .panel h2 { padding: 1.25rem var(--gutter) }
 .count { background: #f0f1f7; color: var(--quiet); font-size: .75rem; padding: .15rem .5rem; border-radius: 1rem; letter-spacing: 0 }
 .empty { border-top: 1px solid var(--border); padding: 1.25rem var(--gutter) }
@@ -152,14 +156,14 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
   .growth dl { text-align: center; row-gap: .75rem }
 }
 @container (max-width: 44rem) {
-  :is(#channels, #video, #pipeline, #actions) :is(table, tbody) { display: block }
-  :is(#channels, #video, #pipeline, #actions) thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
-  :is(#channels, #video, #pipeline, #actions) tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem .5rem; padding: 1rem var(--gutter); border-top: 1px solid var(--border) }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) :is(table, tbody) { display: block }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem .5rem; padding: 1rem var(--gutter); border-top: 1px solid var(--border) }
   #channels tbody tr { grid-template-columns: repeat(3, 1fr) }
-  :is(#channels, #video, #pipeline, #actions) tbody tr td:nth-child(n) { padding: 0; border: 0; text-align: left; width: auto; background: none }
-  :is(#channels, #video, #pipeline, #actions) td:first-child, #pipeline td:last-child { grid-column: 1 / -1 }
-  :is(#channels, #video, #pipeline, #actions) .field { display: block; margin-bottom: .15rem }
-  :is(#channels, #video, #pipeline, #actions) td:first-child .field { display: none }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) tbody tr td:nth-child(n) { padding: 0; border: 0; text-align: left; width: auto; background: none }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) td:first-child, #pipeline td:last-child { grid-column: 1 / -1 }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) .field { display: block; margin-bottom: .15rem }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) td:first-child .field { display: none }
   .measure { display: grid; grid-template-columns: 1fr; gap: .35rem }
   .measure .bar { order: 1; width: 100%; max-width: 5rem }
   .measure b, #video .measure b { width: auto; min-width: 0 }
@@ -184,7 +188,7 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
 <body id="top">
 <header><div class="wrap">
 <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 32" width="36" height="32" fill="currentColor"><path d="M0 29 15 3h7L7 29zm11 0 13-22 4 7-9 15zm12 0 7-12 6 12z"/></svg>AutoGTM</div>
-<nav aria-label="Dashboard sections"><a href="#channels">Channels</a><a href="#video">Video</a><a href="#pipeline">Pipeline</a><a href="#tasks">Tasks</a><a href="#accounts">Accounts</a><a href="#actions">Actions</a></nav>
+<nav aria-label="Dashboard sections"><a href="#audiences">Audiences</a><a href="#analytics">Analytics</a><a href="#channels">Channels</a><a href="#video">Video</a><a href="#pipeline">Pipeline</a><a href="#tasks">Tasks</a><a href="#accounts">Accounts</a><a href="#actions">Actions</a></nav>
 <span class="private"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"/></svg>Private snapshot</span>
 </div></header>
 <main aria-label="Campaign dashboard" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="responseBps" class="wrap">
@@ -224,6 +228,23 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
 <dl><div><dt>Stop</dt><dd>1</dd></div><div><dt>On hold</dt><dd>3</dd></div><div><dt>Review results</dt><dd>2</dd></div><div><dt>Descriptive</dt><dd>1</dd></div></dl>
 </section>
 </div>
+<section class="panel" id="audiences" aria-labelledby="audiences-title">
+<h2 id="audiences-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5"/></svg>Audience experiments <span class="count">2</span></h2>
+<table aria-label="Audience experiments">
+<thead><tr><th scope="col">Audience</th><th scope="col">Campaign</th><th scope="col">Recipients</th><th scope="col">Responders</th><th scope="col">Positive</th><th scope="col">Measured spend</th><th scope="col">Budget exposure</th><th scope="col">Goal</th><th scope="col">Results</th></tr></thead>
+<tbody><tr><td><span class="field" aria-hidden="true">Audience</span><b>Independent creators</b><br>A sample edit helps creators publish their first clip.</td><td><span class="field" aria-hidden="true">Campaign</span>studio-trial</td><td><span class="field" aria-hidden="true">Recipients</span>848</td><td><span class="field" aria-hidden="true">Responders</span>179</td><td><span class="field" aria-hidden="true">Positive</span>68</td><td><span class="field" aria-hidden="true">Measured spend</span>$512.50</td><td><span class="field" aria-hidden="true">Budget exposure</span>$550.00</td><td><span class="field" aria-hidden="true">Goal</span>Activation</td><td><span class="field" aria-hidden="true">Results</span>37</td></tr>
+<tr><td><span class="field" aria-hidden="true">Audience</span><b>Agency editors</b><br>A shared review helps teams request a trial.</td><td><span class="field" aria-hidden="true">Campaign</span>team-review</td><td><span class="field" aria-hidden="true">Recipients</span>400</td><td><span class="field" aria-hidden="true">Responders</span>55</td><td><span class="field" aria-hidden="true">Positive</span>18</td><td><span class="field" aria-hidden="true">Measured spend</span>$330.00</td><td><span class="field" aria-hidden="true">Budget exposure</span>$470.00</td><td><span class="field" aria-hidden="true">Goal</span>Meeting</td><td><span class="field" aria-hidden="true">Results</span>8</td></tr></tbody>
+</table>
+</section>
+<section class="panel" id="analytics" aria-labelledby="analytics-title">
+<h2 id="analytics-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Email and web analytics <span class="count">2</span></h2>
+<table aria-label="Email and web analytics">
+<thead><tr><th scope="col">Campaign</th><th scope="col">Tracked recipients</th><th scope="col">Estimated opens</th><th scope="col">Email clicks</th><th scope="col">Filtered</th><th scope="col">Page views</th><th scope="col">CTA clicks</th><th scope="col">Conversion signals</th></tr></thead>
+<tbody><tr><td><span class="field" aria-hidden="true">Campaign</span><b>studio-trial</b></td><td><span class="field" aria-hidden="true">Tracked recipients</span>400</td><td><span class="field" aria-hidden="true">Estimated opens</span>104 · 26%</td><td><span class="field" aria-hidden="true">Email clicks</span>52</td><td><span class="field" aria-hidden="true">Filtered</span>131</td><td><span class="field" aria-hidden="true">Page views</span>332</td><td><span class="field" aria-hidden="true">CTA clicks</span>81</td><td><span class="field" aria-hidden="true">Conversion signals</span>43</td></tr>
+<tr><td><span class="field" aria-hidden="true">Campaign</span><b>team-review</b></td><td><span class="field" aria-hidden="true">Tracked recipients</span>96</td><td><span class="field" aria-hidden="true">Estimated opens</span>18 · 18.75%</td><td><span class="field" aria-hidden="true">Email clicks</span>11</td><td><span class="field" aria-hidden="true">Filtered</span>54</td><td><span class="field" aria-hidden="true">Page views</span>109</td><td><span class="field" aria-hidden="true">CTA clicks</span>23</td><td><span class="field" aria-hidden="true">Conversion signals</span>11</td></tr></tbody>
+</table>
+</section>
+<p class="measurement-note">Open estimates exclude recognized automated and proxy loads. Web signals are observations. Only recorded outcomes count toward audience goals.</p>
 <section class="panel" id="channels" aria-labelledby="channels-title">
 <h2 id="channels-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z"/></svg>Channel performance <span class="count">5</span></h2>
 <table aria-label="Channel performance">

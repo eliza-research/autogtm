@@ -1,0 +1,24 @@
+{
+  "id": "contribution",
+  "name": "Open source contribution",
+  "outcome": "A maintainer merges the contributor's first change",
+  "guidance": "Verify project scope and willingness to participate. Track a first contribution from an agreed issue to a public merge receipt.",
+  "roles": ["creator", "partner"],
+  "stages": ["research", "scoped", "submitted", "merged"],
+  "requirements": [
+    { "key": "issue", "requirement": "Verify that a maintainer welcomes work on an open issue." },
+    { "key": "interest", "requirement": "Confirm the contributor has volunteered for this work." }
+  ],
+  "plays": [
+    {
+      "id": "first-patch",
+      "title": "Scope a first patch",
+      "trigger": "A developer volunteers for a documented issue.",
+      "instructions": "Prepare a minimal reproduction, an expected test and a review handoff.",
+      "deliverables": ["reproduction", "test-plan"],
+      "metric": "First contributions merged",
+      "stop": "Stop if the issue closes or the contributor withdraws.",
+      "source": "Operator's contribution plan"
+    }
+  ]
+}

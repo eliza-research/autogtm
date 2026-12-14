@@ -12,6 +12,7 @@ import { opportunityBinding } from "./opportunities.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { amount, draft, id, label, role, text, type Contact, type Tables } from "./records.ts";
 import { outreachTemplate } from "./strategy.ts";
+import { audienceTask, experimentFor, terminal } from "./targets.ts";
 
 const request = S.Struct({
   id, accountId: id, segment: label, taskId: id, deliverable: id, limit: amount.check(S.isGreaterThan(0)),
@@ -38,9 +39,11 @@ export function campaign(tables: Tables, productId: string, value: unknown, at: 
   const account = tables.accounts.get(input.accountId);
   const { channel } = account;
   const mail = channel !== "sms" && channel !== "whatsapp";
-  requireThat(input.taskId === "prepare-" + channel && outreachTemplate(channel) === input.deliverable,
+  const experiment = experimentFor(product.brief, input.id, channel);
+  requireThat(!experiment || input.segment === experiment.id, "Use the audience ID as the campaign segment");
+  requireThat(input.taskId === audienceTask("prepare-" + channel, experiment) && outreachTemplate(channel) === input.deliverable,
     "Choose a direct outreach template prepared for this account channel");
-  const template = campaignTemplate(tables, productId, channel, at);
+  const template = campaignTemplate(tables, productId, channel, at, input.id);
   requireThat(template, "The campaign needs a current sourced report");
   const { templateBody, provenance, source, revision } = template;
   requireThat(mail === !!input.subject, "Provide a subject for mail only");
@@ -67,7 +70,8 @@ export function campaign(tables: Tables, productId: string, value: unknown, at: 
   const answered = new Set(tables.replies.list().filter(reply => reply.human).map(reply => reply.actionId));
   const conversations = new Set(actions.filter(row => answered.has(row.packet.id)).map(row => row.packet.contactId));
   const claimed = new Set(pending.map(row => row.packet.contactId));
-  const opportunities = tables.opportunities.list().filter(row => !["accepted", "lost", "won", "committed"].includes(row.stage));
+  const opportunities = tables.opportunities.list().filter(row => !terminal(row.stage, product.brief.target) &&
+    ((!experiment && !row.campaign) || row.campaign === input.id));
   const prior = new Set(actions.filter(row => row.packet.campaign === input.id).map(row => row.packet.contactId));
 
   function prepare(contact: Contact, selected: number) {

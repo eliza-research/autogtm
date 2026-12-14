@@ -185,6 +185,15 @@ export function counted(row: Action) {
   return ["Reserved", "Uncertain", "Confirmed"].includes(row.state.phase);
 }
 
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+export function measurementRecipient(tables: Tables, productId: string, contactId: string, campaign: string, audience: string | null, at: number) {
+  const contact = tables.contacts.get(contactId);
+  checkPermission(tables, productId, contact, "email", campaign, at);
+  requireThat(contact.basis === "consent" && !contact.banned && !contact.minor && !isSuppressed(tables, contact.profiles) &&
+    (!audience || audience === contact.segment), "Tracking requires an opted-in recipient in this audience");
+  return fingerprint([contactId, targetFor(contact, "email"), contact.permission, contact.scope]);
+}
+
 export function checkRecipient(tables: Tables, action: Action, at: number, used: number, cap: number, simulated = false) {
   const { packet } = action;
   if (!packet.contactId) return;

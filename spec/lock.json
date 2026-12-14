@@ -293,7 +293,7 @@
     },
     "spec/engine/index.md": {
       "@document": [
-        "97399a11ecfb"
+        "5ab812501417"
       ],
       "## Story: Plan a launch from product evidence": [
         "573069675a5b"
@@ -301,6 +301,10 @@
       "Story: Plan a launch from product evidence / Every launch needs a product, market, audience, objective and channel": [
         "265961685ce1",
         "0a8d951f1633"
+      ],
+      "Story: Plan a launch from product evidence / Test several audience hypotheses for the same product": [
+        "1ccb65f655df",
+        "d724e8c2ede9"
       ],
       "Story: Plan a launch from product evidence / Review changes to the brief and its sources": [
         "2931c72529ec",
@@ -419,6 +423,10 @@
         "a0ff98dc2702",
         "8a5a9f0f0579"
       ],
+      "Story: Measure acquisition and guard paid distribution / Separate measured engagement from private or automated fetches": [
+        "cc7c1e785704",
+        "025025ce73f2"
+      ],
       "Story: Measure acquisition and guard paid distribution / Authorize a bounded placement against verified claims": [
         "2f08fc941a92",
         "534abfe3e0d1"
@@ -433,6 +441,10 @@
       ],
       "## Story: Qualify a job, recruiting mandate or compute deal": [
         "611ee054b3ec"
+      ],
+      "Story: Qualify a job, recruiting mandate or compute deal / A target adapter defines what counts as a win": [
+        "053599ae6952",
+        "933362240234"
       ],
       "Story: Qualify a job, recruiting mandate or compute deal / Separate the candidate and employer path from product sales": [
         "a233758f3536",

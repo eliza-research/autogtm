@@ -168,7 +168,8 @@ it("uses the latest evidence, keeps exclusions and erasure fences, and never exp
   await w.research(id, { url, html: "<h1>Access denied</h1>" });
   const failed = await companyScout(w, id, sample);
   expect(failed.firstParty[0].pages.map(page => page.status)).toEqual(["unavailable"]);
-  await w.research(id, { url, html: html + "<p>We serve school groups.</p>" });
+  const [restricted] = await w.research(id, { url, html: html + "<p>We serve school groups.</p>" });
+  expect(restricted.facts).toContain("We serve school groups.");
   const contact = parse(prospect, file("prospect"));
   w.run(id, "contact", { ...contact, profiles: { website: "https://river.example/" } });
   w.run(id, "forget", { id: contact.id });
@@ -245,7 +246,7 @@ it("pins one explicit anonymous directory read and refuses same-origin redirects
   network.lookup.mockResolvedValue([{ address: "93.184.216.34" }]);
   function respond(statusCode: number, headers: Record<string, string>) {
     network.get.mockImplementationOnce((_, send) => {
-      send(Object.assign(Readable.from([Buffer.from(String(html))]), { statusCode, headers }));
+      send(Object.assign(Readable.from([Buffer.from(parse(S.String, html))]), { statusCode, headers }));
       return new EventEmitter();
     });
   }
@@ -262,9 +263,9 @@ it("pins one explicit anonymous directory read and refuses same-origin redirects
   respond(302, { location: "/go?ref=private" });
   await expect(companyScout(w, id, request)).rejects.toThrow(/redirect/);
   expect(network.get).toHaveBeenCalledTimes(2);
-  network.lookup.mockImplementationOnce(async () => {
+  network.lookup.mockImplementationOnce(() => {
     w.run(id, "pause", { reason: "Stop before connecting" });
-    return [{ address: "93.184.216.34" }];
+    return Promise.resolve([{ address: "93.184.216.34" }]);
   });
   await expect(companyScout(w, id, request)).rejects.toThrow(/paused/);
   expect(network.get).toHaveBeenCalledTimes(2);

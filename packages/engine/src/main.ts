@@ -17,12 +17,13 @@ import { Workspace } from "./engine.ts";
 import { parse, requireThat } from "./ledger.ts";
 import { playsFor } from "./plays.ts";
 import { evaluatePolicy, policyExamples } from "./policy.ts";
-import { id, motion, text } from "./records.ts";
+import { id, motion, target, text } from "./records.ts";
 import { roster } from "./roster.ts";
 import { runDue, schedule } from "./schedule.ts";
 import { socialExamples } from "./social.ts";
 import { channelBrief, channels } from "./strategy.ts";
-import { importJobs, inspectOpportunity, motionExamples } from "./vertical.ts";
+import { validateTarget } from "./targets.ts";
+import { importJobs, inspectOpportunity, motionExamples, testTarget } from "./vertical.ts";
 import { visibility } from "./visibility.ts";
 import { work } from "./worker.ts";
 
@@ -32,6 +33,8 @@ const help = [
   "Try pnpm gtm demo for a complete loopback launch and a dashboard.",
   "Without a product ID",
   "  create @examples/launch/product.json   channels   plays motion   policy-examples   policy JSON",
+  "  create @launch.json [@target.json]   target-test @examples/targets/contribution.json [@cases.json]",
+  "  plays @target.json   qualify @details.json @target.json",
   "  examples   board JSON   qualify @examples/motions/job.json   jobs @examples/motions/lever.json   social-examples",
   "  creative JSON --out card.png   video-create @examples/video/launch.json --out launch.ecproj",
   "  demo-motions --out .autogtm   demo-video --out .autogtm",
@@ -49,6 +52,8 @@ const help = [
   "  video-brief PRODUCT @examples/video/brief.json",
   "  release-plan PRODUCT @examples/video/release.json   track-posts PRODUCT JSON",
   "  agenda PRODUCT   outcomes PRODUCT   job-watch PRODUCT @examples/motions/watch.json   experiment PRODUCT   review-handoff PRODUCT JSON",
+  "  analytics PRODUCT [{\"operation\":\"report\"}]   analytics-serve PRODUCT @settings.json",
+  '  audiences PRODUCT   plan PRODUCT {"audienceId":"contributors"}',
   "  market-map PRODUCT @examples/launch/market-map.json   video-report PRODUCT   press-watch PRODUCT @examples/launch/press-feed.json",
   "  tools   tools-http   assistant-offer   assistant-offers   assistant-withdraw   plan   replan   brief-review   brief-history   research   research-history   visibility   claim   report   work   attest   campaign-preview   campaign-draft   distribution",
   "  community-seed   community-pull   community-inbox   community-link   community-draft   community-release",
@@ -99,10 +104,16 @@ async function execute(args: string[]) {
     case "demo":
       requireThat(!live && !db && !first, "Demo always creates its own rehearsal ledger");
       return demo(out ?? ".autogtm");
-    case "plays": return playsFor(parse(motion, first ?? "product"));
+    case "plays": {
+      if (!first?.startsWith("@")) return playsFor(parse(motion, first ?? "product"));
+      const adapter = parse(target, json(first));
+      validateTarget(adapter);
+      return playsFor(adapter);
+    }
     case "channels": return Object.fromEntries(channels.map(name => [name, channelBrief(name)]));
     case "examples": return motionExamples;
-    case "qualify": return inspectOpportunity(json(first));
+    case "target-test": return testTarget(json(first), second === undefined ? undefined : json(second));
+    case "qualify": return inspectOpportunity(json(first), undefined, second === undefined ? undefined : parse(target, json(second)));
     case "jobs": return importJobs(json(first));
     case "board": {
       const origin = process.env.BOARDS_BASE_URL;
@@ -154,7 +165,7 @@ async function execute(args: string[]) {
   const file = db ?? (live ? ".autogtm/live.sqlite" : ".autogtm/simulation.sqlite");
   const w = new Workspace(file, !live);
   try {
-    if (command === "create") return w.create(json(first));
+    if (command === "create") return w.create(json(first), second === undefined ? undefined : json(second));
     const key = parse(id, first);
     if (command === "tools") {
       requireThat(!second && !out, "Start the tool server with one product ID");
@@ -248,11 +259,20 @@ async function execute(args: string[]) {
         const {pressWatch} = await import("./press-watch.ts");
         return await pressWatch(w,key,value);
       }
+      // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+      case "analytics": {
+        const { analyticsCommand } = await import("./analytics.ts");
+        const result = analyticsCommand(w,key,second === undefined ? { operation:"report" } : value);
+        return out ? save(output(out,".json"),JSON.stringify(result,null,2)) : result;
+      }
+      case "analytics-serve":
       case "tools-http": {
         requireThat(!out,"Provide one settings document");
-        const { startAssistantHttp } = await import("./assistant-http.ts");
-        const server = await startAssistantHttp(w,key,value);
-        process.stderr.write("Local MCP transport " + server.endpoint + "\n");
+        const analytics = command === "analytics-serve";
+        const server = analytics
+          ? await (await import("./analytics.ts")).startCollector(w,key,value)
+          : await (await import("./assistant-http.ts")).startAssistantHttp(w,key,value);
+        process.stderr.write((analytics ? "Local analytics collector " : "Local MCP transport ") + server.endpoint + "\n");
         await new Promise<void>(resolve => {
           const close = () => { void server.close().finally(resolve); };
           process.once("SIGINT",close);

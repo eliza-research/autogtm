@@ -267,7 +267,7 @@ async function observe(context: BrowserContext, html: string) {
         .map(script => script.textContent);
       const refresh = !!doc.querySelector('meta[http-equiv="refresh" i]');
       const gated = !!doc.querySelector('input[type="password" i]');
-      doc.querySelectorAll("script,link,base,meta,iframe,frame,object,embed,svg,math,template,noscript,form,img,picture,video,audio,source,track,[hidden],[aria-hidden=true]").forEach(node => node.remove());
+      doc.querySelectorAll("script,link,base,meta,iframe,frame,object,embed,svg,math,template,noscript,form,img,picture,video,audio,source,track,[hidden],[aria-hidden=true i]").forEach(node => node.remove());
       document.head.append(...doc.querySelectorAll("head style"));
       document.body.replaceWith(doc.body);
       const visible = (element: HTMLElement) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -283,7 +283,17 @@ async function observe(context: BrowserContext, html: string) {
       const main = document.querySelector<HTMLElement>("main, [role=main]") ?? document.body;
       const blocks = [...main.querySelectorAll<HTMLElement>("h1,h2,h3,p,li,dt,dd,blockquote,summary,tr")]
         .filter(visible).slice(0, 100).map(node => ({ tag: node.tagName, text: node.innerText.slice(0, 1000) }));
-      return { title, description, socialDescription, robots, base, canonicals, schemas, gated, refresh, links, h1s, blocks,
+      const adjacent: string[] = [];
+      if (main.parentElement === document.body) {
+        for (const side of ["nextElementSibling", "previousElementSibling"] as const) {
+          for (let node = main[side]; node instanceof HTMLParagraphElement && adjacent.length < 12; node = node[side]) {
+            if (visible(node) && !node.matches("[role=navigation],[role=contentinfo],[role=complementary],[data-nosnippet]")) {
+              adjacent.push(node.innerText.slice(0, 1000));
+            }
+          }
+        }
+      }
+      return { title, description, socialDescription, robots, base, canonicals, schemas, gated, refresh, links, h1s, blocks, adjacent,
         text: visible(main) ? main.innerText.slice(0, 2000) : "" };
     }, html);
   } finally {
@@ -398,7 +408,8 @@ function evidence(url: URL, page: Observation, header: string): PageEvidence {
   const canonical = publicUrl(page.canonicals[0] ?? "", base);
   const schema = structuredData(page.schemas);
   const robots = [header, page.robots].join(" ").toLowerCase().split(/[\s,]+/);
-  const facts = [...new Set([title, ...headings.slice(0, 3), summary, ...blocks.map(block => block.text)].filter(Boolean))].slice(0, 12);
+  const facts = [...new Set([title, ...headings.slice(0, 3), summary, ...blocks.map(block => block.text),
+    ...page.adjacent.map(clean)].filter(Boolean))].slice(0, 12);
   const recommendations: string[] = [];
   if (!page.title.trim()) recommendations.push("Add a page title naming the offering and its audience.");
   if (!page.description.trim()) recommendations.push("Add a meta description summarizing who the page helps and how.");

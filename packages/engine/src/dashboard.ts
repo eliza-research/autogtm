@@ -46,6 +46,14 @@ export type Dashboard = {
     pending:number; safety:number; receipts:number; publishing:number;
     stop:number; hold:number; review:number; descriptive:number;
   };
+  audiences?: (Omit<Measures, "sent"> & {
+    audience: string; campaign: string; hypothesis: string; goal: string; successes: number;
+    delivered: number; positive: number;
+  })[];
+  analytics?: { campaigns: {
+    campaign: string; trackedDeliveries: number; opens: number; openBps: number | null; clicks: number;
+    filteredHits: number; pageViews: number; ctaClicks: number; conversionSignals: number;
+  }[] };
   accounts: { id: string; channel: string; status: string }[];
 };
 
@@ -69,6 +77,8 @@ function escape(value: string): string {
 }
 
 const paths = {
+  audiences: "M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5",
+  analytics: "M2 12h5l3-8 4 16 3-8h5",
   lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
   flask: "M9 3h6 M10 3v7L4 19q-1 2 1.5 2h13q2.5 0 1.5-2l-6-9V3 M7 15h10",
   live: "M5 12h.1 M3 12h4l3-8 4 16 3-8h4",
@@ -222,11 +232,21 @@ export function renderDashboard(snapshot: Dashboard): string {
 <body id="top">
 <header><div class="wrap">
 <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 32" width="36" height="32" fill="currentColor"><path d="M0 29 15 3h7L7 29zm11 0 13-22 4 7-9 15zm12 0 7-12 6 12z"/></svg>AutoGTM</div>
-<nav aria-label="Dashboard sections"><a href="#channels">Channels</a><a href="#video">Video</a><a href="#pipeline">Pipeline</a><a href="#tasks">Tasks</a><a href="#accounts">Accounts</a><a href="#actions">Actions</a></nav>
+<nav aria-label="Dashboard sections"><a href="#audiences">Audiences</a><a href="#analytics">Analytics</a><a href="#channels">Channels</a><a href="#video">Video</a><a href="#pipeline">Pipeline</a><a href="#tasks">Tasks</a><a href="#accounts">Accounts</a><a href="#actions">Actions</a></nav>
 <span class="private">${icon("lock")}Private snapshot</span>
 </div></header>
 <main aria-label="Campaign dashboard" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="responseBps" class="wrap">
 ${overview(snapshot)}
+${panel("audiences", "Audience experiments", ["Audience", "Campaign", "Recipients", "Responders", "Positive", "Measured spend", "Budget exposure", "Goal", "Results"],
+    (snapshot.audiences ?? []).map(row => [`<b>${escape(row.audience)}</b><br>${escape(row.hypothesis)}`, escape(row.campaign),
+      count(row.delivered), count(row.replies), count(row.positive), reportedMoney(row.measuredSpendCents),
+      reportedMoney(row.budgetExposureCents), escape(row.goal), count(row.successes)]),
+    "This brief has no audience experiments.")}
+${panel("analytics", "Email and web analytics", ["Campaign", "Tracked recipients", "Estimated opens", "Email clicks", "Filtered", "Page views", "CTA clicks", "Conversion signals"],
+    (snapshot.analytics?.campaigns ?? []).map(row => [`<b>${escape(row.campaign)}</b>`, count(row.trackedDeliveries),
+      row.openBps === null ? "—" : count(row.opens) + " · " + percent(row.openBps), count(row.clicks), count(row.filteredHits),
+      count(row.pageViews), count(row.ctaClicks), count(row.conversionSignals)]), "No tracking data for this product.")}
+<p class="measurement-note">Open estimates exclude recognized automated and proxy loads. Web signals are observations. Only recorded outcomes count toward audience goals.</p>
 ${panel("channels", "Channel performance", ["Channel", "Confirmed", "Responders", "Replies in review", "Views", "Likes", "Comments", "Shares", "Clicks", "Conversions", "Measured spend", "Budget exposure"],
     channels.map(row => [channelLabel(row.channel), count(row.sent), count(row.replies), noted(row.ambiguousReplies),
       noted(row.views), noted(row.likes), noted(row.comments), noted(row.shares), noted(row.clicks),
@@ -340,6 +360,10 @@ dd { font-size: clamp(1.3rem, 2.15vw, 1.75rem); line-height: 1.2; font-weight: 6
 .finance dl div:nth-child(-n+2) { border-bottom: 1px solid var(--border); padding-bottom: .95rem }
 .finance dl div:nth-child(n+3) { padding-top: .95rem }
 .panel { container-type: inline-size; align-self: start }
+.measurement-note { color: var(--quiet); font-size: .82rem; margin-top: -.5rem }
+nav { flex-wrap: wrap }
+#audiences td:first-child { width: 30% }
+#audiences td, #analytics td { overflow-wrap: anywhere }
 .panel h2 { padding: 1.25rem var(--gutter) }
 .count { background: #f0f1f7; color: var(--quiet); font-size: .75rem; padding: .15rem .5rem; border-radius: 1rem; letter-spacing: 0 }
 .empty { border-top: 1px solid var(--border); padding: 1.25rem var(--gutter) }
@@ -402,14 +426,14 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
   .growth dl { text-align: center; row-gap: .75rem }
 }
 @container (max-width: 44rem) {
-  :is(#channels, #video, #pipeline, #actions) :is(table, tbody) { display: block }
-  :is(#channels, #video, #pipeline, #actions) thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
-  :is(#channels, #video, #pipeline, #actions) tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem .5rem; padding: 1rem var(--gutter); border-top: 1px solid var(--border) }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) :is(table, tbody) { display: block }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: .875rem .5rem; padding: 1rem var(--gutter); border-top: 1px solid var(--border) }
   #channels tbody tr { grid-template-columns: repeat(3, 1fr) }
-  :is(#channels, #video, #pipeline, #actions) tbody tr td:nth-child(n) { padding: 0; border: 0; text-align: left; width: auto; background: none }
-  :is(#channels, #video, #pipeline, #actions) td:first-child, #pipeline td:last-child { grid-column: 1 / -1 }
-  :is(#channels, #video, #pipeline, #actions) .field { display: block; margin-bottom: .15rem }
-  :is(#channels, #video, #pipeline, #actions) td:first-child .field { display: none }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) tbody tr td:nth-child(n) { padding: 0; border: 0; text-align: left; width: auto; background: none }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) td:first-child, #pipeline td:last-child { grid-column: 1 / -1 }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) .field { display: block; margin-bottom: .15rem }
+  :is(#channels, #video, #pipeline, #actions, #audiences, #analytics) td:first-child .field { display: none }
   .measure { display: grid; grid-template-columns: 1fr; gap: .35rem }
   .measure .bar { order: 1; width: 100%; max-width: 5rem }
   .measure b, #video .measure b { width: auto; min-width: 0 }

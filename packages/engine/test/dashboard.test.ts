@@ -28,6 +28,10 @@ const campaign: Dashboard = {
     { channel: "meta-ads", sent: 2, replies: 0, ambiguousReplies: 0, spendCents: 17341,
       measuredSpendCents: 17341, budgetExposureCents: 22309, views: 3800, clicks: 144, conversions: 55 },
   ],
+  audiences: [{ audience:"Pilot operators", campaign:"spring", hypothesis:"Test a walkthrough", delivered:400,
+    replies:75, positive:18, spendCents:17341, measuredSpendCents:17341, budgetExposureCents:22309, goal:"Verified pilot", successes:8 }],
+  analytics: { campaigns:[{ campaign:"spring", trackedDeliveries:100, opens:22, openBps:2200,
+    clicks:9, filteredHits:45, pageViews:82, ctaClicks:14, conversionSignals:6 }] },
   tasks: [{ title: "Review fit", status: "ready", agent: "Research" }, { title: "Check ad placements", status: "waiting" }],
   pipeline: [{ company: "Fablewren", segment: "Seed", stage: "diligence", nextStep: "Review milestone", score: 90 }],
   actions: [{ id: "boost-042", channel: "meta-ads", campaign: "seed", kind: "ad", phase: "Uncertain" }],
@@ -49,10 +53,11 @@ test("embeds the same authorized stylesheet, local section links and story in bo
   for (const html of [rendered, prototypeHtml]) {
     expect(html).toContain(`<style>${sheet}</style>`);
     expect(html).toContain(`style-src 'sha256-${hash}'`);
+    expect(html).toContain("Tracked recipients");
     expect(html).toContain(`<main aria-label="Campaign dashboard" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="responseBps"`);
     expect(html).not.toMatch(/<script|<iframe|<form|\ssrc=|\sstyle=|url\(/iu);
     const links = [...html.matchAll(/href="([^"]*)"/gu)].map(match => match[1]);
-    expect(links).toEqual(["#channels", "#video", "#pipeline", "#tasks", "#accounts", "#actions", "#top"]);
+    expect(links).toEqual(["#audiences", "#analytics", "#channels", "#video", "#pipeline", "#tasks", "#accounts", "#actions", "#top"]);
     for (const href of links) expect(html).toContain(`id="${href.slice(1)}"`);
   }
 });
@@ -65,8 +70,11 @@ test("separates held funds, commitments and receipts, including an empty campaig
   }
   expect(html).toContain("<dt>Measured spend</dt><dd>$173.41</dd>");
   expect(html).toContain("<dt>Budget exposure</dt><dd>$223.09</dd>");
+  expect(html).toContain("Verified pilot");
+  expect(html).toContain("22 · 22%");
+  expect(html).toContain("exclude recognized automated");
   const empty = renderDashboard({
-    ...campaign, channels: [], tasks: [], pipeline: [], accounts: [], actions: [], alerts: [], videos: [],
+    ...campaign, audiences:[], analytics:{ campaigns:[] }, channels: [], tasks: [], pipeline: [], accounts: [], actions: [], alerts: [], videos: [],
     totals: {
       sent: 0, delivered: 0, replies: 0, positive: 0, stopped: 0, responseBps: 0,
       humanReplies: 0, ambiguousReplies: 0, measuredResponseBps: null, measuredSpendCents: null, budgetExposureCents: 0,
@@ -74,6 +82,8 @@ test("separates held funds, commitments and receipts, including an empty campaig
     },
   });
   expect(empty).toContain("No tasks yet");
+  expect(empty).toContain("No tracking data");
+  expect(empty).toContain("no audience experiments");
   expect(empty).toContain("No channels selected");
   expect(empty).toContain("No video measurements");
   expect(empty).toContain("<strong>—</strong><span>Response rate</span><span>No recipients</span>");
@@ -110,7 +120,9 @@ function rehearsal() {
   const reviewer = "Local operator";
   const channels = ["email", "sales", "meta-ads"];
   w.create({ brief: { id: product, name: "Studio", url: pilotSource, description: "Private rehearsal", audience: "Venues",
-    markets: ["North"], goals: ["Pilot"], channels },
+    markets: ["North"], goals: ["Pilot"], channels, audiences: [
+      { id:"Local", campaign:"pilot", audience:"Local venues", hypothesis:"A visit helps owners decide", channels, successMetric:"meeting" },
+    ] },
     limits: { turns: 10, sends: 20, perTask: 500, daily: 800, monthly: 1600, armed: true } });
   const run = (command: string, input: unknown = {}) => w.run(product, command, input);
   run("advance", { milliseconds: 0 });
@@ -133,7 +145,11 @@ function rehearsal() {
     const status = run("status");
     const report = S.decodeUnknownSync(statusReport)(status);
     const { output, totals } = dashboard(w, product, join(dir, name + ".html"));
-    expect(status).toMatchObject({ totals });
+    expect(status).toMatchObject({ totals, audiences: [{
+      campaign:"pilot", delivered:totals.delivered, replies:totals.replies, ambiguousReplies:totals.ambiguousReplies,
+      measuredResponseBps:totals.measuredResponseBps, measuredSpendCents:totals.measuredSpendCents,
+      budgetExposureCents:totals.budgetExposureCents, reservedCents:totals.reservedCents,
+    }] });
     expect(outcomes(w, product)).toMatchObject({ op: "report", totals: {
       delivered: totals.delivered, responders: totals.replies, positiveResponders: totals.positive,
       humanReplies: totals.humanReplies, ambiguousReplies: totals.ambiguousReplies, bouncedThreads: totals.bounced,
@@ -191,6 +207,9 @@ test("keeps active and pending reservations in exposure and requires every confi
   const partial = view("partial");
   expect(partial.totals).toMatchObject({ measuredSpendCents: null, spendCents: 425, unmeasuredPlacements: 1, budgetExposureCents: 800 });
   expect(partial.html).not.toContain("$4.25");
+  const experiment = partial.html.split('id="audiences"')[1].split("</section>")[0];
+  expect(experiment).toContain("Measured spend</span>Unknown</td>");
+  expect(experiment).toContain("Budget exposure</span>$8.00</td>");
   expect(partial.html).toContain("<dt>Measured spend</dt><dd>Unknown</dd>");
   expect(partial.channel("meta-ads")).toMatchObject({ sent: 2, measuredSpendCents: null, unmeasuredPlacements: 1, budgetExposureCents: 800 });
   measure("second", 350);
@@ -274,7 +293,9 @@ test("counts unique responders and matched human messages, withholding only rate
 test("treats every input as data, masks addresses and omits unrelated private fields", () => {
   const attack = `</style><img src=x onerror="alert('oops')">&`;
   const source = {
-    ...campaign, product: attack, motion: attack, asOf: attack, recipient: "private-recipient",
+    ...campaign, audiences:campaign.audiences?.map(row => ({...row, audience:attack, goal:attack, hypothesis:attack})),
+    analytics:{ campaigns:(campaign.analytics?.campaigns ?? []).map(row => ({ ...row, campaign:attack })) },
+    product: attack, motion: attack, asOf: attack, recipient: "private-recipient",
     alerts: [attack, "Contact help@example.test via https://example.test/private-link"],
     channels: [{ ...campaign.channels[0], channel: attack }],
     pipeline: [{ company: attack, segment: attack, stage: attack, nextStep: attack, score: 100 }],
@@ -351,6 +372,10 @@ test.each(["rendered", "prototype"])("%s dashboard stays readable and navigable 
         const pilots = main.getByRole("region", {name:"Growth experiments",exact:true}).and(
           page.locator(`[data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"'][data-quint="experimentDecision"]`));
         expect(await pilots.getByText("Review results",{exact:true}).isVisible()).toBe(true);
+        const audiences = main.getByRole("table", { name: "Audience experiments" });
+        const pilot = audiences.getByRole("row").filter({ hasText: prototype ? "Independent creators" : "Pilot operators" });
+        expect(await pilot.getByRole("cell", { name: prototype ? "$512.50" : "$173.41", exact: true }).isVisible()).toBe(true);
+        expect(await pilot.getByRole("cell", { name: prototype ? "$550.00" : "$223.09", exact: true }).isVisible()).toBe(true);
         const channels = main.getByRole("table", { name: "Channel performance" });
         expect(await channels.getByRole("row").filter({ hasText: /meta ads/i }).getByText("55", { exact: true }).isVisible()).toBe(true);
         const paid = channels.getByRole("row").filter({ hasText: "Meta Ads" });
@@ -365,6 +390,7 @@ test.each(["rendered", "prototype"])("%s dashboard stays readable and navigable 
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         expect(await page.locator(".overview").evaluate(node => getComputedStyle(node).display)).toBe("grid");
         for (const [name, content] of [
+          ["Audiences", prototype ? "Independent creators" : "Verified pilot"], ["Analytics", prototype ? "studio-trial" : "22 · 22%"],
           ["Channels", "Meta Ads"], ["Video", "Studio tour"], ["Pipeline", prototype ? "Confirm pilot scope" : "Review milestone"],
           ["Tasks", "Check ad placements"], ["Accounts", "paid-social"], ["Actions", "Uncertain"],
         ]) {

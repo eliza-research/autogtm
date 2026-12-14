@@ -1,9 +1,8 @@
 # Marketing campaign
 
-The product-independent version of The Network's marketing campaign model
-combines the [policy](./marketingPolicy.md) and [device](./marketingDevice.md)
-rules with a durable work queue. The original whole-campaign simulation,
-including its scaled test budgets, remains in the compatibility package.
+AutoGTM combines the [campaign policy](./marketingPolicy.md) and
+[device rules](./marketingDevice.md) with a durable work queue. Products
+supply briefs and evidence. No product repository or service is needed.
 
 ## Story: Plan a launch from product evidence
 
@@ -22,6 +21,25 @@ pure def launchReady(product: str, audience: str, markets: int, goals: int, chan
 
 pure def lawNoChannelNoLaunch(product: str, audience: str, markets: int, goals: int): bool =
   not(launchReady(product, audience, markets, goals, 0))
+```
+
+### Test several audience hypotheses for the same product
+
+A brief can define independent audiences. Give each audience its own ID,
+campaign, hypothesis, eligible channels and success measure. Assign channel
+work to the intended audience. Keep the product, budgets, suppression and
+account controls shared. Never credit one campaign with another’s results.
+An existing single-audience brief continues to work.
+
+```quint
+pure def audienceMatch(expected: str, campaign: str, channelAllowed: bool): bool =
+  expected != "" and expected == campaign and channelAllowed
+
+pure def lawNoCrossAudienceCredit(expected: str, campaign: str, channelAllowed: bool): bool =
+  expected == campaign or not(audienceMatch(expected, campaign, channelAllowed))
+
+pure def lawNoUnplannedAudienceChannel(expected: str, campaign: str): bool =
+  not(audienceMatch(expected, campaign, false))
 ```
 
 ### Review changes to the brief and its sources
@@ -870,6 +888,25 @@ pure def lawNoAcquisitionFromResearch(confirmed: bool): bool =
 pure def lawLivePaidReview(paid: bool): bool = paid implies not(placementRequired(false, paid, false))
 ```
 
+### Separate measured engagement from private or automated fetches
+
+Only an active, consented source can add a new open, click or web signal.
+Ignore repeated or automated fetches, including recognized mail preloads
+and proxies, in the engagement estimate. An image request is not proof
+that a human read the message. No tracking signal qualifies a lead, grants
+permission, advances an opportunity or records a sale.
+
+```quint
+pure def countSignal(consent: bool, active: bool, automated: bool, duplicate: bool): bool =
+  consent and active and not(automated) and not(duplicate)
+
+pure def lawNoProxyOpen(consent: bool, active: bool, duplicate: bool): bool =
+  not(countSignal(consent, active, true, duplicate))
+
+pure def lawNoUnconsentedSignal(active: bool, automated: bool, duplicate: bool): bool =
+  not(countSignal(false, active, automated, duplicate))
+```
+
 ### Authorize a bounded placement against verified claims
 
 Require a named editorial contact or a paid distribution plan with a
@@ -1112,6 +1149,25 @@ pure def lawApolloRejectsEmployerChange(selected: str, observed: str, expectedDo
 
 > As a job seeker, recruiter or seller, I want a next action tied to
 > evidence of an open role, hiring mandate or actual compute requirements.
+
+### A target adapter defines what counts as a win
+
+A product may select a built-in workflow or supply an adapter with its own
+evidence requirements and ordered stages. The last stage is the declared
+outcome. Only a ready opportunity can advance one step. A lost or completed
+opportunity is terminal. A new adapter never grants permission to send.
+
+```quint
+pure def targetAdvance(ready: bool, currentIndex: int, followingIndex: int, finalIndex: int, lost: bool): bool =
+  currentIndex >= 0 and currentIndex < finalIndex and
+    (lost or (ready and followingIndex == currentIndex + 1))
+
+pure def lawNoUnqualifiedWin(currentIndex: int, finalIndex: int): bool =
+  not(targetAdvance(false, currentIndex, finalIndex, finalIndex, false))
+
+pure def lawTargetWinIsFinal(ready: bool, finalIndex: int, followingIndex: int, lost: bool): bool =
+  not(targetAdvance(ready, finalIndex, followingIndex, finalIndex, lost))
+```
 
 ### Separate the candidate and employer path from product sales
 

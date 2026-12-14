@@ -1,0 +1,25 @@
+[
+  {
+    "id": "volunteer",
+    "ready": true,
+    "details": {
+      "motion": "custom",
+      "target": "contribution",
+      "facts": {
+        "issue": { "source": "https://project.example/issues/1", "fact": "The maintainer marked the starter issue open.", "confirmed": true },
+        "interest": { "source": "https://project.example/issues/1#reply", "fact": "A developer offered to work on the issue.", "confirmed": true }
+      }
+    }
+  },
+  {
+    "id": "missing-interest",
+    "ready": false,
+    "details": {
+      "motion": "custom",
+      "target": "contribution",
+      "facts": {
+        "issue": { "source": "https://project.example/issues/1", "fact": "The maintainer marked the starter issue open.", "confirmed": true }
+      }
+    }
+  }
+]

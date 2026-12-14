@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { Schema as S } from "effect";
 import {
-  agendaContact, agendaPriority, agendaTiming, agendaVisible, eligiblePermission, mayReconcile, suppress,
+  agendaContact, agendaPriority, agendaTiming, agendaVisible, eligiblePermission, mayReconcile, motionStage, suppress,
 } from "../gen/engine.ts";
 import { maxPlatformReportRisk } from "../gen/engine__marketingPolicy.ts";
 import { paidChecks } from "./ad-results.ts";

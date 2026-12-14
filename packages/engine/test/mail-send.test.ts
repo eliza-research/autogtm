@@ -237,9 +237,9 @@ test("keeps a post-acceptance access challenge uncertain until the original appr
   for (const code of [401, 403] as const) {
     const { w, run, tables, send, recover, service, approval } = await setup();
     service.readbackFault = code;
-    const attempt = send();
-    await expect(attempt).rejects.toMatchObject({ state: "uncertain" });
-    await expect(attempt).rejects.toThrow(/Do not resend/u);
+    const result = send();
+    await expect(result).rejects.toMatchObject({ state: "uncertain" });
+    await expect(result).rejects.toThrow(/Do not resend/u);
     const [sent] = service.messages;
     expect(tables.actions.get(id)).toMatchObject({ pendingReceipt: sent.id, state: { phase: "Uncertain", attempts: 1 } });
     expect(tables.accounts.get("studio").takeover).toBe(true);

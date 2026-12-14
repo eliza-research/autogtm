@@ -32,7 +32,7 @@ async function managed(name, run) {
   const child = fork(import.meta.filename, [name], {
     env: {}, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
-  const closed = once(child, "close");
+  const closed = once(child, "exit");
   try {
     const [port] = await Promise.race([
       once(child, "message", { signal: AbortSignal.timeout(20000) }), closed.then(() => []),

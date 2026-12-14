@@ -274,10 +274,9 @@ test("leases only listed research through session-local aliases without sharing 
   expect(second.status).toBe("available");
   expect(first.taskId).not.toBe(second.taskId);
   const listing = client.request("tools/list");
-  const listingSchema = S.Struct({ result: S.Struct({ tools: S.Array(S.Struct({ name: S.String, inputSchema: S.Unknown })) }) });
-  const tools = S.decodeUnknownSync(listingSchema)(listing).result.tools;
-  expect(tools.find(tool => tool.name === "gtm_claim")?.inputSchema).toMatchObject({
-    properties: { taskId: { type: "string", enum: tasks.map(task => task.taskId) } },
+  const catalog = S.decodeUnknownSync(S.Struct({ result: S.Struct({ tools: S.Array(S.JsonObject) }) }))(listing);
+  expect(catalog.result.tools.find(tool => tool.name === "gtm_claim")).toMatchObject({
+    inputSchema: { properties: { taskId: { type: "string", enum: tasks.map(task => task.taskId) } } },
   });
   const claim = { taskId: first.taskId };
   expect(peer.call("gtm_claim", claim)).toMatchObject({ result: { isError: true } });

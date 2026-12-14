@@ -277,8 +277,6 @@ test("refuses foreign, unconfirmed, manually measured or frozen placements and r
   run("performance", { actionId: row.actionId, observed: at + 250, spentCents: 100, impressions: 10, clicks: 1, evidence: "Manual" });
   expect(query()).toMatchObject({ placements: [{ manual: true, measuredCents: 100, missing: true }] });
   expect(preview([row]).selected[0].holds).toContain("Manual performance history needs reconciliation");
-  const receipts = agenda(w, product.brief.id, { group: "receipts" }).items;
-  expect(receipts.find(item => item.reason === "ad-manual")).toMatchObject({
-    reason: "ad-manual", priority: 1, next: { command: "ad-results", pointer: "/placements/0" },
-  });
+  const review = agenda(w, product.brief.id, { group: "receipts" }).items.find(item => item.reason === "ad-manual");
+  expect(review).toMatchObject({ reason: "ad-manual", priority: 1, next: { command: "ad-results", pointer: "/placements/0" } });
 });

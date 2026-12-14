@@ -83,20 +83,6 @@ function save(file: string, data: string | Buffer) {
   return { output:file, bytes: Buffer.byteLength(data) };
 }
 
-function resolvePlays(input?: string) {
-  if (!input?.startsWith("@")) return playsFor(parse(motion, input ?? "product"));
-  const adapter = parse(target, json(input));
-  validateTarget(adapter);
-  return playsFor(adapter);
-}
-
-async function examplePosts() {
-  const {linkedinExample:linkedin} = await import("./professional.ts");
-  const {threadsExample:threads} = await import("./threads.ts");
-  const {pinsExample:pinterest} = await import("./pins.ts");
-  return {...socialExamples,linkedin,threads,pinterest};
-}
-
 async function execute(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals:true, options:{
     live:{type:"boolean"}, db:{type:"string"}, out:{type:"string"}, help:{type:"boolean", short:"h"},
@@ -119,7 +105,12 @@ async function execute(args: string[]) {
     case "demo":
       requireThat(!live && !db && !first, "Demo always creates its own rehearsal ledger");
       return demo(out ?? ".autogtm");
-    case "plays": return resolvePlays(first);
+    case "plays": {
+      if (!first?.startsWith("@")) return playsFor(parse(motion, first ?? "product"));
+      const adapter = parse(target, json(first));
+      validateTarget(adapter);
+      return playsFor(adapter);
+    }
     case "channels": return Object.fromEntries(channels.map(name => [name, channelBrief(name)]));
     case "examples": return motionExamples;
     case "target-test": return testTarget(json(first), second === undefined ? undefined : json(second));
@@ -135,7 +126,12 @@ async function execute(args: string[]) {
     }
     case "policy-examples": return policyExamples;
     case "policy": return evaluatePolicy(json(first));
-    case "social-examples": return examplePosts();
+    case "social-examples": {
+      const {linkedinExample:linkedin} = await import("./professional.ts");
+      const {threadsExample:threads} = await import("./threads.ts");
+      const {pinsExample:pinterest} = await import("./pins.ts");
+      return {...socialExamples,linkedin,threads,pinterest};
+    }
     case "creative": {
       const brief = parse(S.Struct({ kind:S.Literals(["image","video"]), body:text }), json(first));
       const file = output(out, brief.kind === "image" ? ".png" : ".webm");
@@ -167,6 +163,11 @@ async function execute(args: string[]) {
     }
     case "video-render": return renderVideo(json(first), output(out,".mp4"));
   }
+  return workspaceCommand(command, first, second, db, out, !!live);
+}
+
+async function workspaceCommand(command: string, first: string | undefined, second: string | undefined,
+  db: string | undefined, out: string | undefined, live: boolean) {
   const file = db ?? (live ? ".autogtm/live.sqlite" : ".autogtm/simulation.sqlite");
   const w = new Workspace(file, !live);
   try {

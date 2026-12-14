@@ -67,6 +67,8 @@ it("keeps the same watch across restarts, groups by declared employer, and hands
   const selected = await jobWatch(w, "job", role.select);
   if (selected.op !== "select" || !selected.opportunity) throw new Error("Expected a proposal");
   expect(selected.review.ready).toBe(false);
+  expect(selected.opportunity).not.toHaveProperty("campaign");
+  await expect(jobWatch(w, "job", { ...role.select, campaign: "unknown" })).rejects.toThrow(/campaign/);
   expect(selected.opportunity.details).toMatchObject({ motion: "job", role: {
     title: role.title, evidence: { source: role.url, observedOn: role.observedAt.slice(0, 10), fact: role.fact },
   } });
@@ -80,6 +82,27 @@ it("keeps the same watch across restarts, groups by declared employer, and hands
   await expect(jobWatch(w, "job", role.select)).rejects.toThrow(/current exact/);
   expect(w.tables("job").actions.list()).toEqual([]);
   expect(w.tables("job").contacts.list()).toEqual([]);
+}, 60_000);
+
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
+it("shares board scans and binds a selected opening to its single or explicitly chosen campaign", async () => {
+  const audiences = ["teams", "studios"].map(name => ({
+    id: name, campaign: "pilot-" + name, audience: name, hypothesis: "Find suitable roles", channels: ["research"], successMetric: "outcome",
+  }));
+  w.create({ brief: { ...product("job").brief, id: "solo", audiences: audiences.slice(0, 1) } });
+  const sole = (await view(initial, "solo")).employers[0].sources[0].openings[0].select;
+  expect(await jobWatch(w, "solo", sole)).toMatchObject({ opportunity: { campaign: "pilot-teams" } });
+  w.create({ brief: { ...product("recruit").brief, id: "agency", audiences } });
+  await view(initial, "agency");
+  const { select } = (await view(request, "agency")).employers[0].sources[0].openings[0];
+  await expect(jobWatch(w, "agency", select)).rejects.toThrow(/campaign/);
+  await expect(jobWatch(w, "agency", { ...select, campaign: "teams" })).rejects.toThrow(/campaign/);
+  const choice = { ...select, campaign: "pilot-teams" };
+  const selected = await jobWatch(w, "agency", choice);
+  if (selected.op !== "select" || !selected.opportunity) throw new Error("Expected a recruiting proposal");
+  expect(w.run("agency", "opportunity", selected.opportunity)).toMatchObject({ row: { campaign: choice.campaign, stage: "research" } });
+  expect(await jobWatch(w, "agency", choice)).toMatchObject({ existingId: selected.opportunity.id, opportunity: null });
+  await expect(jobWatch(w, "agency", { ...select, campaign: "pilot-studios" })).rejects.toThrow(/another campaign/);
 }, 60_000);
 
 it("keeps an incomplete board on hold and records each changed fact, closure and confirmed absence only once", async () => {

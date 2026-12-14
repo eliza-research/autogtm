@@ -84,6 +84,30 @@ it("prepares an editable private packet from the watched example, then hands off
   await expect(application(w, product, input)).rejects.toThrow(/application history/);
 }, 60_000);
 
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
+it("binds applicant review and existing opportunities to the selected audience campaign", async () => {
+  const key = "portfolios";
+  const audiences = ["teams", "studios"].map(name => ({
+    id: name, campaign: "pilot-" + name, audience: name, hypothesis: "Find suitable roles", channels: ["research"], successMetric: "outcome",
+  }));
+  w.create({ brief: { ...rehearsal.create.brief, id: key, audiences } });
+  for (const item of rehearsal.attest) w.run(key, "attest", item);
+  await jobWatch(w, key, file(rehearsal.watch));
+  await expect(application(w, key, input)).rejects.toThrow(/campaign/);
+  const chosen = { ...input, campaign: "pilot-teams" };
+  const preview = await application(w, key, chosen);
+  expect(preview).toMatchObject({ packet: { campaign: chosen.campaign }, opportunity: { campaign: chosen.campaign } });
+  expect(preview.packet.draft.letter).not.toContain(chosen.campaign);
+  const reviewed = { ...chosen, reviewer: input.applicant, preview: preview.preview };
+  await expect(application(w, key, { ...reviewed, campaign: "pilot-studios" })).rejects.toThrow(/exact current/);
+  const result = await application(w, key, reviewed);
+  expect(result.acknowledged).toBe(true);
+  if (!result.opportunity) throw new Error("Expected a research proposal");
+  w.run(key, "opportunity", { ...result.opportunity, id: "manual" });
+  expect(await application(w, key, chosen)).toMatchObject({ existingId: "manual", opportunity: null });
+  await expect(application(w, key, { ...input, campaign: "pilot-studios" })).rejects.toThrow(/another campaign/);
+}, 60_000);
+
 it("keeps a gap explicit and declines unsourced, mismatched, protected or personally identifying claims", async () => {
   const withGap = { ...input, matrix: [first, gap] };
   const result = await application(w, product, withGap);

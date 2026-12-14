@@ -26,7 +26,7 @@ const entry = S.Union([
 ]);
 const command = S.Struct({
   watch: id, posting: S.String.check(S.isTrimmed(), S.isBetweenLength(10, 2048)), applicant: alias,
-  matrix: S.Array(entry).check(S.isBetweenLength(1, 12)),
+  campaign: S.optionalKey(id), matrix: S.Array(entry).check(S.isBetweenLength(1, 12)),
   preview: S.optionalKey(S.String.check(S.isPattern(/^[a-f0-9]{64}$/u))), reviewer: S.optionalKey(alias),
 });
 type Request = typeof command.Type;
@@ -90,11 +90,12 @@ function interview(items: ReturnType<typeof matrix>) {
   }));
 }
 
-function tracked(tables: Tables, url: string, applyUrl: string, title: string, today: string) {
+function tracked(tables: Tables, url: string, applyUrl: string, title: string, today: string, campaign?: string) {
   const candidates = tables.opportunities.list().flatMap(row => {
     if (row.motion !== "job") return [];
     const details = opportunityDetails(row.details);
     if (details.motion !== "job" || !details.role || (details.role.url !== url && details.role.applyUrl !== applyUrl)) return [];
+    requireThat(!campaign || row.campaign === campaign, "This opening already belongs to another campaign");
     const role = details.role;
     requireThat(row.stage === "research" && !details.application && !details.interview && role.open && role.title === title &&
       role.url === url && (!role.applyUrl || role.applyUrl === applyUrl) && (!role.through || role.through >= today),
@@ -128,7 +129,8 @@ export async function application(w: Workspace, productId: string, value: unknow
     board.openings.filter(row => row.url === input.posting).map(job => ({ board, job }))));
   requireThat(openings.length === 1, "Choose one exact open posting from the latest complete watch scan");
   const { board, job } = openings[0];
-  const selected = await jobWatch(w, productId, job.select);
+  // spec/engine/index.md, "Story: Plan a launch from product evidence"
+  const selected = await jobWatch(w, productId, { ...job.select, ...(input.campaign ? { campaign: input.campaign } : {}) });
   requireThat(selected.op === "select", "Verify the current job selection");
 
   const finish = () => {
@@ -144,7 +146,7 @@ export async function application(w: Workspace, productId: string, value: unknow
       "Use a posting with a public role description free of sensitive details");
     const items = matrix(tables, productId, input, job.fact.slice(heading.length), now);
     const facts = items.flatMap(item => item.experience ? [item.experience] : []);
-    const prior = tracked(tables, job.url, job.applyUrl, job.title, today);
+    const prior = tracked(tables, job.url, job.applyUrl, job.title, today, selected.campaign);
     const ready = applicationReady(latest.brief.motion === "job", active(tables, productId), openings.length,
       board.status === "current" && board.last.complete && selected.digest === job.digest, facts.length);
     requireThat(ready, "Review an active opening and supply at least one approved example");
@@ -154,6 +156,7 @@ export async function application(w: Workspace, productId: string, value: unknow
     const opportunity = !prior && proposed ? { ...proposed, details: { ...proposed.details, materials } } : null;
     const existingId = prior?.id ?? null;
     const packet = {
+      ...(selected.campaign ? { campaign: selected.campaign } : {}),
       purpose: "Private editable draft. No submission, contact or application receipt.",
       simulated: w.simulated,
       role: { title: job.title, employerLabel: board.employer, provider: board.provider, posting: job.url,

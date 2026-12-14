@@ -8,7 +8,8 @@ import { day } from "./contacts.ts";
 import type { Workspace } from "./engine.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { amount, id, label, text } from "./records.ts";
-import { inspectOpportunity } from "./vertical.ts";
+import { experimentFor } from "./targets.ts";
+import { inspectOpportunity, opportunityDetails } from "./vertical.ts";
 
 const opt = S.optionalKey;
 const integer = (max: number) => S.Int.check(S.isBetween({ minimum: 1, maximum: max }));
@@ -27,7 +28,7 @@ const selection = S.Struct({
 const scan = { op: S.Literal("scan"), id, intent: opt(S.Literal("public-read")), limit: opt(integer(1000)) };
 const command = S.Union([
   S.Struct({ ...scan, ...selection.fields }), S.Struct(scan), S.Struct({ op: S.Literal("report"), id }),
-  S.Struct({ op: S.Literal("select"), id, key: id, digest: id }),
+  S.Struct({ op: S.Literal("select"), id, key: id, digest: id, campaign: opt(id) }),
 ]);
 const nullable = S.NullOr(text);
 const posting = S.Struct({
@@ -190,7 +191,7 @@ function report(watch: Watch, motion: string, exclusions: string[], history: Eve
   };
 }
 
-function propose(w: Workspace, productId: string, view: ReturnType<typeof report>, key: string, digest: string) {
+function propose(w: Workspace, productId: string, view: ReturnType<typeof report>, key: string, digest: string, campaign?: string) {
   for (const employer of view.employers) {
     for (const board of employer.sources) {
       const job = board.openings.find(row => row.key === key);
@@ -202,10 +203,21 @@ function propose(w: Workspace, productId: string, view: ReturnType<typeof report
         evidence: { source: url, fact: job.fact, observedOn },
       } };
       const opportunityId = "watch-" + fingerprint([productId, key, url, title]);
-      const exists = !!w.tables(productId).opportunities.find(opportunityId);
+      const opportunities = w.tables(productId).opportunities;
+      const exists = opportunities.find(opportunityId);
+      if (campaign) {
+        for (const row of opportunities.list()) {
+          if (row.campaign === campaign || row.motion !== view.motion) continue;
+          const other = opportunityDetails(row.details);
+          if (other.motion !== "job" && other.motion !== "recruit") continue;
+          requireThat(row.id !== opportunityId && other.role?.url !== url && other.role?.applyUrl !== applyUrl,
+            "This opening already belongs to another campaign");
+        }
+      }
+      const scope = campaign ? { campaign } : {};
       const evidence = "Observed " + board.provider + " posting on " + job.observedAt + ". Board capture " + board.last.digest;
-      return { op: "select" as const, simulated: view.simulated, key, digest, employer: employer.employer, applyUrl,
-        opportunity: exists ? null : { id: opportunityId, details, evidence }, existingId: exists ? opportunityId : null,
+      return { op: "select" as const, ...scope, simulated: view.simulated, key, digest, employer: employer.employer, applyUrl,
+        opportunity: exists ? null : { id: opportunityId, ...scope, details, evidence }, existingId: exists ? opportunityId : null,
         review: inspectOpportunity(details, observedOn),
         nextStep: exists ? "Review the existing opportunity before changing its evidence." :
           "Verify the source and missing evidence before recording this opportunity. Only a person may submit an application or make an introduction." };
@@ -232,7 +244,11 @@ export async function jobWatch(w: Workspace, productId: string, value: unknown) 
     const view = report(prior, motion, exclusions, history.list(), w.now(), w.simulated);
     if (input.op === "report") return { op: "report" as const, ...view };
     requireThat(active(tables, productId), "Job watch paused");
-    return propose(w, productId, view, input.key, input.digest);
+    // spec/engine/index.md, "Story: Plan a launch from product evidence"
+    requireThat(!input.campaign || brief.audiences, "Use a configured audience campaign for this product");
+    const campaign = input.campaign ?? (brief.audiences?.length === 1 ? brief.audiences[0].campaign : undefined);
+    const audience = experimentFor(brief, campaign);
+    return propose(w, productId, view, input.key, input.digest, audience?.campaign);
   }
   const criteria = "boards" in input ? plan(input) : prior?.selection;
   requireThat(criteria && (!prior || fingerprint(criteria) === fingerprint(prior.selection)), "Specify boards and roles for a new watch ID");

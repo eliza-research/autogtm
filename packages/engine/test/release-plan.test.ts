@@ -90,7 +90,7 @@ test("schedules one cut, reopens pending uploads and reads verified histories wi
     for (const {id} of selected.slice(0,2)) await finishUpload(reopened,product,{id});
     reopened.run(product,"advance",{milliseconds:3000});
     const second = await trackPosts(reopened,product,{items:selected});
-    expect(second.updates.every(row => row.state === "verified" && row.metrics?.views === 83)).toBe(true);
+    expect(second.updates.every(row => row.state === "verified" && row.metrics && "views" in row.metrics && row.metrics.views === 83)).toBe(true);
     const status = S.decodeUnknownSync(S.Struct({videos:S.Array(S.JsonObject)}))(reopened.run(product,"status"));
     for (const channel of ["youtube","instagram","tiktok"]) {
       expect(status.videos).toContainEqual(expect.objectContaining({channel,views:83}));

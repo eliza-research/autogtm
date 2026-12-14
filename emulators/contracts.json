@@ -1,6 +1,6 @@
 {
   "reviewed": "2026-12-14",
-  "scope": "A pass covers the listed fields and local controls on fresh managed processes. Omitted fields are outside that minimum. Only the three stored public GET shapes have independent observations. No provider traffic, OAuth, publication, email, ad spend or registry stamp.",
+  "scope": "A pass covers the listed fields and local controls on fresh managed processes. Missing required fields fail the check. Additional provider fields remain outside that minimum. Only the three stored public GET shapes have independent observations. No provider traffic, OAuth, publication, email, ad spend or registry stamp.",
   "services": {
     "boards": {
       "minimum": "Greenhouse, Lever and Ashby public job lists, nonempty titles, stored JSON shapes, Lever pagination.",
@@ -22,8 +22,8 @@
       ]
     },
     "mail": {
-      "minimum": "Gmail profile address, Draft, separate Message, Sent thread and Message-ID via metadata.",
-      "localOnly": "The local draft capability refuses submission. Google gmail.compose also permits sending. No OAuth or delivery evidence.",
+      "minimum": "Gmail full and projected profile, integer message and thread totals, history ID, Draft, separate Message, Sent thread and Message-ID via metadata.",
+      "localOnly": "Mailbox history advances on observed changes to the local message index. The draft capability refuses submission. Google gmail.compose also permits sending. No OAuth, history feed or delivery evidence.",
       "sources": [
         "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile",
         "https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.drafts/create",
@@ -35,8 +35,8 @@
       ]
     },
     "community": {
-      "minimum": "YouTube commentThreads.list, comments.insert to a replyable parent and updated reply count.",
-      "localOnly": "Fictional question and opt-out, duplicate reply refusal and canReply fixture. No moderation or unsubscribe API claim.",
+      "minimum": "YouTube commentThreads.list resource kind, etag, current-page counts, pageToken continuation and comments.insert reply linkage.",
+      "localOnly": "The local page cursor binds the video, ordered comment IDs and limit. An unchanged page has a stable etag. The opt-out, duplicate refusal and canReply flags are fixture behaviors. No moderation or unsubscribe API claim.",
       "sources": [
         "https://developers.google.com/youtube/v3/docs/commentThreads/list",
         "https://developers.google.com/youtube/v3/docs/commentThreads",
@@ -45,8 +45,8 @@
       ]
     },
     "social": {
-      "minimum": "X text receipt, author and four post counters. Instagram image container, publishing status, distinct media ID and owner.",
-      "localOnly": "Fictional profiles, image address and fixed counters. No media fetch, processing time, video, other social providers or visibility checks.",
+      "minimum": "X profile defaults, text receipt, exact default text and unedited history, author and four post counters. Instagram image container, publishing status, distinct media ID and owner.",
+      "localOnly": "A bounded fictional vocabulary permits X text readback until shutdown. Other submitted text is omitted. Profiles, image address and counters are synthetic. No media fetch, real processing, video, visibility or other social providers qualified.",
       "sources": [
         "https://docs.x.com/x-api/users/get-my-user",
         "https://docs.x.com/x-api/posts/create-post",
@@ -77,8 +77,8 @@
       ]
     },
     "pinterest": {
-      "minimum": "Account, public owned board, original image_base64 Pin ID, matching board owner and image type.",
-      "localOnly": "Fictional board, sample PNG and product URL. No image processing or exact media retrieval. Copy is compared only when present.",
+      "minimum": "Account, public owned board, original image_base64 Pin ID, matching board owner, media type, title, alt text, description and link.",
+      "localOnly": "The check uses a fictional board, sample PNG and reserved example link. Only the demo or constrained synthetic fields can be echoed. Newly provided copy is excluded from snapshots. No image processing or media retrieval qualified.",
       "sources": [
         "https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml",
         "https://developers.pinterest.com/docs/api/v5/boards-get/",

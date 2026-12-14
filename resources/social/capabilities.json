@@ -73,9 +73,9 @@
       "accountId": "Numeric Facebook Page ID",
       "tokenEnv": "AUTOGTM_SOCIAL_FACEBOOK_TOKEN",
       "origins": ["https://graph.facebook.com"],
-      "publish": "POST /v27.0/{page-id}/feed with message and published=true. The receipt must be a composite Page ID and post ID.",
+      "publish": "POST /v27.0/{page-id}/feed with message and published=true. The receipt must be a composite Page ID and post ID. Original Page Reels use the separate reviewed upload contract in resources/social/page-reels.json and require their own opt-in.",
       "approval": "Page access token for a person authorized to publish to that Page. Review applicable Page tasks, app review and access level for pages_manage_posts, pages_read_engagement and any additional engagement permissions required by the Page.",
-      "unsupported": ["Personal timelines, Groups, Page media, unpublished or targeted posts, Page Insights view counts"],
+      "unsupported": ["Personal timelines, Groups, Page media other than original Reels, unpublished or targeted posts, Page Insights view counts"],
       "metrics": { "views": null, "likes": "LIKE reactions summary", "comments": "comments summary", "shares": "shares.count" },
       "docs": [
         "https://developers.facebook.com/documentation/pages-api/posts",

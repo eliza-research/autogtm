@@ -1,5 +1,5 @@
 import { Schema as S } from "effect";
-import { hasEvidence, launchReady, mayInspect } from "../gen/engine.ts";
+import { hasEvidence, holdAccount, launchReady, mayInspect } from "../gen/engine.ts";
 import { assistantCampaigns } from "./assistant-outreach.ts";
 import { attest, queue } from "./agents.ts";
 import { reviewBrief, revisionHash, verifyReferences } from "./revisions.ts";
@@ -190,7 +190,7 @@ export class Workspace {
           const account = tables.accounts.get(input.id);
           const device = tables.devices.find(input.id);
           if (device) tables.devices.put(input.id, { ...device, expires:0 }, at, "invalidate device lease");
-          requireThat(command === "challenge" || account.takeover, "Account is not challenged");
+          requireThat(holdAccount(command === "challenge", account.takeover), "Account is not challenged");
           return tables.accounts.put(input.id, { ...account, takeover: command === "challenge" }, at,
             command + " " + fingerprint(input.evidence));
         }

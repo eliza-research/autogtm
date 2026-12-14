@@ -3,7 +3,7 @@
   "channel": "facebook",
   "format": "Page Reel",
   "version": "v27.0",
-  "qualification": "Proposal based on the operator-supplied Meta references. The loopback service models an assumed contract. No live grant, request, publication, visibility, audience or production compatibility has been verified.",
+  "qualification": "The loopback service models the referenced Meta protocol using synthetic fixtures. No live grant, request, publication, visibility, audience or production compatibility has been verified.",
   "access": {
     "account": "Select a Facebook Page administered by the authorizing operator. Enroll its canonical numeric Page ID as providerId. Check the operator's Page tasks, app approval, current API access level and permissions for Page publishing, video readback and insights. Confirm pages_manage_posts, pages_read_engagement and the applicable insights grant for the app and Page before enabling delivery.",
     "tokenEnv": "AUTOGTM_SOCIAL_FACEBOOK_TOKEN",
@@ -15,8 +15,8 @@
   "workflow": [
     "Use examples/video/page-reel.json only in a simulation with the fictional studio account mapped to Page 102. Register a local MP4 as reel. Record VideoScript, VideoVoiceRender with passing safety lint and VideoQa with explicit QA approval.",
     "The operator verifies original footage, sound and likeness rights, audience, accessibility, disclosures, the current Reel media specifications and the exact caption and cut. Set original to true only for that original footage. Use a public, unpaid, single-video Facebook post. Supply separate rights and review evidence without private details.",
-    "Prepare a draft with draftPageReel. Preview the complete packet. Approve its exact id and fingerprint using the normal approve command. A dueAt is optional and never grants approval. An edited file or copy needs a new reviewed action.",
-    "Call publishPageReel with id, fingerprint, intent, path and any required device reading. No automatic retries or uploader resume. Call pageReelPublication with only id and fingerprint for a later provider read. Use pageReelEvidence for a local inspection.",
+    "Prepare a packet using draft PRODUCT @examples/video/page-reel.json or release-plan with original true for the selected Page. Preview the complete packet. Approve its exact id and fingerprint using the normal approve command. A dueAt is optional and never grants approval. An edited file or copy needs a new reviewed action.",
+    "Call deliver with id, fingerprint, intent, path and any required device reading. No automatic retries or uploader resume. Call social-metrics with only id for a later provider read. Use page-reel-status with only id for a local inspection.",
     "The local file limit is 16 MiB. Structural MP4 checks require an ftyp header, video handler and media payload. They cannot verify rights, codec compatibility, dimensions or duration. A synthetic 24-byte header is accepted only in rehearsal. Captions are trimmed, at most 5000 UTF-16 units, with no mentions, HTTP links, controls other than line feeds or credential assignments."
   ],
   "contract": [
@@ -49,7 +49,7 @@
     "startedOrUploading": "An ID exists but the upload is unverified. Inspect that exact session. Never upload again.",
     "uploaded": "The upload was accepted. No verified publication. Never issue a deferred finish.",
     "finishing": "A finish may have reached Facebook. A fresh read can preserve matching video evidence, but without the original successful acknowledgement this action stays unconfirmed even if Facebook shows it as published.",
-    "acknowledged": "Read the original video and its Reel insight again through pageReelPublication. Leave delayed evidence pending. Never search by caption, supply an alternate ID or resubmit.",
+    "acknowledged": "Read the original video and its Reel insight again through social-metrics. Leave delayed evidence pending. Never search by caption, supply an alternate ID or resubmit.",
     "hold": "For a stop, identity conflict or other unresolved outcome, inspect the selected Page, original cut, caption, submission window and activity with the authorized operator. Keep the claim pending until resolved. Only verified non-delivery permits reviewed cancellation."
   },
   "rehearsal": {

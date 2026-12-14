@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
 // spec/engine/index.md, "Story: Freeze operations and separate product accounts"
 import { Schema as S } from "effect";
-import { mayRecover, recoverSocial } from "../gen/engine.ts";
+import { candidateMatches, mayRecover, recoverSocial } from "../gen/engine.ts";
 import { identity } from "./authority.ts";
 import { distinctXPost, settle } from "./dispatch.ts";
 import type { Workspace } from "./engine.ts";
@@ -44,7 +44,7 @@ async function verify(
   }
   requireThat(packet.channel === "instagram" && packet.videoUrl && !input.assetHash,"Select an X video or Instagram Reel");
   const pair = /^container:([1-9]\d{0,29})(?::media:([1-9]\d{0,29}))?$/.exec(receipt);
-  if (!pair || (pair[2] && pair[2] !== input.postId) || row.providerStage === "upload") {
+  if (!pair || !candidateMatches(row.providerStage === "upload", pair[2] ?? "", input.postId)) {
     throw new InstagramHold("The supplied media ID does not match an attempted Instagram publication.");
   }
   return publicationStats(row,accountId,"container:"+pair[1]+":media:"+input.postId,local);

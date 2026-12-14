@@ -3,8 +3,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes } from "node:crypto";
 import { Schema as S } from "effect";
 import { socialExamples } from "./social-input.ts";
-import { nextSocialId, socialSnapshot, socialState, type State } from "./social-snapshot.ts";
+import { nextSocialId, socialSnapshot, socialState, type State as StoredState } from "./social-snapshot.ts";
 import type { SocialChannel } from "./social-types.ts";
+
+type State = StoredState & { xText: Map<string, string> };
+const studio = { name: "Field Notes Rehearsal", username: "studio_rehearse" };
+const fictional = /^Rehearsal (?:studio|gallery|museum) (?:workshop|class|tour) [1-9]\d{0,2}\.$/;
 
 function json(res: ServerResponse, data: object, code = 200) {
   res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
@@ -55,7 +59,7 @@ const counts = { views: 83, likes: 7, comments: 0, shares: 2 };
 function identity(res: ServerResponse, channel: SocialChannel, route: string) {
   const id = socialExamples[channel].accountId;
   switch (channel) {
-    case "x": if (route === "/2/users/me") return json(res, { data: { id } }); break;
+    case "x": if (route === "/2/users/me") return json(res, { data: { id, ...studio } }); break;
     case "instagram": if (route === "/v27.0/me?fields=instagram_business_account") return json(res, { instagram_business_account: { id } }); break;
     case "facebook": if (route === "/v27.0/me?fields=id") return json(res, { id }); break;
     case "mastodon": if (route === "/api/v1/accounts/verify_credentials") return json(res, { id }); break;
@@ -97,8 +101,11 @@ function query(state: State, channel: SocialChannel, url: URL, res: ServerRespon
       query.get("expansions") === "attachments.media_keys" && query.get("media.fields") === "media_key,type,public_metrics" && query.size === 3);
     return json(res,state.xVideos.lookup(id));
   }
-  if (channel === "x" && path === "/2/tweets/" + id && query.get("tweet.fields") === "author_id,public_metrics") {
-    return json(res, { data: { id, author_id: owner, public_metrics: {
+  if (channel === "x" && path === "/2/tweets/" + id) {
+    const defaults = { id, edit_history_tweet_ids: [id], text: state.xText.get(id) };
+    if (!query.size) return json(res, { data: defaults });
+    requireRequest(query.size === 1 && query.get("tweet.fields") === "author_id,public_metrics");
+    return json(res, { data: { ...defaults, author_id: owner, public_metrics: {
       impression_count: views, like_count: likes, reply_count: comments, retweet_count: shares,
     } } });
   }
@@ -135,7 +142,8 @@ function createPost(state: State, channel: SocialChannel, path: string, input: u
     }
     const { text } = S.decodeUnknownSync(S.Struct({ text: words }),{onExcessProperty:"error"})(input);
     state.posts.set(id, channel);
-    return json(res, { data: { id, text } }, 201);
+    if (text === socialExamples.x.text || fictional.test(text)) state.xText.set(id, text);
+    return json(res, { data: { id, text: state.xText.get(id), edit_history_tweet_ids: [id] } }, 201);
   }
   if (channel === "facebook" && path === "/v27.0/" + owner + "/feed") {
     S.decodeUnknownSync(S.Struct({ message: words, published: S.Literal(true) }))(input);
@@ -248,7 +256,9 @@ async function handle(state: State, origin: string, req: IncomingMessage, res: S
   const channel = Object.values(socialExamples).find(item => req.headers.authorization === "Bearer rehearsal-" + item.channel)?.channel;
   if (!channel) return json(res, {}, 401);
   if (req.method === "GET") {
-    if (channel === "x" && req.url === "/2/users/me?user.fields=protected") return json(res,state.xVideos.account());
+    if (channel === "x" && req.url === "/2/users/me?user.fields=protected") {
+      return json(res, { data: { ...studio, ...state.xVideos.account().data } });
+    }
     if (channel === "x" && url.pathname === "/2/media/upload") {
       const id = url.searchParams.get("media_id");
       requireRequest(id && url.searchParams.size === 2 && url.searchParams.get("command") === "STATUS");
@@ -282,7 +292,7 @@ async function handle(state: State, origin: string, req: IncomingMessage, res: S
 }
 
 export async function startSocialEmulator(port = 0, sequence = 100000, seed?: unknown, reelScenario: unknown = "success", xScenario: unknown = "success") {
-  const state = socialState(sequence, seed, reelScenario, xScenario);
+  const state: State = { ...socialState(sequence, seed, reelScenario, xScenario), xText: new Map() };
   let origin = "";
   const instance = randomBytes(16).toString("hex");
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, (req, res) => {
@@ -299,6 +309,7 @@ export async function startSocialEmulator(port = 0, sequence = 100000, seed?: un
   const close = () => new Promise<void>((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());
     server.closeAllConnections();
+    state.xText.clear();
   });
   return { origin, close, reels: () => state.reels.history(), xVideos: () => state.xVideos.history(), snapshot: () => socialSnapshot(state) };
 }

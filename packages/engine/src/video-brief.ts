@@ -105,16 +105,15 @@ function captions(hook: string, claim: string, action: string, seconds: number) 
   });
 }
 
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
 function prepare(tables: Tables, productId: string, choice: Selection, at: number) {
   const product = tables.products.get(productId);
   const { taskId, deliverable, campaign, brand } = choice;
   const task = queue(tables, productId, at).tasks.find(row => row.id === taskId);
   requireThat(task?.status === "ready" && task.report?.status === "ready" && task.revision,
     "Select a completed, current sourced task for this brief");
-  // spec/engine/index.md, "Story: Plan a launch from product evidence"
   const audience = experimentFor(product.brief, campaign, task.channel ?? undefined);
-  requireThat(!audience || (task.audienceId === audience.id && task.campaign === campaign),
-    "Choose a task from this audience campaign");
+  requireThat(task.audienceId === audience?.id && task.campaign === audience?.campaign, "Choose a task from this audience campaign");
   const skill = audience ? taskId.slice(audience.id.length + 1) : taskId;
   const { report } = task;
   const item = report.deliverables.find(row => row.name === deliverable);
@@ -160,6 +159,7 @@ function prepare(tables: Tables, productId: string, choice: Selection, at: numbe
   const commonCta = creativeLine("cta", choice.cta);
   const scripts = choice.variants.map(variant => {
     const { id, channel, hook, claim = choice.claim, cta = choice.cta } = variant;
+    experimentFor(product.brief, campaign, channel);
     const defaults = platforms.get(channel);
     requireThat(defaults, "Choose a video platform");
     const { aspect = defaults.aspect, duration = defaults.duration } = variant;

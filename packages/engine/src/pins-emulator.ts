@@ -51,6 +51,15 @@ function send(res:ServerResponse, data:object, status = 200) {
   res.end(JSON.stringify(data));
 }
 
+type Fixture = Pick<typeof form.Type, "title" | "description" | "alt_text" | "link">;
+
+function fictional(copy: Fixture) {
+  return /^Rehearsal (?:blue|white|black|amber) (?:palette|sample|swatch)$/.test(copy.title) &&
+    /^(?:Blue|White|Black|Amber) (?:sample square|studio swatch)$/.test(copy.alt_text) &&
+    /^Rehearsal (?:studio|gallery|museum) (?:workshop|tour|class) [1-9]\d{0,2}\.$/.test(copy.description) &&
+    /^https:\/\/(?:studio|gallery|museum)\.example\/$/.test(copy.link);
+}
+
 async function upload(req:IncomingMessage, origin:string) {
   const length = Number(req.headers["content-length"]);
   valid(Number.isSafeInteger(length) && length > 0 && length <= 12 * 1024 * 1024 &&
@@ -68,14 +77,17 @@ async function upload(req:IncomingMessage, origin:string) {
   const { board_id, title, alt_text, description, link, media_source } = S.decodeUnknownSync(form, {onExcessProperty:"error"})(body);
   const bytes = Buffer.from(media_source.data, "base64");
   valid(media_source.content_type === (bytes[0] === 0x89 ? "image/png" : "image/jpeg"));
-  return pinDigest(readPin({ channel:"pinterest", accountId, boardId:board_id, title, altText:alt_text, text:description, link,
+  const digest = pinDigest(readPin({ channel:"pinterest", accountId, boardId:board_id, title, altText:alt_text, text:description, link,
     original:true, imageBase64:media_source.data, assetHash:createHash("sha256").update(bytes).digest("hex") }, origin));
+  const copy = { title, description, alt_text, link };
+  return { digest, copy: fictional(copy) ? copy : undefined };
 }
 
 export async function startPinsEmulator(port = 0, sequence = 100000, seed?:unknown, fault:PinsFault = "success") {
   valid(port === 0 || (Number.isSafeInteger(port) && port >= 1024 && port <= 65535));
   const saved = restore(sequence, seed, fault);
   const { mode, posts } = saved;
+  const copies = new Map<string, Fixture>();
   const instance = randomBytes(16).toString("hex");
   let origin = "";
   async function handle(req:IncomingMessage, res:ServerResponse) {
@@ -91,13 +103,14 @@ export async function startPinsEmulator(port = 0, sequence = 100000, seed?:unkno
       mode === "unauthorized") return send(res, {}, 401);
     if (req.method === "POST") {
       valid(path === "/v5/pins");
-      const digest = await upload(req, origin);
+      const { digest, copy } = await upload(req, origin);
       if (mode === "rejected" || mode === "rate-limit") return send(res, {}, mode === "rejected" ? 400 : 429);
       valid(posts.size < 1000 && saved.sequence < maximum);
       const next = String(saved.sequence + 1);
       if (next === accountId || next === boardId) saved.sequence++;
       const id = String(++saved.sequence);
       posts.set(id, { id, digest, createdAt:Date.now(), reads:0, measurements:0 });
+      if (copy) copies.set(id, copy);
       if (mode === "lost") { res.destroy(); return; }
       return send(res, mode === "ambiguous" ? { id, pin_id:id + "1" } : { id }, 201);
     }
@@ -128,7 +141,7 @@ export async function startPinsEmulator(port = 0, sequence = 100000, seed?:unkno
       is_standard:true, has_been_promoted:false, is_removable:false, parent_pin_id:null,
       media:{media_type:mode === "wrong-image" ? "video" : "image"}, rehearsal_sha256:row.digest,
       ...(row.digest === pinDigest(pinsExample) ? { title:pinsExample.title, description:pinsExample.text,
-        alt_text:pinsExample.altText, link:pinsExample.link } : {}),
+        alt_text:pinsExample.altText, link:pinsExample.link } : copies.get(row.id)),
       ...(mode === "wrong-text" ? { title:"Unreviewed title" } : {}),
       ...(measure && mode !== "missing-metrics" ? { pin_metrics } : {}),
     });
@@ -148,6 +161,7 @@ export async function startPinsEmulator(port = 0, sequence = 100000, seed?:unkno
   const close = () => new Promise<void>((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());
     server.closeAllConnections();
+    copies.clear();
   });
   return { origin, close, snapshot, history };
 }

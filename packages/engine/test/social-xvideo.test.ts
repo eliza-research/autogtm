@@ -41,6 +41,14 @@ it("sends successive chunks and verifies a single video and public metrics after
     const invalid = {...snapshot,xVideos:{mode:"success",jobs:[{...job,...patch}]}};
     await expect(startSocialEmulator(0,100000,invalid)).rejects.toThrow("Invalid social rehearsal state");
   }
+  const path = "/2/tweets/100002?tweet.fields=attachments,author_id,created_at,entities,public_metrics" +
+    "&expansions=attachments.media_keys&media.fields=media_key,type,public_metrics";
+  const result = await fetch(restored.origin + path, { headers: { authorization:"Bearer rehearsal-x" }, redirect:"error" });
+  expect(result.status).toBe(200);
+  const view: unknown = await result.json();
+  expect(view).toMatchObject({data:{id:"100002", edit_history_tweet_ids:["100002"], author_id:xVideoExample.accountId}});
+  expect(view).not.toHaveProperty("data.text");
+  expect(JSON.stringify(view)).not.toContain(input.text);
   const changed = await local("success",{...snapshot,xVideos:{mode:"success",jobs:[{...job,assetHash:"f".repeat(64)}]}});
   await expect(xVideoPublication(lookup(sent.receipt),changed,audit)).rejects.toThrow();
 });

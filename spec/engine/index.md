@@ -293,6 +293,13 @@ pure def lawScoutBatchBound(selected: int, retained: int, exact: bool, research:
 > As an operator, I want to run the actual browser workflow against local
 > services, including rejection, takeover and loss of acknowledgement.
 
+The local contract check distinguishes documented field checks, synthetic
+refusals and replay of public GET shapes. Require each selected field.
+The X and Pinterest services echo fictional fixtures only in the running
+process. Private snapshots omit newly submitted copy and links. Mailbox
+totals count distinct threads and messages, including drafts. YouTube
+continuations bind to the video, ordering and page size.
+
 ### Only a local simulation may submit to the rehearsal service
 
 Browser rehearsals use loopback origins and a separate ledger. A live
@@ -393,7 +400,13 @@ pure def lawNoPrematureAssignment(leaseUntil: int, now: int, turns: int, cap: in
 
 ### A connected assistant gets one narrow view
 
-Expose only tasks and summaries for the selected product. Inbound remote
+Expose only tasks and summaries for the selected product. For audience
+experiments give the research assistant a session-specific key for each
+eligible task. A key identifies one task in one plan revision, without
+disclosing its audience, campaign, private task key or worker token.
+Video briefs select only their campaign's creative task and authorized
+channels. The agenda follows the selected target's own stages and checks
+whether subject permission or an analytics grant has expired. Inbound remote
 requests need the configured operator, client, audience, scope and an
 unexpired signature. A lease belongs to its session. Only facts explicitly
 shared for assistant use leave the local store. A tool cannot approve or
@@ -722,7 +735,10 @@ recipient. Require the approved reviewer, packet fingerprint and prior
 permission-review digest for active opt-in to this email campaign.
 The operator confirms this particular operational message is expected.
 Require a clear sender, postal address and reply STOP instructions.
-Never release a draft through this command. Never release by schedule,
+Never release a draft or tracked multipart message through this command.
+Tracking needs a separate reviewed mail draft. Recheck active opt-in,
+the product exclusions and the exact route at signal collection.
+Never release by schedule,
 agent or batch. Keep loopback rehearsals separate from live accounts.
 
 Check the signed-in account and recheck all dispatch guards before
@@ -788,6 +804,14 @@ pure def lawChallengeStopsSession(online: bool, busy: bool, battery: int, temper
 
 An authentication challenge suspends the account and invalidates device access independently of the action's delivery state. A retained pending receipt cannot defeat a challenge. Resolution and publication verification are separate operator actions. An explicit creator rehearsal may complete a held YouTube or TikTok upload with a fresh reading from its unexpired device lease. Recheck the original pending action and current account without charging another reservation.
 
+```quint
+pure def holdAccount(challenge: bool, alreadyHeld: bool): bool =
+  challenge or alreadyHeld
+
+pure def lawNoResolutionWithoutChallenge(challenge: bool): bool =
+  not(challenge) implies not(holdAccount(challenge, false))
+```
+
 ## Story: Measure acquisition and guard paid distribution
 
 > As a growth lead, I want spend and outcomes attributed to their source,
@@ -796,6 +820,9 @@ An authentication challenge suspends the account and invalidates device access i
 ### F59 counts outstanding reservations toward positive spend caps
 
 An ad buy is a paid action on an armed product with no emergency pause.
+Each audience report uses its own campaign and channel set. Count open
+reservations in its exposure and display measured spend as unknown until
+all its confirmed paid placements report spend.
 Reserve its full cost against UTC daily and monthly caps, including
 unresolved prior claims, before browser execution. For creative work,
 publication needs verified rights, safety review and final approval.
@@ -1579,6 +1606,18 @@ pure def lawNoXCreationReplay(processed: bool, exactUpload: bool, currentAccount
 ### Recover a publication with independent evidence
 
 The optional providerStage is upload, publishing or candidate. Publishing records intent immediately before the request because a crash can prevent knowing whether it reached the provider. Pending media or containers never count as posts. Store acknowledged X post and Instagram media identifiers before readback. Verify the reviewed account, caption, time window, audience and video identity against the original approval. An operator recovering an unacknowledged publication supplies the action ID, unchanged fingerprint, provider post ID and reviewer. A known candidate ID or attempted X attachment key cannot be substituted. Reject duplicate X post attribution across plain and structured receipts. An owner who independently re-uploaded a file after an upload-only hold must attest to the approved assetHash if the returned X media key differs. Persist mediaAttestation with the reviewer, assetHash and time and report the source as human-attested. The same explicit check can upgrade an older manually recorded X post ID. Never treat an operator's statement as provider proof of transcoded bytes.
+
+```quint
+pure def candidateMatches(uploadOnly: bool, knownMedia: str, suppliedMedia: str): bool =
+  not(uploadOnly) and suppliedMedia != "" and (knownMedia == "" or knownMedia == suppliedMedia)
+
+pure def lawUploadIsNotProof(knownMedia: str, suppliedMedia: str): bool =
+  not(candidateMatches(true, knownMedia, suppliedMedia))
+
+pure def lawCannotSwitchPublication(knownMedia: str, suppliedMedia: str): bool =
+  (knownMedia != "" and knownMedia != suppliedMedia) implies
+    not(candidateMatches(false, knownMedia, suppliedMedia))
+```
 
 ### Publish one original Facebook Page Reel and verify its lifetime plays
 

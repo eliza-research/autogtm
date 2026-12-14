@@ -28,6 +28,49 @@ it.each(["x", "facebook", "instagram", "bluesky", "mastodon"] as const)("publish
 });
 
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
+it("serves X user and post defaults by ID without retaining arbitrary copy or restoring text from an old session", async () => {
+  const service = await startSocialEmulator();
+  const headers = { authorization: "Bearer rehearsal-x" };
+  const read = async (origin: string, route: string) => {
+    const result = await fetch(origin + "/2/" + route, { headers, redirect: "error" });
+    expect(result.status).toBe(200);
+    const response: unknown = await result.json();
+    return response;
+  };
+  const copy = "Rehearsal museum tour 8.";
+  const other = "Rehearsal studio workshop 3.";
+  const hidden = "Fictional draft outside the rehearsal vocabulary.";
+  try {
+    const account = { id: socialExamples.x.accountId, name: "Field Notes Rehearsal", username: "studio_rehearse" };
+    expect(await read(service.origin, "users/me")).toEqual({ data: account });
+    expect(await read(service.origin, "users/me?user.fields=protected")).toEqual({ data: { ...account, protected: false } });
+    for (const text of [copy, other]) expect((await publishSocial({ ...socialExamples.x, text }, service)).state).toBe("confirmed");
+    const blocked = await fetch(service.origin + "/2/tweets", { method: "POST", redirect: "error",
+      headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ text: hidden }) });
+    expect(blocked.status).toBe(201);
+    expect(await blocked.json()).toEqual({ data: { id: "100003", edit_history_tweet_ids: ["100003"] } });
+    for (const [id, text] of [["100001", copy], ["100002", other]] as const) {
+      const defaults = { id, text, edit_history_tweet_ids: [id] };
+      expect(await read(service.origin, "tweets/" + id)).toEqual({ data: defaults });
+      expect(await read(service.origin, "tweets/" + id + "?tweet.fields=author_id,public_metrics")).toMatchObject({
+        data: { ...defaults, author_id: account.id, public_metrics: { impression_count: 83 } },
+      });
+    }
+    expect(await read(service.origin, "tweets/100003")).toEqual({ data: { id: "100003", edit_history_tweet_ids: ["100003"] } });
+    const snapshot = service.snapshot();
+    for (const value of [copy, other, hidden]) expect(JSON.stringify(snapshot)).not.toContain(value);
+    const restored = await startSocialEmulator(0, 100000, snapshot);
+    try {
+      expect(await read(restored.origin, "tweets/100001")).toEqual({ data: { id: "100001", edit_history_tweet_ids: ["100001"] } });
+    } finally {
+      await restored.close();
+    }
+  } finally {
+    await service.close();
+  }
+});
+
+// spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
 it.each(["tiktok", "youtube"] as const)("requires creator action or processing after %s upload and reconciles without resending", async channel => {
   const service = await startSocialEmulator();
   try {

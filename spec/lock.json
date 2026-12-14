@@ -318,7 +318,7 @@
         "ae90a3acf22e"
       ],
       "Story: Research markets and search visibility / A real public read is an explicit action": [
-        "38b8da72fb6f",
+        "aadd672b733d",
         "20e771fd35e7"
       ],
       "Story: Research markets and search visibility / Compare observed answers and search results under the same conditions": [
@@ -330,11 +330,20 @@
         "87a2963fc156"
       ],
       "Story: Research markets and search visibility / Follow published bylines by topic": [
-        "829dfb590370",
+        "ac1c4c21217f",
         "318acddc8ac7"
       ],
+      "Story: Research markets and search visibility / Audit the product page and compare supplied revisions": [
+        "826e75daf446",
+        "28d219abd2d1"
+      ],
+      "Story: Research markets and search visibility / Scout organizations from one selected public directory": [
+        "dc59bd41f5e3",
+        "bb96987e01aa",
+        "f109203cfda6"
+      ],
       "## Story: Rehearse channel actions in the browser": [
-        "baa7b043d9b2"
+        "a5f37480ac26"
       ],
       "Story: Rehearse channel actions in the browser / Only a local simulation may submit to the rehearsal service": [
         "c864e9fd0db5",
@@ -349,7 +358,7 @@
         "ad41893988bb"
       ],
       "Story: Attribute responses and honor opt-outs / Retain opt-outs when a contact is forgotten": [
-        "66f0268706af",
+        "4e28e7238660",
         "6109140efc25"
       ],
       "## Story: Coordinate parallel agents": [
@@ -361,12 +370,20 @@
         "f5e181538c13"
       ],
       "Story: Coordinate parallel agents / A connected assistant gets one narrow view": [
-        "faa040725e4f",
+        "1efd17d92247",
         "587486db86cb"
       ],
       "Story: Coordinate parallel agents / An offered audience grants draft preparation only": [
         "3a8c8d13f2f0",
         "bf724b293d8c"
+      ],
+      "Story: Coordinate parallel agents / Put safety and receipts first in a read-only operator queue": [
+        "fba7a1b95832",
+        "8e2ce657d052"
+      ],
+      "Story: Coordinate parallel agents / Execute one bounded campaign cycle": [
+        "1daef2cb0d46",
+        "b73bfa7b92cf"
       ],
       "## Story: Qualify companies and manage introductions": [
         "10d2fa8c9f40"
@@ -383,12 +400,21 @@
         "6141c5cffbfc",
         "909e327be1e9"
       ],
+      "Story: Qualify companies and manage introductions / Import a reviewed list of professional contacts": [
+        "133aa1c94778",
+        "8f2edd492a63"
+      ],
       "## Story: Review one exact action before release": [
         "0b04600dd906"
       ],
       "Story: Review one exact action before release / Claim a reviewed action once and reconcile uncertainty": [
-        "80d10379b35f",
+        "9558773bc788",
         "851c8e6d8673"
+      ],
+      "Story: Review one exact action before release / Review a reserved packet in a private browser": [
+        "ecb8bf7c0d3e",
+        "abd9a4f3a147",
+        "93336dd99efe"
       ],
       "Story: Review one exact action before release / Product boundaries and the contact fence apply at dispatch": [
         "08b03184d7c6",
@@ -396,12 +422,16 @@
         "6f9b2aabe283"
       ],
       "Story: Review one exact action before release / Permission covers one route and a stated purpose": [
-        "52deb68ad8ef",
-        "1779351c0608"
+        "e219b8937215",
+        "ff081ab3ce05"
       ],
       "Story: Review one exact action before release / A mail draft cannot serve as proof of dispatch": [
         "bf048c99b268",
         "a3f50e6934bf"
+      ],
+      "Story: Review one exact action before release / Release one expected email with verified consent": [
+        "12d66c7d5d24",
+        "19f05e317f6c"
       ],
       "## Story: Lease a healthy account and resolve takeover": [
         "c5cedb1c3bc6"
@@ -411,25 +441,49 @@
         "c73da15e5e7d",
         "735aa1ec4005"
       ],
+      "Story: Lease a healthy account and resolve takeover / Hold challenged accounts until resolved": [
+        "bdaad781a379",
+        "9c97c88d509d"
+      ],
       "## Story: Measure acquisition and guard paid distribution": [
         "7d00af4d266b"
       ],
       "Story: Measure acquisition and guard paid distribution / F59 counts outstanding reservations toward positive spend caps": [
-        "ebeb9d27f6b4",
+        "95080da7dda2",
         "664cfc775157",
         "319ab7fedd24"
       ],
       "Story: Measure acquisition and guard paid distribution / Count recipients once and reconcile actual spend": [
-        "a0ff98dc2702",
+        "fcf3062ae9f9",
         "8a5a9f0f0579"
       ],
       "Story: Measure acquisition and guard paid distribution / Separate measured engagement from private or automated fetches": [
         "cc7c1e785704",
         "025025ce73f2"
       ],
+      "Story: Measure acquisition and guard paid distribution / Do not use internal work to justify more spending": [
+        "c1a827957bbf",
+        "fda83e911649"
+      ],
       "Story: Measure acquisition and guard paid distribution / Authorize a bounded placement against verified claims": [
         "2f08fc941a92",
         "534abfe3e0d1"
+      ],
+      "Story: Measure acquisition and guard paid distribution / Review a preregistered growth experiment": [
+        "8b2ff1c51f44",
+        "75246756370c"
+      ],
+      "Story: Measure acquisition and guard paid distribution / Review first-party outcomes against confirmed delivery": [
+        "4fa49e41d9d7",
+        "72f94b686066"
+      ],
+      "Story: Measure acquisition and guard paid distribution / Reconcile cumulative paid placement reports": [
+        "0a6d9ebe9838",
+        "505975df6ddf"
+      ],
+      "Story: Measure acquisition and guard paid distribution / Keep paid placement stops and coverage gaps visible": [
+        "db25d43e5702",
+        "7cdc708eb460"
       ],
       "## Story: Enrich a selected professional through Apollo": [
         "be4d85f3a3d3"
@@ -438,6 +492,10 @@
         "80ea4bbb794a",
         "b4623af2258f",
         "dc6e642e5fc7"
+      ],
+      "Story: Enrich a selected professional through Apollo / Recheck the selected employer and retire stale enrichment": [
+        "fbeeea894867",
+        "f47d4acc6ee7"
       ],
       "## Story: Qualify a job, recruiting mandate or compute deal": [
         "611ee054b3ec"
@@ -455,6 +513,11 @@
         "cc12898ba2ae",
         "4a739c4cd53f"
       ],
+      "Story: Qualify a job, recruiting mandate or compute deal / Shortlist funds from current, reviewed mandates": [
+        "0eea920015f4",
+        "23a6796c9738",
+        "13ff66ce8784"
+      ],
       "## Story: Produce and track marketing videos": [
         "386a49c31b4d"
       ],
@@ -470,12 +533,40 @@
         "ae3260615258",
         "ab3e99a47c95"
       ],
+      "Story: Produce and track marketing videos / Review sourced script excerpts before creating editable cuts": [
+        "5ef20d93e7c4",
+        "cd2f0b4203c9"
+      ],
+      "Story: Produce and track marketing videos / Assemble a silent reel from original product shots": [
+        "0a8d5fc091ce",
+        "bab43d3dbb6b"
+      ],
+      "Story: Produce and track marketing videos / Bind production to reviewed originals and a fresh edit": [
+        "350fc2279b5b",
+        "6592301dec7b"
+      ],
+      "Story: Produce and track marketing videos / Show a recent video observation for each measured channel": [
+        "5eb23deb7ca8",
+        "792f50b8b1c8"
+      ],
       "## Story: Publish reviewed social content and reconcile delivery": [
         "22dcb990efab"
       ],
       "Story: Publish reviewed social content and reconcile delivery / A schedule never grants approval": [
-        "91a63718b151",
+        "c60a99a5769c",
         "ef9b99bfe3f1"
+      ],
+      "Story: Publish reviewed social content and reconcile delivery / Respect the member's control of professional posts": [
+        "24143ad5be93",
+        "1ae215e5dd62"
+      ],
+      "Story: Publish reviewed social content and reconcile delivery / Choose one original image Pin": [
+        "0c8f31f56f4a",
+        "78cdb64d72bd"
+      ],
+      "Story: Publish reviewed social content and reconcile delivery / Prepare a release around one reviewed video": [
+        "c48a4b662de6",
+        "694779eafdba"
       ],
       "Story: Publish reviewed social content and reconcile delivery / Dispatch only reviewed publications from a schedule": [
         "e73fd92012d3",
@@ -485,12 +576,24 @@
         "47cc3dde6b23",
         "028fb0193e60"
       ],
+      "Story: Publish reviewed social content and reconcile delivery / Verify a single original video on X": [
+        "2ead6c613aa4",
+        "1948a585c229"
+      ],
+      "Story: Publish reviewed social content and reconcile delivery / Recover a publication with independent evidence": [
+        "bed3005e40ac",
+        "876b3075cd71"
+      ],
+      "Story: Publish reviewed social content and reconcile delivery / Publish one original Facebook Page Reel and verify its lifetime plays": [
+        "6c43362e0c21",
+        "e48632e4d381"
+      ],
       "## Story: Prepare a paced campaign from sourced agent work": [
         "cebe63f29004"
       ],
       "Story: Prepare a paced campaign from sourced agent work / Verify sources before preparing a bounded audience": [
         "de141f45d083",
-        "3e4bf964f563"
+        "f2e0dddc72c4"
       ],
       "## Story: Discover open roles on a public job board": [
         "2ae263fdcd67"
@@ -498,6 +601,15 @@
       "Story: Discover open roles on a public job board / Infer removals only after a complete observation of the same board": [
         "5ad1b25250a0",
         "b277de63095e"
+      ],
+      "Story: Discover open roles on a public job board / Compare a named board watch only against its last complete reading": [
+        "0d50f5f35969",
+        "b67a711227f0",
+        "c633b7da0fa1"
+      ],
+      "Story: Discover open roles on a public job board / Prepare a private application from a watched opening": [
+        "db0de6d49dbf",
+        "ae493824b701"
       ],
       "## Story: Freeze operations and separate product accounts": [
         "0cabff9230a2"
@@ -518,6 +630,10 @@
       "Story: Freeze operations and separate product accounts / A reservation stays exclusive while the provider is running": [
         "f37b24d53041",
         "2471dcfca421"
+      ],
+      "Story: Freeze operations and separate product accounts / Recheck each social write against the current reservation": [
+        "2ded8df748d2",
+        "25b4da703428"
       ]
     },
     "spec/index.md": {

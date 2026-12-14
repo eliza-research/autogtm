@@ -110,7 +110,7 @@ export function xVideoEmulator(owner:string, sample:string, input:unknown, seed?
     item.textHash = xDigest(text);
     posts.set(postId,item);
     if (mode === "lost-post") return {};
-    return {data:{id:postId,text}};
+    return {data:{id:postId, edit_history_tweet_ids:[postId], ...(text === sample ? {text} : {})}};
   }
   function lookup(postId:string) {
     const item = posts.get(postId);
@@ -126,7 +126,7 @@ export function xVideoEmulator(owner:string, sample:string, input:unknown, seed?
       {rehearsal_text_sha256:item.textHash};
     return {
       data:{
-        id:postId,author_id:mode === "wrong-account" ? "909" : owner,...caption,
+        id:postId,edit_history_tweet_ids:[postId],author_id:mode === "wrong-account" ? "909" : owner,...caption,
         created_at:new Date(item.created - (mode === "stale" ? 86_400_000 : 0)).toISOString(),
         attachments:{media_keys:mode === "extra-media" ? [key,other] : [key]},
         public_metrics:mode === "missing-metrics" ? {impression_count:999} :

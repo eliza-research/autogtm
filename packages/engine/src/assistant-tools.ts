@@ -9,7 +9,7 @@ import { assistantCampaigns, outreachTools } from "./assistant-outreach.ts";
 import { evidence, queue } from "./agents.ts";
 import { active } from "./authority.ts";
 import type { Workspace } from "./engine.ts";
-import { parse, requireThat } from "./ledger.ts";
+import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { id, type Tables } from "./records.ts";
 
 const names = S.Literals(["gtm_status", "gtm_claim", "gtm_report"]);
@@ -19,7 +19,7 @@ export const assistantTools = parse(S.Array(S.Struct({
 })), JSON.parse(readFileSync(resource, "utf8")));
 const tools = assistantTools.map(({ name, description, parameters }) => ({ name, description, inputSchema: parameters }));
 
-const research = S.Literals(["evidence", "market", "positioning", "measurement", "experiment"]);
+const research = new Set(["evidence", "market", "positioning", "measurement", "experiment"]);
 const credential = /\b(?:sk[-_]|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|xox[baprs]-|bearer|api[ _-]?key|password|credential|secret|token|private key)/i;
 const prose = S.NonEmptyString.check(
   S.isTrimmed(), S.isMaxLength(1000), S.isPattern(/^[\p{L}\p{M}\p{N} ,.'’!?%()–—-]+$/u),
@@ -57,11 +57,34 @@ const request = S.Struct({
 });
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
 export function session(workspace: Workspace, productId: string) {
   const outreach = assistantCampaigns(workspace,productId);
   const tables = workspace.tables(productId);
   let phase: "new" | "starting" | "ready" = "new";
-  let lease: { claimId: string; taskId: string; token: string; expires: number; sources: ReturnType<typeof sharedSources> } | undefined;
+  let lease: { claimId: string; taskId: string; localId: string; token: string; expires: number; sources: ReturnType<typeof sharedSources> } | undefined;
+  const salt = randomUUID();
+  function visibleTasks() {
+    const plan = queue(tables, productId, workspace.now());
+    const tasks = new Map<string, (typeof plan.tasks)[number]>();
+    for (const task of plan.tasks) {
+      const audience = task.audienceId;
+      const skill = audience ? task.id.slice(audience.length + 1) : task.id;
+      if (!research.has(skill)) continue;
+      const key = audience ? skill + "." + fingerprint([salt, audience, task.planVersion]).slice(0, 16) : skill;
+      requireThat(!tasks.has(key), "Ambiguous research task");
+      tasks.set(key, task);
+    }
+    return { plan, tasks };
+  }
+
+  function availableTools() {
+    const choices = tables.products.get(productId).brief.audiences ? [...visibleTasks().tasks.keys()] : undefined;
+    const selected = choices ? tools.map(tool => tool.name !== "gtm_claim" ? tool : {
+      ...tool, inputSchema: { ...tool.inputSchema, properties: { taskId: { type: "string", enum: choices } } },
+    }) : tools;
+    return outreach.list().length ? [...selected, ...outreachTools] : selected;
+  }
 
   function prepare(params: unknown) {
     const { name, arguments: args = {} } = parse(call, params);
@@ -76,38 +99,40 @@ export function session(workspace: Workspace, productId: string) {
     if (name === "gtm_status") {
       requireThat(!Object.keys(args).length, "Unexpected arguments");
       return () => {
-        const plan = queue(tables, productId, workspace.now());
-        const tasks = plan.tasks.filter(task => S.is(research)(task.id)).map(({ id, status }) => ({ taskId: id, status }));
+        const tasks = [...visibleTasks().tasks].map(([taskId, { status }]) => ({ taskId, status }));
         const data = { simulated: workspace.simulated, paused: !active(tables, productId), sharedEvidence: sharedSources(tables,productId).length, tasks };
         return { lease, data };
       };
     }
     if (name === "gtm_claim") {
-      const { taskId } = parse(S.Struct({ taskId: research }), args);
+      const { taskId } = parse(S.Struct({ taskId: id }), args);
+      requireThat(research.has(taskId.split(".")[0]), "Unknown task");
       return () => {
         const at = workspace.now();
         requireThat(!lease || lease.expires <= at, "Already leased");
-        const plan = queue(tables, productId, at);
-        const task = plan.tasks.find(task => task.id === taskId);
+        const { plan, tasks } = visibleTasks();
+        const task = tasks.get(taskId);
         requireThat(task, "Unknown task");
         const sources = sharedSources(tables,productId);
-        const { token, expires, deliverables } = plan.claim("assistant", taskId);
+        const { token, expires, deliverables } = plan.claim("assistant", task.id);
         const claimId = randomUUID();
         const evidence = sources.map(({ id, observedOn, claim }) => ({ id, observedOn, claim }));
-        const data = { claimId, taskId, expires, title: parse(prose, task.title), deliverables: parse(S.Array(id), deliverables), evidence };
-        return { lease: { claimId, taskId, token, expires, sources }, data };
+        const prefix = task.audienceId ? task.audienceId + " · " : "";
+        requireThat(task.title.startsWith(prefix), "Unknown research title");
+        const data = { claimId, taskId, expires, title: parse(prose, task.title.slice(prefix.length)), deliverables: parse(S.Array(id), deliverables), evidence };
+        return { lease: { claimId, taskId, localId: task.id, token, expires, sources }, data };
       };
     }
     const { claimId, ...data } = parse(report, args);
     return () => {
       requireThat(lease?.claimId === claimId && active(tables, productId), "No active lease");
-      const { taskId, token } = lease;
+      const { taskId, localId, token } = lease;
       const ids = new Set(data.deliverables.flatMap(item => item.sourceIds));
       const sources = lease.sources.filter(source => ids.has(source.id));
       const shared = sharedSources(tables,productId);
       requireThat(ids.size === sources.length && sources.every(source => shared.some(row =>
         row.url === source.url && row.observedOn === source.observedOn && row.claim === source.claim)), "Invalid evidence");
-      const result = queue(tables, productId, workspace.now()).report(taskId, token, { ...data, sources });
+      const result = queue(tables, productId, workspace.now()).report(localId, token, { ...data, sources });
       return { lease: undefined, data: { taskId, status: result.report.status } };
     };
   }
@@ -140,7 +165,7 @@ export function session(workspace: Workspace, productId: string) {
       if (phase !== "ready") return error(-32002, "Not initialized");
       if (method === "tools/list") {
         parse(empty, params);
-        return result({ tools:outreach.list().length ? [...tools,...outreachTools] : tools });
+        return result({ tools:availableTools() });
       }
       if (method !== "tools/call") return error(-32601, "Method not found");
       const execute = prepare(params);

@@ -94,6 +94,44 @@ it("recovers an opaque JPEG receipt after restart without keeping credentials, U
   }
 });
 
+it("limits readback to the submitted fictional Pin fields and forgets them when the local service closes", async () => {
+  const service = await local();
+  const first = { ...pinsExample, title: "Rehearsal blue swatch", altText: "Blue studio swatch",
+    text: "Rehearsal museum tour 9.", link: "https://museum.example/" };
+  const second = { ...pinsExample, title: "Rehearsal amber palette", altText: "Amber sample square",
+    text: "Rehearsal gallery class 23.", link: "https://gallery.example/" };
+  const other = { ...second, title: "Custom fictional copy outside the test vocabulary" };
+  for (const packet of [first, second, other]) expect((await publishPin(packet, service)).state).toBe("confirmed");
+  const get = async (origin: string, id: string) => {
+    const result = await fetch(origin + "/v5/pins/" + id, {
+      headers: { authorization: "Bearer rehearsal-pinterest" }, redirect: "error",
+    });
+    expect(result.status).toBe(200);
+    const data: unknown = await result.json();
+    expect(data).not.toHaveProperty("media_source");
+    return data;
+  };
+  for (const [id, packet] of [["100001", first], ["100002", second]] as const) {
+    expect(await get(service.origin, id)).toMatchObject({
+      id, board_id: boardId, title: packet.title, description: packet.text, link: packet.link, alt_text: packet.altText,
+    });
+  }
+  const hidden = await get(service.origin, "100003");
+  const snapshot = service.snapshot();
+  const saved = JSON.stringify(snapshot);
+  for (const packet of [first, second, other]) {
+    for (const field of [packet.title, packet.altText, packet.text, packet.link, packet.imageBase64]) {
+      expect(saved).not.toContain(field);
+    }
+  }
+  const restored = await local("success", snapshot);
+  const after = await get(restored.origin, "100001");
+  for (const field of ["title", "description", "link", "alt_text"]) {
+    expect(hidden).not.toHaveProperty(field);
+    expect(after).not.toHaveProperty(field);
+  }
+});
+
 it("only maps an observed lifetime comment count and never aliases impressions, saves, clicks or reactions", async () => {
   for (const [fault, count] of [["success",3], ["missing-metrics",null], ["unrelated-metrics",null], ["zero-comments",0]] as const) {
     const service = await local(fault);

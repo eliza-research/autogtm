@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
 // spec/engine/index.md, "Story: Attribute responses and honor opt-outs"
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Schema as S } from "effect";
 import { readPull } from "./community-input.ts";
@@ -93,12 +94,22 @@ function fixture(state: State, channel: Channel, input: unknown, res: ServerResp
   json(res, { ...target, seeded: true, comments: rows.length });
 }
 
-function page(state: State, channel: Channel, receipt: string, limit: string | null, origin: string) {
+function tag(value: unknown) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("base64url");
+}
+
+function page(state: State, channel: Channel, receipt: string, limit: string | null, origin: string, token: string | null = null) {
   const rows = state.posts[channel].get(receipt);
   requireRequest(rows && limit && /^(?:[1-9]\d?|100)$/.test(limit));
   const owner = socialExamples[channel].accountId;
-  const truncated = rows.length > Number(limit);
-  const entries = rows.slice(0, Number(limit)).map(row => {
+  const size = Number(limit);
+  const cursor = (offset: number) => String(offset) + "." + tag([receipt, size, offset, rows.map(row => row.commentId)]);
+  const start = token === null ? 0 : Number(token.split(".", 1)[0]);
+  if (token !== null) requireRequest(channel === "youtube" && Number.isSafeInteger(start) && start > 0 &&
+    start < rows.length && start % size === 0 && token === cursor(start));
+  const end = start + size;
+  const truncated = rows.length > end;
+  const entries = rows.slice(start, end).map(row => {
     const { commentId: id, authorId, text, updatedAt = "2026-01-01T00:00:00.000Z", hidden = false } = row;
     const replies = state.replies.filter(reply => reply.channel === channel && reply.receipt === receipt && reply.commentId === id);
     if (channel === "youtube") return {
@@ -117,8 +128,15 @@ function page(state: State, channel: Channel, receipt: string, limit: string | n
       replies: replies.length ? { data: [{ id: replies[0].id }] } : undefined,
     };
   });
-  return channel === "youtube" ? { items: entries, nextPageToken: truncated ? "more" : undefined }
-    : { data: entries, paging: truncated ? { next: origin + "/v27.0/" + receipt + "/comments?after=more" } : undefined };
+  if (channel === "youtube") {
+    const result = {
+      kind: "youtube#commentThreadListResponse", items: entries,
+      pageInfo: { totalResults: entries.length, resultsPerPage: entries.length },
+      ...(truncated ? { nextPageToken: cursor(end) } : {}),
+    };
+    return { ...result, etag: tag([receipt, start, result]) };
+  }
+  return { data: entries, paging: truncated ? { next: origin + "/v27.0/" + receipt + "/comments?after=more" } : undefined };
 }
 
 function query(state: State, channel: Channel, url: URL) {
@@ -134,9 +152,10 @@ function query(state: State, channel: Channel, url: URL) {
       return { items: [{ id, snippet: { channelId: owner }, status: { uploadStatus: "processed", privacyStatus: "public" } }] };
     }
     const id = params.get("videoId");
-    requireRequest(path === "/youtube/v3/commentThreads" && params.size === 5 && id && params.get("part") === "snippet" &&
-      params.get("order") === "time" && params.get("textFormat") === "plainText");
-    return page(state, channel, id, params.get("maxResults"), url.origin);
+    const token = params.get("pageToken");
+    requireRequest(path === "/youtube/v3/commentThreads" && params.size === (token === null ? 5 : 6) && id &&
+      params.get("part") === "snippet" && params.get("order") === "time" && params.get("textFormat") === "plainText");
+    return page(state, channel, id, params.get("maxResults"), url.origin, token);
   }
   const fields = params.get("fields");
   if (path === "/v27.0/me" && params.size === 1 && fields === "instagram_business_account") {

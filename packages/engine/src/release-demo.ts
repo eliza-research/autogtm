@@ -31,7 +31,7 @@ async function renderRelease(cut: ReturnType<typeof editVideo>, dir: string) {
 }
 
 export async function releaseDemo(folder:string) {
-  requireThat(!process.env.SOCIAL_BASE_URL, "Use a private simulation for creator approval and restart");
+  requireThat(!process.env.SOCIAL_BASE_URL && !process.env.PAGE_REELS_BASE_URL, "Use a private simulation for creator approval and restart");
   mkdirSync(folder,{recursive:true,mode:0o700});
   const dir = mkdtempSync(join(resolve(folder),"video-"));
   const db = join(dir,"simulation.sqlite");
@@ -44,17 +44,20 @@ export async function releaseDemo(folder:string) {
   const w = new Workspace(db);
   const selected: Array<{id:string;fingerprint:string}> = [];
   try {
-    w.create(fixture("launch/product"));
+    const source = fixture("launch/product");
+    const { brief } = S.decodeUnknownSync(S.Struct({brief:S.JsonObject}))(source);
+    const channels = S.decodeUnknownSync(S.Array(S.String))(brief.channels);
+    w.create({...source, brief:{...brief, channels:[...channels, "facebook"]}});
     const run = (command:string,value:unknown) => w.run(product,command,value);
     const asset = registerAsset(w,product,{id:"reel",path:mixed.output,description:"Market walk and instrumental score"});
     for (const stage of [{stage:"VideoScript"},{stage:"VideoVoiceRender",safetyLintPass:true},{stage:"VideoQa",qaApproved:true}]) {
       run("asset-review",{id:asset.id,evidence:"Fictional rehearsal only",...stage});
     }
-    for (const channel of ["x","instagram","youtube","tiktok"] as const) {
+    for (const channel of ["x","instagram","youtube","tiktok","facebook"] as const) {
       run("account",{id:channel,channel,sender:"studio-"+channel,providerId:socialExamples[channel].accountId,
         dailyCap:4,warmupDay:4,risk:0,suspended:false,linkFree:true});
     }
-    const sample = fixture("video/release-xvideo");
+    const sample = fixture("video/release-all");
     const { posts } = S.decodeUnknownSync(S.Struct({posts:S.Array(S.JsonObject)}))(sample);
     const dueAt = w.now()+120000;
     const plan = {...sample,path:mixed.output,posts:posts.map(row => ({...row,dueAt,
@@ -80,7 +83,7 @@ export async function releaseDemo(folder:string) {
     }
     next.run(product,"advance",{milliseconds:3600000});
     const history = await trackPosts(next,product,{items:selected});
-    requireThat(history.updates.every(row => row.state === "verified") &&
+    requireThat(history.updates.length === 5 && history.updates.every(row => row.state === "verified") &&
       tables.actions.list().every(row => row.state.phase === "Confirmed" && row.state.attempts === 1), "Inspect simulated receipts");
     const report = join(dir,"report.json");
     const analysis = creativeReport(tables,next.now(),{});

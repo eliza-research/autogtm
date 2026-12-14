@@ -138,9 +138,16 @@ async function apollo(call) {
 async function mail(call) {
   const base = "/gmail/v1/users/me/";
   const mailbox = (path, options) => call(base + path, {as: "gmail", ...options});
-  const profile = await mailbox("profile");
-  requireThat(profile.emailAddress === "studio@field-notes.example", "demo mailbox");
-  call.omissions("profile", profile, ["messagesTotal", "threadsTotal", "historyId"]);
+  async function totals(messages, threads) {
+    const profile = await mailbox("profile");
+    call.omissions("profile", profile, ["messagesTotal", "threadsTotal", "historyId"]);
+    requireThat(profile.emailAddress === "studio@field-notes.example" && numberId(profile.historyId) &&
+      profile.messagesTotal === messages && profile.threadsTotal === threads, "mailbox totals or history ID");
+    return BigInt(profile.historyId);
+  }
+  const initial = await totals(0, 0);
+  const selected = await mailbox("profile?fields=emailAddress");
+  requireThat(selected.emailAddress === "studio@field-notes.example" && Object.keys(selected).length === 1, "profile projection");
   const messageId = "<contract@field-notes.example>";
   const raw = Buffer.from([
     "From: studio@field-notes.example", "To: guest@venue.example", "Date: Sun, 13 Dec 2026 10:00:00 +0000",
@@ -149,9 +156,13 @@ async function mail(call) {
   ].join("\r\n")).toString("base64url");
   const draft = await mailbox("drafts", {body: {message: {raw}}});
   requireThat(text(draft.id) && text(draft.message.id) && draft.message.labelIds.includes("DRAFT"), "draft resource");
+  const draftHistory = await totals(1, 1);
+  requireThat(draftHistory > initial, "draft history");
   await mailbox("messages/send", {body: {raw}, status: 404});
+  requireThat(await totals(1, 1) === draftHistory, "refused send changed history");
   const sent = await mailbox("messages/send", {as: "gmail-send", body: {raw}});
   requireThat(text(sent.id) && text(sent.threadId) && sent.id !== draft.message.id && sent.labelIds.includes("SENT"), "Sent resource");
+  requireThat(await totals(2, 2) > draftHistory, "Sent history");
   const full = await mailbox("messages/" + encodeURIComponent(sent.id) + "?format=full");
   requireThat(full.id === sent.id && full.threadId === sent.threadId && full.payload.mimeType === "text/plain" &&
     Buffer.from(full.payload.body.data, "base64url").toString("utf8") === sample, "Sent message body");
@@ -166,9 +177,23 @@ async function community(call) {
   const channel = "youtube", receipt = "workshop123";
   const api = (path, options) => call("/youtube/v3/" + path, {as: channel, ...options});
   await call("/__control/seed", {as: channel, body: {channel, receipt}});
-  const list = () => api("commentThreads?part=snippet&videoId=" + receipt + "&order=time&textFormat=plainText&maxResults=10");
+  const route = "commentThreads?part=snippet&videoId=" + receipt + "&order=time&textFormat=plainText&maxResults=";
+  const list = async (limit = 10, token = "") => {
+    const feed = await api(route + limit + (token ? "&pageToken=" + encodeURIComponent(token) : ""));
+    call.omissions("commentThreads", feed, ["kind", "etag", "pageInfo"]);
+    requireThat(feed.kind === "youtube#commentThreadListResponse" && text(feed.etag) && Array.isArray(feed.items) &&
+      feed.items.length <= limit && feed.pageInfo.totalResults === feed.items.length &&
+      feed.pageInfo.resultsPerPage === feed.items.length, "YouTube page metadata");
+    return feed;
+  };
   const feed = await list();
-  call.omissions("commentThreads", feed, ["kind", "etag", "pageInfo"]);
+  requireThat(feed.items.length === 2 && !feed.nextPageToken && (await list()).etag === feed.etag, "stable YouTube list");
+  const first = await list(1);
+  requireThat(text(first.nextPageToken) && first.items[0].id === feed.items[0].id, "YouTube first page");
+  const next = await list(1, first.nextPageToken);
+  requireThat(!next.nextPageToken && next.items[0].id === feed.items[1].id && next.items[0].id !== first.items[0].id,
+    "YouTube continuation");
+  await api(route + "2&pageToken=" + encodeURIComponent(first.nextPageToken), {status: 400});
   const [question, stop] = feed.items.map(row => row.snippet);
   const comment = question.topLevelComment;
   requireThat(question.videoId === receipt && question.canReply === true && text(comment.id) && count(question.totalReplyCount) &&
@@ -179,7 +204,7 @@ async function community(call) {
     "reply parent");
   await api("comments?part=snippet", {body, status: 400});
   const after = await list();
-  requireThat(after.items.find(row => row.snippet.topLevelComment.id === comment.id)?.snippet.totalReplyCount === question.totalReplyCount + 1 &&
+  requireThat(after.etag !== feed.etag && after.items.find(row => row.snippet.topLevelComment.id === comment.id)?.snippet.totalReplyCount === question.totalReplyCount + 1 &&
     after.items.find(row => row.snippet.topLevelComment.id === stop.topLevelComment.id)?.snippet.totalReplyCount === 0, "one threaded reply");
 }
 
@@ -189,12 +214,19 @@ async function social(call) {
   const me = (await x("users/me")).data;
   requireThat(numberId(me.id), "X owner");
   call.omissions("X user", me, ["name", "username"]);
-  const post = (await x("tweets", {body: {text: sample}, status: 201})).data;
-  requireThat(numberId(post.id) && post.text === sample, "X receipt");
+  const profile = (await x("users/me?user.fields=protected")).data;
+  requireThat(text(me.name) && text(me.username) && me.name === profile.name && me.username === profile.username &&
+    profile.id === me.id && profile.protected === false, "X identity defaults");
+  const copy = "Rehearsal gallery class 72.";
+  const post = (await x("tweets", {body: {text: copy}, status: 201})).data;
+  requireThat(numberId(post.id) && post.text === copy, "X receipt");
+  const unedited = row => Array.isArray(row.edit_history_tweet_ids) && row.edit_history_tweet_ids.length === 1 &&
+    row.edit_history_tweet_ids[0] === post.id;
+  const defaults = (await x("tweets/" + post.id)).data;
+  requireThat(defaults.id === post.id && defaults.text === copy && unedited(defaults), "X default lookup");
   const read = (await x("tweets/" + post.id + "?tweet.fields=author_id,public_metrics")).data;
   call.omissions("X post", read, ["text", "edit_history_tweet_ids"]);
-  requireThat(read.id === post.id && read.author_id === me.id && (!("text" in read) || read.text === sample) &&
-    (!("edit_history_tweet_ids" in read) || (Array.isArray(read.edit_history_tweet_ids) && read.edit_history_tweet_ids.includes(post.id))) &&
+  requireThat(read.id === post.id && read.author_id === me.id && read.text === copy && unedited(read) &&
     ["like_count", "retweet_count", "reply_count", "impression_count"].every(key => count(read.public_metrics[key])), "X owner and metrics");
   const ig = (path, options) => call("/v27.0/" + path, {as: "instagram", ...options});
   const owner = (await ig("me?fields=instagram_business_account")).instagram_business_account.id;
@@ -255,7 +287,8 @@ async function pinterest(call) {
   requireThat(numberId(user.id) && text(user.username) && board.id === "501" && board.owner.username === user.username &&
     board.privacy === "PUBLIC" && board.is_ads_only === false, "Pinterest public board");
   const body = {
-    board_id: board.id, title: "Studio sample", alt_text: "Black sample square", description: sample, link: "https://studio.example/",
+    board_id: board.id, title: "Rehearsal black sample", alt_text: "Black sample square",
+    description: "Rehearsal studio workshop 17.", link: "https://studio.example/",
     media_source: {source_type: "image_base64", content_type: "image/png",
       data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="},
   };
@@ -266,7 +299,7 @@ async function pinterest(call) {
     pin.is_owner === true && pin.media.media_type === "image", "Pin board and media linkage");
   const fields = ["title", "alt_text", "description", "link"];
   call.omissions("Pin", pin, fields);
-  requireThat(fields.every(key => !(key in pin) || pin[key] === body[key]), "Pin content mismatch");
+  requireThat(fields.every(key => pin[key] === body[key]) && !("media_source" in pin), "Pin content mismatch");
 }
 
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
@@ -357,6 +390,7 @@ async function check(name, probe, entry) {
       if (protectedRoute) await call(protectedRoute, {status: 401});
       await probe(call, report);
     });
+    requireThat(report.omittedFields.length === 0, "required fields omitted");
     report.pass = true;
   } catch (error) {
     report.error = error instanceof Mismatch ? error.message : "service unavailable or invalid response";

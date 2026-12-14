@@ -138,7 +138,29 @@ async function submitMessage(state: MailEmulator, sender: string, req: IncomingM
   json(res, fault === "malformed" ? {} : response);
 }
 
-async function handle(state: MailEmulator, sender: string, req: IncomingMessage, res: ServerResponse) {
+type ProfileClock = { revision: number; previous: string };
+
+function readProfile(state: MailEmulator, sender: string, clock: ProfileClock, query: URLSearchParams, res: ServerResponse) {
+  const messages = [...state.messages, ...state.drafts.map(draft => ({
+    id: draft.message.id, threadId: draft.message.threadId, labelIds: ["DRAFT"],
+  }))];
+  const current = fingerprint(messages.map(row => [row.id, row.threadId, row.labelIds]));
+  if (clock.previous !== current) {
+    clock.previous = current;
+    clock.revision++;
+  }
+  const profile = {
+    emailAddress: sender, historyId: String(clock.revision),
+    messagesTotal: new Set(messages.map(row => row.id)).size,
+    threadsTotal: new Set(messages.map(row => row.threadId)).size,
+  };
+  if (!query.size) return json(res, profile);
+  const fields = query.get("fields")?.split(",");
+  if (!fields || query.size !== 1 || !fields.every(key => Object.hasOwn(profile, key))) return json(res, {}, 400);
+  return json(res, Object.fromEntries(Object.entries(profile).filter(([key]) => fields.includes(key))));
+}
+
+async function handle(state: MailEmulator, sender: string, clock: ProfileClock, req: IncomingMessage, res: ServerResponse) {
   if (req.headersDistinct.host?.length !== 1 || "http://" + req.headers.host !== state.origin ||
     "origin" in req.headers || req.headers.cookie || req.headers["transfer-encoding"] || !req.url?.startsWith("/")) {
     return json(res, {}, 400);
@@ -156,7 +178,7 @@ async function handle(state: MailEmulator, sender: string, req: IncomingMessage,
   if (req.method === "POST" && req.url === base + "drafts") return createDraft(state, req, res);
   if (send) return submitMessage(state, sender, req, res);
   if (req.method !== "GET") return json(res, {}, 404);
-  if (pathname === base + "profile") return json(res, { emailAddress: sender });
+  if (pathname === base + "profile") return readProfile(state, sender, clock, searchParams, res);
   const id = pathname.split("/").at(-1);
   const format = searchParams.get("format");
   if (id && pathname === base + "threads/" + id && format === "metadata") {
@@ -179,8 +201,9 @@ async function handle(state: MailEmulator, sender: string, req: IncomingMessage,
 
 export async function startMailEmulator(sender = demoSender, port = 0): Promise<MailEmulator> {
   if (port !== 0 && (!Number.isSafeInteger(port) || port < 1024 || port > 65535)) throw new Error("Invalid mail emulator port");
+  const clock = { revision: 0, previous: "" };
   const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, (req, res) => {
-    void handle(state, sender, req, res).catch(() => json(res, {}, 400));
+    void handle(state, sender, clock, req, res).catch(() => json(res, {}, 400));
   });
   const close = () => new Promise<void>((resolve, reject) => {
     server.close(error => error ? reject(error) : resolve());

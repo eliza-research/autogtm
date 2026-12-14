@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Attribute responses and honor opt-outs"
 import { Schema as S } from "effect";
+import { canonical } from "./contacts.ts";
 import { classifyReply } from "./inbound.ts";
 import { fingerprint, requireThat } from "./ledger.ts";
 import { mailbox, messageId, providerId, type MailThread } from "./mail-mime.ts";
@@ -7,7 +8,7 @@ import { label, replyInput } from "./records.ts";
 
 const fields = S.Array(S.Struct({ name: S.NonEmptyString, value: S.String }));
 const envelope = { id: providerId, threadId: providerId, labelIds: S.optionalKey(S.Array(S.String)) };
-const metadata = S.Struct({ ...envelope, payload: S.Struct({ headers: fields }) });
+export const metadata = S.Struct({ ...envelope, payload: S.Struct({ headers: fields }) });
 export const inboxThread = S.Struct({ id: providerId, messages: S.Array(metadata).check(S.isMaxLength(100)) });
 const part = S.Struct({
   mimeType: S.String, filename: S.optionalKey(S.String), headers: S.optionalKey(fields),
@@ -19,7 +20,7 @@ const digest = S.String.check(S.isPattern(/^[a-f0-9]{64}$/));
 const signal = S.Literals(["stop", "report", "bounce", "decline", "minor"]);
 export const mailReview = S.Struct({
   id: digest, actionDigest: digest,
-  reason: S.Union([signal, S.Literals(["unresolved-parent", "invalid-ancestry", "unreadable"])]),
+  reason: S.Union([signal, S.Literals(["unresolved-parent", "invalid-ancestry", "ambiguous-envelope", "unreadable"])]),
 });
 export type MailReview = typeof mailReview.Type;
 
@@ -29,14 +30,15 @@ const relevant = new Set([
   "x-failed-recipients", "final-recipient", "original-recipient", "action", "status",
 ]);
 type Headers = Record<string, string>;
-type Candidate = { id: string; headers: Headers; daemon: boolean };
+type Candidate = { id: string; headers: Headers; daemon: boolean; reviewOnly: boolean };
 
-function headers(entries: typeof fields.Type) {
+function headers(entries: typeof fields.Type, reviewOnly = false) {
   const data: Headers = {};
   for (const field of entries) {
     const name = field.name.toLowerCase();
-    if (name !== name.trim() || /^(?:cc$|bcc$|resent-|list-id$|list-unsubscribe$)/.test(name)) return;
-    if (!relevant.has(name)) continue;
+    const shared = name === "cc" || name.startsWith("list-");
+    if (name !== name.trim() || /^(?:bcc$|resent-)/.test(name) || (shared && !reviewOnly)) return;
+    if (!shared && !relevant.has(name)) continue;
     const value = field.value.replaceAll(/\r?\n[ \t]+/g, " ").replaceAll("\t", " ");
     if (Object.hasOwn(data, name) || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return;
     data[name] = value.trim();
@@ -56,6 +58,36 @@ function pair(data: Headers, from: string, to: string) {
   return address(data.from) === from && address(data.to) === to &&
     ["sender", "reply-to"].every(key => !(key in data) || address(data[key]) === from) &&
     ["delivered-to", "x-original-to"].every(key => !(key in data) || address(data[key]) === to);
+}
+
+function recipients(value: string) {
+  if (!value) return;
+  const result: string[] = [];
+  let quoted = false, start = 0;
+  for (let i = 0; i <= value.length; i++) {
+    if (value[i] === '"') quoted = !quoted;
+    if (i < value.length && (quoted || value[i] !== ",")) continue;
+    const recipient = address(value.slice(start, i).trim());
+    if (!recipient || quoted) return;
+    result.push(canonical("email", recipient));
+    start = i + 1;
+  }
+  return result;
+}
+
+function reviewEnvelope(data: Headers, from: string, thread: MailThread) {
+  const author = canonical("email", from);
+  const owner = canonical("email", thread.sender);
+  if (author !== canonical("email", thread.target) || author === owner) return false;
+  const to = recipients(data.to);
+  const cc = "cc" in data ? recipients(data.cc) : [];
+  if (!to?.includes(owner) || !cc || new Set([...to, ...cc]).size !== to.length + cc.length) return false;
+  if ("reply-to" in data && !address(data["reply-to"])) return false;
+  return ["sender", "delivered-to", "x-original-to"].every(key => {
+    if (!(key in data)) return true;
+    const route = address(data[key]);
+    return !!route && canonical("email", route) === (key === "sender" ? author : owner);
+  });
 }
 
 function references(data: Headers) {
@@ -84,22 +116,25 @@ function recipient(data: Headers, target: string) {
     ["final-recipient", "original-recipient"].every(name => !(name in data) || /^rfc822;\s*(\S+)$/i.exec(data[name])?.[1] === target);
 }
 
-function candidate(item: typeof metadata.Type, thread: MailThread): Candidate | undefined {
+function candidate(item: typeof metadata.Type, thread: MailThread, reviewOnly = false): Candidate | undefined {
   if (item.threadId !== thread.threadId || item.labelIds?.some(label => label === "SENT" || label === "DRAFT")) return;
   if (item.payload.headers.some(field => /^authentication-results$/i.test(field.name) && /\bdmarc\s*=\s*fail\b/i.test(field.value))) return;
-  const data = headers(item.payload.headers);
+  const data = headers(item.payload.headers, reviewOnly);
   if (!data || !recipient(data, thread.target)) return;
   const from = address(data.from);
-  if (!from || from === thread.sender || !pair(data, from, thread.sender)) return;
+  if (!from || from === thread.sender) return;
   const daemon = /^(?:mailer-daemon|postmaster)@/i.test(from);
-  if (daemon) {
+  if (reviewOnly) {
+    if (daemon || !reviewEnvelope(data, from, thread)) return;
+  } else if (!pair(data, from, thread.sender)) return;
+  else if (daemon) {
     if (!data["x-failed-recipients"] && !data["final-recipient"] &&
       !/\bdelivery-status\b/i.test(data["content-type"] ?? "")) return;
   } else if (from !== thread.target) return;
-  return { id: item.id, headers: data, daemon };
+  return { id: item.id, headers: data, daemon, reviewOnly };
 }
 
-function boundMessages(inbox: typeof inboxThread.Type, thread: MailThread) {
+function boundMessages(inbox: typeof inboxThread.Type, thread: MailThread, review: boolean) {
   const { messages } = inbox;
   requireThat(inbox.id === thread.threadId && messages.every(row => row.threadId === inbox.id) &&
     new Set(messages.map(row => row.id)).size === messages.length, "Gmail returned inconsistent thread metadata");
@@ -110,11 +145,16 @@ function boundMessages(inbox: typeof inboxThread.Type, thread: MailThread) {
   });
   requireThat(sent.length === 1, "No unique sent message matches the saved thread and recipient");
   const matches = new Map<Candidate, string[] | undefined>();
+  const safety: Candidate[] = [];
   const seen = new Set([thread.messageId]);
   const ambiguous = new Set<string>();
   for (const item of messages) {
     const match = candidate(item, thread);
-    if (!match) continue;
+    if (!match) {
+      const other = review && candidate(item, thread, true);
+      if (other) safety.push(other);
+      continue;
+    }
     const id = match.headers["message-id"];
     if (S.is(messageId)(id)) {
       if (seen.has(id)) ambiguous.add(id);
@@ -122,7 +162,7 @@ function boundMessages(inbox: typeof inboxThread.Type, thread: MailThread) {
     }
     matches.set(match, references(match.headers));
   }
-  return { matches, ambiguous };
+  return { matches, ambiguous, safety };
 }
 
 function decode(data: string) {
@@ -148,6 +188,17 @@ function replySubject(value: string) {
       });
     if (S.is(label)(subject)) return subject;
   } catch { return; }
+}
+
+// spec/engine/index.md, "Story: Review one exact action before release"
+export function sentIdentity(item: typeof metadata.Type, expected: Pick<MailThread, "sender" | "target" | "subject">) {
+  const data = headers(item.payload.headers);
+  requireThat(item.labelIds?.includes("SENT") && !item.labelIds.includes("DRAFT") && data &&
+    pair(data, expected.sender, expected.target) && S.is(messageId)(data["message-id"]) &&
+    replySubject(data.subject) === expected.subject && !("references" in data || "in-reply-to" in data) &&
+    !item.payload.headers.some(field => /^(?:x-unsent|content-disposition|auto-submitted)$/iu.test(field.name)),
+  "The Gmail Sent envelope differs from the reviewed email");
+  return data["message-id"];
 }
 
 function collect(node: typeof part.Type, type: string, results: string[], depth = 0) {
@@ -183,7 +234,7 @@ function deliveryStatus(data: Headers, parts: string[], target: string) {
 }
 
 function readReply(thread: MailThread, expected: Candidate, message: typeof fullMessage.Type) {
-  const actual = candidate(message, thread);
+  const actual = candidate(message, thread, expected.reviewOnly);
   if (!actual || fingerprint(actual) !== fingerprint(expected)) return;
   const parts: string[] = [];
   collect(message.payload, actual.daemon ? "message/delivery-status" : "text/plain", parts);
@@ -202,7 +253,7 @@ export async function readThread(
   inbox: typeof inboxThread.Type, thread: MailThread, fetchMessage: (id: string) => Promise<typeof fullMessage.Type>,
   onReview?: (entry: MailReview) => void,
 ) {
-  const { matches, ambiguous } = boundMessages(inbox, thread);
+  const { matches, ambiguous, safety } = boundMessages(inbox, thread, !!onReview);
   const paths = new Map<string, string[]>();
   if (!ambiguous.has(thread.messageId)) paths.set(thread.messageId, [thread.messageId]);
   const replies: (typeof replyInput.Type)[] = [];
@@ -230,6 +281,7 @@ export async function readThread(
     if (matches.size === before) break;
   }
   if (onReview) {
+    for (const item of safety) matches.set(item, undefined);
     for (const [item, ids] of matches) {
       const id = item.headers["message-id"];
       if (id === thread.messageId) {
@@ -243,7 +295,8 @@ export async function readThread(
       }
       const kind = classifyReply({ ...reply, channel: "email", text: reply.body });
       const invalid = !ids || !S.is(messageId)(id) || ambiguous.has(id) || ambiguous.has(thread.messageId);
-      if (S.is(signal)(kind) && (kind !== "bounce" || item.daemon)) skip(item, kind);
+      if (item.reviewOnly) skip(item, kind === "stop" || kind === "report" || kind === "minor" ? kind : "ambiguous-envelope");
+      else if (S.is(signal)(kind) && (kind !== "bounce" || item.daemon)) skip(item, kind);
       else skip(item, invalid ? "invalid-ancestry" : "unresolved-parent");
     }
   }

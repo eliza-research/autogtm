@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-+i0ukM9vb2DtEeVJaXjsVN93Sa7KY8VOT+J7saz+9fQ='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-CN+YKRJCIv55FPybxew6wEhZ/tOGQziTiAORKHox/oI='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -66,7 +66,19 @@ h2 { font-size: 1.0625rem; font-weight: 660; line-height: 1.35; letter-spacing: 
 .overview, .work { display: grid; grid-template-columns: 1.35fr 1fr; gap: var(--space) }
 .work:has(tbody tr:nth-child(10)) { grid-template-columns: 1fr }
 section { scroll-margin-top: 1rem }
-.panel, .overview section { border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); box-shadow: 0 2px 4px #24205805 }
+.panel, .highlights, .overview section { border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); box-shadow: 0 2px 4px #24205805 }
+.highlights { overflow: hidden; font-size: .8125rem }
+.highlights > div, .highlights li > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .2rem .5rem }
+.highlights > div { padding: 1rem var(--gutter); align-items: center }
+.highlights ul { padding: 0; display: flex; flex-wrap: wrap; gap: 1px; background: var(--border); border-top: 1px solid var(--border); list-style: none }
+.highlights li { flex: 1 0 21%; background: var(--card); padding: 1rem var(--gutter) 1.15rem }
+.highlights h3 { font-size: .9375rem; letter-spacing: -.02em; margin: 0 }
+.highlights p, .highlights time { color: var(--quiet) }
+.highlights time, .highlights dt { font-size: .75rem }
+.highlights li p { margin: .4rem 0 .75rem }
+.highlights strong { font-size: 1.875rem; line-height: 1.2; letter-spacing: -.04em; color: var(--primary); margin-right: .25rem; vertical-align: middle }
+.highlights dl { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .3rem .625rem; max-width: 17rem }
+.highlights dd { font-size: .975rem; letter-spacing: 0 }
 .overview section { display: flex; flex-direction: column; gap: 1.4rem; padding: var(--gutter) }
 .overview .growth {
   color: white;
@@ -115,6 +127,7 @@ td b { font-weight: 610 }
 .measure b { width: 3ch; min-width: fit-content }
 #video .measure b { width: 7ch }
 #channels tr > :nth-child(n+2), #video tr > :nth-child(n+3) { text-align: right }
+#channels tr > :not(:first-child, :last-child) { padding-inline: .35rem }
 #pipeline tr > :last-child { width: 34% }
 .status { display: block; border-radius: .45rem; padding: .2rem .55rem }
 .active { background: var(--accent); color: #4435bd }
@@ -122,7 +135,13 @@ td b { font-weight: 610 }
 .warn { background: #fff1d9; color: #864208 }
 .muted { background: #eff0f6; color: #53576c }
 footer { justify-content: space-between; padding-block: 1.25rem 2rem }
+@media (min-width: 58rem) {
+  .highlights li:only-child { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; gap: var(--space) }
+  .highlights li:only-child > div { display: block }
+  .highlights li:only-child p { margin: 0 }
+}
 @media (max-width: 58rem) {
+  .highlights li { flex-basis: 46% }
   header .wrap { flex-wrap: wrap; gap: .25rem; padding-top: .8rem }
   nav { order: 1; width: 100%; justify-content: space-between; gap: .5rem }
   .overview, .work { grid-template-columns: 1fr }
@@ -132,6 +151,15 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
   .finance dl div:nth-child(n) { padding-block: 0; border: 0 }
 }
 @media (max-width: 40rem) {
+  .highlights > div, .highlights li { padding: .875rem }
+  .highlights li > div { display: block }
+  .highlights p { font-size: .75rem }
+  .highlights strong { display: block; margin: 0 }
+  .highlights li p { min-height: 4.5rem; margin: .375rem 0 }
+  .highlights dl { display: grid; grid-template-columns: 1fr; gap: .125rem }
+  .highlights dl div { display: flex; align-items: baseline; justify-content: space-between; gap: .25rem }
+  .highlights dt { margin: 0 }
+  .highlights dd { font-size: .875rem }
   .intro, .alerts { flex-direction: column; align-items: stretch; gap: 1rem }
   .alerts { gap: .4rem; padding: .875rem 1rem }
   .alerts ul { border: 0; padding: 0 0 0 1.9rem }
@@ -200,8 +228,22 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
 <section class="alerts" aria-label="Alerts">
 <h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v4 M12 17h.01"/></svg>Needs attention</h2>
 <ul><li>Reconcile boost-042 before retrying this account.</li></ul></section>
+<section class="highlights" aria-labelledby="highlights-title" data-story='spec/engine/index.md, "Story: Produce and track marketing videos"' data-quint="videoHighlight">
+<div><h2 id="highlights-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M10 9l5 3-5 3z"/></svg>Video by channel</h2>
+<p>Latest sample per channel · View definitions vary · — = unknown</p></div>
+<ul><li>
+<div><h3>Meta Ads</h3><time datetime="2026-12-13T16:20:00.000Z" title="Dec 13, 2026, 16:20:00 UTC">Dec 13, 2026</time></div>
+<p><strong>1,420</strong> Reported video views</p>
+<dl><div><dt>Likes</dt><dd>34</dd></div><div><dt>Comments</dt><dd>6</dd></div><div><dt>Shares</dt><dd>3</dd></div></dl>
+</li>
+<li>
+<div><h3>YouTube</h3><time datetime="2026-12-13T16:22:00.000Z" title="Dec 13, 2026, 16:22:00 UTC">Dec 13, 2026</time></div>
+<p><strong>6,780</strong> Video views</p>
+<dl><div><dt>Likes</dt><dd>52</dd></div><div><dt>Comments</dt><dd>3</dd></div><div><dt>Shares</dt><dd>—</dd></div></dl>
+</li></ul>
+</section>
 <div class="overview">
-<section class="growth" aria-label="Growth">
+<section class="growth" aria-label="Growth" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="responseBase">
 <h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17l7-7 4 4 8-9 M14 5h7v7"/></svg>Growth</h2>
 <div class="outreach">
 <div class="rate">
@@ -209,20 +251,31 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
 <circle cx="54" cy="54" r="49" stroke="currentColor" opacity=".2"/>
 <circle cx="54" cy="54" r="49" stroke="currentColor" transform="rotate(-90 54 54)" pathLength="10000" stroke-dasharray="1875 10000"/>
 </svg><strong>18.75%</strong><span>Response rate</span></div>
-<dl><div><dt>Recipients</dt><dd>1,248</dd></div><div><dt>Replies</dt><dd>234</dd></div><div><dt>Positive</dt><dd>86</dd></div><div><dt>Stopped</dt><dd>12</dd></div></dl>
+<dl><div><dt>Recipients</dt><dd>1,248</dd></div><div><dt>Responders</dt><dd>234</dd></div><div><dt>Positive responders</dt><dd>86</dd></div><div><dt>Stopped</dt><dd>12</dd></div><div><dt>Human replies</dt><dd>251</dd></div><div><dt>Replies in review</dt><dd>0</dd></div></dl>
 </div>
 </section>
-<section class="finance" aria-label="Spend and revenue">
+<section class="finance" aria-label="Spend and revenue" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="capCharge">
 <h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8H5a2 2 0 0 1 0-4h12v4 M3 6v12a2 2 0 0 0 2 2h15V8 M21 12h-5a2 2 0 0 0 0 4h5z"/></svg>Spend &amp; revenue <span>USD</span></h2>
-<dl><div><dt>Spend</dt><dd>$842.50</dd></div><div><dt>Reserved</dt><dd>$120.00</dd></div><div><dt>Revenue</dt><dd>$14,600.00</dd></div><div><dt>Committed</dt><dd>$0.00</dd></div></dl>
+<dl><div><dt>Measured spend</dt><dd>$842.50</dd></div><div><dt>Budget exposure</dt><dd>$1,020.00</dd></div><div><dt>Revenue</dt><dd>$14,600.00</dd></div><div><dt>Committed</dt><dd>$0.00</dd></div></dl>
+
+<p>All-time exposure includes <strong>$120.00</strong> in pending reservations. Each confirmed placement counts at the higher of its authorized and measured costs.</p>
+
+</section>
+<section aria-label="Work queue" data-story='spec/engine/index.md, "Story: Coordinate parallel agents"' data-quint="agendaPriority">
+<h2>Work queue</h2>
+<dl><div><dt>Queue items</dt><dd>12</dd></div><div><dt>Safety checks</dt><dd>1</dd></div><div><dt>Check receipts</dt><dd>2</dd></div><div><dt>Publishing</dt><dd>3</dd></div></dl>
+</section>
+<section aria-label="Growth experiments" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="experimentDecision">
+<h2>Growth experiments</h2>
+<dl><div><dt>Stop</dt><dd>1</dd></div><div><dt>On hold</dt><dd>3</dd></div><div><dt>Review results</dt><dd>2</dd></div><div><dt>Descriptive</dt><dd>1</dd></div></dl>
 </section>
 </div>
 <section class="panel" id="audiences" aria-labelledby="audiences-title">
 <h2 id="audiences-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5"/></svg>Audience experiments <span class="count">2</span></h2>
 <table aria-label="Audience experiments">
-<thead><tr><th scope="col">Audience</th><th scope="col">Campaign</th><th scope="col">Recipients</th><th scope="col">Replies</th><th scope="col">Positive</th><th scope="col">Spend</th><th scope="col">Goal</th><th scope="col">Results</th></tr></thead>
-<tbody><tr><td><span class="field" aria-hidden="true">Audience</span><b>Independent creators</b><br>A sample edit helps creators publish their first clip.</td><td><span class="field" aria-hidden="true">Campaign</span>studio-trial</td><td><span class="field" aria-hidden="true">Recipients</span>848</td><td><span class="field" aria-hidden="true">Replies</span>179</td><td><span class="field" aria-hidden="true">Positive</span>68</td><td><span class="field" aria-hidden="true">Spend</span>$512.50</td><td><span class="field" aria-hidden="true">Goal</span>Activation</td><td><span class="field" aria-hidden="true">Results</span>37</td></tr>
-<tr><td><span class="field" aria-hidden="true">Audience</span><b>Agency editors</b><br>A shared review helps teams request a trial.</td><td><span class="field" aria-hidden="true">Campaign</span>team-review</td><td><span class="field" aria-hidden="true">Recipients</span>400</td><td><span class="field" aria-hidden="true">Replies</span>55</td><td><span class="field" aria-hidden="true">Positive</span>18</td><td><span class="field" aria-hidden="true">Spend</span>$330.00</td><td><span class="field" aria-hidden="true">Goal</span>Meeting</td><td><span class="field" aria-hidden="true">Results</span>8</td></tr></tbody>
+<thead><tr><th scope="col">Audience</th><th scope="col">Campaign</th><th scope="col">Recipients</th><th scope="col">Replies</th><th scope="col">Positive</th><th scope="col">Measured spend</th><th scope="col">Budget exposure</th><th scope="col">Goal</th><th scope="col">Results</th></tr></thead>
+<tbody><tr><td><span class="field" aria-hidden="true">Audience</span><b>Independent creators</b><br>A sample edit helps creators publish their first clip.</td><td><span class="field" aria-hidden="true">Campaign</span>studio-trial</td><td><span class="field" aria-hidden="true">Recipients</span>848</td><td><span class="field" aria-hidden="true">Replies</span>179</td><td><span class="field" aria-hidden="true">Positive</span>68</td><td><span class="field" aria-hidden="true">Measured spend</span>$512.50</td><td><span class="field" aria-hidden="true">Budget exposure</span>$640.00</td><td><span class="field" aria-hidden="true">Goal</span>Activation</td><td><span class="field" aria-hidden="true">Results</span>37</td></tr>
+<tr><td><span class="field" aria-hidden="true">Audience</span><b>Agency editors</b><br>A shared review helps teams request a trial.</td><td><span class="field" aria-hidden="true">Campaign</span>team-review</td><td><span class="field" aria-hidden="true">Recipients</span>400</td><td><span class="field" aria-hidden="true">Replies</span>55</td><td><span class="field" aria-hidden="true">Positive</span>18</td><td><span class="field" aria-hidden="true">Measured spend</span>$330.00</td><td><span class="field" aria-hidden="true">Budget exposure</span>$380.00</td><td><span class="field" aria-hidden="true">Goal</span>Meeting</td><td><span class="field" aria-hidden="true">Results</span>8</td></tr></tbody>
 </table>
 </section>
 <section class="panel" id="analytics" aria-labelledby="analytics-title">
@@ -237,12 +290,12 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
 <section class="panel" id="channels" aria-labelledby="channels-title">
 <h2 id="channels-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z"/></svg>Channel performance <span class="count">5</span></h2>
 <table aria-label="Channel performance">
-<thead><tr><th scope="col">Channel</th><th scope="col">Confirmed</th><th scope="col">Replies</th><th scope="col">Views</th><th scope="col">Likes</th><th scope="col">Comments</th><th scope="col">Shares</th><th scope="col">Clicks</th><th scope="col">Conversions</th><th scope="col">Spend</th></tr></thead>
-<tbody><tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 6l9 7 9-7"/></svg><b>Email</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>912</td><td><span class="field" aria-hidden="true">Replies</span>172</td><td><span class="field" aria-hidden="true">Views</span>0</td><td><span class="field" aria-hidden="true">Likes</span>—</td><td><span class="field" aria-hidden="true">Comments</span>—</td><td><span class="field" aria-hidden="true">Shares</span>—</td><td><span class="field" aria-hidden="true">Clicks</span>0</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="58.536585365853654%" height="6" rx="3" fill="currentColor"/></svg><b>48</b></div></td><td><span class="field" aria-hidden="true">Spend</span>$0.00</td></tr>
-<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 5 21 M19 3l-4 18 M4 9h18 M2 15h18"/></svg><b>LinkedIn</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>336</td><td><span class="field" aria-hidden="true">Replies</span>62</td><td><span class="field" aria-hidden="true">Views</span>0</td><td><span class="field" aria-hidden="true">Likes</span>162</td><td><span class="field" aria-hidden="true">Comments</span>47</td><td><span class="field" aria-hidden="true">Shares</span>9</td><td><span class="field" aria-hidden="true">Clicks</span>0</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="35.36585365853659%" height="6" rx="3" fill="currentColor"/></svg><b>29</b></div></td><td><span class="field" aria-hidden="true">Spend</span>$0.00</td></tr>
-<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h5l12-5v16L8 15H3z M8 9v6l2 6H6l-2-6"/></svg><b>Google Ads</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>3</td><td><span class="field" aria-hidden="true">Replies</span>0</td><td><span class="field" aria-hidden="true">Views</span>24,180</td><td><span class="field" aria-hidden="true">Likes</span>213</td><td><span class="field" aria-hidden="true">Comments</span>8</td><td><span class="field" aria-hidden="true">Shares</span>51</td><td><span class="field" aria-hidden="true">Clicks</span>958</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="100%" height="6" rx="3" fill="currentColor"/></svg><b>82</b></div></td><td><span class="field" aria-hidden="true">Spend</span>$524.00</td></tr>
-<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h5l12-5v16L8 15H3z M8 9v6l2 6H6l-2-6"/></svg><b>Meta Ads</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>2</td><td><span class="field" aria-hidden="true">Replies</span>0</td><td><span class="field" aria-hidden="true">Views</span>16,820</td><td><span class="field" aria-hidden="true">Likes</span>34</td><td><span class="field" aria-hidden="true">Comments</span>6</td><td><span class="field" aria-hidden="true">Shares</span>3</td><td><span class="field" aria-hidden="true">Clicks</span>584</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="67.07317073170732%" height="6" rx="3" fill="currentColor"/></svg><b>55</b></div></td><td><span class="field" aria-hidden="true">Spend</span>$318.50</td></tr>
-<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M10 9l5 3-5 3z"/></svg><b>YouTube</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>2</td><td><span class="field" aria-hidden="true">Replies</span>0</td><td><span class="field" aria-hidden="true">Views</span>9,420</td><td><span class="field" aria-hidden="true">Likes</span>64</td><td><span class="field" aria-hidden="true">Comments</span>3</td><td><span class="field" aria-hidden="true">Shares</span>8</td><td><span class="field" aria-hidden="true">Clicks</span>0</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="14.634146341463413%" height="6" rx="3" fill="currentColor"/></svg><b>12</b></div></td><td><span class="field" aria-hidden="true">Spend</span>$0.00</td></tr></tbody>
+<thead><tr><th scope="col">Channel</th><th scope="col">Confirmed</th><th scope="col">Responders</th><th scope="col">Replies in review</th><th scope="col">Latest video views</th><th scope="col">Impressions</th><th scope="col">Likes</th><th scope="col">Comments</th><th scope="col">Shares</th><th scope="col">Clicks</th><th scope="col">Conversions</th><th scope="col">Measured spend</th><th scope="col">Budget exposure</th></tr></thead>
+<tbody><tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 6l9 7 9-7"/></svg><b>Email</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>912</td><td><span class="field" aria-hidden="true">Responders</span>172</td><td><span class="field" aria-hidden="true">Replies in review</span>0</td><td><span class="field" aria-hidden="true">Latest video views</span>—</td><td><span class="field" aria-hidden="true">Impressions</span>—</td><td><span class="field" aria-hidden="true">Likes</span>—</td><td><span class="field" aria-hidden="true">Comments</span>—</td><td><span class="field" aria-hidden="true">Shares</span>—</td><td><span class="field" aria-hidden="true">Clicks</span>0</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="58.536585365853654%" height="6" rx="3" fill="currentColor"/></svg><b>48</b></div></td><td><span class="field" aria-hidden="true">Measured spend</span>Unknown</td><td><span class="field" aria-hidden="true">Budget exposure</span>$0.00</td></tr>
+<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 5 21 M19 3l-4 18 M4 9h18 M2 15h18"/></svg><b>LinkedIn</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>336</td><td><span class="field" aria-hidden="true">Responders</span>62</td><td><span class="field" aria-hidden="true">Replies in review</span>0</td><td><span class="field" aria-hidden="true">Latest video views</span>—</td><td><span class="field" aria-hidden="true">Impressions</span>—</td><td><span class="field" aria-hidden="true">Likes</span>162</td><td><span class="field" aria-hidden="true">Comments</span>47</td><td><span class="field" aria-hidden="true">Shares</span>9</td><td><span class="field" aria-hidden="true">Clicks</span>0</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="35.36585365853659%" height="6" rx="3" fill="currentColor"/></svg><b>29</b></div></td><td><span class="field" aria-hidden="true">Measured spend</span>Unknown</td><td><span class="field" aria-hidden="true">Budget exposure</span>$0.00</td></tr>
+<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h5l12-5v16L8 15H3z M8 9v6l2 6H6l-2-6"/></svg><b>Google Ads</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>3</td><td><span class="field" aria-hidden="true">Responders</span>0</td><td><span class="field" aria-hidden="true">Replies in review</span>0</td><td><span class="field" aria-hidden="true">Latest video views</span>—</td><td><span class="field" aria-hidden="true">Impressions</span>24,180</td><td><span class="field" aria-hidden="true">Likes</span>213</td><td><span class="field" aria-hidden="true">Comments</span>8</td><td><span class="field" aria-hidden="true">Shares</span>51</td><td><span class="field" aria-hidden="true">Clicks</span>958</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="100%" height="6" rx="3" fill="currentColor"/></svg><b>82</b></div></td><td><span class="field" aria-hidden="true">Measured spend</span>$524.00</td><td><span class="field" aria-hidden="true">Budget exposure</span>$550.00</td></tr>
+<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h5l12-5v16L8 15H3z M8 9v6l2 6H6l-2-6"/></svg><b>Meta Ads</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>2</td><td><span class="field" aria-hidden="true">Responders</span>0</td><td><span class="field" aria-hidden="true">Replies in review</span>0</td><td><span class="field" aria-hidden="true">Latest video views</span>1,420</td><td><span class="field" aria-hidden="true">Impressions</span>16,820</td><td><span class="field" aria-hidden="true">Likes</span>34</td><td><span class="field" aria-hidden="true">Comments</span>6</td><td><span class="field" aria-hidden="true">Shares</span>3</td><td><span class="field" aria-hidden="true">Clicks</span>584</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="67.07317073170732%" height="6" rx="3" fill="currentColor"/></svg><b>55</b></div></td><td><span class="field" aria-hidden="true">Measured spend</span>$318.50</td><td><span class="field" aria-hidden="true">Budget exposure</span>$470.00</td></tr>
+<tr><td><span class="field" aria-hidden="true">Channel</span><div class="channel"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M10 9l5 3-5 3z"/></svg><b>YouTube</b></div></td><td><span class="field" aria-hidden="true">Confirmed</span>2</td><td><span class="field" aria-hidden="true">Responders</span>0</td><td><span class="field" aria-hidden="true">Replies in review</span>0</td><td><span class="field" aria-hidden="true">Latest video views</span>6,780</td><td><span class="field" aria-hidden="true">Impressions</span>—</td><td><span class="field" aria-hidden="true">Likes</span>64</td><td><span class="field" aria-hidden="true">Comments</span>3</td><td><span class="field" aria-hidden="true">Shares</span>8</td><td><span class="field" aria-hidden="true">Clicks</span>0</td><td><span class="field" aria-hidden="true">Conversions</span><div class="measure"><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="14.634146341463413%" height="6" rx="3" fill="currentColor"/></svg><b>12</b></div></td><td><span class="field" aria-hidden="true">Measured spend</span>Unknown</td><td><span class="field" aria-hidden="true">Budget exposure</span>$0.00</td></tr></tbody>
 </table>
 </section>
 <section class="panel" id="video" aria-labelledby="video-title">

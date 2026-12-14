@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
 import { Schema as S } from "effect";
+import { acquisitionOwners } from "./acquisition.ts";
 import { adAllowed, capCharge, responseBase } from "../gen/engine.ts";
 import { queuePressurePaused } from "../gen/engine__marketingPolicy.ts";
 import { active } from "./authority.ts";
@@ -64,24 +65,8 @@ function externalOutcomes(tables: Tables, campaign: string) {
   return { ftcFailCount, attestedCpaCents, invalidSignals };
 }
 
-const conversions = new Set(["signup", "activation", "sale", "hire", "funded"]);
-
 export function acquisitions(tables: Tables, confirmed: Map<string, Action>) {
-  const results = tables.results.list().filter(result => confirmed.has(result.actionId));
-  const refunded = new Map<string, number>();
-  for (const result of results) {
-    if (result.event === "refund" && result.originalId) {
-      refunded.set(result.originalId, add(refunded.get(result.originalId) ?? 0, result.valueCents ?? 0));
-    }
-  }
-  const acquired = new Set<string>();
-  for (const result of results) {
-    if (!conversions.has(result.event)) continue;
-    if (result.event === "sale" && (refunded.get(result.id) ?? 0) >= (result.valueCents ?? 0)) continue;
-    const recipient = confirmed.get(result.actionId)?.packet.contactId;
-    acquired.add(recipient ? "contact:" + recipient : "action:" + result.actionId);
-  }
-  return acquired.size;
+  return new Set(acquisitionOwners(confirmed, tables.results.list()).values()).size;
 }
 
 // spec/engine/marketingPolicy.md, "Story: Enforce anti-fraud payout caps, BD deal bounds, and bandit eligibility"

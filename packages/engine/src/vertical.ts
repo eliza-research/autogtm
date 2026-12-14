@@ -127,6 +127,23 @@ export function importJobs(value: unknown) {
   return jobs;
 }
 
+// spec/engine/index.md, "Story: Discover open roles on a public job board"
+const attributes = S.Struct({
+  workplaceType: nullable, isRemote: opt(S.NullOr(S.Boolean)), employmentType: nullable, country: nullable,
+  categories: opt(S.NullOr(S.Struct({ commitment: nullable }))),
+});
+
+export function jobContext(value: unknown) {
+  const decoded = S.decodeUnknownOption(attributes)(value);
+  if (decoded._tag === "None") return;
+  const row = decoded.value;
+  const workplace = plain(row.workplaceType) || (row.isRemote ? "Remote" : "");
+  const employment = plain(row.employmentType) || plain(row.categories?.commitment);
+  const country = plain(row.country);
+  if (!workplace && !employment && !country) return;
+  return { ...(workplace ? { workplace } : {}), ...(employment ? { employment } : {}), ...(country ? { country } : {}) };
+}
+
 const evidence = S.Struct({ source: field, fact: field, observedOn: field });
 const finding = S.Struct({ ...evidence.fields, confirmed: flag });
 const event = S.Struct({ ...evidence.fields, on: field });

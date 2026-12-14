@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema as S } from "effect";
 import { createEmulatorControlClient } from "vibestack/emulate";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, aroundAll, beforeEach, expect, it } from "vitest";
 import { apolloSearch, startApolloEmulator } from "../src/apollo.ts";
 import { Workspace } from "../src/engine.ts";
+import type { ResearchBrowser } from "../src/research.ts";
 import { parse } from "../src/ledger.ts";
 import { marketMap } from "../src/market-map.ts";
 import { brief, limits, prospect } from "../src/records.ts";
@@ -21,13 +22,21 @@ const url = "https://market.example/about";
 const text = "Our independent venue in Brooklyn offers guided walks.";
 const html = "<h1>Fictional Market</h1><p>" + text + "</p><nav><a href='/team'>Team</a>" +
   "<a href='https://www.linkedin.com/company/fictional-market'>LinkedIn</a><a href='https://instagram.com/market'>Instagram</a></nav>";
+let browser: ResearchBrowser;
+aroundAll(run => Workspace.withResearchBrowser(shared => {
+  browser = shared;
+  return run();
+}));
 let w: Workspace;
 beforeEach(() => {
-  w = new Workspace(":memory:");
+  w = new Workspace(":memory:", true, browser);
   w.create(launch);
   w.run(id, "advance", { milliseconds: 0 });
 });
-afterEach(() => w.close());
+afterEach(() => {
+  w.close();
+  expect(browser.activeContexts).toBe(0);
+});
 
 it("maps only selected first-party facts and groups unblocked contacts without leaking private routes or creating records", async () => {
   const [page] = await w.research(id, { url, html: html + "<p>Guided walks booking 212 555 0123</p>" +
@@ -130,7 +139,7 @@ it("prepares an exact organization and title search and spends no credits when a
 
 it("keeps supplied HTML separate from live first-party observations without accessing the network", async () => {
   const dir = mkdtempSync(join(tmpdir(), "market-map-"));
-  const local = new Workspace(join(dir, "live.sqlite"), false);
+  const local = new Workspace(join(dir, "live.sqlite"), false, browser);
   try {
     local.create(launch);
     await local.research(id, { url, html });

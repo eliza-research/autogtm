@@ -1,7 +1,8 @@
+import { audienceMatch, pageReelEligible } from "../gen/engine.ts";
+import { requirePageReelReceipt } from "./page-reel-store.ts";
 import { currentBrief, revisionHash } from "./revisions.ts";
 import { Schema as S } from "effect";
-import { audienceMatch } from "../gen/engine.ts";
-import { apply, distinctSentProof, mayReconcile, decodeEvent, decodeState, initial, publishable, sameAccount } from "../gen/engine.store.ts";
+import { apply, pinEligible, xVideoEligible, distinctSentProof, mayReconcile, decodeEvent, decodeState, initial, publishable, sameAccount } from "../gen/engine.store.ts";
 import { canSendOutreach } from "../gen/engine__marketingPolicy.ts";
 import { requireCampaignEvidence } from "./agents.ts";
 import { checkTracking } from "./analytics.ts";
@@ -46,7 +47,7 @@ function checkOriginal(tables: Tables, packet: Action["packet"]) {
 }
 
 // spec/engine/index.md, "Story: Review one exact action before release"
-export function propose(tables: Tables, productId: string, value: unknown, at: number, simulated: boolean, community?:typeof communityBinding.Type) {
+export function previewAction(tables: Tables, productId: string, value: unknown, at: number, simulated: boolean, community?:typeof communityBinding.Type) {
   const input = parse(draft, value);
   requireThat(!tables.actions.find(input.id), "Action ID already used");
   const account = tables.accounts.get(input.accountId);
@@ -63,10 +64,33 @@ export function propose(tables: Tables, productId: string, value: unknown, at: n
   requireThat(input.kind !== "ad" || input.amountCents, "Ad budget is missing");
   requireThat(!input.channel.endsWith("-ads") || ["ad","research","archive"].includes(input.kind), "Use a capped ad buy");
   requireThat(!input.amountCents || input.kind === "ad" || input.kind === "submit", "Unexpected charge");
+  const pin = input.provider && input.channel === "pinterest";
+  const pageReel = !!(input.provider && input.channel === "facebook" && input.asset);
+  const xVideo = !!(input.provider && input.channel === "x" && input.asset);
+  requireThat(pin || (input.altText === undefined && input.link === undefined && (xVideo || pageReel || input.original === undefined)),
+    "Pin metadata is restricted to Pinterest. Only X videos and Facebook Page Reels also accept original footage confirmation.");
   if (input.provider) {
-    requireThat(input.kind === "post" && account.providerId && ["x","instagram","facebook","bluesky","mastodon","youtube","tiktok"].includes(input.channel),
+    requireThat(input.kind === "post" && account.providerId && ["x","instagram","facebook","bluesky","mastodon","youtube","tiktok","threads","linkedin","pinterest"].includes(input.channel),
       "Automatic publishing requires an eligible provider and account");
-    if (input.channel === "youtube") {
+    requireThat(simulated || input.channel !== "linkedin" || input.dueAt === undefined, "Member posts cannot be scheduled");
+    if (pageReel && input.asset) {
+      requireThat(pageReelEligible(input.original === true, tables.media.get(input.asset).format === "video/mp4",
+        input.target === "public", !!input.rights, !!input.review), "Review the original MP4, Page Reel rights and public audience");
+    }
+    if (xVideo && input.asset) {
+      requireThat(xVideoEligible(input.original === true, tables.media.get(input.asset).format === "video/mp4",
+        input.target === "public", !!(input.review && input.rights)), "Review the original MP4, rights and public X audience");
+    }
+    if (pin) {
+      const url = tables.products.get(productId).brief.url;
+      const format = input.asset ? tables.media.get(input.asset).format : undefined;
+      requireThat(pinEligible(input.original === true, format === "image/jpeg" || format === "image/png",
+        !!input.target && /^[1-9][0-9]{0,29}$/.test(input.target),
+        input.link === url && url.startsWith("https://") && !/[?#]/.test(url),
+        input.subject?.length ?? 0,input.altText?.length ?? 0,input.body.length)
+        && input.privacy === undefined && input.synthetic === undefined && input.madeForKids === undefined,
+        "Confirm the Pin board ID, original media, accessible text, title and exact product URL");
+    } else if (input.channel === "youtube") {
       requireThat(input.subject && input.asset && input.privacy && input.madeForKids !== undefined && input.synthetic !== undefined
         && input.target === input.privacy, "Specify matching YouTube audience, title and disclosure fields");
     } else {
@@ -76,7 +100,7 @@ export function propose(tables: Tables, productId: string, value: unknown, at: n
     }
     requireThat((input.channel === "instagram") === !!(input.imageUrl || input.videoUrl) && !(input.imageUrl && input.videoUrl),
       "Instagram requires one reviewed JPEG or Reel URL");
-    requireThat(["youtube", "tiktok", "instagram"].includes(input.channel) === !!input.asset, "Media uploads require an approved media ID");
+    requireThat((xVideo || pageReel || ["youtube", "tiktok", "instagram", "pinterest"].includes(input.channel)) === !!input.asset, "Media uploads require an approved media ID");
   }
   if (creative.has(input.kind)) requireThat(input.review && input.rights, "Creative review and rights evidence required");
   if (input.kind === "reply") {
@@ -85,7 +109,7 @@ export function propose(tables: Tables, productId: string, value: unknown, at: n
       parent.packet.accountId === input.accountId && tables.replies.list().some(reply => reply.actionId === input.parent && reply.human),
     "Reply needs a matched human conversation");
   }
-  if (input.contactId) checkPermission(tables.contacts.get(input.contactId),input.channel,input.campaign,at);
+  if (input.contactId) checkPermission(tables,productId,tables.contacts.get(input.contactId),input.channel,input.campaign,at);
   const target = input.contactId ? targetFor(tables.contacts.get(input.contactId), input.channel) : input.target;
   requireThat(target, "No target");
   const asset = input.asset && tables.media.get(input.asset);
@@ -102,7 +126,13 @@ export function propose(tables: Tables, productId: string, value: unknown, at: n
   checkTracking(tables, packet, at);
   const issue = validateAction(packet);
   requireThat(!issue, issue ?? "Invalid action");
-  return tables.actions.put(input.id, { packet, fingerprint: fingerprint(packet), state: initial, created: at }, at, "draft");
+  return { packet, fingerprint:fingerprint(packet), state:initial, created:at };
+}
+
+// spec/engine/index.md, "Story: Review one exact action before release"
+export function propose(tables: Tables, productId:string, value:unknown, at:number, simulated:boolean, community?:typeof communityBinding.Type) {
+  const row = previewAction(tables,productId,value,at,simulated,community);
+  return tables.actions.put(row.packet.id,row,at,"draft");
 }
 
 export function approve(tables: Tables, input: unknown, at: number) {
@@ -111,7 +141,7 @@ export function approve(tables: Tables, input: unknown, at: number) {
   checkOriginal(tables, row.packet);
   checkTracking(tables, row.packet, at);
   requireThat(currentBrief(tables.products.get(row.packet.productId),row.packet.briefHash), "Product brief changed after drafting");
-  if (row.packet.contactId) checkPermission(tables.contacts.get(row.packet.contactId),row.packet.channel,row.packet.campaign,at);
+  if (row.packet.contactId) checkPermission(tables,row.packet.productId,tables.contacts.get(row.packet.contactId),row.packet.channel,row.packet.campaign,at);
   requireCampaignEvidence(tables, row.packet, at);
   requireDistributionEvidence(tables,row.packet,at);
   requireThat(opportunityBinding(tables,row.packet.productId,row.packet,at) === row.packet.opportunityHash, "Opportunity changed after drafting");
@@ -161,21 +191,52 @@ export function reserve(tables: Tables, productId: string, actionId: string, at:
 }
 
 // spec/engine/index.md, "Story: Freeze operations and separate product accounts"
-export function settle(tables: Tables, input: unknown, at: number, token?: string) {
-  const answer = parse(S.Struct({ id, outcome: S.Literals(["confirmed","cancelled","uncertain","takeover"]), evidence: text, reviewer:S.optionalKey(label) }), input);
+// spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
+export function distinctXPost(tables:Tables, actionId:string, postId:string) {
+  const used = tables.actions.list().some(other => {
+    if (other.packet.channel !== "x" || other.packet.id === actionId) return false;
+    const id = /^(?:xvideo|upload:x:check):([1-9]\d{0,18}):/.exec(other.receipt ?? other.pendingReceipt ?? "")?.[1];
+    return other.receipt === postId || id === postId || other.receiptHash === fingerprint(postId);
+  });
+  requireThat(!used,"X post already attributed");
+}
+
+// spec/engine/index.md, "Story: Freeze operations and separate product accounts"
+export function settle(tables: Tables, input: unknown, at: number, token?: string, verifiedMail?: string, verifiedSocial?:string) {
+  const disposition = parse(S.Struct({ id, outcome: S.Literals(["confirmed","cancelled","uncertain","takeover"]), evidence: text, reviewer:S.optionalKey(label) }), input);
+  const answer = { ...disposition };
   const row = tables.actions.get(answer.id);
   const owned = !!token && row.flight?.tokenHash === fingerprint(token);
   requireThat(!row.erased && mayReconcile(row.flight?.until ?? 0, at, owned, !!answer.reviewer),
     "Active execution or missing reconciliation reviewer");
   const confirmed = answer.outcome === "confirmed";
+  if (confirmed) requirePageReelReceipt(tables.pageReels, row, answer.evidence);
   requireThat(!confirmed || !/^(?:inbox|upload|container):/i.test(answer.evidence), "A pending upload is not a publication receipt");
+  if (!tables.mode.get("clock").simulated && row.packet.provider && !token) {
+    if (row.packet.channel === "linkedin") answer.evidence = "local-" + fingerprint(answer.evidence);
+    if (row.packet.channel === "pinterest" && !/^pin-[a-f0-9]{64}$/.test(answer.evidence)) {
+      answer.evidence = "local-" + fingerprint(answer.evidence);
+    }
+  }
+  if (confirmed && row.packet.provider && ((row.packet.channel === "x" && row.packet.assetHash) ||
+    (row.packet.channel === "instagram" && row.packet.videoUrl))) {
+    requireThat(owned || verifiedSocial === answer.evidence,"Verify the video through social-metrics before confirmation");
+  }
+  if (confirmed && row.packet.provider && row.packet.channel === "x") {
+    const postId = row.packet.assetHash ? /^xvideo:([1-9]\d{0,18}):13_[1-9]\d{0,18}:[a-f0-9]{64}$/.exec(answer.evidence)?.[1] : answer.evidence;
+    requireThat(postId,"Missing a verified X video receipt");
+    distinctXPost(tables,row.packet.id,postId);
+  }
   const mail = tables.mail.find(answer.id);
+  if (mail && row.providerSubmittedAt !== undefined && confirmed) {
+    requireThat(verifiedMail === answer.evidence && mail.threadId, "Verify Gmail Sent before confirming direct mail");
+  }
   requireThat(!mail || distinctSentProof(confirmed, answer.evidence, mail.draftId ?? "", mail.draftMessageId ?? "", mail.messageId),
     "Confirm the sent receipt separately from the draft");
   if (confirmed) requireThat(!tables.actions.list().some(other => (other.receipt === answer.evidence || other.receiptHash === fingerprint(answer.evidence)) && other.packet.channel === row.packet.channel),
     "Receipt already attributed");
   const state = recordTransition(tables, row, confirmed ? { type: "confirm", evidence: true }
-    : answer.outcome === "uncertain" ? { type: "loseReceipt" } : { type: "cancel", verified: true }, at);
+    : answer.outcome === "cancelled" ? { type: "cancel", verified: true } : { type: "loseReceipt" }, at);
   if (answer.outcome === "takeover") {
     const account = tables.accounts.get(row.packet.accountId);
     tables.accounts.put(account.id, { ...account, takeover: true }, at, "security challenge");
@@ -183,6 +244,10 @@ export function settle(tables: Tables, input: unknown, at: number, token?: strin
   if (confirmed) publishedAsset(tables, row.packet, at);
   const completed = { ...row };
   delete completed.flight;
+  if (completed.providerStage && (confirmed || answer.outcome === "cancelled")) {
+    delete completed.pendingReceipt;
+    delete completed.providerStage;
+  }
   return tables.actions.put(answer.id, { ...completed, state, verifiedAt: at, result: answer.evidence,
     ...(confirmed ? { receipt: answer.evidence } : {}) }, at, answer.outcome + (answer.reviewer ? " " + fingerprint(answer.reviewer) : ""));
 }

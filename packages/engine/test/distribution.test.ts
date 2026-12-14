@@ -33,13 +33,12 @@ const { product, scenario, press, wire, ad } = examples();
 const productId = product.brief.id;
 const budget = { ...product.limits, armed: true, perTask: 100_000, daily: 200_000, monthly: 300_000 };
 
-function setup(motion = "product") {
-  const workspace = new Workspace(":memory:");
+function setup(motion = "product", workspace = new Workspace(":memory:")) {
   onTestFinished(() => workspace.close());
   const extras = ["google-ads", "linkedin-ads", "tiktok-ads", "x-ads"];
   workspace.create({ brief: { ...product.brief, motion, channels: [...product.brief.channels, ...extras] }, limits: budget });
   const run = (command: string, value: unknown) => workspace.run(productId, command, value);
-  run("advance", { milliseconds: 0 });
+  if (workspace.simulated) run("advance", { milliseconds: 0 });
   for (const account of scenario.accounts) run("account", account);
   for (const channel of extras) run("account", {
     id: channel, channel, sender: "Test " + channel, dailyCap: 10, warmupDay: 15, risk: 0, linkFree: false, suspended: false,
@@ -203,6 +202,40 @@ test.each(["google-ads", "meta-ads", "linkedin-ads", "tiktok-ads", "x-ads"])(
     expect(row.reservedAt).toBeUndefined();
   },
 );
+
+// spec/engine/index.md, "Story: Research markets and search visibility"
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+test("holds live ad copy until independently attested and rechecks a failed page before approval", { timeout: 90_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "distribution-evidence-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const { workspace, imageAd, authorize, attest, preview, draft, approve, query, tables } =
+    setup("product", new Workspace(join(dir, "live.sqlite"), false));
+  asset(workspace);
+  const claim = "New market audio pilot";
+  const input = { url: imageAd.destination, html: "<h1>" + claim + "</h1>" };
+  const [document] = await workspace.research(productId, input);
+  expect(document).toMatchObject({ origin: "document", usable: true, facts: [claim] });
+  const headline = { url: input.url, observedOn: new Date(document.at).toISOString().slice(0, 10), claim };
+  const plan = { ...imageAd, headline };
+  const held = authorize(plan);
+  expect(held.sources[0]).toMatchObject({ origin: "unverified", supported: false });
+  expect(held.action).toBeNull();
+  expect(() => draft(plan, held.preview)).toThrow("Verify the exact copy-1 claim");
+  expect(tables.actions.list()).toEqual([]);
+  attest(headline);
+  const accepted = preview(plan);
+  expect(accepted.sources[0]).toMatchObject({ origin: "attested", supported: true });
+  expect(accepted.holds).toEqual([]);
+  const action = draft(plan, accepted.preview);
+  const [failed] = await workspace.research(productId, { intent: "public-read", urls: [input.url] });
+  expect(failed).toMatchObject({ origin: "page", usable: false, error: "Reserved host." });
+  await workspace.research(productId, input);
+  expect(() => approve(action)).toThrow("Verify the exact copy-1 claim");
+  const report = query({ op: "report" });
+  if (report.op !== "report") throw new Error("Missing distribution report");
+  expect(report).toMatchObject({ held: 1, actions: [{ phase: "Draft" }] });
+  expect(report.actions[0].holds).toContain("Verify the exact copy-1 claim, date and source");
+});
 
 test("does not accept hidden targeting, product changes, restricted audiences or unchecked claims", () => {
   const { workspace, imageAd, preview, draft, authorize, query } = setup();

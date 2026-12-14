@@ -19,7 +19,7 @@ const track = S.Union([
   S.Struct({ ...settings, role: S.Literals(["voice", "music"]), path: path.check(S.isPattern(/\.wav$/i)) }),
   S.Struct({ ...settings, role: S.Literal("music"), demo: S.Literal("daybreak") }),
 ]);
-const plan = S.Struct({
+export const mixRequest = S.Struct({
   video: path.check(S.isPattern(/\.mp4$/i)), replaceAudio: S.Boolean, tracks: S.Array(track).check(S.isBetweenLength(1, 8)),
 });
 type Track = typeof track.Type;
@@ -51,6 +51,10 @@ async function tool(cwd: string, program: "ffmpeg" | "ffprobe", args: string[]) 
   } catch {
     throw new Error("Local " + program + " failed. Check installation and media integrity.");
   }
+}
+
+async function localRoot(root: string) {
+  requireThat(root && !root.split("/").includes("..") && await realpath(root) === resolve(root), "Expected a local media root without symlinks");
 }
 
 async function readLocal(file: string, limit: number) {
@@ -95,6 +99,15 @@ async function inspect(dir: string, file: string) {
     "-protocol_whitelist", "pipe", "-hash", "sha256", "-f", "hash", "pipe:1"])).trim();
   requireThat(/^SHA256=[a-f0-9]{64}$/.test(hash), "Missing video packet digest");
   return { width: clip.width, height: clip.height, frames, fps, duration, hash, sound };
+}
+
+export async function inspectSilent(root: string) {
+  await localRoot(root);
+  const info = await lstat(join(root, "video.mp4"));
+  requireThat(info.isFile() && info.nlink === 1 && info.size > 32 && info.size <= maxMovie, "Invalid or oversized silent render");
+  const { width, height, frames, fps, duration, sound } = await inspect(root, "video.mp4");
+  requireThat(!sound, "Expected a silent video");
+  return { width, height, frames, fps, duration };
 }
 
 function readWave(bytes: Buffer) {
@@ -145,14 +158,22 @@ function daybreak() {
   return { channels: 2, rate, pcm };
 }
 
-async function stageTrack(dir: string, item: Track, index: number) {
-  const source = "path" in item ? readWave(await readLocal(item.path, 24 * 1024 * 1024)) : daybreak();
-  const { channels, rate, pcm } = source;
+export async function readTrack(input: unknown, root = ".") {
+  const item = parse(track, input);
+  await localRoot(root);
+  const wav = "path" in item ? await readLocal(join(root, item.path), 24 * 1024 * 1024) : undefined;
+  const { channels, rate, pcm } = wav ? readWave(wav) : daybreak();
   const offset = Math.round(item.trimMs * rate / 1000) * channels * 2;
   const end = Math.round((item.trimMs + item.durationMs) * rate / 1000) * channels * 2;
   requireThat(end <= pcm.length, "Track trim and duration exceed the source recording");
+  const source = wav ?? pcm;
+  return { channels, rate, pcm: pcm.subarray(offset, end), bytes: source.length, sha256: createHash("sha256").update(source).digest("hex") };
+}
+
+async function stageTrack(dir: string, item: Track, index: number, root: string) {
+  const { channels, rate, pcm } = await readTrack(item, root);
   const file = "track" + index + ".pcm";
-  await writeFile(join(dir, file), pcm.subarray(offset, end), { mode: 0o600, flag: "wx" });
+  await writeFile(join(dir, file), pcm, { mode: 0o600, flag: "wx" });
   const input = ["-protocol_whitelist", "file", "-f", "s16le", "-ar", String(rate), "-ac", String(channels), "-i", file];
   const label = "[part" + index + "]";
   const filter = "[" + (index + 1) + ":a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=" + item.gainDb +
@@ -160,10 +181,10 @@ async function stageTrack(dir: string, item: Track, index: number) {
   return { input, label, filter };
 }
 
-async function encode(dir: string, duration: number, tracks: readonly Track[]) {
+async function encode(dir: string, duration: number, tracks: readonly Track[], root: string) {
   const staged = [];
   for (const [index, item] of tracks.entries()) {
-    staged.push(await stageTrack(dir, item, index));
+    staged.push(await stageTrack(dir, item, index, root));
   }
   const samples = Math.round(duration * 48000);
   const filter = staged.map(t => t.filter).join(";") + ";" + staged.map(t => t.label).join("") +
@@ -176,11 +197,12 @@ async function encode(dir: string, duration: number, tracks: readonly Track[]) {
 }
 
 function readPlan(value: unknown) {
-  try { return parse(plan, value); }
+  try { return parse(mixRequest, value); }
   catch { throw new Error("Expected a local MP4, explicit replaceAudio and 1–8 rights-confirmed WAV or demo tracks with bounded timing and gain"); }
 }
 
-export async function mixVideo(input: unknown, output: string) {
+export async function mixVideo(input: unknown, output: string, root = ".") {
+  await localRoot(root);
   const { video, tracks, replaceAudio } = readPlan(input);
   requireThat(typeof output === "string" && output.length <= 512 && /^(?:\/|\.\/)?(?:[\w.][\w. -]*\/)*\w[\w. -]*\.mp4$/i.test(output)
     && !output.split("/").includes(".."), "Expected a safe local .mp4 output path");
@@ -189,7 +211,7 @@ export async function mixVideo(input: unknown, output: string) {
   requireThat(!lstatSync(destination, { throwIfNoEntry: false }), "Output already exists");
   const dir = await mkdtemp(join(dirname(destination), ".mix-"));
   try {
-    const source = await readLocal(video, maxMovie);
+    const source = await readLocal(join(root, video), maxMovie);
     requireThat(source.toString("latin1", 4, 8) === "ftyp", "Expected a local MP4");
     await writeFile(join(dir, "source.mp4"), source, { mode: 0o600, flag: "wx" });
     const before = await inspect(dir, "source.mp4");
@@ -197,7 +219,7 @@ export async function mixVideo(input: unknown, output: string) {
     const fits = tracks.every(item => (item.startMs + item.durationMs) * 48 <= Math.round(before.duration * 48000));
     requireThat(mixAllowed(tracks.every(item => item.rightsConfirmed),tracks.length,Boolean(before.sound),replaceAudio,fits),
       "Track timing exceeds the video");
-    await encode(dir, before.duration, tracks);
+    await encode(dir, before.duration, tracks, root);
     const file = join(dir, "mix.mp4");
     const info = await lstat(file);
     requireThat(info.isFile() && info.nlink === 1 && info.size > 32 && info.size <= maxMovie, "Invalid or oversized mixed video");

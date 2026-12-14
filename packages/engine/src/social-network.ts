@@ -2,6 +2,7 @@
 import { request as http, type IncomingMessage } from "node:http";
 import { request as https } from "node:https";
 import { Schema as S } from "effect";
+import { SocialFlight } from "./social-flight.ts";
 import type { SocialAccount, SocialChannel, SocialTransport } from "./social-types.ts";
 
 const providers = {
@@ -43,6 +44,14 @@ export class SocialFailure extends Error {
   }
 }
 
+// spec/engine/index.md, "Story: Lease a healthy account and resolve takeover"
+export class SocialChallenge extends SocialFailure {
+  constructor(flight?:SocialFlight) {
+    super("takeover","Verify account access and resolve the provider challenge.");
+    flight?.challenge();
+  }
+}
+
 export function rehearsal(transport?: SocialTransport) {
   if (transport === undefined) return;
   const { origin } = S.decodeUnknownSync(S.Struct({ origin: S.String }))(transport);
@@ -51,6 +60,16 @@ export function rehearsal(transport?: SocialTransport) {
     throw new SocialFailure("rejected", "Expected an exact loopback origin with a port.");
   }
   return origin;
+}
+
+export async function rehearsalIdentity(transport: SocialTransport) {
+  const origin = rehearsal(transport);
+  if (!origin) throw new Error("Expected a loopback service");
+  const response = await fetch(origin + "/health", { redirect:"error", signal:AbortSignal.timeout(5000) });
+  const instance = response.headers.get("x-autogtm-instance");
+  await response.body?.cancel();
+  if (!response.ok || !instance || !/^[a-f0-9]{32}$/.test(instance)) throw new Error("Cannot verify rehearsal service");
+  return [origin, instance];
 }
 
 function bearer(channel: SocialChannel, local?: string) {
@@ -88,24 +107,29 @@ async function decode<T>(response: IncomingMessage, schema: S.Decoder<T>): Promi
   return decodeSocialResponse(Buffer.concat(parts), schema);
 }
 
-type Session = { origin: string; local?: string; authorization: string; signal: AbortSignal };
+type Session = { channel: SocialChannel; origin: string; local?: string; authorization: string; signal: AbortSignal; flight?:SocialFlight };
 type Request = { method?: string; headers?: Record<string, string>; body?: Uint8Array | string };
 
+// spec/engine/index.md, "Story: Freeze operations and separate product accounts"
 async function send(session: Session, url: string, init: Request, authenticated = true) {
   const headers = { ...init.headers };
   if (authenticated) headers.authorization = session.authorization;
   if (init.body !== undefined) headers["content-length"] = String(Buffer.byteLength(init.body));
-  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+  const start = () => new Promise<IncomingMessage>((resolve, reject) => {
     const options = { method: init.method ?? "GET", headers, signal: session.signal, agent: false, rejectUnauthorized: true };
     const request = session.local ? http(url, options, resolve) : https(url, options, resolve);
     request.once("error", reject);
     request.end(init.body);
   });
+  const read = !init.method || (session.channel === "tiktok" && init.method === "POST" &&
+    (url === session.origin + "/v2/post/publish/status/fetch/" ||
+      url === session.origin + "/v2/video/query/?fields=id,view_count,like_count,comment_count,share_count"));
+  const response = await (read ? start() : SocialFlight.write(session.local,session.flight,start));
   const status = response.statusCode ?? 0;
   if (status === 200 || status === 201) return response;
   response.destroy();
   if (status === 401 || status === 403) {
-    throw new SocialFailure("takeover", "Verify account access and provider permissions.");
+    throw new SocialChallenge(session.flight);
   }
   if (status === 429) throw new SocialFailure("rejected", "Provider rate limit reached.");
   if ([400, 404, 405, 410, 413, 415, 422].includes(status)) {
@@ -130,10 +154,10 @@ export function uploadAddress(raw: string, channel: keyof typeof uploads, local?
   return url.href;
 }
 
-export function connect(channel: SocialChannel, local?: string) {
+export function connect(channel: SocialChannel, local?: string, flight?:SocialFlight) {
   if (local !== undefined) rehearsal({ origin: local });
   const session: Session = {
-    origin: local ?? providers[channel], local, authorization: bearer(channel, local),
+    channel, flight, origin: local ?? providers[channel], local, authorization: bearer(channel, local),
     signal: AbortSignal.timeout(local ? 3000 : 30000),
   };
   async function request<T>(schema: S.Decoder<T>, path: string, data?: object) {
@@ -144,6 +168,11 @@ export function connect(channel: SocialChannel, local?: string) {
       body: JSON.stringify(data),
     };
     return decode(await send(session, session.origin + path, init), schema);
+  }
+  async function finalizeX<T>(schema: S.Decoder<T>, id: string) {
+    if (channel !== "x" || !S.is(numberId)(id)) throw new Error("Mismatched upload provider");
+    const url = session.origin + "/2/media/upload/" + id + "/finalize";
+    return decode(await send(session, url, { method: "POST" }), schema);
   }
   async function uploadTikTok(raw: string, bytes: Uint8Array<ArrayBuffer>) {
     if (channel !== "tiktok") throw new Error("Mismatched upload provider");
@@ -174,7 +203,8 @@ export function connect(channel: SocialChannel, local?: string) {
     }
     return decode(response, youtubeVideo);
   }
-  return { request, uploadTikTok, uploadYouTube };
+  const checkpoint = (receipt:string,stage:"upload"|"publishing"|"candidate") => flight?.checkpoint(receipt,stage);
+  return { request, finalizeX, uploadTikTok, uploadYouTube, checkpoint, challenge:() => flight?.challenge() };
 }
 
 export type SocialClient = ReturnType<typeof connect>;

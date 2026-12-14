@@ -2,6 +2,7 @@
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
 import { Schema as S } from "effect";
 import { creativeComparable } from "../gen/engine.ts";
+import { acquisitionOwners } from "./acquisition.ts";
 import { distributionSource } from "./distribution-check.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { amount, id, type Action, type Tables } from "./records.ts";
@@ -96,12 +97,12 @@ function observations(tables: Tables, at: number) {
     const latestPerformance = performanceHistory.at(-1) ?? null;
     const events = (outcomes.get(actionId) ?? []).filter(event => event.at >= verifiedAt && event.at <= at);
     const attributed = attribution(events);
-    const acquired = attributed.revenueCents > 0 || events.some(event =>
-      ["signup", "activation", "hire", "funded"].includes(event.event));
+    const acquired = new Set(acquisitionOwners(new Map([[actionId, row]]), events).values());
     return {
       history, latest: history.at(-1) ?? null, performanceHistory, latestPerformance,
       authorizedCents: amountCents, measuredSpendCents: latestPerformance?.spentCents ?? null,
-      spendCents: latestPerformance?.spentCents ?? amountCents, ...attributed, acquisitions: Number(acquired),
+      spendCents: latestPerformance?.spentCents ?? amountCents, spendBasis: latestPerformance ? "observed" : amountCents ? "authorized" : "unpaid",
+      ...attributed, acquisitions: acquired.size,
     };
   };
 }
@@ -119,6 +120,7 @@ function context(packet: Action["packet"]) {
 
 function publications(tables: Tables, at: number, filter: typeof filters.Type) {
   const read = observations(tables, at);
+  const reelSamples = group(tables.pageReels.samples.list(), sample => sample.fingerprint);
   const holds = new Map<string, number>();
   const confirmed = tables.actions.list().flatMap(row => {
     const { packet, verifiedAt, reservedAt } = row;
@@ -139,7 +141,11 @@ function publications(tables: Tables, at: number, filter: typeof filters.Type) {
       return [];
     }
     if (!row.receipt || verifiedAt === undefined || verifiedAt > at) return [];
-    const publication = { actionId: packet.id, asset, campaign, channel, kind, verifiedAt, ...read(row, verifiedAt) };
+    const reelPlays = (reelSamples.get(row.fingerprint) ?? [])
+      .filter(sample => sample.receipt === row.receipt && sample.observed >= verifiedAt && sample.observed <= at)
+      .sort((a,b) => a.observed - b.observed).map(({observed,plays}) => ({observed,plays}));
+    const publication = { actionId: packet.id, asset, campaign, channel, kind, verifiedAt, ...read(row, verifiedAt),
+      ...(reelPlays.length ? {facebook:{metric:"blue_reels_play_count",period:"lifetime",excludesReplays:true,history:reelPlays}} : {}) };
     return [{ key, digest: assetHash, context: context(packet), publication }];
   });
   confirmed.sort((a, b) => a.publication.verifiedAt - b.publication.verifiedAt ||

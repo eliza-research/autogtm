@@ -15,7 +15,7 @@ import { enrichment } from "./enrichment.ts";
 import { fingerprint, Ledger, parse, requireThat } from "./ledger.ts";
 import { amount, brief, clock, collections, defaults, id, label, limits, target, text, product as productRecord, type Tables } from "./records.ts";
 import { attribute, measure, observePerformance, snapshot } from "./report.ts";
-import { inspectHtml, inspectPages, type PageEvidence } from "./research.ts";
+import { inspectHtml, inspectPages, withResearchBrowser, type PageEvidence, type ResearchBrowser } from "./research.ts";
 import { planLaunch } from "./strategy.ts";
 import { advance, forgetQualifications, listOpportunities, qualify, stageSource } from "./opportunities.ts";
 
@@ -28,7 +28,12 @@ export class Workspace {
   readonly simulated: boolean;
   readonly meta: ReturnType<typeof this.metadata>;
 
-  constructor(path: string, simulated = true) {
+  // spec/engine/index.md, "Story: Research markets and search visibility"
+  static readonly withResearchBrowser = withResearchBrowser;
+  readonly researchBrowser?: ResearchBrowser;
+
+  constructor(path: string, simulated = true, researchBrowser?: ResearchBrowser) {
+    this.researchBrowser = researchBrowser;
     this.store = new Ledger(path);
     this.simulated = simulated;
     this.meta = this.metadata();
@@ -40,6 +45,12 @@ export class Workspace {
         if (prior && !simulated) requireThat(prior.principal === principal, "Unauthorized workspace operator");
         this.store.principal = principal;
         if (!prior) this.meta.put("clock", { simulated, time:0, principal }, Date.now(), "workspace created");
+        else {
+          if (simulated && prior.principal === undefined) {
+            this.meta.put("clock", { ...prior, principal }, this.now(), "restored simulation identity");
+          }
+          this.purge(this.now());
+        }
       });
     } catch (error) {
       this.close();
@@ -93,7 +104,8 @@ export class Workspace {
     const input = parse(S.Union([S.Struct({ intent:S.Literal("public-read"), urls: S.mutable(S.Array(label)).check(S.isMinLength(1), S.isMaxLength(20)) }),
       S.Struct({ url: label, html: S.NonEmptyString.check(S.isMaxLength(2_000_000)) })]), value);
     requireThat(mayInspect("urls" in input,"intent" in input && input.intent === "public-read",!active(tables,productId)), "Research paused or missing public read intent");
-    const observations = "urls" in input ? await inspectPages(input.urls) : [await inspectHtml(input.url, input.html)];
+    const observations = "urls" in input ? await inspectPages(input.urls, this.researchBrowser)
+      : [await inspectHtml(input.url, input.html, this.researchBrowser)];
     return this.store.transaction(() => {
       requireThat(active(tables, productId), "Research paused");
       return observations.map(row => this.observe(tables, row, "urls" in input ? "page" : "document"));
@@ -104,10 +116,11 @@ export class Workspace {
     const at = this.now();
     const usable = hasEvidence(row.url, row.facts.length, !!row.error);
     const entry = { ...row, at, usable, origin };
-    const prior = tables.research.find(fingerprint(row.url));
+    const key = fingerprint(!this.simulated && origin === "document" ? ["document",row.url] : row.url);
+    const prior = tables.research.find(key);
     if (prior && !tables.captures.find(fingerprint(prior))) tables.captures.put(fingerprint(prior),prior,at,"previous evidence");
     if (!tables.captures.find(fingerprint(entry))) tables.captures.put(fingerprint(entry),entry,at,"evidence capture");
-    return tables.research.put(fingerprint(row.url),entry,at,usable ? "evidence" : "unavailable");
+    return tables.research.put(key,entry,at,usable ? "evidence" : "unavailable");
   }
 
   // spec/engine/index.md, "Story: Coordinate parallel agents"
@@ -125,14 +138,20 @@ export class Workspace {
         case "advance": {
           requireThat(this.simulated, "The live clock cannot be changed");
           const { milliseconds } = parse(S.Struct({ milliseconds: amount }), value);
-          return this.meta.put("clock", { simulated: true, time: at + milliseconds }, at, "simulation clock");
+          const advanced = this.meta.put("clock", { simulated: true, time: at + milliseconds, principal: this.store.principal }, at, "simulation clock");
+          this.purge(advanced.time);
+          return advanced;
         }
         case "pause": case "resume": {
           const { reason } = parse(S.Struct({ reason: label }), value);
           return tables.products.put(productId, { ...product, paused: command === "pause" }, at, command + " " + fingerprint(reason));
         }
         case "limits": return tables.products.put(productId, { ...product, limits: parse(limits, value) }, at, "limits changed");
-        case "brief-review": return reviewBrief(tables,productId,value,at);
+        case "brief-review": {
+          const result = reviewBrief(tables,productId,value,at);
+          if (result.committed) this.purge(at);
+          return result;
+        }
         case "brief-history": return tables.revisions.list();
         case "research-history": {
           const {url} = parse(S.Struct({url:label}),value);
@@ -250,7 +269,7 @@ export class Workspace {
         case "performance": return observePerformance(tables,value,at);
         case "performance-history": {
           const { id } = parse(key, value);
-          return tables.performance.list().filter(row => row.actionId === id);
+          return tables.performance.list().filter(row => row.actionId === id).sort((a,b) => a.observed - b.observed);
         }
         case "history": {
           const input = parse(key, value);

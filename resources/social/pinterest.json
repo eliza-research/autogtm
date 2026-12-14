@@ -1,0 +1,76 @@
+{
+  "reviewed": "2026-12-14",
+  "story": "Publish reviewed social content and reconcile delivery",
+  "channel": "pinterest",
+  "contract": "Pinterest REST API v5.32.0, official OpenAPI description. The adapter creates one organic standard image Pin on a public board owned by the authenticated user. The loopback service is synthetic. No credentialed, public visibility or production parity claim is made.",
+  "access": {
+    "application": "The administrator needs a registered app, an eligible business account, an accessible privacy policy and the approved consent flow. Trial-created Pins are visible only to their creator. Use an app with Standard access and a current user-delegated OAuth authorization code grant. The adapter cannot independently verify a tier or public discoverability.",
+    "environment": {
+      "AUTOGTM_SOCIAL_PINTEREST_ACCESS": "Set to standard only after the app receives Standard access.",
+      "AUTOGTM_SOCIAL_PINTEREST_TOKEN": "Current authorized user's OAuth access token with the documented pina prefix. Supply only in the operator's private runtime.",
+      "AUTOGTM_SOCIAL_PINTEREST_PIN_ID": "For a live read-only follow-up, supply the current numeric Pin ID observed by the operator for this exact action. Remove it after verification.",
+      "PINS_BASE_URL": "Rehearsal only. Supply an exact http://127.0.0.1:PORT origin from the local service."
+    },
+    "scopes": [
+      "user_accounts:read",
+      "boards:read",
+      "boards:write",
+      "pins:read",
+      "pins:write"
+    ],
+    "limits": "The published Create Pin contract lists boards:write alongside the board and Pin read scopes and pins:write. This integration never writes a board, requests ad or secret-board access, impersonates another user or performs token exchange. It makes no application, client-credentials, password or cookie-based login attempts.",
+    "operator": "The account holder must knowingly select every exact Pin, including each scheduled action. Confirm fresh original creation, ownership, image quality, accessibility, metadata, destination, audience and disclosures. Exclude third-party saves, repetitive promotion, sponsorship and content needing an AI disclosure. Do not use this integration for automated engagement or cross-platform targeting.",
+    "retention": "Keep only operator-supplied campaign inputs, a private local verification digest and authorized aggregate observations. Do not persist API response bodies, account details, raw provider Pin IDs, media URLs or access credentials. Re-fetch on demand. Maintain access controls and deletion processes for local records. Do not export provider data to third parties or use it for training or benchmarking."
+  },
+  "operations": [
+    {
+      "operation": "Verify authenticated owner",
+      "request": "GET /v5/user_account",
+      "check": "The delegated account ID must equal the reviewed decimal string. Use its username only in memory to verify Board and Pin ownership. Never send ad_account_id.",
+      "source": "https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml#L21291-L21353"
+    },
+    {
+      "operation": "Verify board",
+      "request": "GET /v5/boards/{board_id}",
+      "check": "Require the exact approved board ID, matching owner.username, explicit PUBLIC privacy and is_ads_only false. Read access alone can also describe a shared board.",
+      "source": "https://developers.pinterest.com/docs/api/v5/boards-get/"
+    },
+    {
+      "operation": "Publish once",
+      "request": "POST /v5/pins",
+      "check": "Bind target to board_id, subject to title, body to description, altText to alt_text and link to the exact product HTTPS URL. Include only the approved canonical image_base64 data and JPEG or PNG content_type. Omit sponsor, section, parent Pin, ad parameters and beta fields. Accept one numeric ID on HTTP 200 or 201.",
+      "source": "https://developers.pinterest.com/docs/api/v5/pins-create/"
+    },
+    {
+      "operation": "Verify the receipt",
+      "request": "GET /v5/pins/{pin_id}",
+      "check": "Read the authenticated owner and board again. Require the Pin ID, board, owner, is_owner, image media, exact text fields and link. Require a UTC creation timestamp from 60 seconds before the submission through 24 hours after, allowing one minute of clock skew. Refuse promoted, resaved or nonstandard signals. A returned image may be transformed, and Pinterest supplies no comparable original-file digest. Verify approved bytes immediately before upload.",
+      "source": "https://developers.pinterest.com/docs/api/v5/pins-get/"
+    },
+    {
+      "operation": "Recheck and measure",
+      "request": "GET /v5/pins/{pin_id}?pin_metrics=true",
+      "check": "Confirm the receipt first. Accept a nonnegative integer from pin_metrics.lifetime_metrics.comment only, including zero. With missing counts, all dimensions are null. Reactions, saves, impressions, clickthroughs, Pin clicks and 90-day samples do not establish views, likes, comments or shares.",
+      "source": "https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml#L24808-L24820"
+    }
+  ],
+  "controls": {
+    "input": "Require one reviewed static PNG or baseline or progressive JPEG up to 8 MiB. The local structural guard checks framing, format, size, canonical base64 and SHA-256. The operator reviews decoded content. Use a title up to 100 characters, alternative text up to 500 and description up to 800. Keep the canonical HTTPS destination separate, without credentials, query, fragment or tracking redirect. The host binds it to the brief and verifies public availability independently.",
+    "network": "Only https://api.pinterest.com/v5 is available for live operations. No redirects, pagination, search, provider-supplied hosts, product page fetches or automatic retries. Each operation has a combined 30-second deadline, 5 seconds locally. Each response is capped at 256 KiB.",
+    "ambiguity": "Persist an unverified commitment as pending if a unique Pin ID was acknowledged but verification failed. For a lost or conflicting acknowledgement retain the single attempt and require operator reconciliation. Never resend automatically or infer success from matching text alone.",
+    "receipt": "The live pin- prefix identifies a local SHA-256 commitment bound to the selected account, acknowledged Pin ID, board, title, alternative text, description, product link and approved asset hash. A digest is private evidence, not a permalink. Follow-up reads require a matching operator-supplied ID. Synthetic receipts are decimal strings and cannot activate the live lookup.",
+    "rehearsal": "startPinsEmulator(port, sequence, snapshot, fault) limits connections to loopback and uses the synthetic account 106 and board 501. GET /health returns service pins with a fresh x-autogtm-instance header. Only a private offline snapshot may be restored. It contains synthetic IDs, timestamps, SHA-256 digests, counters and scenario metadata. The private rehearsal_sha256 extension stands in for omitted copy after restoration and is rejected on live readback. Scenarios cover invalid ownership, nonpublic or ad-only boards, refusal, lost or conflicting receipts, stale or delayed reads, mismatches and unavailable counts."
+  },
+  "sources": [
+    "https://github.com/pinterest/api-description",
+    "https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml#L19398-L19479",
+    "https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml#L52593-L52803",
+    "https://github.com/pinterest/api-description/blob/main/v5/openapi.yaml#L52858-L52880",
+    "https://developers.pinterest.com/docs/work-with-organic-content-and-users/create-boards-and-pins/",
+    "https://developers.pinterest.com/docs/getting-started/connect-app/",
+    "https://developers.pinterest.com/docs/getting-started/set-up-authentication-and-authorization/",
+    "https://developers.pinterest.com/docs/key-concepts/access-tiers/",
+    "https://policy.pinterest.com/en/developer-guidelines",
+    "https://developers.pinterest.com/terms/"
+  ]
+}

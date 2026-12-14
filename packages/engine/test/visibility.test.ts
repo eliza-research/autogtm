@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema as S } from "effect";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, aroundAll, beforeEach, expect, it } from "vitest";
 import { Workspace } from "../src/engine.ts";
+import type { ResearchBrowser } from "../src/research.ts";
 import { parse } from "../src/ledger.ts";
 import { visibility } from "../src/visibility.ts";
 
@@ -20,12 +21,20 @@ const answer = { queryId: query.id, sourceUrl, observedAt: "2026-01-11T12:00:00Z
 const failure = { queryId: query.id, sourceUrl, observedAt: "2026-01-12T12:00:00Z",
   status: "unavailable", reason: "Unable to confirm location" };
 
+let browser: ResearchBrowser;
+aroundAll(run => Workspace.withResearchBrowser(shared => {
+  browser = shared;
+  return run();
+}));
 let w: Workspace;
 beforeEach(() => {
-  w = new Workspace(":memory:");
+  w = new Workspace(":memory:", true, browser);
   w.create(product);
 });
-afterEach(() => w.close());
+afterEach(() => {
+  w.close();
+  expect(browser.activeContexts).toBe(0);
+});
 
 function run(data: unknown = {}) {
   return visibility(w, productId, data);

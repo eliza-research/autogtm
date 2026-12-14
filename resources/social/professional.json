@@ -1,0 +1,88 @@
+{
+  "reviewed": "2026-12-14",
+  "story": "Publish reviewed social content and reconcile delivery",
+  "channel": "linkedin",
+  "scope": "One original public, organic, plain-text post shared immediately by the authenticated member. Every read is scoped to that member and the reviewed submission.",
+  "release": {
+    "eligibility": "Use only with a LinkedIn application and member authorized for this specific profile-management use case. Check applicable platform terms, product approvals, client authorization, consent and production tier eligibility first. A Share on LinkedIn write grant alone does not provide the restricted post readback used here.",
+    "memberAction": "Display the exact current member, editable content before approval, final text and PUBLIC visibility. Reserve the approved fingerprint again when the member directly chooses to share now. The live provider intent member-share-now is for this interactive command only. A caller-supplied flag alone does not establish consent.",
+    "prohibited": "Keep agent, bulk, scheduled or unattended posting disabled. Do not use browser automation, logins, scraping, mentions, automatic engagement, DMs, invitations, sponsorship, organization publishing, recruiting or prospect collection through this adapter.",
+    "credentials": "Use a member-delegated OAuth access token in AUTOGTM_SOCIAL_LINKEDIN_TOKEN. The account ID must be the authenticated member's application-scoped person ID. No username, company ID, profile slug, third-party account or arbitrary token origin is accepted. The adapter has no token acquisition, refresh, scope expansion or fallback endpoint.",
+    "privacy": "Limit member data to authorized profile management. Never use it for outreach targeting, CRM enrichment, audience building, advertising, hiring decisions, cross-provider profiles or exports. Keep provider-derived data separate from independently supplied drafts. LinkedIn's storage guidance limits member social activity and metadata to 48 hours. Follow shorter applicable retention and deletion requirements. The operator must have an appropriate storage basis and deletion process for any live identifiers and observations held outside this adapter.",
+    "limits": "Local limits are 3000 UTF-16 units before and after LinkedIn little-text escaping, 256 KiB per response and 30 seconds per live operation. Only api.linkedin.com over validated HTTPS is eligible. No follow-up request is sent to a provider-supplied host, URL or redirect."
+  },
+  "wire": {
+    "origin": "https://api.linkedin.com",
+    "version": "202611",
+    "protocol": "2.0.0",
+    "versionReview": "The November 2026 migration table lists 202611 as active through its scheduled sunset on 2027-11-16. Recheck and revalidate before upgrading.",
+    "receipt": "Accept exactly one x-restli-id with a share or ugcPost URN containing 1 to 19 decimal digits, either raw or canonically percent-encoded. Keep the raw URN as a string and encode it once when querying the post. Reject malformed, ambiguous and conflicting acknowledgements.",
+    "readAfterWrite": "Read the READER representation by the returned URN. Require the authenticated author, exact escaped commentary, PUBLIC visibility, MAIN_FEED, PUBLISHED state and creation near the reviewed submission. Refuse targeting, sponsored context, edited content, third-party distributions, attached content, pending review and unrelated receipts.",
+    "ambiguity": "After a lost or ambiguous write acknowledgement, inspect the member's history. Retain a uniquely identified pending receipt for read-only reconciliation when readback is unavailable. Never retry submission automatically. A later verification requires the same member, original reviewed text, reservation time and valid post URN."
+  },
+  "matrix": [
+    {
+      "operation": "Verify the current member",
+      "request": "GET /v2/me?projection=(id)",
+      "access": "Existing Profile API entitlement such as r_liteprofile. The adapter does not request broader profile permission. A different identity, unsupported profile endpoint or inaccessible account blocks submission.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/linkedin/shared/integrations/people/profile-api",
+        "https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-11"
+      ]
+    },
+    {
+      "operation": "Check read permission before any write",
+      "request": "GET /rest/posts?author={encodedPersonUrn}&q=author&count=1&fields=id,author",
+      "access": "Restricted r_member_social. Request one record with only the author and post identifier. Discard the response after checking the author.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-11",
+        "https://learn.microsoft.com/en-us/linkedin/shared/api-guide/concepts/projections?view=li-lms-2026-11"
+      ]
+    },
+    {
+      "operation": "Share the exact reviewed text and verify publication",
+      "request": "POST /rest/posts followed by GET /rest/posts/{encodedPostUrn}?viewContext=READER",
+      "access": "w_member_social and restricted r_member_social for the same authenticated member. Require HTTP 201, one valid post identifier and a matching reader view.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-11",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/post-api-schema?view=li-lms-2026-11",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format?view=li-lms-2026-11",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/integrations/migrations?view=li-lms-2026-11"
+      ]
+    },
+    {
+      "operation": "Read optional lifetime totals after publication verification",
+      "request": "GET /rest/memberCreatorPostAnalytics?q=entity&entity=({shareOrUgc}:{encodedPostUrn})&queryType={metric}&aggregation=TOTAL",
+      "access": "Existing r_member_postAnalytics permission for the same member. Bind each result to the exact entity, query type and single lifetime total. Refuse duplicate, inconsistent, negative or unrelated measurements. Missing or unauthorized counts stay null. Totals are best-effort and are unsuitable for billing.",
+      "metrics": {
+        "comments": "COMMENT",
+        "shares": "RESHARE",
+        "views": null,
+        "likes": null
+      },
+      "omitted": "Reach, impressions and reactions do not establish view or like counts. No audience or individual engagement data is requested.",
+      "sources": [
+        "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics?view=li-lms-2026-11",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access?view=li-lms-2026-11"
+      ]
+    },
+    {
+      "operation": "Limit all activity to the approved member-management purpose",
+      "sources": [
+        "https://www.linkedin.com/legal/l/api-terms-of-use",
+        "https://www.linkedin.com/legal/l/marketing-api-terms",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/restricted-use-cases?view=li-lms-2026-11",
+        "https://learn.microsoft.com/en-us/linkedin/marketing/data-storage-requirements"
+      ]
+    }
+  ],
+  "rehearsal": {
+    "service": "professional",
+    "baseUrlEnv": "PROFESSIONAL_BASE_URL",
+    "accountId": "rehearsal-member",
+    "localOnly": "Pass the exact http://127.0.0.1:PORT origin of startProfessionalEmulator. Use its GET /health route for readiness. Rehearsal credentials and accounts are separate from live accounts.",
+    "snapshot": "Restore only the originating simulated action's private JSON snapshot. It contains sequence numbers, post kind, creation time and the synthetic commentary digest. Reopened receipts compare this digest in rehearsal only. The real interface always requires returned commentary.",
+    "verification": "The local service exercises signed-in identity checks, permission refusals, escaped text, share and ugcPost URNs, conflicting acknowledgements, lost responses, state restoration, scoped metrics, missing counts and mismatched evidence. Official documentation and synthetic HTTP tests supply the evidence here. No credentialed verification, remote post, live metrics or service parity claim."
+  }
+}

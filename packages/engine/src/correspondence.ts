@@ -14,6 +14,7 @@ import {
   type MailThread, type MailTransport,
 } from "./mail.ts";
 import { mailbox } from "./mail-mime.ts";
+import { recordMailVerification } from "./mail-send.ts";
 import { mailReview, type MailReview } from "./mail-replies.ts";
 import { id, label, type Tables } from "./records.ts";
 
@@ -58,7 +59,8 @@ export async function verifyMail(workspace:Workspace, productId:string, input:un
     const current = connected(tables,key,productId);
     requireThat(fingerprint(account) === fingerprint(current), "Account changed during verification");
     const mail = { configured:true, enabled:true, allowlist, verifiedAt:at };
-    tables.accounts.put(key,{...current,mail},at,"sender verified");
+    const verified = tables.accounts.put(key,{...current,mail},at,"sender verified");
+    recordMailVerification(workspace,verified,at);
     return {id:key, verifiedAt:at, recipients:allowlist.length};
   });
 }

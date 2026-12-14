@@ -4,7 +4,7 @@ import { revisionHash } from "./revisions.ts";
 // spec/engine/index.md, "Story: Freeze operations and separate product accounts"
 import { randomUUID } from "node:crypto";
 import { Schema as S } from "effect";
-import { assignable, ownsWork, sourceBacked } from "../gen/engine.ts";
+import { assignable, hasEvidence, observedOrigin, ownsWork, sourceBacked } from "../gen/engine.ts";
 import { active } from "./authority.ts";
 import { links } from "./contacts.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
@@ -33,20 +33,52 @@ function address(url: string) {
   return resolved.href;
 }
 
+type Research = ReturnType<Tables["research"]["get"]>;
+
+// spec/engine/index.md, "Story: Research markets and search visibility"
+export function usableRead(row: Research) {
+  return row.usable && hasEvidence(row.url, row.facts.length, !!row.error);
+}
+
+// spec/engine/index.md, "Story: Research markets and search visibility"
+export function currentResearch(tables: Tables, history?: Research[]) {
+  const { simulated } = tables.mode.get("clock");
+  const pages: Research[] = [];
+  const unverified = new Map<string, Research>();
+  const isRead = (row: Research) => observedOrigin(simulated, row.origin ?? "unknown") || (!row.origin && !usableRead(row));
+  for (const row of tables.research.list()) {
+    if (isRead(row)) pages.push(row);
+    else unverified.set(row.url, row);
+  }
+  for (const page of pages) unverified.delete(page.url);
+  if (unverified.size) {
+    const previous = new Map<string, Research>();
+    for (const row of history ?? tables.captures.list()) {
+      if (unverified.has(row.url) && isRead(row)) previous.set(row.url, row);
+    }
+    for (const [url, row] of previous) {
+      if (usableRead(row)) continue;
+      pages.push(row);
+      unverified.delete(url);
+    }
+  }
+  return { simulated, pages, unverified: [...unverified.values()] };
+}
+
 export function evidence(tables: Tables, productId: string) {
   const { brief, created, revised } = tables.products.get(productId);
   const supplied = { url: brief.url, observedOn: date(revised ?? created), claim: brief.description };
-  const observations = tables.research.list();
-  const rows = new Map(observations.map(row => [row.url, row]));
   const history = tables.captures.list();
-  const failures = new Set(observations.filter(row => !row.usable || row.error).map(row => address(row.url)));
+  const { pages } = currentResearch(tables, history);
+  const rows = new Map(pages.map(row => [row.url, row]));
+  const failures = new Set(pages.filter(row => !usableRead(row)).map(row => address(row.url)));
   const external = tables.attestations.list();
   const attested = new Map(external.map(entry => [reference(entry), entry]));
   function assess(source: Source) {
     const row = rows.get(source.url);
     const failed = failures.has(address(source.url));
-    const observed = row?.usable && row.facts.includes(source.claim) && [ ...history, row ].find(entry =>
-      entry.url === source.url && entry.usable && entry.origin === row.origin && date(entry.at) === source.observedOn &&
+    const observed = row && usableRead(row) && row.facts.includes(source.claim) && [ ...history, row ].find(entry =>
+      entry.url === source.url && usableRead(entry) && entry.origin === row.origin && date(entry.at) === source.observedOn &&
       entry.facts.includes(source.claim));
     const provided = supplied.url === source.url && supplied.observedOn === source.observedOn && supplied.claim === source.claim;
     const attestation = attested.get(reference(source));
@@ -62,7 +94,7 @@ export function evidence(tables: Tables, productId: string) {
   }
   const available = [
     { ...supplied, origin: "supplied" },
-    ...observations.filter(row => row.usable).slice(-12).flatMap(row =>
+    ...pages.filter(usableRead).slice(-12).flatMap(row =>
       row.facts.slice(0, 10).map(claim => ({ url: row.url, observedOn: date(row.at), claim, origin: "observed", capture: row.origin ?? "unknown" }))),
     ...external.slice(-24).map(({ url, observedOn, claim }) => ({ url, observedOn, claim, origin: "attested" })),
   ].filter(item => !failures.has(address(item.url)));

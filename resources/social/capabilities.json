@@ -11,26 +11,57 @@
   "unsupported": [
     "Browser posting, password login, arbitrary API origins, redirects, third-party upload hosts, bulk distribution, cross-account duplication, engagement automation, replies, mentions, direct messages and ads",
     "Arbitrary token names, caller-supplied credentials, session refresh, automatic retries, background polling and automatic completion of pending uploads",
-    "Channels outside this matrix, including Threads, LinkedIn and Reddit"
+    "Channels outside this matrix, including Reddit. Member posts cannot be scheduled on LinkedIn."
   ],
   "transport": {
     "local": "Pass the exact http://127.0.0.1:PORT origin from startSocialEmulator. Use socialExamples[channel].accountId. Keep the same service running or pass its JSON snapshot as the third argument on restart. Snapshots contain rehearsal IDs, counters, digests and upload metadata. They omit credentials, upload URLs, raw captions and media bytes. Keep each workspace isolated and treat all results as simulated.",
     "fixtures": "Example MP4 data is a synthetic file header for transport tests only. The emulator never fetches media. For a local creator action, POST /_rehearsal/publish with JSON containing receipt and Authorization Bearer rehearsal-<channel> for tiktok or youtube. The response contains the simulated published id.",
     "live": "Omitting transport selects pinned production HTTPS endpoints. Each operation verifies the credential against the immutable provider account ID. A single token per channel is selected from the process environment.",
     "limits": "30 seconds per operation, 256 KiB per JSON response and one whole canonical base64 MP4 up to 16 MiB per video. Validate actual codecs, duration, dimensions and content before approval.",
-    "metrics": "Request channel, accountId and receipt only. Counts are nonnegative safe integers. Unavailable fields are null. Missing, unverified or mismatched records raise a sanitized error. Keep providers and metric definitions separate."
+    "metrics": "Supply channel, accountId and receipt. Video readbacks for X and Instagram also use the approved packet and submission time. Counts are nonnegative safe integers. Unavailable fields are null. Missing, unverified or mismatched records raise a sanitized error. Keep providers and metric definitions separate."
   },
   "channels": {
+    "pinterest": {
+      "accountId": "Numeric Pinterest account ID",
+      "tokenEnv": "AUTOGTM_SOCIAL_PINTEREST_TOKEN",
+      "origins": ["https://api.pinterest.com"],
+      "publish": "Create one original image Pin on an explicitly selected board owned by the operator.",
+      "approval": "Read resources/social/pinterest.json for access, ownership and media requirements.",
+      "unsupported": ["Video Pins, ads, group boards, direct messages, repinning other people's images"],
+      "metrics": { "views": null, "likes": null, "comments": "Lifetime comment count when present", "shares": null },
+      "docs": ["https://developers.pinterest.com/docs/work-with-organic-content-and-users/create-boards-and-pins/"]
+    },
+    "threads": {
+      "accountId": "Numeric Threads user ID",
+      "tokenEnv": "AUTOGTM_SOCIAL_THREADS_TOKEN",
+      "origins": ["https://graph.threads.com"],
+      "publish": "One text container followed by one publication after confirmed readiness. Verify the exact owner, timestamp and text.",
+      "approval": "Confirm advanced access, authenticated identity, publishing and insights scopes in resources/social/threads.json.",
+      "unsupported": ["Images, videos, ads, mentions, DMs, auto-retries and confirmation from a container alone."],
+      "metrics": { "views": "views", "likes": "likes", "comments": "replies", "shares": "shares when available" },
+      "docs": ["https://developers.facebook.com/docs/threads/posts", "https://developers.facebook.com/docs/threads/insights"]
+    },
+    "linkedin": {
+      "accountId": "Authenticated member ID",
+      "tokenEnv": "AUTOGTM_SOCIAL_LINKEDIN_TOKEN",
+      "origins": ["https://api.linkedin.com"],
+      "publish": "An explicitly confirmed public text share by the authenticated member in a terminal.",
+      "approval": "Requires a permitted application, member approval and restricted readback. Check resources/social/professional.json.",
+      "unsupported": ["Scheduling, agent posting, bulk outreach, direct messages, scraping, prospecting and collection of activity for live CRM or advertising use."],
+      "metrics": { "views": null, "likes": null, "comments": "Rehearsal only", "shares": "Rehearsal only" },
+      "docs": ["https://www.linkedin.com/legal/l/api-terms-of-use", "https://learn.microsoft.com/en-us/linkedin/marketing/restricted-use-cases"]
+    },
     "x": {
       "accountId": "Numeric X user ID",
       "tokenEnv": "AUTOGTM_SOCIAL_X_TOKEN",
       "origins": ["https://api.x.com"],
-      "publish": "POST /2/tweets with text. A matching authenticated account and a post ID are required.",
-      "approval": "User-context OAuth 2 bearer with users.read, tweet.read and tweet.write as applicable. Confirm API access, credits, per-operation spend and compliance with automation rules. Avoid duplicate or misleading posts and unsolicited interactions.",
-      "unsupported": ["Media, replies, quotes, edits, more than one cashtag and long posts. Provider weighted text limits still apply."],
-      "metrics": { "views": "impression_count", "likes": "like_count", "comments": "reply_count", "shares": "retweet_count" },
+      "publish": "Publish one text post or one reviewed original video with its caption. Verify account identity, and for video verify the exact returned attachment and post.",
+      "approval": "User-context OAuth 2 bearer with users.read, tweet.read and tweet.write as applicable. Video upload additionally requires the media scope and explicit opt-in described in resources/social/x-video.json. Confirm API access, credits, per-operation spend and compliance with automation rules. Avoid duplicate or misleading posts and unsolicited interactions.",
+      "unsupported": ["Images, multiple attachments, replies, quotes, edits, more than one cashtag and long posts. Video captions also exclude links and cashtags. Provider weighted text limits still apply."],
+      "metrics": { "views": "Text posts use impression_count. Videos use only view_count from the attached media across X.", "likes": "like_count", "comments": "reply_count", "shares": "retweet_count" },
       "docs": [
         "https://docs.x.com/x-api/users/get-my-user",
+        "https://docs.x.com/x-api/media/quickstart/media-upload-chunked",
         "https://docs.x.com/x-api/posts/create-post",
         "https://docs.x.com/x-api/posts/manage-tweets/introduction",
         "https://docs.x.com/x-api/posts/get-post-by-id",

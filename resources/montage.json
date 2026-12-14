@@ -1,0 +1,35 @@
+{
+  "command": "video-montage @examples/video/montage.json --out hero.mp4",
+  "purpose": "Create a silent product layer for an editable AutoGTM video. This local edit grants no permission to publish.",
+  "setup": [
+    "Use FFmpeg with libx264 and ffprobe on PATH. Run from the folder containing your sources. The output directory must already exist.",
+    "Replace the example paths with your own original footage and images. Set rightsConfirmed to true for each shot only after checking ownership and permission for the intended use.",
+    "The example holds a market still for two seconds, dissolves into 4.4 seconds of footage starting one second into the source, then cuts to a two-second photo. The 400 ms overlap gives eight seconds."
+  ],
+  "aspect": {
+    "default": "16:9",
+    "sizes": { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080], "4:5": [864, 1080] },
+    "tip": "Choose the shape of the product shot independently of the surrounding composition."
+  },
+  "shots": {
+    "order": "Use one to eight shots in playback order. All timing fields use 100 ms steps. After subtracting overlaps, the reel must last 1 to 60 whole seconds.",
+    "path": "Use a relative .mp4, .png, .jpg or .jpeg path. An initial .autogtm/ directory is allowed. Use ordinary files without links. URLs, parent traversal, input options, patterns and filter expressions are refused.",
+    "rightsConfirmed": "Required for each original. Only true allows the edit.",
+    "sha256": "Optionally pin the exact source bytes with 64 lowercase hexadecimal digits. Reuse the corresponding sources entry from a reviewed receipt.",
+    "trimMs": "Skip this much footage at the start of the MP4. Defaults to zero. Stills require zero.",
+    "durationMs": "Show this shot for 100 to 60000 ms including any overlaps. For video, the full interval must exist in the source. For a still, this is its hold time.",
+    "fit": "Default contain preserves the full picture with black padding. Cover crops around the center to fill the frame. Use the lowercase value cover.",
+    "crossfadeMs": "Overlap the previous shot by 100 to 500 ms. Omit or use zero for a cut. The first shot requires zero. Each shot must have some time outside both adjacent fades."
+  },
+  "limits": [
+    "Use square pixels and at most 4096 pixels on either side. Each source is limited to 9437184 pixels and the list to 25165824 pixels, counting repeated shots.",
+    "Use H.264 MP4 starting at zero with a duration up to 120 seconds, 1 to 60 fps, at most one optional AAC stream and at most 128 MiB. Source sound is discarded.",
+    "Each PNG or JPEG still can use up to 24 MiB. All shots together can use up to 256 MiB. The new MP4 is limited to 128 MiB."
+  ],
+  "handoff": [
+    "Keep the private receipt with your plan. Check the output sha256 and the sources in order. Source dimensions describe the encoded files. startMs is the position in the reel. sourceDuration, when present, and duration are in seconds.",
+    "For the simplest handoff, write hero.mp4 or clips/hero.mp4. Copy only media, duration and fps from the receipt into your video-create brief alongside title, copy and cta. The example fits examples/video/launch.json.",
+    "Resolve media.path from mediaRoot. A value of . uses the current directory. For a hidden output folder such as .autogtm or an output outside the current folder, use the returned directory as the working directory for creation and rendering. Keep the reel in place.",
+    "Review the silent 30 fps H.264 layer and render the editable project with video-render. To add licensed sound, use video-mix on the rendered MP4 with replaceAudio set to false. Review and register the final file separately."
+  ]
+}

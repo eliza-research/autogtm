@@ -78,7 +78,7 @@ export function analyticsCommand(workspace: Workspace, productId: string, value:
     const token = randomBytes(32).toString("base64url");
     const key = fingerprint(token);
     const recipient = contactId ? { contactHash:fingerprint(contactId),
-      recipientHash:measurementRecipient(tables, contactId, campaign, audience?.id ?? null, at) } : {};
+      recipientHash:measurementRecipient(tables, productId, contactId, campaign, audience?.id ?? null, at) } : {};
     const source = { id:key, origin, campaign, audience:audience?.id ?? null, expiresAt, ...recipient,
       evidenceHash:fingerprint(input.evidence), revoked:false, ...(actionId ? { actionId } : {}), ...(destination ? { destination } : {}) };
     tables.analyticsSources.put(key, source, at, "consent attested");
@@ -99,7 +99,7 @@ export function checkTracking(tables: Tables, packet: Action["packet"], at: numb
   requireThat(packet.subject && !packet.parent && !packet.asset && !packet.imageUrl && !packet.videoUrl,
     "Tracked email needs a subject and a new message without attachments");
   requireThat(!source.revoked && source.expiresAt > at && source.actionId === packet.id && source.campaign === packet.campaign &&
-    source.recipientHash === measurementRecipient(tables, packet.contactId, packet.campaign, source.audience, at) &&
+    source.recipientHash === measurementRecipient(tables, packet.productId, packet.contactId, packet.campaign, source.audience, at) &&
     source.origin === origin && source.destination === destination && (!destination || packet.body.split(/\r?\n/).includes(destination)),
   "Tracking must match this action, campaign and a destination on its own line");
 }

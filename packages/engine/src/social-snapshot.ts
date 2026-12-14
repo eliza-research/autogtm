@@ -4,6 +4,7 @@ import { Schema as S } from "effect";
 import { socialExamples } from "./social-input.ts";
 import { numberId } from "./social-network.ts";
 import { reelEmulator, reelState } from "./social-reel-emulator.ts";
+import { xVideoEmulator, xVideoState } from "./social-xvideo-emulator.ts";
 import type { SocialChannel } from "./social-types.ts";
 
 const sequence = S.Int.check(S.isBetween({ minimum: 0, maximum: 99_999_999_999 }));
@@ -16,13 +17,14 @@ const upload = S.Struct({
 });
 const snapshot = S.Struct({
   version: S.Literal(1), sequence, posts: S.Array(S.Tuple([label, channel])),
-  containers: S.Array(numberId), reels: reelState, uploads: S.Array(upload),
+  containers: S.Array(numberId), reels: reelState, uploads: S.Array(upload), xVideos: S.optionalKey(xVideoState),
 });
 type Upload = { -readonly [K in keyof typeof upload.Type]: typeof upload.Type[K] } & { key: string };
 export type State = {
   posts: Map<string, SocialChannel>;
   containers: Set<string>;
   reels: ReturnType<typeof reelEmulator>;
+  xVideos: ReturnType<typeof xVideoEmulator>;
   uploads: Map<string, Upload>;
   sequence: number;
 };
@@ -30,7 +32,7 @@ export type State = {
 export function socialSnapshot(state: State): typeof snapshot.Type {
   return {
     version: 1, sequence: state.sequence, posts: [...state.posts], containers: [...state.containers],
-    reels: state.reels.snapshot(),
+    reels: state.reels.snapshot(), xVideos: state.xVideos.snapshot(),
     uploads: [...state.uploads.values()].map(({ id, channel, received, size, privacy, receipt }) => ({
       id, channel, received, size, receipt, ...(privacy ? { privacy } : {}),
     })),
@@ -84,18 +86,24 @@ function restore(data: typeof snapshot.Type): State {
     claim(reel.id);
     if (reel.mediaId && (posts.get(reel.mediaId) !== "instagram" || Number(reel.mediaId) <= Number(reel.id))) throw invalid;
   }
+  for (const video of data.xVideos?.jobs ?? []) {
+    claim(video.id);
+    if (video.postId && (posts.get(video.postId) !== "x" || Number(video.postId) <= Number(video.id))) throw invalid;
+  }
   return {
     posts, containers: new Set(data.containers), uploads, sequence: data.sequence,
     reels: reelEmulator(socialExamples.instagram.accountId, data.reels.mode, data.reels),
+    xVideos: xVideoEmulator(socialExamples.x.accountId, socialExamples.x.text, "success", data.xVideos),
   };
 }
 
-export function socialState(first: number, seed: unknown, scenario: unknown): State {
+export function socialState(first: number, seed: unknown, scenario: unknown, xScenario: unknown = "success"): State {
   try {
     if (seed !== undefined) return restore(S.decodeUnknownSync(snapshot, { onExcessProperty: "error" })(seed));
     return {
       posts: new Map(), containers: new Set(), uploads: new Map(), sequence: S.decodeUnknownSync(sequence)(first),
       reels: reelEmulator(socialExamples.instagram.accountId, scenario),
+      xVideos: xVideoEmulator(socialExamples.x.accountId, socialExamples.x.text, xScenario),
     };
   } catch {
     throw new Error("Invalid social rehearsal state or scenario.");

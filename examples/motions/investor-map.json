@@ -1,0 +1,42 @@
+{
+  "briefRevision": 0,
+  "goal": "Discuss the fit with a fund that invests in small-team tools.",
+  "maxAgeDays": 30,
+  "round": {
+    "targetUsd": 1000000,
+    "checkUsd": 125000,
+    "stage": "Seed",
+    "sectors": ["Operations software"],
+    "geographies": ["United States"]
+  },
+  "funds": [
+    {
+      "name": "Demo Seed Fund",
+      "domain": "fund.example",
+      "urls": ["https://fund.example/thesis", "https://fund.example/stages"],
+      "mandate": {
+        "reviewed": true,
+        "conflict": false,
+        "sectors": ["Operations software", "Developer tools"],
+        "geographies": ["United States", "Canada"],
+        "stages": ["Seed"],
+        "minCheckUsd": 50000,
+        "maxCheckUsd": 250000
+      }
+    },
+    {
+      "name": "Example Growth Fund",
+      "domain": "growth.example",
+      "urls": ["https://growth.example/mandate"],
+      "mandate": {
+        "reviewed": true,
+        "conflict": false,
+        "sectors": ["Operations software"],
+        "geographies": ["United States"],
+        "stages": ["Series B"],
+        "minCheckUsd": 500000,
+        "maxCheckUsd": 1000000
+      }
+    }
+  ]
+}

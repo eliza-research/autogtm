@@ -4,7 +4,7 @@ import { get as http, type IncomingMessage } from "node:http";
 import { get as https } from "node:https";
 import { Schema as S } from "effect";
 import { observedRemoval } from "../gen/engine.ts";
-import { importJobs } from "./vertical.ts";
+import { importJobs, jobContext } from "./vertical.ts";
 
 const provider = S.Literals(["greenhouse", "lever", "ashby"]);
 const region = S.Literals(["global", "eu"]);
@@ -37,6 +37,7 @@ export type BoardSnapshot = Board & {
   fetchedAt: string;
   pages: Page[];
   jobs: Posting[];
+  context?: ({ id: string } & NonNullable<ReturnType<typeof jobContext>>)[];
   closed: string[];
   removed: string[];
   errors: Issue[];
@@ -224,6 +225,7 @@ export async function discoverJobs(input: unknown, transport?: { origin: string 
   const signal = AbortSignal.timeout(local ? 5000 : 30000);
   const seen = new Map<string, boolean>();
   const conflicts = new Set<string>();
+  const context = new Map<string, ReturnType<typeof jobContext>>();
   const links = new Set<string>();
   let remaining = maxBytes;
   let offset = 0;
@@ -252,6 +254,7 @@ export async function discoverJobs(input: unknown, transport?: { origin: string 
           if (job) {
             links.add(job.url);
             jobs.push(job);
+            context.set(job.id, jobContext(raw));
           } else if (!hidden || priorIds.has(id)) closed.push(id);
         } catch (error) {
           if (!(error instanceof Failure)) throw error;
@@ -269,6 +272,11 @@ export async function discoverJobs(input: unknown, transport?: { origin: string 
     }
   }
   snapshot.jobs = jobs.filter(job => !conflicts.has(job.id)).slice(0, limit);
+  const details = snapshot.jobs.flatMap(({ id }) => {
+    const fields = context.get(id);
+    return fields ? [{ id, ...fields }] : [];
+  });
+  if (details.length) snapshot.context = details;
   snapshot.closed = closed.filter(id => !conflicts.has(id));
   snapshot.complete = exhausted && errors.length === 0;
   snapshot.removed = [...priorIds].filter(id => observedRemoval(true, snapshot.complete, true, seen.has(id), errors.length));

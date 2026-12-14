@@ -30,10 +30,11 @@ const probe = S.Struct({ streams: S.Array(S.Struct({
   duration: S.optionalKey(S.String), avg_frame_rate: S.optionalKey(S.String),
 })) });
 
-async function stageMedia({ native, scene }: Video, dir: string) {
+async function stageMedia({ native, scene }: Video, dir: string, root: string) {
   const layer = scene.layers.find(l => l.type === "Footage");
-  if (!layer) return { args: [], overlay: "" };
-  const { path, fps, width, height } = layer.media;
+  if (!layer) return { args: [], filter: "[0:v]", pixelFormat: "rgb24" };
+  const { fps, width, height } = layer.media;
+  const path = join(root, layer.media.path);
   const png = /\.png$/i.test(path);
   const file = fps ? "shot.mp4" : png ? "shot.png" : "shot.jpg";
   requireThat(await realpath(path) === resolve(path), "Media must be a local file without symlinks");
@@ -67,7 +68,10 @@ async function stageMedia({ native, scene }: Video, dir: string) {
   const y = Math.round(layer.keys[0].y - h / 2);
   return {
     args: [...input, "-noautorotate", "-i", file],
-    overlay: `[base];[1:v]scale=${w}:${h}:flags=lanczos[shot];[base][shot]overlay=${x}:${y}:eof_action=repeat`,
+    pixelFormat: "rgba",
+    filter: `color=c=${scene.background}:s=${scene.width}x${scene.height}:r=${scene.fps}:d=${scene.duration},format=rgb24[base];` +
+      `[1:v]scale=${w}:${h}:flags=lanczos[shot];[base][shot]overlay=${x}:${y}:eof_action=repeat:format=rgb[product];` +
+      "[product][0:v]overlay=shortest=1:format=rgb,",
   };
 }
 
@@ -102,9 +106,11 @@ async function lettering(scene: Scene, dir: string) {
   return lines.join(",");
 }
 
-function* frames(scene: Scene) {
+function* frames(scene: Scene, transparent: boolean) {
   const { width, height, fps, duration } = scene;
-  const backdrop = Buffer.alloc(width * height * 3, Buffer.from(scene.background.slice(1), "hex"));
+  const channels = transparent ? 4 : 3;
+  const backdrop = transparent ? Buffer.alloc(width * height * 4) :
+    Buffer.alloc(width * height * 3, Buffer.from(scene.background.slice(1), "hex"));
   const solids = scene.layers.filter(l => l.type === "Solid").slice(1);
   for (let frame = 0; frame < duration * fps; frame++) {
     const pixels = Buffer.from(backdrop);
@@ -121,10 +127,11 @@ function* frames(scene: Scene) {
       const right = Math.min(width, x + w);
       if (!alpha || left >= right) continue;
       const rgb = Buffer.from(color.slice(1), "hex");
+      const fill = transparent ? Buffer.from([...rgb, Math.round(255 * alpha)]) : rgb;
       for (let row = Math.max(0, y); row < Math.min(height, y + h); row++) {
-        const start = 3 * (row * width + left);
-        const end = 3 * (row * width + right);
-        if (alpha === 1) pixels.fill(rgb, start, end);
+        const start = channels * (row * width + left);
+        const end = channels * (row * width + right);
+        if (transparent || alpha === 1) pixels.fill(fill, start, end);
         else for (let p = start; p < end; p++) pixels[p] = Math.round(pixels[p] * (1 - alpha) + rgb[p % 3] * alpha);
       }
     }
@@ -134,22 +141,22 @@ function* frames(scene: Scene) {
 
 async function fallback(scene: Scene, media: Awaited<ReturnType<typeof stageMedia>>, dir: string) {
   const full = ["/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg", "/usr/local/opt/ffmpeg-full/bin/ffmpeg"].find(path => existsSync(path));
-  const filter = "[0:v]" + await lettering(scene, dir) + media.overlay;
+  const filter = media.filter + await lettering(scene, dir);
   const encoding = run(full ?? "ffmpeg", [
-    "-nostdin", "-loglevel", "error", "-n", "-protocol_whitelist", "pipe", "-f", "rawvideo", "-pix_fmt", "rgb24",
+    "-nostdin", "-loglevel", "error", "-n", "-protocol_whitelist", "pipe", "-f", "rawvideo", "-pix_fmt", media.pixelFormat,
     "-s", scene.width + "x" + scene.height, "-framerate", String(scene.fps), "-i", "pipe:0", ...media.args,
     "-filter_complex", filter, "-an", "-frames:v", String(scene.fps * scene.duration), "-c:v", "libx264", "-threads", "2",
     "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", movie,
   ], options(dir));
   const stdin = encoding.child.stdin;
   requireThat(stdin, "Missing FFmpeg input stream");
-  const [encoder, input] = await Promise.allSettled([encoding, pipeline(frames(scene), stdin)]);
+  const [encoder, input] = await Promise.allSettled([encoding, pipeline(frames(scene, media.pixelFormat === "rgba"), stdin)]);
   if (encoder.status === "rejected") throw new Error("Local export requires FFmpeg with drawtext and libx264", { cause: encoder.reason });
   if (input.status === "rejected") throw new Error("Could not stream video frames to FFmpeg", { cause: input.reason });
 }
 
-async function render(video: Video, dir: string) {
-  const media = await stageMedia(video, dir);
+async function render(video: Video, dir: string, root: string) {
+  const media = await stageMedia(video, dir, root);
   await writeFile(join(dir, project), JSON.stringify(video.native), { flag: "wx" });
   try {
     await run("effectcraft-cli", ["render", "--project", project, "--out", movie, "--format", "h264", "--audio", "off"], options(dir));
@@ -161,14 +168,15 @@ async function render(video: Video, dir: string) {
   return "ffmpeg" as const;
 }
 
-export async function exportMovie(video: Video, output: string) {
+export async function exportMovie(video: Video, output: string, root = ".") {
+  requireThat(root && !root.split("/").includes("..") && await realpath(root) === resolve(root), "Expected a local media root without symlinks");
   requireThat(typeof output === "string" && /^(?:\/|\.\/)?(?:[\w.][\w. -]*\/)*[\w][\w. -]*\.mp4$/i.test(output) &&
     !output.split("/").includes(".."), "Expected a safe local .mp4 output path");
   const destination = resolve(output);
   requireThat(!lstatSync(destination, { throwIfNoEntry: false }), "Output already exists");
   const dir = await mkdtemp(join(dirname(destination), ".effectcraft-"));
   try {
-    const renderer = await render(video, dir);
+    const renderer = await render(video, dir, root);
     const file = join(dir, movie);
     const info = await lstat(file);
     requireThat(info.isFile() && info.size > 32, "Missing rendered media");

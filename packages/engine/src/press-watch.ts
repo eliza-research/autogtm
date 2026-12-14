@@ -3,12 +3,13 @@ import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { Schema as S } from "effect";
 import { chromium, type Browser } from "playwright";
-import { pressBeat, pressSource } from "../gen/engine.ts";
+import { mayInspect, pressBeat, pressSource } from "../gen/engine.ts";
 import { active } from "./authority.ts";
 import { sourceUrl } from "./contacts.ts";
 import type { Workspace } from "./engine.ts";
 import { fingerprint, requireThat } from "./ledger.ts";
 import { amount, id, label } from "./records.ts";
+import { readPublicFeed } from "./research.ts";
 
 const guide = S.Struct({namespaces:S.Struct({atom:label,dc:label,content:label,xmlns:label}),topics:S.NonEmptyArray(label)});
 const {namespaces,topics:availableTopics} = S.decodeUnknownSync(guide)(
@@ -21,7 +22,10 @@ const refresh = S.Struct({
   op: S.Literal("refresh"), productId: id, observedAt: label, topics,
   feeds: S.Array(feed).check(S.isMinLength(1), S.isMaxLength(8)),
 });
-const command = S.Union([refresh, S.Struct({ op: S.tagDefaultOmit("report") })]);
+const read = S.Struct({
+  op: S.Literal("read"), intent: S.Literal("public-read"), productId: id, publisherUrl: link, feedUrl: link, topics,
+});
+const command = S.Union([refresh, read, S.Struct({ op: S.tagDefaultOmit("report") })]);
 const format = S.Literals(["rss", "atom"]);
 const names = S.Array(S.NonEmptyString.check(S.isMaxLength(120))).check(S.isMaxLength(8));
 const dateField = S.String.check(S.isMaxLength(64));
@@ -36,7 +40,7 @@ const article = S.Struct({
 });
 const reference = S.Struct({ articleId: id, revision: S.NullOr(id) });
 const observation = S.Struct({
-  publisherUrl: link, publication: label, format, observedAt: label, recordedAt: amount, digest: id, topics,
+  publisherUrl: link, feedUrl: S.optionalKey(link), publication: label, format, observedAt: label, recordedAt: amount, digest: id, topics,
   entries: S.Array(reference).check(S.isMaxLength(200)),
 });
 
@@ -103,23 +107,37 @@ function words(value: string) {
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
-function prepare(data: Refresh, productId: string, now: number) {
-  requireThat(data.productId === productId, "Press refresh belongs to another product");
-  requireThat(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/u.test(data.observedAt), "Use a UTC observation time");
-  const at = instant(data.observedAt);
-  requireThat(at >= 0 && at <= now, "Observation outside the workspace clock");
+async function prepare(data: Refresh | typeof read.Type, now: number, permitted: () => boolean) {
   const selected = data.topics.map(value => value.normalize("NFKC").toLowerCase().replace(/ +/gu, " ")).sort();
   requireThat(new Set(selected).size === selected.length && selected.every(topic => availableTopics.includes(topic)),
     "Choose distinct non-sensitive topics from the report's availableTopics");
+  let at: number;
+  let sources: Refresh["feeds"];
+  if (data.op === "read") {
+    const { publisherUrl, feedUrl } = data;
+    const publisher = publicLink(publisherUrl);
+    const source = publicLink(feedUrl);
+    requireThat(publisher.href === publisherUrl && source.href === feedUrl && publisher.hostname === source.hostname
+      && !/[?#]/u.test(publisherUrl + feedUrl), "Review direct publisher and feed URLs on one host without parameters");
+    const xml = await readPublicFeed(feedUrl, permitted);
+    requireThat(permitted(), "Press research paused or brief changed");
+    at = Date.now();
+    sources = [{ publisherUrl, xml }];
+  } else {
+    requireThat(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/u.test(data.observedAt), "Use a UTC observation time");
+    at = instant(data.observedAt);
+    requireThat(at >= 0 && at <= now, "Observation outside the workspace clock");
+    sources = data.feeds;
+  }
   let bytes = 0;
-  const feeds = data.feeds.map(({ publisherUrl, xml }) => {
+  const feeds = sources.map(({ publisherUrl, xml }) => {
     const publisher = publicLink(publisherUrl);
     const size = Buffer.byteLength(xml);
     bytes += size;
     requireThat(size <= 1_000_000 && bytes <= 2_000_000 && xml.split("<", 10_002).length <= 10_001, "Press feed too large");
     const body = xml.replace(/^\uFEFF?<\?xml\s/u, "");
     requireThat(!/<!(?!--|\[CDATA\[)|<\?|\p{Cs}|(?![\t\n\r])\p{Cc}/u.test(body), "No DTDs, controls, entities or processing instructions");
-    return { publisher, xml };
+    return { publisher, xml, feedUrl: data.op === "read" ? data.feedUrl : undefined };
   });
   requireThat(new Set(feeds.map(row => row.publisher.href)).size === feeds.length, "Supply one feed per publisher per observation");
   return { feeds, selected, at };
@@ -210,12 +228,13 @@ function extract({xml, atom, dc, content, xmlns}: {xml:string} & typeof namespac
   };
 }
 
-function accept(raw: unknown, publisher: URL, xml: string, selected: string[], at: number) {
+function accept(raw: unknown, publisher: URL, xml: string, selected: string[], at: number, feedUrl?: string) {
   const result = S.decodeUnknownOption(documentFeed, { onExcessProperty: "error" })(raw);
   requireThat(result._tag === "Some", "Invalid feed title, link, date, byline or item count");
   const { format, publication, home, self, entries } = result.value;
   const publisherUrl = publisher.href;
-  requireThat(publicLink(home).href === publisherUrl && self.every(url => publicLink(url).hostname === publisher.hostname),
+  requireThat(publicLink(home).href === publisherUrl && self.every(url =>
+    feedUrl ? url === feedUrl : publicLink(url).hostname === publisher.hostname),
     "Feed does not match its declared publisher");
   const seen = new Map<string, string>();
   const matches = new Map<string, Article>();
@@ -248,7 +267,7 @@ function accept(raw: unknown, publisher: URL, xml: string, selected: string[], a
   }
   return {
     matches, snapshot: {
-      publisherUrl, publication: plain(publication), format, observedAt: new Date(at).toISOString(),
+      publisherUrl, ...(feedUrl ? { feedUrl } : {}), publication: plain(publication), format, observedAt: new Date(at).toISOString(),
       digest: fingerprint(xml), topics: selected, entries: references,
     },
   };
@@ -266,16 +285,16 @@ export async function withFeedBrowser<T>(read: (browser: Browser) => Promise<T>)
   finally { await browser.close(); }
 }
 
-async function readFeeds({ feeds, selected, at }: ReturnType<typeof prepare>, browser: Browser) {
+async function readFeeds({ feeds, selected, at }: Awaited<ReturnType<typeof prepare>>, browser: Browser) {
   const context = await browser.newContext({ offline: true, javaScriptEnabled: false, serviceWorkers: "block", acceptDownloads: false });
   try {
     await context.route("**/*", route => route.abort("blockedbyclient"));
     const page = await context.newPage();
     const captures: ReturnType<typeof accept>[] = [];
     let rows = 0;
-    for (const { publisher, xml } of feeds) {
+    for (const { publisher, xml, feedUrl } of feeds) {
       const raw: unknown = await page.evaluate(extract, {xml,...namespaces});
-      const capture = accept(raw, publisher, xml, selected, at);
+      const capture = accept(raw, publisher, xml, selected, at, feedUrl);
       for (const match of capture.matches.values()) rows += match.bylines.length * match.topics.length;
       requireThat(rows <= 2_000, "Refresh would produce more than 2000 press rows");
       captures.push(capture);
@@ -286,8 +305,13 @@ async function readFeeds({ feeds, selected, at }: ReturnType<typeof prepare>, br
   }
 }
 
+function provenance(feedUrl?: string) {
+  return { origin: feedUrl ? "feed" : "document", feedUrl: feedUrl ?? null };
+}
+
 type Author = { articles: number; topics: Set<string> };
 type Publication = {
+  origin: string;
   publisherUrl: string;
   publication: string;
   observedAt: string;
@@ -298,33 +322,34 @@ function report(snapshots: Observation[], lookup: (revision: string) => Article)
   const groups = new Map<string, Publication>();
   const seen = new Set<string>();
   const revisions = new Map<string, Article>();
-  const current: { source: Article; observedAt: string; publication: string }[] = [];
+  const current: { source: Article; observedAt: string; publication: string; group: Publication; feedUrl: string | null }[] = [];
   const history = snapshots.sort((a, b) => b.observedAt.localeCompare(a.observedAt)).map(({ entries, ...capture }) => {
     const { publication, publisherUrl, observedAt } = capture;
-    if (!groups.has(publisherUrl)) groups.set(publisherUrl, { publisherUrl, publication, observedAt, authors: new Map<string, Author>() });
+    const { origin, feedUrl } = provenance(capture.feedUrl);
+    const key = origin + publisherUrl;
+    const group = groups.get(key) ?? { origin, publisherUrl, publication, observedAt, authors: new Map<string, Author>() };
+    groups.set(key, group);
     const articles: Article[] = [];
     for (const { articleId, revision } of entries) {
-      const latest = !seen.has(articleId);
-      seen.add(articleId);
+      const latest = !seen.has(origin + articleId);
+      seen.add(origin + articleId);
       if (!revision) continue;
       const source = revisions.get(revision) ?? lookup(revision);
       revisions.set(revision, source);
       articles.push(source);
-      if (latest) current.push({ source, observedAt, publication });
+      if (latest) current.push({ source, observedAt, publication, group, feedUrl });
     }
-    return { ...capture, seen: entries.length, articles };
+    return { ...capture, origin, feedUrl, seen: entries.length, articles };
   });
   current.sort((a, b) => b.source.date.localeCompare(a.source.date) || a.source.canonicalUrl.localeCompare(b.source.canonicalUrl));
-  const rows = current.flatMap(({ source, observedAt, publication }) => {
+  const rows = current.flatMap(({ source, observedAt, publication, group, feedUrl }) => {
     const { bylines, topics, ...evidence } = source;
-    const group = groups.get(source.publisherUrl);
-    requireThat(group, "Missing publication for recorded article");
     return bylines.flatMap(byline => {
       const summary = group.authors.get(byline) ?? { articles: 0, topics: new Set<string>() };
       summary.articles++;
       for (const topic of topics) summary.topics.add(topic);
       group.authors.set(byline, summary);
-      return topics.map(topic => ({ publication, byline, topic, ...evidence, observedAt }));
+      return topics.map(topic => ({ publication, byline, topic, ...evidence, observedAt, origin: group.origin, feedUrl }));
     });
   });
   const publications = [...groups.values()].map(({ authors, ...publisher }) => ({
@@ -336,7 +361,7 @@ function report(snapshots: Observation[], lookup: (revision: string) => Article)
 
 export async function pressWatch(w: Workspace, productId: string, input: unknown, session?: Browser) {
   const decoded = S.decodeUnknownOption(command, { onExcessProperty: "error" })(input);
-  requireThat(decoded._tag === "Some", "Expected a press report or bounded JSON refresh with publisher URLs and local XML");
+  requireThat(decoded._tag === "Some", "Expected a press report, bounded JSON refresh or one explicit public-read feed");
   const data = decoded.value;
   const tables = w.tables(productId);
   const observations = w.store.collection(productId, "press-observation", observation);
@@ -345,15 +370,19 @@ export async function pressWatch(w: Workspace, productId: string, input: unknown
   if (data.op === "report") {
     return w.store.transaction(() => ({ ...scope, op: data.op, ...report(observations.list(), key => evidence.get(key)) }));
   }
-  requireThat(active(tables, productId), "Press research paused");
-  const batch = prepare(data, productId, w.now());
+  requireThat(data.productId === productId, "Press request belongs to another product");
+  const version = tables.products.get(productId).version;
+  const permitted = () => mayInspect(data.op === "read", data.op === "read" && data.intent === "public-read", !active(tables, productId))
+    && tables.products.get(productId).version === version;
+  requireThat(permitted(), "Press research paused or brief changed");
+  const batch = await prepare(data, w.now(), permitted);
   const captures = session ? await readFeeds(batch, session) : await withFeedBrowser(browser => readFeeds(batch, browser));
   return w.store.transaction(() => {
-    requireThat(active(tables, productId), "Press research paused");
+    requireThat(permitted(), "Press research paused or brief changed");
     const recordedAt = w.now();
     const feeds = captures.map(({ snapshot, matches }) => {
-      const { publisherUrl, observedAt } = snapshot;
-      const key = fingerprint([publisherUrl, observedAt]);
+      const { publisherUrl, observedAt, feedUrl } = snapshot;
+      const key = fingerprint(feedUrl ? [publisherUrl, observedAt, feedUrl] : [publisherUrl, observedAt]);
       const prior = observations.find(key);
       if (prior) requireThat(fingerprint(prior) === fingerprint({ ...snapshot, recordedAt: prior.recordedAt }),
         "Conflicting observation for the same publisher and time");
@@ -364,9 +393,9 @@ export async function pressWatch(w: Workspace, productId: string, input: unknown
           evidence.put(revision, source, recordedAt, "recorded bylined press evidence");
           inserted++;
         }
-        observations.put(key, { ...snapshot, recordedAt }, recordedAt, "observed local press feed");
+        observations.put(key, { ...snapshot, recordedAt }, recordedAt, feedUrl ? "read public press feed" : "observed local press feed");
       }
-      return { publisherUrl, observedAt, replay: !!prior, seen: snapshot.entries.length,
+      return { publisherUrl, observedAt, ...provenance(feedUrl), replay: !!prior, seen: snapshot.entries.length,
         matched: matches.size, inserted, duplicates: matches.size - inserted };
     });
     return { ...scope, op: data.op, feeds };

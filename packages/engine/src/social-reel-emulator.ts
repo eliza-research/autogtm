@@ -6,7 +6,7 @@ import { captionDigest } from "./social-reels.ts";
 const scenario = S.Literals([
   "success", "pending", "ready-later", "rejected", "expired", "unknown", "conflict", "published",
   "ambiguous", "same-id", "wrong-caption", "wrong-account", "wrong-media", "wrong-surface", "wrong-type",
-  "unexpected-feed", "stale", "delayed", "partial",
+  "unexpected-feed", "stale", "delayed", "partial", "status-auth", "read-auth", "status-offline",
 ]);
 const submission = S.Struct({
   media_type: S.Literal("REELS"), share_to_feed: S.Literal(false),
@@ -59,7 +59,8 @@ export function reelEmulator(owner: string, input: unknown, seed?: typeof reelSt
       if (!job) throw new Error("Unknown Reel container");
       if (mode === "ready-later" && job.statusReads && !job.mediaId) job.status = "FINISHED";
       job.statusReads++;
-      return { id: mode === "conflict" ? id + "1" : id, status_code: job.status };
+      return { id: mode === "conflict" ? id + "1" : id, status_code: job.status,
+        ...(job.mediaId ? {rehearsal_media_id:job.mediaId} : {}) };
     },
     publish(container: string, id: string) {
       const job = jobs.get(container);
@@ -87,6 +88,11 @@ export function reelEmulator(owner: string, input: unknown, seed?: typeof reelSt
         is_shared_to_feed: mode === "unexpected-feed",
       };
     },
+    interruptStatus(id:string) {
+      const item = jobs.get(id);
+      return item?.statusReads === 1 ? (mode === "status-auth" ? 403 : mode === "status-offline" ? 503 : 0) : 0;
+    },
+    interruptRead(id:string) { return mode === "read-auth" && media.get(id)?.lookups === 1; },
     history() { return structuredClone([...jobs.values()].map(job => ({ ...job, request: requests.get(job.id) }))); },
     snapshot() { return structuredClone({ mode, jobs: [...jobs.values()] }); },
   };

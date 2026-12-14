@@ -6,7 +6,7 @@ import type { IncomingMessage } from "node:http";
 import { get } from "node:https";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
-import { chromium, type BrowserContext } from "playwright";
+import { chromium, type Browser, type BrowserContext } from "playwright";
 
 export type PageEvidence = {
   url: string;
@@ -32,7 +32,7 @@ const authPath = /(?:^|[/._-])(?:accounts?|admin|auth|authorize|oauth2?|log[-_]?
 
 class Refusal extends Error {}
 
-function publicUrl(value: string, base?: URL): URL | undefined {
+export function publicUrl(value: string, base?: URL): URL | undefined {
   if (!value.trim() || value.length > 2048 || /[\\\p{Cc}]/u.test(value)) return;
   if (!base && !/^https:\/\//i.test(value.trim())) return;
   const url = URL.parse(value, base);
@@ -133,28 +133,76 @@ export async function verifyPublicMedia(value: string, digest: string, mime: "im
   }
 }
 
-async function readHtml(response: IncomingMessage): Promise<string> {
-  const type = response.headers["content-type"] ?? "";
-  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(type)) {
-    throw new Refusal("Expected an HTML page.");
-  }
+async function boundedBody(response: IncomingMessage, limit: number, tooLarge: string) {
   if ((response.headers["content-encoding"] ?? "identity").toLowerCase() !== "identity") {
     throw new Refusal("Unexpected content encoding.");
   }
-  if (Number(response.headers["content-length"]) > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
+  if (Number(response.headers["content-length"]) > limit) throw new Refusal(tooLarge);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of response) {
     if (!Buffer.isBuffer(chunk)) throw new Refusal("Invalid page data.");
     size += chunk.length;
-    if (size > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
+    if (size > limit) throw new Refusal(tooLarge);
     chunks.push(chunk);
   }
-  const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(type)?.[1];
-  return new TextDecoder(charset).decode(Buffer.concat(chunks));
+  return Buffer.concat(chunks);
 }
 
-async function download(source: URL) {
+async function readHtml(response: IncomingMessage): Promise<string> {
+  const type = response.headers["content-type"] ?? "";
+  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(type)) {
+    throw new Refusal("Expected an HTML page.");
+  }
+  const bytes = await boundedBody(response, maxBytes, "HTML exceeds 2 MiB.");
+  const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(type)?.[1];
+  return new TextDecoder(charset).decode(bytes);
+}
+
+export async function readPublicFeed(value: string, permitted: () => boolean) {
+  const url = publicUrl(value);
+  if (!url || url.href !== value || /[?#]/u.test(value)) throw new Refusal("Expected a direct public HTTPS feed.");
+  const signal = AbortSignal.timeout(12_000);
+  try {
+    const address = await pin(url.hostname, signal);
+    if (!permitted()) throw new Refusal("Press research paused or brief changed");
+    const response = await request(url, address, signal, "application/rss+xml, application/atom+xml, application/xml, text/xml");
+    try {
+      const type = response.headers["content-type"] ?? "";
+      if (response.statusCode !== 200 || !/^(?:application\/(?:(?:rss|atom)\+)?xml|text\/xml)(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?$/iu.test(type.trim())) {
+        throw new Refusal("Expected a UTF-8 XML feed without redirects.");
+      }
+      const bytes = await boundedBody(response, 1_000_000, "Press feed too large");
+      const xml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const encoding = /^<\?xml\s[^?]*\bencoding\s*=\s*["']([^"']+)/iu.exec(xml)?.[1];
+      if (encoding && encoding.toLowerCase() !== "utf-8") throw new Refusal("Expected UTF-8 XML.");
+      return xml;
+    } finally {
+      response.destroy();
+    }
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
+    throw new Refusal("Could not retrieve a UTF-8 feed over public HTTPS.");
+  }
+}
+
+// spec/engine/index.md, "Story: Research markets and search visibility"
+export async function readPublicDirectory(source: URL, permitted: () => boolean) {
+  const url = publicUrl(source.href);
+  if (!url || url.href !== source.href || /[?#]/u.test(source.href)) throw new Refusal("Use a direct public HTTPS directory");
+  const signal = AbortSignal.timeout(12_000);
+  const address = await pin(url.hostname, signal);
+  if (!permitted()) throw new Refusal("Directory research paused or brief changed");
+  const response = await request(url, address, signal);
+  try {
+    if (response.statusCode !== 200 || response.headers.refresh !== undefined) throw new Refusal("Expected a direct HTML response");
+    return { url, html: await readHtml(response), robots: String(response.headers["x-robots-tag"] ?? "") };
+  } finally {
+    response.destroy();
+  }
+}
+
+export async function download(source: URL) {
   const signal = AbortSignal.timeout(12_000);
   const address = await pin(source.hostname, signal);
   let url = source;
@@ -177,27 +225,80 @@ async function download(source: URL) {
   throw new Refusal("Too many redirects.");
 }
 
-async function offlineContext() {
+async function launchResearchBrowser() {
   const args = ["--disable-background-networking", "--dns-prefetch-disable", "--host-resolver-rules=MAP * ~NOTFOUND"];
-  const browser = await chromium.launch({ args }).catch((error: unknown) => {
+  return chromium.launch({ args }).catch((error: unknown) => {
     if (process.platform === "darwin" && error instanceof Error && /MachPortRendezvousServer.*Permission denied/.test(error.message)) {
       return chromium.launch({ args: [...args, "--single-process"] });
     }
     throw error;
   });
+}
+
+async function isolatedContext(browser: Browser) {
+  const context = await browser.newContext({
+    offline: true, javaScriptEnabled: false, serviceWorkers: "block", acceptDownloads: false,
+  });
   try {
-    const context = await browser.newContext({
-      offline: true,
-      javaScriptEnabled: false,
-      serviceWorkers: "block",
-      acceptDownloads: false,
-    });
-    await context.route("**/*", route => route.abort());
-    return { context, browser };
+    await context.route("**/*", route => route.abort("blockedbyclient"));
+    return context;
   } catch (error) {
+    await context.close();
+    throw error;
+  }
+}
+
+export async function offlineContext() {
+  const browser = await launchResearchBrowser();
+  try { return { context: await isolatedContext(browser), browser }; }
+  catch (error) {
     await browser.close();
     throw error;
   }
+}
+
+class OfflineBatch {
+  #browser?: Browser;
+  #launch?: Promise<Browser>;
+  #closed = false;
+  #inspections = 0;
+
+  get closed() { return this.#closed; }
+  get connected() { return this.#browser?.isConnected() ?? false; }
+  get activeContexts() { return this.#browser?.contexts().length ?? 0; }
+  get inspections() { return this.#inspections; }
+
+  async withContext<T>(read: (context: BrowserContext) => Promise<T>) {
+    if (this.#closed) throw new Error("Research browser scope ended");
+    if (!this.#browser?.isConnected()) {
+      this.#launch ??= launchResearchBrowser();
+      try { this.#browser = await this.#launch; }
+      finally { this.#launch = undefined; }
+    }
+    const context = await isolatedContext(this.#browser);
+    try {
+      this.#inspections++;
+      return await read(context);
+    } finally { await context.close(); }
+  }
+
+  async close() {
+    this.#closed = true;
+    const browser = await this.#launch ?? this.#browser;
+    await browser?.close();
+  }
+}
+
+export type ResearchBrowser = Omit<OfflineBatch, "close">;
+
+export async function withResearchBrowser<T>(read: (session: ResearchBrowser) => Promise<T>, shared?: ResearchBrowser) {
+  if (shared !== undefined) {
+    if (!(shared instanceof OfflineBatch) || shared.closed) throw new Error("Expected an active offline research browser");
+    return read(shared);
+  }
+  const session = new OfflineBatch();
+  try { return await read(session); }
+  finally { await session.close(); }
 }
 
 async function observe(context: BrowserContext, html: string) {
@@ -219,7 +320,7 @@ async function observe(context: BrowserContext, html: string) {
         .map(script => script.textContent);
       const refresh = !!doc.querySelector('meta[http-equiv="refresh" i]');
       const gated = !!doc.querySelector('input[type="password" i]');
-      doc.querySelectorAll("script,link,base,meta,iframe,frame,object,embed,svg,math,template,noscript,form,img,picture,video,audio,source,track,[hidden],[aria-hidden=true]").forEach(node => node.remove());
+      doc.querySelectorAll("script,link,base,meta,iframe,frame,object,embed,svg,math,template,noscript,form,img,picture,video,audio,source,track,[hidden],[aria-hidden=true i]").forEach(node => node.remove());
       document.head.append(...doc.querySelectorAll("head style"));
       document.body.replaceWith(doc.body);
       const visible = (element: HTMLElement) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
@@ -235,7 +336,17 @@ async function observe(context: BrowserContext, html: string) {
       const main = document.querySelector<HTMLElement>("main, [role=main]") ?? document.body;
       const blocks = [...main.querySelectorAll<HTMLElement>("h1,h2,h3,p,li,dt,dd,blockquote,summary,tr")]
         .filter(visible).slice(0, 100).map(node => ({ tag: node.tagName, text: node.innerText.slice(0, 1000) }));
-      return { title, description, socialDescription, robots, base, canonicals, schemas, gated, refresh, links, h1s, blocks,
+      const adjacent: string[] = [];
+      if (main.parentElement === document.body) {
+        for (const side of ["nextElementSibling", "previousElementSibling"] as const) {
+          for (let node = main[side]; node instanceof HTMLParagraphElement && adjacent.length < 12; node = node[side]) {
+            if (visible(node) && !node.matches("[role=navigation],[role=contentinfo],[role=complementary],[data-nosnippet]")) {
+              adjacent.push(node.innerText.slice(0, 1000));
+            }
+          }
+        }
+      }
+      return { title, description, socialDescription, robots, base, canonicals, schemas, gated, refresh, links, h1s, blocks, adjacent,
         text: visible(main) ? main.innerText.slice(0, 2000) : "" };
     }, html);
   } finally {
@@ -327,15 +438,21 @@ function profilesFor(url: URL, base: URL | undefined, links: Observation["links"
   return Object.fromEntries(profiles);
 }
 
-function evidence(url: URL, page: Observation, header: string): PageEvidence {
+export function requirePublicPage(page: { title: string; h1s: readonly string[]; text: string; gated: boolean; refresh: boolean }) {
   const title = clean(page.title);
-  const description = clean(page.description);
   const headings = page.h1s.map(clean).filter(Boolean);
   if (page.refresh) throw new Refusal("Blocked a client-side refresh or redirect.");
   if (page.gated || [title, ...headings, page.text.trim()].some(text =>
     /^(sign in|log in|login|authentication required|access denied|just a moment|verify (that )?you are human|security check|captcha|forbidden|403|404|page not found|(?:please )?enable javascript to continue)\b/i.test(text))) {
     throw new Refusal("Authentication, challenge or unavailable page. Research stopped.");
   }
+}
+
+function evidence(url: URL, page: Observation, header: string): PageEvidence {
+  const title = clean(page.title);
+  const description = clean(page.description);
+  const headings = page.h1s.map(clean).filter(Boolean);
+  requirePublicPage(page);
   const blocks = page.blocks.map(({ tag, text }) => ({ tag, text: clean(text) })).filter(block => block.text);
   const paragraph = blocks.find(block => block.tag === "P")?.text;
   const summary = description || clean(page.socialDescription) || paragraph || headings[0] || blocks[0]?.text || clean(page.text);
@@ -344,7 +461,8 @@ function evidence(url: URL, page: Observation, header: string): PageEvidence {
   const canonical = publicUrl(page.canonicals[0] ?? "", base);
   const schema = structuredData(page.schemas);
   const robots = [header, page.robots].join(" ").toLowerCase().split(/[\s,]+/);
-  const facts = [...new Set([title, ...headings.slice(0, 3), summary, ...blocks.map(block => block.text)].filter(Boolean))].slice(0, 12);
+  const facts = [...new Set([title, ...headings.slice(0, 3), summary, ...blocks.map(block => block.text),
+    ...page.adjacent.map(clean)].filter(Boolean))].slice(0, 12);
   const recommendations: string[] = [];
   if (!page.title.trim()) recommendations.push("Add a page title naming the offering and its audience.");
   if (!page.description.trim()) recommendations.push("Add a meta description summarizing who the page helps and how.");
@@ -375,10 +493,9 @@ function evidence(url: URL, page: Observation, header: string): PageEvidence {
   return { url: url.href, title, summary, facts, profiles: profilesFor(url, base, page.links, schema.companies), recommendations };
 }
 
-async function inspect(inputs: { url: string; html?: string }[]): Promise<PageEvidence[]> {
-  const results: PageEvidence[] = [];
-  let session: Awaited<ReturnType<typeof offlineContext>> | undefined;
-  try {
+function inspect(inputs: { url: string; html?: string }[], shared?: ResearchBrowser): Promise<PageEvidence[]> {
+  return withResearchBrowser(async session => {
+    const results: PageEvidence[] = [];
     for (const input of inputs) {
       let source = "";
       let failure = "Could not retrieve this page over public HTTPS.";
@@ -391,12 +508,15 @@ async function inspect(inputs: { url: string; html?: string }[]): Promise<PageEv
         }
         source = url.href;
         const page = "html" in input ? { url, html: input.html, robots: "" } : await download(url);
-        if (!page.html) throw new Refusal("Empty HTML page.");
-        if (Buffer.byteLength(page.html) > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
+        const { html } = page;
+        if (!html) throw new Refusal("Empty HTML page.");
+        if (Buffer.byteLength(html) > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
         failure = "Could not start offline Playwright Chromium.";
-        if (!session?.browser.isConnected()) session = await offlineContext();
-        failure = "Could not inspect the static HTML in Playwright Chromium.";
-        results.push(evidence(page.url, await observe(session.context, page.html), page.robots));
+        const observation = await session.withContext(context => {
+          failure = "Could not inspect the static HTML in Playwright Chromium.";
+          return observe(context, html);
+        });
+        results.push(evidence(page.url, observation, page.robots));
       } catch (error) {
         results.push({
           url: source, title: "", summary: "", facts: [], profiles: {}, recommendations: [],
@@ -404,17 +524,15 @@ async function inspect(inputs: { url: string; html?: string }[]): Promise<PageEv
         });
       }
     }
-  } finally {
-    await session?.browser.close();
-  }
-  return results;
+    return results;
+  }, shared);
 }
 
-export async function inspectPages(urls: string[]): Promise<PageEvidence[]> {
-  return inspect(urls.map(url => ({ url })));
+export async function inspectPages(urls: string[], shared?: ResearchBrowser): Promise<PageEvidence[]> {
+  return inspect(urls.map(url => ({ url })), shared);
 }
 
-export async function inspectHtml(url: string, html: string): Promise<PageEvidence> {
-  const [page] = await inspect([{ url, html }]);
+export async function inspectHtml(url: string, html: string, shared?: ResearchBrowser): Promise<PageEvidence> {
+  const [page] = await inspect([{ url, html }], shared);
   return page;
 }

@@ -7,6 +7,7 @@ import { expect, test } from "vitest";
 import { session } from "../src/assistant-tools.ts";
 import { deliver } from "../src/delivery.ts";
 import { Workspace } from "../src/engine.ts";
+import { fingerprint as researchKey } from "../src/ledger.ts";
 import { planLaunch, type TaskReport } from "../src/strategy.ts";
 
 const brief = {
@@ -62,20 +63,30 @@ function setup(workspace: Workspace, channels = ["email"], id = brief.id) {
 }
 
 // spec/engine/index.md, "Story: Coordinate parallel agents"
-test("requires an independent record before live worker findings can feed another agent", () => {
+// spec/engine/index.md, "Story: Research markets and search visibility"
+test("requires an independent record before live worker findings can feed another agent", { timeout: 90_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "autogtm-evidence-"));
   const workspace = new Workspace(join(dir, "live.sqlite"), false);
   try {
     const { run, worker, answer, supplied } = setup(workspace);
-    const source = { ...supplied, url: "https://venue.example/people", claim: "The venue has a curator." };
+    const unsupported = { ...supplied, url: "https://venue.example/people", claim: "The venue has a curator." };
     const task = worker("evidence");
     expect(task.prompt).toContain(JSON.stringify({ url: supplied.url, observedOn: supplied.observedOn, claim: supplied.claim, origin: "supplied" }));
-    const attempt = answer(task, source);
+    const attempt = answer(task, unsupported);
     expect(() => run("report", { ...attempt, report: { ...attempt.report, provenance: "observed" } })).toThrow();
     expect(run("report", attempt)).toMatchObject({
       report: { status: "blocked" }, provenance: [{ origin: "unverified", supported: false }],
     });
     expect(() => worker("market")).toThrow("No eligible task");
+    const input = { url: unsupported.url, html: "<p>" + unsupported.claim + "</p>" };
+    const [document] = await workspace.research(brief.id, input);
+    expect(document).toMatchObject({ usable: true, origin: "document", facts: [unsupported.claim] });
+    const source = { ...unsupported, observedOn: date(document.at) };
+    const imported = worker("evidence");
+    expect(imported.prompt).not.toContain(source.claim);
+    expect(run("report", answer(imported, source))).toMatchObject({
+      report: { status: "blocked" }, provenance: [{ origin: "unverified", supported: false }],
+    });
     const entry = { url: source.url, observedOn: source.observedOn, claim: source.claim, reviewer: "Ari", note: "Read the public staff directory" };
     expect(() => run("attest", { ...entry, url: "record:unknown" })).toThrow("Invalid evidence URL");
     expect(() => run("attest", { ...entry, observedOn: "2999-01-01" })).toThrow("future");
@@ -85,6 +96,8 @@ test("requires an independent record before live worker findings can feed anothe
     const retry = worker("evidence");
     expect(retry.prompt).toContain("Cite the exact URL");
     expect(retry.prompt).toContain(source.claim);
+    expect(retry.prompt).toContain('"origin":"attested"');
+    expect(retry.prompt).not.toContain('"origin":"observed"');
     expect(retry.prompt).not.toContain(entry.note);
     expect(run("report", answer(retry, { ...source, claim: source.claim + " They approved a pilot." })))
       .toMatchObject({ report: { status: "blocked" } });
@@ -96,7 +109,19 @@ test("requires an independent record before live worker findings can feed anothe
     expect(worker("market").prompt).toContain(source.url);
     const other = setup(workspace, ["email"], "other");
     expect(other.run("report", other.answer(other.worker("evidence"), source))).toMatchObject({ report: { status: "blocked" } });
+    const [failed] = await workspace.research(brief.id, { intent: "public-read", urls: [source.url] });
+    expect(failed).toMatchObject({ origin: "page", usable: false, error: "Reserved host." });
+    const [replacement] = await workspace.research(brief.id, input);
+    expect(replacement.usable).toBe(true);
     expect(run("status")).toMatchObject({ actions: [] });
+    const tables = workspace.tables(brief.id);
+    expect(tables.research.get(researchKey(source.url))).toEqual(failed);
+    expect(tables.research.get(researchKey(["document", source.url]))).toEqual(replacement);
+    const blocked = { id: "evidence", status: "blocked", provenance: [{ ...source, origin: "failed", supported: false }] };
+    expect(run("plan")).toContainEqual(expect.objectContaining(blocked));
+    workspace.store.transaction(() => tables.research.put(researchKey(source.url), replacement, replacement.at, "Legacy document"));
+    expect(run("plan")).toContainEqual(expect.objectContaining(blocked));
+    expect(worker("evidence").prompt).not.toContain(source.claim);
   } finally {
     workspace.close();
     rmSync(dir, { recursive: true, force: true });
@@ -327,6 +352,13 @@ test("live mail preparation requires a recent configuration and an allowlisted r
     run("account", account);
     expect(run("campaign-preview", request)).toMatchObject({ eligible: [] });
     const settings = { enabled: true, configured: true, allowlist: ["ana@west.example"] };
+    run("account", { ...account, mail: { ...settings, verifiedAt: workspace.now() } });
+    expect(run("campaign-preview", request)).toMatchObject({ eligible: [] });
+    for (const id of ["ana", "bea"]) {
+      const review = {id, source:prospect.sources[0], basis:prospect.basis, permission:prospect.permission, adultConfirmed:true};
+      const {preview} = S.decodeUnknownSync(S.Struct({preview:S.String}))(run("contact-review",review));
+      run("contact-review",{...review, preview, reviewer:"Operator"});
+    }
     run("account", { ...account, mail: { ...settings, verifiedAt: workspace.now() - 172_800_000 } });
     expect(run("campaign-preview", request)).toMatchObject({ eligible: [] });
     run("account", { ...account, mail: { ...settings, verifiedAt: workspace.now() } });

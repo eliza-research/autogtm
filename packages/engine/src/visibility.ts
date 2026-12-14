@@ -1,7 +1,8 @@
 // spec/engine/index.md, "Story: Research markets and search visibility"
 import { isIP } from "node:net";
 import { Schema as S } from "effect";
-import { hasEvidence, visibilityComparable } from "../gen/engine.ts";
+import { visibilityComparable } from "../gen/engine.ts";
+import { currentResearch, usableRead } from "./agents.ts";
 import { active } from "./authority.ts";
 import { sourceUrl } from "./contacts.ts";
 import type { Workspace } from "./engine.ts";
@@ -144,7 +145,7 @@ function compare(previous: Sample, current: Sample) {
 }
 
 function pageFindings(plan: Query, page: Research | undefined, latest: Sample) {
-  if (!page?.usable || !hasEvidence(page.url, page.facts.length, !!page.error)) {
+  if (!page || !usableRead(page)) {
     return { status: page ? "unavailable" : "unmeasured", topicCovered: null, recommendations: [],
       evidence: page ? { at: page.at, url: page.url, error: page.error } : null };
   }
@@ -185,11 +186,15 @@ function summarize(series: { latest: Sample }[]) {
   };
 }
 
-function report(queries: Query[], samples: Capture[], pages: Research[], brand: string) {
+function report(queries: Query[], samples: Capture[], { pages, simulated }: ReturnType<typeof currentResearch>, brand: string) {
   const research = new Map<string, Research>();
   for (const page of pages) {
     const url = URL.parse(page.url);
-    if (url) research.set(pageKey(url), page);
+    if (!url) continue;
+    const key = pageKey(url);
+    const prior = research.get(key);
+    if (!simulated && prior && !usableRead(prior) && (page.url !== key || page.at <= prior.at)) continue;
+    research.set(key, page);
   }
   const history = [...samples].sort((a, b) => b.at - a.at || a.digest.localeCompare(b.digest));
   const grouped = group(history, row => row.evidence.queryId);
@@ -246,7 +251,7 @@ export function visibility(workspace: Workspace, productId: string, input: unkno
     const at = workspace.now();
     const scope = { productId, simulated: workspace.simulated };
     if (data.op === "report") {
-      return { ...scope, op: data.op, ...report(plans.list(), records.list(), tables.research.list(), brief.name) };
+      return { ...scope, op: data.op, ...report(plans.list(), records.list(), currentResearch(tables), brief.name) };
     }
     requireThat(active(tables, productId), "Visibility research paused");
     if (data.op === "handoff") return { ...scope, op: data.op, ...handoff(plans.list(), data.queryIds) };

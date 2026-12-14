@@ -8,6 +8,7 @@ import type {
 } from "./community-types.ts";
 import { fingerprint, requireThat } from "./ledger.ts";
 import { connect, graph, SocialFailure } from "./social-network.ts";
+import { SocialFlight } from "./social-flight.ts";
 import type { SocialOutcome } from "./social-types.ts";
 
 export { startCommunityEmulator, type CommunitySeed } from "./community-emulator.ts";
@@ -31,14 +32,17 @@ export async function pullCommunity(input: CommunityPullInput, transport: Commun
 
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
 // spec/engine/index.md, "Story: Attribute responses and honor opt-outs"
+// spec/engine/index.md, "Story: Freeze operations and separate product accounts"
 export async function replyCommunity(
   input: CommunityReplyInput, reserve: CommunityReserve, transport: CommunityTransport, observe?: (page: CommunityPage) => void,
+  flight?:SocialFlight,
 ): Promise<SocialOutcome> {
   let attempted = false;
   try {
     const { data, local, digest: reviewed } = readReply(input, transport);
     const { post, key, digest, authorId, commentId } = data.comment;
-    const client = connect(post.channel, local);
+    SocialFlight.require(local,flight);
+    const client = connect(post.channel, local, flight);
     const page = await readCommunityPage(client, post, pageLimit);
     observe?.(structuredClone(page));
     const current = page.comments.find(row => row.key === key);

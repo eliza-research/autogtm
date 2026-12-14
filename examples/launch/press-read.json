@@ -1,0 +1,8 @@
+{
+  "op": "read",
+  "intent": "public-read",
+  "productId": "field-notes",
+  "publisherUrl": "https://www.federalreserve.gov/feeds/feeds.htm",
+  "feedUrl": "https://www.federalreserve.gov/feeds/press_all.xml",
+  "topics": ["business", "markets"]
+}

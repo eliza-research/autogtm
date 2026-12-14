@@ -1,16 +1,19 @@
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
+import { SocialFlight } from "./social-flight.ts";
 import { Schema as S } from "effect";
 import { pagePostId, postUri, readPublish } from "./social-input.ts";
 import {
-  connect, graph, nodeId, numberId, ok, rehearsal, sameId, SocialFailure, tiktokId, verifyAccount,
+  connect, graph, nodeId, numberId, ok, rehearsal, sameId, SocialChallenge, SocialFailure, tiktokId, verifyAccount,
   type SocialClient,
 } from "./social-network.ts";
 import type { SocialOutcome, SocialTransport } from "./social-types.ts";
 import { auditReel, instagramContainer, readReelReceipt, reelAck } from "./social-reels.ts";
+import { postXVideo } from "./social-xvideo.ts";
 
 export { startSocialEmulator } from "./social-emulator.ts";
-export { reelExample, socialExamples } from "./social-input.ts";
+export { reelExample, socialExamples, xVideoExample } from "./social-input.ts";
 export { socialMetrics } from "./social-metrics.ts";
+export { xVideoPublication } from "./social-xvideo.ts";
 export type {
   SocialAccount, SocialChannel, SocialExamples, SocialMetrics, SocialMetricsInput, SocialOutcome,
   SocialPublishInput, SocialTransport,
@@ -49,20 +52,29 @@ async function submit(client: SocialClient, data: Submission, pending: { receipt
       const draft = await request(nodeId, graph + accountId + "/media", media);
       if (draft.id === accountId) throw new Error("Invalid container identity");
       pending.receipt = "container:" + draft.id;
-      const check = await request(instagramContainer, graph + draft.id + "?fields=status_code");
-      sameId(draft.id, check.id);
+      client.checkpoint(pending.receipt,"upload");
+      const check = await request(instagramContainer, graph + draft.id + "?fields=status_code").catch(error => {
+        if (error instanceof SocialChallenge) throw error;
+        return undefined;
+      });
+      if (check?.id !== draft.id) return {state:"uncertain",...pending,
+        text:"Instagram container status unavailable. No publication attempted. Check the container before any new action."};
       if (check.status_code === "ERROR" || check.status_code === "EXPIRED") {
         return { state: "rejected", ...pending, text: "Instagram media processing failed or expired." };
       }
       if (check.status_code !== "FINISHED") {
-        return { state: "takeover", ...pending, text: "Reconcile the Instagram container before continuing. No publication receipt." };
+        const detail = check.status_code === "PUBLISHED" ? "Instagram reports a published container. Identify its media ID." :
+          "Instagram is still processing this container. Recheck status later.";
+        return { state:"takeover", ...pending, text:detail+" No publication attempted by this action." };
       }
+      client.checkpoint(pending.receipt,"publishing");
       const result = await request(S.Unknown, graph + accountId + "/media_publish", { creation_id: draft.id });
       const post = "videoUrl" in data ? S.decodeUnknownSync(reelAck, { onExcessProperty: "error" })(result)
         : S.decodeUnknownSync(nodeId)(result);
       if (post.id === draft.id || post.id === accountId) throw new Error("Not a distinct media ID");
+      pending.receipt += ":media:" + post.id;
+      client.checkpoint(pending.receipt,"candidate");
       if ("videoUrl" in data) {
-        pending.receipt += ":media:" + post.id;
         if ("config_issue" in post || "caption_add_on_attachment_status" in post) {
           return { state: "uncertain", ...pending, text: "Instagram reported a partial publication. Review the returned media ID." };
         }
@@ -117,19 +129,24 @@ async function submit(client: SocialClient, data: Submission, pending: { receipt
   }
 }
 
-export async function publishSocial(input: unknown, transport?: SocialTransport): Promise<SocialOutcome> {
+// spec/engine/index.md, "Story: Freeze operations and separate product accounts"
+export async function publishSocial(input: unknown, transport?: SocialTransport, flight?:SocialFlight): Promise<SocialOutcome> {
   const pending: { receipt?: string } = {};
   let attempted = false;
   try {
     const local = rehearsal(transport);
     const data = readPublish(input, local);
-    const client = connect(data.channel, local);
+    SocialFlight.require(local,flight);
+    const client = connect(data.channel, local, flight);
+    if (data.channel === "x" && "bytes" in data) return await postXVideo(client, data, local);
     await verifyAccount(client, data);
     attempted = true;
     return await submit(client, data, pending);
   } catch (error) {
     if (error instanceof SocialFailure) return { state: error.state, text: error.message, ...pending };
     if (!attempted) return { state: "rejected", text: "Invalid social request or account verification failed before submission." };
+    if (pending.receipt?.startsWith("container:")) return {state:"uncertain",...pending,
+      text:"Instagram publication may have succeeded. Check the container and exact media ID. Do not resubmit."};
     return { state: "uncertain", text: "No reliable acknowledgement. Reconcile with the provider before any new submission.", ...pending };
   }
 }

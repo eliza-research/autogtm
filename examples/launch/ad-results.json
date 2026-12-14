@@ -1,0 +1,24 @@
+{
+  "rows": [
+    {
+      "actionId": "distribution-1b4cc3ac52f27600fa8f000d225d160745faf97bc2e1f9c120175c8b44519986",
+      "fingerprint": "df3afbcc9a95ec12cdc806deda806799407abc1679b7087f707bdf2eb687ca5d",
+      "receipt": "6ec617d6b76f8b4280e858738133549571594f504b852cbac9543bdf2c2697e3",
+      "channel": "meta-ads",
+      "format": "instagram-feed",
+      "level": "ad",
+      "runRef": "3a7735ca55b7b4c93ce38288c2ee0bc00d0cbc16fbef3e23a1544231bf86e856",
+      "adRef": "0495aa95d6c54fe145b3c0057c8d6d89a4ddf6dd249c8aad10f1c94578716638",
+      "proof": "39342e51b5759609001139dba2ce901758e8478348f4b017e5fb58b4d18191e8",
+      "from": 1894719600000,
+      "through": 1894806000000,
+      "observed": 1894806060000,
+      "currency": "USD",
+      "mediaCents": 645,
+      "otherCents": 12,
+      "impressions": 1346,
+      "clickKind": "link-clicks",
+      "clicks": 23
+    }
+  ]
+}

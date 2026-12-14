@@ -1,0 +1,8 @@
+{
+  "aspect": "16:9",
+  "shots": [
+    { "path": "shots/market.png", "rightsConfirmed": true, "durationMs": 2000, "fit": "contain" },
+    { "path": "shots/walk.mp4", "rightsConfirmed": true, "trimMs": 1000, "durationMs": 4400, "fit": "cover", "crossfadeMs": 400 },
+    { "path": "shots/rooftop.jpg", "rightsConfirmed": true, "durationMs": 2000, "fit": "cover" }
+  ]
+}

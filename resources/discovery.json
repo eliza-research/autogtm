@@ -1,0 +1,158 @@
+{
+  "scope": "Run discovery with the product ID and examples/launch/discovery.json. Supply a public HTTPS URL on the active brief origin and static HTML. Include previousHtml from the same page for a paired comparison. Optional topics are literal terms in input order. To read one live page instead, omit both documents and set intent to public-read. No cookies, scripts, link traversal or writes.",
+  "method": "Source and section digests compare like for like. Findings have stable IDs. A resolved flag means this check no longer fired on the supplied markup. It does not confirm indexing, ranking or AI retrieval. Topic positions follow input order. Question positions count visible main headings, definition terms and summaries. Link positions count visible anchors with href across the document. All positions start at one. Topic matching uses literal substrings after case and spacing normalization. Topics and untrusted page text are never echoed.",
+  "limits": "Each page has a 2 MiB budget, up to 20,000 elements, 1,000 links and 500 heading or question candidates of at most 4,096 characters each. Static Chromium reads inline styles only. The first visible main area supplies headings and answer candidates. Links span the page. Supported pairs use a question mark and an adjacent paragraph or definition. References are different HTTPS pages linked inside the answer. A navigation link can qualify. Author links, cite elements and time attributes do not prove authorship or freshness. JSON-LD checks cover syntax and selected shapes up to 16 scripts, 128 KiB combined, 1,024 values and 12 nested levels. No context resolution or schema validation.",
+  "sources": {
+    "robots": "https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag",
+    "technical": "https://developers.google.com/search/docs/essentials/technical",
+    "canonical": "https://developers.google.com/search/docs/crawling-indexing/consolidate-duplicate-urls",
+    "title": "https://developers.google.com/search/docs/appearance/title-link",
+    "description": "https://developers.google.com/search/docs/appearance/snippet",
+    "headings": "https://www.w3.org/WAI/tutorials/page-structure/headings/",
+    "links": "https://developers.google.com/search/docs/crawling-indexing/links-crawlable",
+    "jsonld": "https://www.w3.org/TR/json-ld11/",
+    "markup": "https://developers.google.com/search/docs/appearance/structured-data/sd-policies",
+    "answers": "https://developers.google.com/search/docs/fundamentals/ai-optimization-guide",
+    "evidence": "https://developers.google.com/search/docs/fundamentals/creating-helpful-content"
+  },
+  "checks": [
+    {
+      "id": "noindex",
+      "evidence": "observed",
+      "source": "robots",
+      "next": "Confirm publication intent first. If this page should be indexed, review noindex or none in the applicable robots rules. Preserve deliberate exclusions."
+    },
+    {
+      "id": "snippet",
+      "evidence": "observed",
+      "source": "robots",
+      "next": "Confirm whether the publisher meant to limit text previews. Inspect nosnippet and max-snippet before changing those controls."
+    },
+    {
+      "id": "scope",
+      "evidence": "observed",
+      "source": "robots",
+      "next": "Verify the separate X-Robots-Tag lines at the origin. Mixed crawler scopes in a combined header need manual interpretation."
+    },
+    {
+      "id": "canonical",
+      "evidence": "observed",
+      "source": "canonical",
+      "next": "Review the canonical declarations. Point one link in the head at the preferred absolute URL without a fragment. Confirm any alternate target."
+    },
+    {
+      "id": "base",
+      "evidence": "observed",
+      "source": "links",
+      "next": "Check the base URL. Relative destinations may resolve outside this site or fall outside the allowed HTTPS scope."
+    },
+    {
+      "id": "title",
+      "evidence": "observed",
+      "source": "title",
+      "next": "Provide one nonempty, descriptive title in the head. Name this page and distinguish it from neighboring pages."
+    },
+    {
+      "id": "syntax",
+      "evidence": "observed",
+      "source": "jsonld",
+      "next": "Fix the indicated application/ld+json scripts as valid JSON before testing their vocabulary."
+    },
+    {
+      "id": "shape",
+      "evidence": "observed",
+      "source": "jsonld",
+      "next": "Review the indicated blocks for object or array structure and meaningful type declarations. This audit cannot expand arbitrary JSON-LD."
+    },
+    {
+      "id": "budget",
+      "evidence": "unknown",
+      "source": "jsonld",
+      "next": "Inspect the structured data separately. The full set could not be checked within the parsing limits."
+    },
+    {
+      "id": "description",
+      "evidence": "observed",
+      "source": "description",
+      "next": "Write one distinct, useful summary in the head. Preview the visible text as well, since search results can use other passages."
+    },
+    {
+      "id": "labels",
+      "evidence": "observed",
+      "source": "links",
+      "next": "Give the listed HTTPS links descriptive visible text or useful alt text on linked images."
+    },
+    {
+      "id": "fragments",
+      "evidence": "observed",
+      "source": "links",
+      "next": "Fix the listed same-page destinations or restore their target IDs."
+    },
+    {
+      "id": "nofollow",
+      "evidence": "observed",
+      "source": "robots",
+      "next": "Confirm the page-wide nofollow rule and check how other pages expose important internal destinations."
+    },
+    {
+      "id": "heading",
+      "evidence": "editorial",
+      "source": "headings",
+      "next": "Check for a clear primary heading and logically nested section levels. Review any skipped levels in context."
+    },
+    {
+      "id": "alternate",
+      "evidence": "editorial",
+      "source": "canonical",
+      "next": "Check that the preferred URL really represents this content. Align internal links and redirects with the selected version."
+    },
+    {
+      "id": "internal",
+      "evidence": "editorial",
+      "source": "links",
+      "next": "Consider linking to a helpful next page on this site using a descriptive anchor."
+    },
+    {
+      "id": "topic",
+      "evidence": "editorial",
+      "source": "answers",
+      "next": "Check the missing phrases against customer language. Cover the actual question when useful and allow natural synonyms."
+    },
+    {
+      "id": "question",
+      "evidence": "editorial",
+      "source": "answers",
+      "next": "Check whether a reader question would make this page clearer. Where appropriate, put a direct answer below the heading or term."
+    },
+    {
+      "id": "restricted",
+      "evidence": "observed",
+      "source": "robots",
+      "next": "Review the local data-nosnippet boundaries. Keep private or restricted passages excluded."
+    },
+    {
+      "id": "citation",
+      "evidence": "editorial",
+      "source": "evidence",
+      "next": "Review unsupported-looking passages. Where a claim needs evidence, link to the underlying source in the answer and state its scope."
+    },
+    {
+      "id": "context",
+      "evidence": "editorial",
+      "source": "markup",
+      "next": "Check the vocabulary and context of the typed nodes. Test the relevant search feature and compare the marked facts with visible page content."
+    },
+    {
+      "id": "verify",
+      "evidence": "unknown",
+      "source": "technical",
+      "next": "Check the live response, robots.txt and rendered page in URL Inspection. Use separate search observations to track visibility."
+    },
+    {
+      "id": "support",
+      "evidence": "unknown",
+      "source": "evidence",
+      "next": "Read each cited source and verify that the linked passage supports the exact claim, including its date and limits."
+    }
+  ]
+}

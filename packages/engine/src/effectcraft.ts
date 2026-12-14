@@ -24,6 +24,6 @@ export function editVideo(value: unknown): VideoProject {
   });
 }
 
-export async function renderVideo(value: unknown, output: string): Promise<VideoRender> {
-  return exportMovie(readVideo(value), output);
+export async function renderVideo(value: unknown, output: string, root = "."): Promise<VideoRender> {
+  return exportMovie(readVideo(value), output, root);
 }

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-r93iznYgEVwfXpX2nP/L3juuH0sNg78PUH7ggkmJrqQ='; style-src 'sha256-Kt+1EVISUWs/wXC1IZu6jUCyCC9aFV8C9XSgURJrb04='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no,email=no,address=no">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review handoff · AutoGTM</title>
+<style>
+:root {
+  --ink: #191b30;
+  --muted: #62677e;
+  --line: #e3e5ee;
+  --primary: #5044d9;
+  --wash: #eeedff;
+  --space: clamp(1rem, 2.4vw, 1.6rem);
+}
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+body { margin: 0; color: var(--ink); background: #f6f7fb; font: .94rem/1.5 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere }
+h1, h2, h3, p, dl, dd { margin: 0 }
+.wrap { width: min(71rem, 92%); margin-inline: auto }
+header { background: white; border-bottom: 1px solid var(--line) }
+header .wrap, .brand, .privacy, .title, .tools, .route, .status, button, label { display: flex; gap: .55rem; align-items: center }
+header .wrap { min-height: 4.5rem; justify-content: space-between }
+.brand { font-weight: 760; font-size: 1.25rem; letter-spacing: -.055em }
+.brand svg { color: var(--primary) }
+.privacy, dt, .muted, footer, #route, .status { color: var(--muted); font-size: .84rem }
+.privacy { text-align: right }
+svg { flex: none }
+main { padding-block: 2rem }
+.title { gap: 1rem; flex-wrap: wrap }
+h1 { font-size: clamp(1.8rem, 4vw, 2.35rem); letter-spacing: -.045em; line-height: 1.15 }
+h2 { font-size: 1.1rem; letter-spacing: -.02em }
+h3 { font-weight: 600; font-size: .86rem }
+.title span { display: inline-flex; align-items: center; gap: .4rem; padding: .26rem .68rem; border-radius: 1rem; color: #86510d; background: #fff1d7; font-weight: 620; font-size: .8rem }
+.title span::before { content: ""; width: .45rem; height: .45rem; background: #b67515; border-radius: 50% }
+.intro { margin: .5rem 0 1.6rem; color: var(--muted) }
+.grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(20rem, 1fr); gap: var(--space); align-items: start }
+.card { padding: var(--space); border: 1px solid var(--line); box-shadow: 0 2px 4px #24205805; background: white; border-radius: 1rem }
+.route { gap: .8rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--line) }
+.route svg { color: var(--primary); padding: .6rem; border-radius: .75rem; background: var(--wash) }
+#route { margin-top: .1rem }
+dl { display: grid; grid-template-columns: minmax(5.2rem, auto) 1fr; gap: .75rem 1rem; align-items: baseline; margin-top: 1rem }
+dd { font-weight: 550; font-size: .89rem }
+.line { margin-top: 1.25rem; padding-top: .85rem; border-top: 1px solid var(--line) }
+.tools { justify-content: space-between; margin-bottom: .45rem }
+[data-copy], dd { white-space: pre-wrap; unicode-bidi: plaintext }
+[data-copy] { font-size: 1rem; line-height: 1.6 }
+#body { min-height: 7rem }
+aside h2 { margin-bottom: .5rem }
+#guide { font-size: .87rem; color: #434966; margin: 1rem 0; padding: .8rem 1rem; border-radius: .6rem; background: #f6f7fb }
+label { font-size: .88rem; align-items: flex-start; gap: .65rem; margin-block: .75rem; cursor: pointer }
+input { flex: none; width: 1.05rem; height: 1.05rem; margin: .12rem 0 0; accent-color: var(--primary) }
+button { font: inherit; font-size: .84rem; border: 0; border-radius: .55rem; padding: .52rem .78rem; background: var(--wash); color: #3d34b7; font-weight: 610; cursor: pointer; justify-content: center }
+button:hover:enabled { filter: brightness(.94) }
+button:disabled { cursor: default; color: #6a6e80; background: #edf0f6 }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px }
+#open { width: 100%; min-height: 2.95rem; font-size: .94rem; margin: 1.15rem 0 .6rem }
+#open:enabled { background: var(--primary); color: white }
+#publisher { font-size: .8rem; text-align: center; color: var(--muted) }
+.status { margin-top: 1.15rem; border-top: 1px solid var(--line); padding-top: .9rem }
+#status { margin-top: 1rem; color: #39328a; padding: .85rem 1rem; border-radius: .65rem; background: var(--wash); font-size: .87rem }
+#status:empty { display: none }
+footer { padding: 1.2rem .1rem }
+code { font-size: .8rem }
+#blocked { margin: 2rem auto; border-left: 4px solid #b64b20 }
+@media(max-width: 800px) {
+  .grid { grid-template-columns: 1fr }
+  .privacy { font-size: .77rem }
+  main { padding-block: 1.35rem }
+  dl { gap: .65rem }
+}
+@media print { body { display: none } }
+</style>
+</head>
+<body>
+<header aria-label="Private handoff" data-story='spec/engine/index.md, "Story: Review one exact action before release"' data-quint="handoffAvailable"><div class="wrap">
+<div class="brand"><svg aria-hidden="true" viewBox="0 0 36 32" width="36" height="32" fill="currentColor"><path d="M0 29 15 3h7L7 29zm11 0 13-22 4 7-9 15zm12 0 7-12 6 12z"/></svg>AutoGTM</div>
+<div class="privacy"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3"/></svg><span id="mode">Example only</span></div>
+</div></header>
+<p class="wrap card" id="blocked" role="alert" hidden></p>
+<main class="wrap" data-story='spec/engine/index.md, "Story: Review one exact action before release"' data-quint="handoffAvailable" hidden>
+<div class="title"><h1>Review handoff</h1><span>Reserved</span></div>
+<p class="intro">Review the approved text. You handle sign-in and submission in your regular browser.</p>
+<div class="grid">
+<section class="card" aria-labelledby="source">
+<div class="route">
+<svg aria-hidden="true" width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zm0 0v6h6M8 13h8M8 17h5"/></svg>
+<div><h2 id="source">Gmail · Message</h2><p id="route">Field Notes · Spring pilot</p></div>
+</div>
+<dl>
+<dt>Sender</dt><dd id="sender">studio@field-notes.example</dd>
+<dt>Destination</dt><dd id="target">mira@market.example</dd>
+<dt>Account</dt><dd id="account">pilot</dd>
+<dt>Approved cost</dt><dd>No spend</dd>
+</dl>
+<section class="line" id="subject-wrap">
+<div class="tools"><h3>Subject</h3><button id="copy-subject" type="button" disabled data-story='spec/engine/index.md, "Story: Review one exact action before release"' data-quint="handoffAvailable">Copy subject</button></div>
+<p id="subject" data-copy>The market walk pilot you asked about</p>
+</section>
+<section class="line">
+<div class="tools"><h3>Body</h3><button id="copy-body" type="button" disabled data-story='spec/engine/index.md, "Story: Review one exact action before release"' data-quint="handoffAvailable">Copy body</button></div>
+<p id="body" data-copy>Mira, which stall would you like us to feature in our first three-minute recording? We can share a private cut before you decide.
+
+Field Notes · 100 Example Plaza, Brooklyn NY 11201
+Reply STOP to opt out.</p>
+<p class="muted">Copying places text on your system clipboard. Clear it when you finish.</p>
+</section>
+</section>
+<aside class="card" aria-labelledby="checks">
+<h2 id="checks">Before you continue</h2>
+<dl>
+<dt>Reviewer</dt><dd id="reviewer">Demo operator</dd>
+<dt>Rights</dt><dd id="rights">Original studio copy</dd>
+<dt>Review</dt><dd id="review">Pilot invitation requested</dd>
+<dt>Media</dt><dd id="media">No attachment</dd>
+</dl>
+<p id="guide">Verify the sending account and recipient in Gmail. Check that the address and opt-out instructions are present.</p>
+<label><input type="checkbox" id="identity" data-story='spec/engine/index.md, "Story: Review one exact action before release"' data-quint="handoffAvailable">I checked the sender and destination.</label>
+<label><input type="checkbox" id="decision" data-story='spec/engine/index.md, "Story: Review one exact action before release"' data-quint="handoffAvailable">I verified permissions, rights and exact text.</label>
+<button id="open" type="button" disabled data-story='spec/engine/index.md, "Story: Review one exact action before release"' data-quint="handoffAvailable">Open publisher<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M14 3h7v7m0-7L10 14M9 5H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/></svg></button>
+<p id="publisher">https://mail.google.com/mail/#drafts</p>
+<p id="status" role="status" aria-live="polite">Example only. No clipboard or website access.</p>
+<p class="status">Closing this window leaves the reservation pending. Reconcile separately with the provider receipt or evidence of non-delivery.</p>
+</aside>
+</div>
+<footer>Action <strong id="action">invite</strong> · Fingerprint <code id="fingerprint">Sample packet</code></footer>
+</main>
+<script>
+(async () => {
+  const byId = id => document.getElementById(id);
+  const card = document.querySelector("main");
+  const warning = byId("blocked");
+  const tell = text => { byId("status").textContent = text };
+  const invalidate = () => {
+    card.hidden = true;
+    card.replaceChildren();
+    warning.textContent = "Review stopped. Verify the reservation, account and permissions before continuing. Reconcile separately if you already submitted.";
+    warning.hidden = false;
+  };
+  try {
+    const bridge = window.checkHandoff;
+    if (!bridge && location.hostname === "handoff.invalid") throw new Error();
+    const info = bridge ? await bridge("view") : null;
+    if (bridge && !info) throw new Error();
+    if (info) {
+      for (const [key, text] of Object.entries(info.fields)) byId(key).textContent = text;
+      byId("subject-wrap").hidden = !info.fields.subject;
+      byId("mode").textContent = info.interactive ? "Private review" : "Private preview";
+      tell(info.interactive ? "Nothing has been sent." : "Preview only. No clipboard or website access.");
+    }
+    const controls = [...document.querySelectorAll("button")];
+    const boxes = [...document.querySelectorAll("input")];
+    const checked = new Set();
+    let opened = false;
+    let pending = false;
+    const sync = () => {
+      for (const control of controls) {
+        control.disabled = pending || !boxes.every(item => checked.has(item) && item.checked) || (opened && control.id === "open");
+      }
+    };
+    const verify = async operation => {
+      if (!bridge) return true;
+      try {
+        if (await bridge(operation, info.challenge)) return true;
+      } catch {}
+      invalidate();
+      return false;
+    };
+    for (const box of boxes) {
+      box.addEventListener("click", async event => {
+        if (!event.isTrusted || !navigator.userActivation.isActive || pending) { event.preventDefault(); return }
+        pending = true;
+        sync();
+        if (!await verify("check")) return;
+        if (box.checked) checked.add(box);
+        else checked.delete(box);
+        pending = false;
+        sync();
+      });
+    }
+    for (const control of controls) {
+      control.addEventListener("click", async event => {
+        if (!event.isTrusted || !navigator.userActivation.isActive || pending || control.disabled || checked.size !== boxes.length) return;
+        pending = true;
+        sync();
+        if (!await verify(control.id)) return;
+        if (control.id === "open") {
+          opened = true;
+          tell(info?.interactive ? "Publisher requested. Verify the signed-in account and destination there before submitting." : "Preview only. The publisher stayed closed.");
+        } else {
+          const field = control.id === "copy-body" ? "body" : "subject";
+          try {
+            if (!info?.interactive) throw new Error();
+            await navigator.clipboard.writeText(info.fields[field]);
+            tell(field === "body" ? "Body copied." : "Subject copied.");
+          } catch {
+            const range = document.createRange();
+            range.selectNodeContents(byId(field));
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            tell(info?.interactive ? "Clipboard blocked. Copy the selected text manually." : "Preview only. Text selected without copying.");
+          }
+        }
+        pending = false;
+        sync();
+      });
+    }
+    window.addEventListener("focus", () => { if (!card.hidden) void verify("check") });
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && !card.hidden) void verify("check") });
+    card.hidden = false;
+  } catch { invalidate() }
+})();
+</script>
+</body>
+</html>

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Readable, Writable } from "node:stream";
 import { Schema as S } from "effect";
 import { assistantCampaigns, outreachTools } from "./assistant-outreach.ts";
-import { queue } from "./agents.ts";
+import { evidence, queue } from "./agents.ts";
 import { active } from "./authority.ts";
 import type { Workspace } from "./engine.ts";
 import { parse, requireThat } from "./ledger.ts";
@@ -34,9 +34,11 @@ const report = S.Struct({
   gaps: S.Array(prose), nextStep: prose,
 });
 
-function sharedSources(tables: Tables) {
+function sharedSources(tables: Tables, productId: string) {
+  const { assess } = evidence(tables, productId);
   return tables.attestations.list()
-    .filter(row => row.note === "Share claim with assistant" && /^\d{4}-\d{2}-\d{2}$/.test(row.observedOn) && S.is(prose)(row.claim))
+    .filter(row => row.note === "Share claim with assistant" && /^\d{4}-\d{2}-\d{2}$/.test(row.observedOn) && S.is(prose)(row.claim)
+      && assess({ id:"review",url:row.url,observedOn:row.observedOn,claim:row.claim }).supported)
     .slice(-16).map(({ url, observedOn, claim }, index) => ({ id: "s" + String(index + 1), url, observedOn, claim }));
 }
 
@@ -76,7 +78,7 @@ export function session(workspace: Workspace, productId: string) {
       return () => {
         const plan = queue(tables, productId, workspace.now());
         const tasks = plan.tasks.filter(task => S.is(research)(task.id)).map(({ id, status }) => ({ taskId: id, status }));
-        const data = { simulated: workspace.simulated, paused: !active(tables, productId), sharedEvidence: sharedSources(tables).length, tasks };
+        const data = { simulated: workspace.simulated, paused: !active(tables, productId), sharedEvidence: sharedSources(tables,productId).length, tasks };
         return { lease, data };
       };
     }
@@ -88,7 +90,7 @@ export function session(workspace: Workspace, productId: string) {
         const plan = queue(tables, productId, at);
         const task = plan.tasks.find(task => task.id === taskId);
         requireThat(task, "Unknown task");
-        const sources = sharedSources(tables);
+        const sources = sharedSources(tables,productId);
         const { token, expires, deliverables } = plan.claim("assistant", taskId);
         const claimId = randomUUID();
         const evidence = sources.map(({ id, observedOn, claim }) => ({ id, observedOn, claim }));
@@ -102,7 +104,7 @@ export function session(workspace: Workspace, productId: string) {
       const { taskId, token } = lease;
       const ids = new Set(data.deliverables.flatMap(item => item.sourceIds));
       const sources = lease.sources.filter(source => ids.has(source.id));
-      const shared = sharedSources(tables);
+      const shared = sharedSources(tables,productId);
       requireThat(ids.size === sources.length && sources.every(source => shared.some(row =>
         row.url === source.url && row.observedOn === source.observedOn && row.claim === source.claim)), "Invalid evidence");
       const result = queue(tables, productId, workspace.now()).report(taskId, token, { ...data, sources });

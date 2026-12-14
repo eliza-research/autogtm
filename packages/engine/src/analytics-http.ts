@@ -61,7 +61,7 @@ function eligible(tables: Tables, source: ReturnType<Tables["analyticsSources"][
     action.fingerprint !== tables.mail.find(source.actionId)?.fingerprint ||
     tables.optouts.find(source.actionId)) return false;
   try {
-    return source.recipientHash === measurementRecipient(tables, packet.contactId, packet.campaign, source.audience, at);
+    return source.recipientHash === measurementRecipient(tables, packet.productId, packet.contactId, packet.campaign, source.audience, at);
   } catch { return false; }
 }
 

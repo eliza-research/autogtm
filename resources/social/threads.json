@@ -1,0 +1,44 @@
+{
+  "story": "Publish reviewed social content and reconcile delivery",
+  "module": "packages/engine/src/threads.ts",
+  "emulator": "packages/engine/src/threads-emulator.ts",
+  "scope": "One original organic text post by one explicitly approved Threads sender. The fixtures represent a local simulation. Live identity, app approval, permissions, publication, visibility and insight availability remain unverified.",
+  "contract": {
+    "readThreads": "Validate exactly {channel, accountId, text} before reserving. Use the local marker only for simulated input validation. Use the original text for approval and dispatch.",
+    "publishThreads": "The host must verify the product, provider account, public destination, exact approval fingerprint, rights, timing, account health, quota, cost and absence of another claim. Reserve once before calling. Persist state and receipt together, including after a lost acknowledgement. Never retry automatically.",
+    "threadsPublication": "Pass {channel, accountId, receipt} from the same claim, its original transport and {text, submittedAt} from the approved packet and reservation in Unix milliseconds. Only GET requests are made. The host must reject receipts already credited to another action and store available measurements in time order.",
+    "redaction": "Keep the OAuth bearer in the runtime environment. Keep raw responses and post copy out of logs and diagnostic exports. History and snapshots contain synthetic IDs, timestamps, state, counters and SHA-256 text digests. Treat digests as private."
+  },
+  "transport": {
+    "local": "Use startThreadsEmulator(port, sequence, seed, scenario) and pass its exact http://127.0.0.1:PORT origin in {origin}. The host may supply THREADS_BASE_URL for a managed simulation only. Require the same service on recovery. GET /health returns service threads. Use threadsExample with fictional account 105. A simulated request uses only the rehearsal bearer.",
+    "restart": "For a private simulation pass the saved snapshot as seed. The saved mode and sequence survive restart. Only the loopback adapter accepts a digest in place of raw text after restart. Scenarios include success, ready-later, pending, lost, delayed, switched, wrong-account, wrong-text, partial-insights and missing-insights.",
+    "live": "Omitting transport selects https://graph.threads.com/v1.0 only. Never use a simulated account or override the production origin. Pass the user OAuth access token as an Authorization bearer header. Redirects are disabled.",
+    "limits": "One shared deadline of 30 seconds per operation or 3 seconds locally. Each JSON response is limited to 262144 bytes."
+  },
+  "channels": {
+    "threads": {
+      "accountId": "Canonical numeric Threads user ID as a string",
+      "tokenEnv": "AUTOGTM_SOCIAL_THREADS_TOKEN",
+      "localEnv": "THREADS_BASE_URL",
+      "origins": ["https://graph.threads.com"],
+      "approval": "Require threads_basic and threads_content_publish with the necessary advanced access and app review outside eligible tester accounts. Reading insights requires threads_manage_insights. Check the current account's publishing limits, disclosures and permission to post before release.",
+      "text": "Supply trimmed, nonempty plain text up to 500 Unicode code points. Avoid tags, mentions, repeated lines, multiple promotional links and invisible controls. The operator reviews the post for spam, duplication and unsolicited outreach.",
+      "publish": "GET /me?fields=id must match the sender. POST /{threads-user-id}/threads once with form fields media_type=TEXT and text. Immediately GET /{container-id}?fields=id,status. Processing may take around 30 seconds. Only a matching FINISHED container and a fresh matching identity permit one POST /{threads-user-id}/threads_publish with creation_id. Check the new media ID by reading back the post.",
+      "reconcile": "Keep container:<id> for an unverified container. A later FINISHED or PUBLISHED status alone cannot confirm a post. Keep container:<id>:media:<id> when publication returned a distinct ID but readback was inconclusive. Recheck PUBLISHED and that exact media ID. Never search by text or resume a pending write. Only a verified numeric media ID is a final receipt.",
+      "verify": "GET /{media-id}?fields=id,owner,text,media_type,timestamp must match the receipt, owner.id, original text and TEXT_POST. Require a valid UTC timestamp within the submission window, allowing 60 seconds of clock skew and a maximum of 24 hours after submission.",
+      "insights": "Only after post verification, GET /{media-id}/insights?metric=views,likes,replies,shares once. Keep a single observed nonnegative lifetime value per metric. Preserve observed zero. Missing rows and restricted metrics are null. If the request fails, scopes are missing or the response conflicts, all counts are unknown. A verified post with no counts may still settle the claim. Skip an empty measurement.",
+      "metrics": { "views": "views", "likes": "likes", "comments": "replies", "shares": "shares when available" },
+      "unsupported": [
+        "Media, topics, mentions, replies, quotes, direct messages, ads, bulk or repeated publishing",
+        "Custom live origins, redirects, password login, token refresh, polling and automatic retries",
+        "Inference of shares from reposts, estimated counts, search-based reconciliation and guaranteed public visibility"
+      ],
+      "docs": [
+        "https://developers.facebook.com/documentation/threads/overview/",
+        "https://developers.facebook.com/docs/threads/posts",
+        "https://developers.facebook.com/documentation/threads/retrieve-and-discover-posts/retrieve-posts",
+        "https://developers.facebook.com/docs/threads/insights"
+      ]
+    }
+  }
+}

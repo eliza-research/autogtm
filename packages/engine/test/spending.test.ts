@@ -222,6 +222,7 @@ test("billing, lockdown, positive caps and overdue reviews are rechecked before 
 });
 
 // spec/engine/index.md, "Story: Attribute responses and honor opt-outs"
+// spec/engine/index.md, "Story: Produce and track marketing videos"
 test("matches verified recipients, manual stops, net acquisitions and recorded spend across reports", () => {
   const { tables, run, workspace, ad, message, check, finish } = rehearsal();
   finish(ad("audience",500));
@@ -253,7 +254,43 @@ test("matches verified recipients, manual stops, net acquisitions and recorded s
   expect(S.decodeUnknownSync(S.Struct({channels:S.Array(S.Json)}))(report).channels).toEqual(expect.arrayContaining([
     expect.objectContaining({channel:"email",views:null,clicks:null,conversions:1}),
     expect.objectContaining({channel:"meta-ads",views:1050,clicks:10,spendCents:800}),
+    expect.objectContaining({channel:"meta-ads",impressions:1050,latestVideo:null}),
   ]));
   expect(campaignHealth(tables,campaign)).toMatchObject({contactedCount:3,stoppedCount:1,acquisitions:1,spentCents:800});
   expect(() => run("performance",{...next,actionId:"lee"})).toThrow("confirmed");
+});
+
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+test.each([false,true])("a hand-entered ad or wire needs a verified plan even with live billing set to %s", armed => {
+  const dir = mkdtempSync(join(tmpdir(),"autogtm-live-placement-"));
+  const w = new Workspace(join(dir,"workspace.sqlite"),false);
+  onTestFinished(() => {w.close(); rmSync(dir,{recursive:true,force:true});});
+  const channels=["meta-ads","newswire"];
+  w.create({brief:{id:product,motion:"recruit",name:"Hiring",url:source,description:"A recruiting brief",
+    audience:"Teams",goals:["One hire"],markets:["Local"],channels},limits:{...limits,armed}});
+  for (const channel of channels) {
+    w.run(product,"account",{id:channel,channel,sender:"Studio",dailyCap:5,warmupDay:10,risk:0,suspended:false,linkFree:true});
+    w.run(product,"draft",{...copy,id:channel,accountId:channel,channel,kind:channel==="newswire"?"submit":"ad",amountCents:200});
+    const tables=w.tables(product);
+    const {fingerprint}=tables.actions.get(channel);
+    expect(() => w.run(product,"approve",{id:channel,fingerprint,reviewer:"Operator"})).toThrow("through distribution");
+    expect(() => w.store.transaction(()=> reserve(tables,product,channel,w.now(),fingerprint))).toThrow("through distribution");
+    expect(tables.actions.get(channel).state).toEqual({phase:"Draft",attempts:0});
+  }
+});
+
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+test("research, generation and archival activity cannot satisfy the paid acquisition guard", () => {
+  const {tables,workspace,run,approve,ad,finish,claim}=rehearsal();
+  finish(ad("paid",4290));
+  run("measure",{actionId:"paid",observed:workspace.now(),views:100,evidence:"Observed exposure"});
+  finish(approve({...copy,id:"publication",channel:"newswire",accountId:"newswire",kind:"post"}));
+  for (const kind of ["research","generate","record","archive"] as const) {
+    const row=approve({...copy,id:kind,channel:"newswire",accountId:"newswire",kind,target:"publication"});
+    finish(row);
+    expect(() => run("attribute",{id:"signup-"+kind,actionId:kind,event:"signup",evidence:"Report"})).toThrow("after outreach");
+  }
+  expect(tables.results.list()).toHaveLength(0);
+  expect(campaignHealth(tables,campaign)).toMatchObject({exposures:100,acquisitions:0,allowed:false});
+  expect(() => claim(ad("next",100))).toThrow(/CPA/);
 });

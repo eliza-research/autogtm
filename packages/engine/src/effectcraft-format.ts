@@ -184,7 +184,12 @@ function read(value: unknown) {
   };
   const scene = compose(input);
   const native = nativeProject(scene);
-  requireThat(isDeepStrictEqual(native, value), unsupported);
+  if (!isDeepStrictEqual(native, value)) {
+    const shot = scene.layers.find(l => l.type === "Footage");
+    requireThat(shot, unsupported);
+    const legacy = nativeProject({ ...scene, layers: [...scene.layers.filter(l => l !== shot), shot] });
+    requireThat(isDeepStrictEqual(legacy, value), unsupported);
+  }
   return { native, scene, input };
 }
 

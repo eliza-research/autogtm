@@ -41,6 +41,7 @@ export async function runDue(workspace:Workspace, productId:string, value:unknow
   const planned = items.map(item => {
     const row = tables.actions.get(item.id);
     const { packet } = row;
+    requireThat(workspace.simulated || !packet.provider || packet.channel !== "linkedin", "LinkedIn members share directly");
     requireThat(selectedPost(packet.kind === "post", !!packet.dueAt, !!row.reviewedBy, item.fingerprint === row.fingerprint, packet.amountCents ?? 0) &&
       item.intent === expectation(workspace.simulated,row), "Select the reviewed version of a scheduled, unpaid post with matching intent");
     return { item, dueAt:packet.dueAt ?? 0 };

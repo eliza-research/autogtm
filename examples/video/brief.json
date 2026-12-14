@@ -1,0 +1,14 @@
+{
+  "campaign": "market-walks",
+  "taskId": "prepare-video",
+  "deliverable": "timed-storyboard",
+  "brand": "FIELD NOTES",
+  "colors": { "background": "#19263B", "foreground": "#FFF9E9", "accent": "#F8AE80" },
+  "claim": "A self-guided audio walk that connects listeners to the people behind local markets.",
+  "cta": "Explore a walk",
+  "variants": [
+    { "id": "ear", "channel": "tiktok", "hook": "Can you find the market by ear?" },
+    { "id": "voices", "channel": "instagram", "hook": "Whose voice is behind the stall?", "cta": "Meet the market" },
+    { "id": "route", "channel": "youtube", "hook": "How does a self-guided sound walk work?", "duration": 16 }
+  ]
+}

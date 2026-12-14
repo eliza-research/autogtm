@@ -39,6 +39,12 @@ export class Workspace {
         if (prior && !simulated) requireThat(prior.principal === principal, "Unauthorized workspace operator");
         this.store.principal = principal;
         if (!prior) this.meta.put("clock", { simulated, time:0, principal }, Date.now(), "workspace created");
+        else {
+          if (simulated && prior.principal === undefined) {
+            this.meta.put("clock", { ...prior, principal }, this.now(), "restored simulation identity");
+          }
+          this.purge(this.now());
+        }
       });
     } catch (error) {
       this.close();
@@ -102,10 +108,11 @@ export class Workspace {
     const at = this.now();
     const usable = hasEvidence(row.url, row.facts.length, !!row.error);
     const entry = { ...row, at, usable, origin };
-    const prior = tables.research.find(fingerprint(row.url));
+    const key = fingerprint(!this.simulated && origin === "document" ? ["document",row.url] : row.url);
+    const prior = tables.research.find(key);
     if (prior && !tables.captures.find(fingerprint(prior))) tables.captures.put(fingerprint(prior),prior,at,"previous evidence");
     if (!tables.captures.find(fingerprint(entry))) tables.captures.put(fingerprint(entry),entry,at,"evidence capture");
-    return tables.research.put(fingerprint(row.url),entry,at,usable ? "evidence" : "unavailable");
+    return tables.research.put(key,entry,at,usable ? "evidence" : "unavailable");
   }
 
   // spec/engine/index.md, "Story: Coordinate parallel agents"
@@ -123,14 +130,20 @@ export class Workspace {
         case "advance": {
           requireThat(this.simulated, "The live clock cannot be changed");
           const { milliseconds } = parse(S.Struct({ milliseconds: amount }), value);
-          return this.meta.put("clock", { simulated: true, time: at + milliseconds }, at, "simulation clock");
+          const advanced = this.meta.put("clock", { simulated: true, time: at + milliseconds, principal: this.store.principal }, at, "simulation clock");
+          this.purge(advanced.time);
+          return advanced;
         }
         case "pause": case "resume": {
           const { reason } = parse(S.Struct({ reason: label }), value);
           return tables.products.put(productId, { ...product, paused: command === "pause" }, at, command + " " + fingerprint(reason));
         }
         case "limits": return tables.products.put(productId, { ...product, limits: parse(limits, value) }, at, "limits changed");
-        case "brief-review": return reviewBrief(tables,productId,value,at);
+        case "brief-review": {
+          const result = reviewBrief(tables,productId,value,at);
+          if (result.committed) this.purge(at);
+          return result;
+        }
         case "brief-history": return tables.revisions.list();
         case "research-history": {
           const {url} = parse(S.Struct({url:label}),value);
@@ -241,7 +254,7 @@ export class Workspace {
         case "performance": return observePerformance(tables,value,at);
         case "performance-history": {
           const { id } = parse(key, value);
-          return tables.performance.list().filter(row => row.actionId === id);
+          return tables.performance.list().filter(row => row.actionId === id).sort((a,b) => a.observed - b.observed);
         }
         case "history": {
           const input = parse(key, value);

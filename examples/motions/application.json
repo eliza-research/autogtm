@@ -1,0 +1,27 @@
+{
+  "watch": "engineering",
+  "posting": "https://careers.example/jobs/301",
+  "applicant": "example-applicant",
+  "matrix": [
+    {
+      "kind": "direct",
+      "requirement": "Build tutorials",
+      "topic": "tutorials",
+      "experience": {
+        "source": "record:tutorial-portfolio",
+        "observedOn": "2026-04-05",
+        "fact": "I wrote two setup tutorials and ran every step in a clean project before publishing."
+      }
+    },
+    {
+      "kind": "transferable",
+      "requirement": "maintain code samples",
+      "topic": "code samples",
+      "experience": {
+        "source": "record:workshop-check",
+        "observedOn": "2026-04-05",
+        "fact": "I added a check that ran the code samples in my workshop handout whenever a dependency changed."
+      }
+    }
+  ]
+}

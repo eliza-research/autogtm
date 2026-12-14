@@ -1,15 +1,19 @@
 // spec/engine/index.md, "Story: Review one exact action before release"
 // spec/engine/index.md, "Story: Attribute responses and honor opt-outs"
+import { randomUUID } from "node:crypto";
 import { request as http, type IncomingMessage } from "node:http";
 import { request as https } from "node:https";
 import { Schema as S } from "effect";
-import { requireThat } from "./ledger.ts";
-import { emulatorConnection } from "./mail-emulator.ts";
+import { settle } from "./dispatch.ts";
+import type { Workspace } from "./engine.ts";
+import { fingerprint, requireThat } from "./ledger.ts";
+import { emulatorConnection, startMailEmulator } from "./mail-emulator.ts";
 import { checkedDraft, mailbox, providerId, reviewed, threadSchema, type MailDraft, type MailThread } from "./mail-mime.ts";
+import { acknowledgeMail, acknowledgement, claimMail, pendingMail, releaseSender, sendRequest, verifySent } from "./mail-send.ts";
 import { fullMessage, inboxThread, readThread, type MailReview } from "./mail-replies.ts";
 import type { Action, replyInput } from "./records.ts";
 
-export { startMailEmulator } from "./mail-emulator.ts";
+export { startMailEmulator };
 export { saveMailDraft } from "./mail-mime.ts";
 export type { MailDraft, MailThread } from "./mail-mime.ts";
 
@@ -72,17 +76,18 @@ async function verified(sender: string, transport: MailTransport) {
   const live = transport === "gmail";
   const token = checkMailCredential(live);
   const signal = AbortSignal.timeout(live ? 30_000 : 5000);
-  async function request<T>(schema: S.Decoder<T>, resource: string | { raw: string; threadId?: string }) {
-    const body = typeof resource === "string" ? undefined : JSON.stringify({ message: resource });
+  async function request<T>(schema: S.Decoder<T>, resource: string | { raw: string; threadId?: string } | { submission: string }) {
+    const send = typeof resource !== "string" && "submission" in resource;
+    const body = typeof resource === "string" ? undefined : JSON.stringify(send ? { raw: resource.submission } : { message: resource });
     try {
       const response = await new Promise<IncomingMessage>((resolve, reject) => {
         const options = { method: body ? "POST" : "GET", signal, rejectUnauthorized: true,
           ...(createConnection ? { createConnection } : { agent: false }) };
-        const url = base + (typeof resource === "string" ? resource : "drafts");
+        const url = base + (typeof resource === "string" ? resource : send ? "messages/send" : "drafts");
         const req = live ? https(url, options, resolve) : http(url, options, resolve);
         req.once("error", reject);
         if (createConnection) req.setHeader("Host", "127.0.0.1:0");
-        req.setHeader("Authorization", "Bearer " + token);
+        req.setHeader("Authorization", "Bearer " + (!live && send ? "rehearsal-gmail-send" : token));
         req.setHeader("Accept", "application/json");
         req.setHeader("Cache-Control", "no-store");
         if (body) {
@@ -95,6 +100,7 @@ async function verified(sender: string, transport: MailTransport) {
       finally { response.destroy(); }
     } catch (error) {
       if (error instanceof MailError) throw error;
+      if (send) throw new MailError("uncertain", "Gmail acknowledgement missing. Inspect Sent without resending.");
       if (body) throw new MailError("uncertain", "Inspect Gmail Drafts before retrying. Creation was not verified.");
       throw new MailError("rejected", "Gmail lookup failed or returned invalid data");
     }
@@ -140,4 +146,59 @@ export async function readGmailReplies(
   const request = await verified(binding.sender, transport);
   const metadata = await request(inboxThread, "threads/" + binding.threadId + "?format=metadata");
   return readThread(metadata, binding, id => request(fullMessage, "messages/" + id + "?format=full"), onReview);
+}
+
+// spec/engine/index.md, "Story: Review one exact action before release"
+// spec/engine/marketingPolicy.md, "Story: Send and review local-device Gmail outreach safely"
+export async function sendMail(w: Workspace, productId: string, value: unknown, service?: { origin: string }) {
+  const parsed = sendRequest(value);
+  requireThat(parsed._tag === "Some", "Check one email, authorize an expected operational message, or recover one Gmail send");
+  const input = parsed.value;
+  requireThat(!service || w.simulated, "Cannot inject a rehearsal into live mode");
+  if (input.intent === "check") {
+    const { expiresAt } = w.store.transaction(() => releaseSender(w, productId, input));
+    return { id: input.id, fingerprint: input.fingerprint, contentChecked: true, senderVerificationExpiresAt: expiresAt,
+      simulated: w.simulated, sent: false };
+  }
+  const sender = input.intent === "recover" ? pendingMail(w, productId, input).sender : releaseSender(w, productId, input).sender;
+  const origin = w.simulated ? process.env.MAIL_BASE_URL : undefined;
+  const local = w.simulated && !service && !origin ? await startMailEmulator(sender) : undefined;
+  const transport: MailTransport = w.simulated ? service ?? local ?? { origin: origin ?? "" } : "gmail";
+  requireThat((transport !== "gmail") === w.simulated, "Mail transport differs from workspace");
+  const tables = w.tables(productId);
+  let token: string | undefined;
+  let accepted = false;
+  try {
+    const request = await verified(sender, transport);
+    if (input.intent === "recover") return await verifySent(w, productId, input, request);
+    const claim = randomUUID();
+    const raw = claimMail(w, productId, input, claim);
+    token = claim;
+    const ack = await request(acknowledgement, { submission: raw });
+    accepted = true;
+    acknowledgeMail(w, productId, input, token, ack);
+    return await verifySent(w, productId, input, request, token);
+  } catch (error) {
+    const takeover = error instanceof MailError && error.state === "takeover";
+    const refused = error instanceof MailError && error.state === "rejected";
+    const outcome = accepted ? "uncertain" : takeover ? "takeover" : refused ? "cancelled" : "uncertain";
+    if (token || takeover) w.store.transaction(() => {
+      const row = tables.actions.get(input.id);
+      const at = w.now();
+      if (token && row.state.phase === "Reserved" && row.flight?.tokenHash === fingerprint(token)) {
+        settle(tables, { id: input.id, outcome, evidence: "Gmail send " + outcome }, at, token);
+      }
+      if (takeover) {
+        const account = tables.accounts.get(row.packet.accountId);
+        if (!account.takeover) tables.accounts.put(account.id, { ...account, takeover: true }, at, "Gmail identity challenge");
+      }
+    });
+    if (takeover && (accepted || input.intent === "recover")) {
+      throw new MailError("uncertain", "Gmail Sent verification lost access. Do not resend. Resolve the account hold and use recover.");
+    }
+    if (token && outcome === "uncertain") throw new MailError("uncertain", "Verify the Gmail Sent copy with recover. Do not resend.");
+    throw error;
+  } finally {
+    await local?.close();
+  }
 }

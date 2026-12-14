@@ -98,7 +98,11 @@ export function compose(value: unknown) {
   const heroW = width * (wide ? 0.34 : 0.82);
   const heroH = height * (wide ? 0.61 : 0.26);
   solid("Backdrop", background, width, height, still(width / 2, height / 2));
-  if (!media) {
+  if (media) {
+    requireThat(/\.mp4$/i.test(media.path) === (media.fps !== undefined), "Supply media.fps for MP4 only");
+    const scale = Math.min(heroW / media.width, heroH / media.height);
+    layers.push({ type: "Footage", name: "Product shot", start: 0, end: duration, media, scale, keys: still(heroX, heroY) });
+  } else {
     const count = 13;
     for (let i = 0; i < count; i++) {
       const x = heroX + (i - 6) * heroW / count;
@@ -137,11 +141,6 @@ export function compose(value: unknown) {
   solid("Playback line", accent, width, Math.max(4, short * 0.008), [
     key(0, -width / 2, height * 0.975), key(duration, width / 2, height * 0.975),
   ]);
-  if (media) {
-    requireThat(/\.mp4$/i.test(media.path) === (media.fps !== undefined), "Supply media.fps for MP4 only");
-    const scale = Math.min(heroW / media.width, heroH / media.height);
-    layers.push({ type: "Footage", name: "Product shot", start: 0, end: duration, media, scale, keys: still(heroX, heroY) });
-  }
   return { title, width, height, fps, duration, background, layers };
 }
 

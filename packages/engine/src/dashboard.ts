@@ -1,41 +1,51 @@
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
 import { createHash } from "node:crypto";
 
+type Measures = {
+  sent: number;
+  replies: number;
+  ambiguousReplies?: number;
+  spendCents: number;
+  measuredSpendCents?: number | null;
+  budgetExposureCents?: number;
+};
+
 export type Dashboard = {
   product: string;
   motion: string;
   simulated: boolean;
   asOf: string;
-  totals: {
-    sent: number;
-    replies: number;
+  totals: Measures & {
     positive: number;
     stopped: number;
-    spendCents: number;
+    humanReplies?: number;
+    unmeasuredPlacements?: number;
     reservedCents: number;
     revenueCents: number;
     committedCents: number;
     fundedCents?: number;
     delivered?: number;
     responseBps: number;
+    measuredResponseBps?: number | null;
   };
-  channels: {
+  channels: (Measures & {
     channel: string;
-    sent: number;
-    replies: number;
-    spendCents: number;
     views: number | null;
     clicks: number | null;
     likes?: number | null;
     comments?: number | null;
     shares?: number | null;
     conversions: number;
-  }[];
+  })[];
   tasks: { title: string; status: string; agent?: string }[];
   pipeline: { company: string; segment: string; stage: string; nextStep: string; score: number }[];
   actions: { id: string; channel: string; campaign: string; kind: string; phase: string }[];
   videos: { label: string; channel: string; views: number; completionBps: number | null; watchSeconds: number | null }[];
   alerts: string[];
+  operations?: {
+    pending:number; safety:number; receipts:number; publishing:number;
+    stop:number; hold:number; review:number; descriptive:number;
+  };
   accounts: { id: string; channel: string; status: string }[];
 };
 
@@ -48,6 +58,7 @@ const stamp = new Intl.DateTimeFormat("en-US", {
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });
 const money = (cents: number) => usd.format(cents / 100);
+const reportedMoney = (cents: number | null | undefined) => typeof cents === "number" ? money(cents) : "Unknown";
 const percent = (bps: number) => count(bps / 100) + "%";
 
 function escape(value: string): string {
@@ -124,7 +135,27 @@ function metrics(entries: [string, string][]): string {
   return `<dl>${entries.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
-function overview({ motion, product, simulated, asOf, tasks, alerts, totals }: Dashboard): string {
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+function growth(totals: Dashboard["totals"]) {
+  const rate = totals.measuredResponseBps ?? null;
+  const missing = totals.ambiguousReplies ? "Pending review" : totals.delivered === 0 ? "No recipients" : "Unknown";
+  return `<section class="growth" aria-label="Growth" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="responseBase">
+<h2>${icon("growth")}Growth</h2>
+<div class="outreach">
+<div class="rate">
+<svg aria-hidden="true" viewBox="0 0 108 108" fill="none" stroke-width="7">
+<circle cx="54" cy="54" r="49" stroke="currentColor" opacity=".2"/>
+${rate === null ? "" : `<circle cx="54" cy="54" r="49" stroke="currentColor" transform="rotate(-90 54 54)" pathLength="10000" stroke-dasharray="${Math.max(0, Math.min(10000, rate))} 10000"/>`}
+</svg><strong>${rate === null ? "—" : percent(rate)}</strong><span>Response rate</span>${rate === null ? `<span>${missing}</span>` : ""}</div>
+${metrics([["Recipients", noted(totals.delivered)], ["Responders", count(totals.replies)],
+    ["Positive responders", count(totals.positive)], ["Stopped", count(totals.stopped)],
+    ["Human replies", noted(totals.humanReplies)], ["Replies in review", noted(totals.ambiguousReplies)]])}
+</div>
+</section>`;
+}
+
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+function overview({ motion, product, simulated, asOf, tasks, alerts, totals, operations: progressData }: Dashboard): string {
   const date = new Date(asOf);
   const timestamp = Number.isFinite(date.getTime()) ? `<time datetime="${date.toISOString()}">${stamp.format(date)}</time>` : escape(asOf);
   const ready = tasks.filter(task => task.status === "ready").length;
@@ -140,24 +171,37 @@ ${alerts.length ? `<section class="alerts" aria-label="Alerts">
 <h2>${icon("warning")}Needs attention</h2>
 <ul>${alerts.map(alert => `<li>${escape(alert)}</li>`).join("")}</ul></section>` : ""}
 <div class="overview">
-<section class="growth" aria-label="Growth">
-<h2>${icon("growth")}Growth</h2>
-<div class="outreach">
-<div class="rate">
-<svg aria-hidden="true" viewBox="0 0 108 108" fill="none" stroke-width="7">
-<circle cx="54" cy="54" r="49" stroke="currentColor" opacity=".2"/>
-<circle cx="54" cy="54" r="49" stroke="currentColor" transform="rotate(-90 54 54)" pathLength="10000" stroke-dasharray="${Math.max(0, Math.min(10000, totals.responseBps))} 10000"/>
-</svg><strong>${percent(totals.responseBps)}</strong><span>Response rate</span></div>
-${metrics([["Recipients", count(totals.delivered ?? totals.sent)], ["Replies", count(totals.replies)], ["Positive", count(totals.positive)], ["Stopped", count(totals.stopped)]])}
-</div>
-</section>
-<section class="finance" aria-label="Spend and revenue">
+${growth(totals)}
+<section class="finance" aria-label="Spend and revenue" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="capCharge">
 <h2>${icon("wallet")}Spend &amp; revenue <span>USD</span></h2>
-${metrics([["Spend", money(totals.spendCents)], ["Reserved", money(totals.reservedCents)],
+${metrics([["Measured spend", reportedMoney(totals.measuredSpendCents)], ["Budget exposure", reportedMoney(totals.budgetExposureCents)],
     ["Revenue", money(totals.revenueCents)], ["Committed", money(totals.committedCents)]])}
+${totals.unmeasuredPlacements ? `<p>Missing spend reports for <strong>${count(totals.unmeasuredPlacements)}</strong> confirmed ${totals.unmeasuredPlacements === 1 ? "placement" : "placements"}.</p>` : ""}
+<p>All-time exposure includes <strong>${money(totals.reservedCents)}</strong> in pending reservations. Each confirmed placement counts at the higher of its authorized and measured costs.</p>
 ${motion === "fundraise" || totals.fundedCents ? `<p>Capital received <strong>${money(totals.fundedCents ?? 0)}</strong></p>` : ""}
 </section>
+${operations(progressData)}
 </div>`;
+}
+
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+function operations(data:Dashboard["operations"]) {
+  if (!data) return "";
+  return `<section aria-label="Work queue" data-story='spec/engine/index.md, "Story: Coordinate parallel agents"' data-quint="agendaPriority">
+<h2>Work queue</h2>
+${metrics([["Queue items", count(data.pending)],
+    ["Safety checks", count(data.safety)],
+    ["Check receipts", count(data.receipts)],
+    ["Publishing", count(data.publishing)]])}
+</section>
+<section aria-label="Growth experiments" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="experimentDecision">
+<h2>Growth experiments</h2>
+${metrics([["Stop", count(data.stop)],
+    ["On hold", count(data.hold)],
+    ["Review results", count(data.review)],
+    ["Descriptive", count(data.descriptive)]])}
+</section>`;
 }
 
 export function renderDashboard(snapshot: Dashboard): string {
@@ -183,9 +227,11 @@ export function renderDashboard(snapshot: Dashboard): string {
 </div></header>
 <main aria-label="Campaign dashboard" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="responseBps" class="wrap">
 ${overview(snapshot)}
-${panel("channels", "Channel performance", ["Channel", "Confirmed", "Replies", "Views", "Likes", "Comments", "Shares", "Clicks", "Conversions", "Spend"],
-    channels.map(row => [channelLabel(row.channel), count(row.sent), count(row.replies), noted(row.views), noted(row.likes), noted(row.comments), noted(row.shares), noted(row.clicks),
-      `<div class="measure">${bar(row.conversions, peak)}<b>${count(row.conversions)}</b></div>`, money(row.spendCents)]),
+${panel("channels", "Channel performance", ["Channel", "Confirmed", "Responders", "Replies in review", "Views", "Likes", "Comments", "Shares", "Clicks", "Conversions", "Measured spend", "Budget exposure"],
+    channels.map(row => [channelLabel(row.channel), count(row.sent), count(row.replies), noted(row.ambiguousReplies),
+      noted(row.views), noted(row.likes), noted(row.comments), noted(row.shares), noted(row.clicks),
+      `<div class="measure">${bar(row.conversions, peak)}<b>${count(row.conversions)}</b></div>`,
+      reportedMoney(row.measuredSpendCents), reportedMoney(row.budgetExposureCents)]),
     "No channels selected.")}
 ${panel("video", "Video performance", ["Video", "Channel", "Views", "Completion", "Watch time"],
     videos.map(row => [`<b>${escape(row.label)}</b>`, channelName(row.channel), count(row.views),

@@ -15,6 +15,7 @@ const example = S.Struct({
   feeds: S.Array(S.Struct({ publisherUrl: S.String, xml: S.String })),
 });
 const sample = parse(example, JSON.parse(readFileSync(new URL("../../../examples/launch/press-feed.json", import.meta.url), "utf8")));
+const readExample: unknown = JSON.parse(readFileSync(new URL("../../../examples/launch/press-read.json", import.meta.url), "utf8"));
 const [rss, atom] = sample.feeds;
 const publisherUrl = "https://city-weekly.example/";
 const canonicalUrl = publisherUrl + "guides/42";
@@ -69,6 +70,7 @@ it("reads the local RSS and Atom example, keeping bylined coverage separate from
     { ...walk, topic: "audio walks" }, { ...walk, topic: "local markets" },
   ]);
   expect(saved.history).toMatchObject([{ format: "rss", seen: 2 }, { format: "atom", seen: 1 }]);
+  for (const row of [...saved.history, ...saved.rows]) expect(row).toMatchObject({ origin: "document", feedUrl: null });
   expect(JSON.stringify(saved)).not.toMatch(/weekend hours|@|utm_source|permission|<rss|<feed/iu);
   const tables = w.tables(productId);
   expect(tables.contacts.list()).toEqual([]);
@@ -151,6 +153,7 @@ it("rolls back a conflicting publisher batch, isolates products and rechecks the
   const other = "other-product";
   w.create({ brief: { ...w.tables(productId).products.get(productId).brief, id: other } });
   await expect(pressWatch(w, other, sample)).rejects.toThrow("another product");
+  await expect(pressWatch(w, other, readExample)).rejects.toThrow("another product");
   expect(await pressWatch(w, other, {})).toMatchObject({ publications: [], rows: [], history: [] });
   const pending = pressWatch(w, productId, { ...sample, observedAt });
   w.run(productId, "pause", { reason: "Review feed" });

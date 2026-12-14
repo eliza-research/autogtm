@@ -1,0 +1,61 @@
+{
+  "story": "Publish reviewed social content and reconcile delivery",
+  "provider": "X API v2",
+  "verification": "Official documentation reviewed. Synthetic contract rehearsal only. No live account, media upload, publication, API charge or measured audience.",
+  "eligibility": [
+    "Use an app authorized for the account owner's approved public organic post. Follow X automation and developer rules and verify consent, rights to images and music, accessibility, disclosures, accuracy, originality and applicable media restrictions before approving the exact caption and cut.",
+    "Select one unprotected, authenticated user by numeric ID. The OAuth 2 user grant needs users.read, tweet.read, tweet.write and media to publish. The media scope replaces the deprecated media.write alias. No application-only bearer or automatic refresh.",
+    "Before any live request, confirm access, provider pricing and budget, including the cost of account verification, chunk transfer, processing checks and analytics reads. Configure a spending limit with X. The adapter does not buy credits or implement X billing controls.",
+    "Confirm current account-specific duration, size, codec and format requirements. A successful upload alone does not guarantee the account can attach the video."
+  ],
+  "configuration": {
+    "tokenEnv": "AUTOGTM_SOCIAL_X_TOKEN",
+    "videoOptIn": "AUTOGTM_SOCIAL_X_VIDEO=publish",
+    "apiOrigin": "https://api.x.com",
+    "selection": "A public X provider post with original set to true and a reviewed MP4 asset is a video. Release plans opt in with original set to true on the X row. A text post omits both fields. The operator separately approves and selects the exact fingerprint, local file and intent.",
+    "example": "examples/video/release-xvideo.json",
+    "local": "Use SOCIAL_BASE_URL with the managed social loopback service, or a private workspace rehearsal. The optional fifth argument to startSocialEmulator selects the X video fault. The synthetic account and 24-byte file header are rehearsal fixtures."
+  },
+  "contract": [
+    "Check the authenticated public account. Initialize a dedicated tweet_video session with the exact MP4 byte count. Use successive 1 MiB base64 JSON segments and finalize once. This integration limits files to 16 MiB.",
+    "Respect check_after_secs during the original command. Stop after three status polls or a 20-second upload window. Require a matching media identity and size, unexpired upload and either successful processing or a finalized response without processing metadata.",
+    "Recheck the public user, then submit the caption and one media ID once. Verify the returned post ID, owner, creation time, exact caption and sole expanded video key. A trailing t.co link is accepted only for a single matching media URL entity.",
+    "Keep a compact receipt binding the media key and post to the account, approved asset hash and caption. X verifies media identity by key. The local digest verifies the uploaded source bytes and cannot attest to X's transcoded rendition."
+  ],
+  "recovery": {
+    "partial": "No post creation attempted. Do not resume the upload automatically. Check the owner account and reconcile the interrupted action.",
+    "processing": "Tracking reads the matching upload status only. Even when ready, it never creates a post. If processing outlasts the command, check the signed-in owner's timeline and verify no prior post. Recheck the approved file hash, consent, caption, audience and account. The owner may publish manually through https://x.com/compose/post and record the real post ID, or record verified cancellation.",
+    "uncertain": "A create request may have succeeded. No new submission. Confirm the exact original post through the owner account before reconciling. A successful media status alone provides no publication evidence.",
+    "check": "Only a read of the acknowledged candidate post can confirm it automatically. A mismatched author, caption, time, media key, type or attachment count requires review.",
+    "manual": "A manually recorded ID without a matching verified attachment receipt cannot supply automatic video metrics."
+  },
+  "metrics": {
+    "views": "includes.media[0].public_metrics.view_count across X posts using that video",
+    "likes": "data.public_metrics.like_count",
+    "comments": "data.public_metrics.reply_count",
+    "shares": "data.public_metrics.retweet_count",
+    "missing": null,
+    "limits": "Video views are a media-level total. Other counts are post-level. Never use impressions, URL clicks or quotes as video views. Do not sum reposted copies of the same media as unique audience."
+  },
+  "unsupported": [
+    "Multiple attachments, images, promoted ads, DMs, replies, automatic reposts or retries, URL or cashtag captions, long posts and mentions",
+    "Resumable writes after handoff, arbitrary origins, browser automation, credentials in packets, editing an existing post and harvesting user data"
+  ],
+  "sources": [
+    "https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code",
+    "https://docs.x.com/fundamentals/authentication/guides/v2-authentication-mapping",
+    "https://docs.x.com/x-api/getting-started/pricing",
+    "https://docs.x.com/x-api/users/get-my-user",
+    "https://docs.x.com/x-api/media/quickstart/best-practices",
+    "https://docs.x.com/x-api/media/quickstart/media-upload-chunked",
+    "https://docs.x.com/x-api/media/initialize-media-upload",
+    "https://docs.x.com/x-api/media/append-media-upload",
+    "https://docs.x.com/x-api/media/finalize-media-upload",
+    "https://docs.x.com/x-api/media/get-media-upload-status",
+    "https://docs.x.com/x-api/posts/create-post",
+    "https://docs.x.com/x-api/posts/get-post-by-id",
+    "https://docs.x.com/x-api/fundamentals/metrics",
+    "https://docs.x.com/x-api/fundamentals/data-dictionary",
+    "https://help.x.com/en/rules-and-policies/x-automation"
+  ]
+}

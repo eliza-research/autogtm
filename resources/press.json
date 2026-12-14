@@ -115,7 +115,10 @@
     "video production",
     "walking tours"
   ],
-  "input": "Use press-watch with UTF-8 RSS 2.0 or Atom XML from a known publisher. The namespaces identify elements locally. No namespace or feed URL is fetched. Use a publisher's own domain and explicit UTC observation time.",
+  "input": "Use press-watch with one reviewed publisher URL per UTF-8 RSS 2.0 or Atom document. For refresh, supply local XML and an observation time in UTC. No network request occurs.",
   "evidence": "A byline and a dated matching headline support editorial research. These fields cannot grant permission to contact the writer. Revisions are immutable. Review every pitch and embargo separately.",
-  "example": "examples/launch/press-feed.json"
+  "example": "examples/launch/press-feed.json",
+  "read": "For read, provide the product ID, intent \"public-read\", exact publisher home from the feed and one direct feed URL on that host. This makes a real anonymous HTTPS request even in simulation. Review the destination first. Redirects, query strings, fragments and responses larger than 1,000,000 bytes are refused. Article links and XML namespaces are never fetched.",
+  "history": "Reports distinguish origin \"document\" with a supplied observation time from origin \"feed\" with its source URL and actual retrieval time. The workspace clock supplies recordedAt. Unsigned articles count toward seen and never yield named writers.",
+  "readExample": "examples/launch/press-read.json"
 }

@@ -6,7 +6,7 @@ import {
   videoId, youtubeVideo, type SocialClient,
 } from "./social-network.ts";
 import type { SocialMetrics, SocialMetricsInput, SocialTransport } from "./social-types.ts";
-import { auditReel, readReelReceipt, type ReelReview } from "./social-reels.ts";
+import { auditReel, inspectContainer, readReelReceipt, type ReelReview } from "./social-reels.ts";
 
 const count = S.Int.check(S.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
 const decimal = S.String.check(S.isPattern(/^(?:0|[1-9]\d{0,15})$/));
@@ -137,16 +137,20 @@ async function measure(client: SocialClient, { channel, accountId }: SocialMetri
   }
 }
 
-export async function publication(input: unknown, transport?: SocialTransport, privacy?: string, reel?: ReelReview) {
+export async function publication(input: unknown, transport?: SocialTransport, privacy?: string, reel?: ReelReview, attempted?:boolean) {
   try {
     const local = rehearsal(transport);
     const data = readMetrics(input, local);
     if (reel !== undefined && data.channel !== "instagram") throw new Error("Expected Instagram");
     const lookup = reel === undefined ? undefined : readReelReceipt(data.receipt, reel);
-    const id = lookup ? data.receipt : validateReceipt(data);
+    const photo = data.channel === "instagram" && !lookup && attempted !== undefined ?
+      /^container:([1-9]\d{0,29})(?::media:([1-9]\d{0,29}))?$/.exec(data.receipt) : null;
+    const id = lookup || photo ? data.receipt : validateReceipt(data);
     const client = connect(data.channel, local);
     await verifyAccount(client, data);
-    const receipt = lookup ? await auditReel(client, data.accountId, lookup, local) :
+    if (photo && !photo[2]) await inspectContainer(client,photo[1],undefined,attempted);
+    const receipt = lookup ? await auditReel(client, data.accountId, lookup, local,attempted) : photo ?
+      S.decodeUnknownSync(numberId)(photo[2]) :
       data.channel === "tiktok" ? await publishedTikTokId(client, id) : id;
     const result = await measure(client, data, receipt, privacy);
     if (Object.values(result).every(value => value === null)) throw new Error("Missing metrics");

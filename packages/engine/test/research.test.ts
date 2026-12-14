@@ -1,9 +1,17 @@
 // spec/engine/index.md, "Story: Research markets and search visibility"
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { RequestOptions } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
+import { Schema as S } from "effect";
 import { beforeEach, expect, it, vi } from "vitest";
+import { Workspace } from "../src/engine.ts";
+import { marketMap } from "../src/market-map.ts";
+import { pressWatch } from "../src/press-watch.ts";
 import { inspectHtml, inspectPages } from "../src/research.ts";
+import { visibility } from "../src/visibility.ts";
 
 const network = vi.hoisted(() => ({
   lookup: vi.fn<(host: string) => Promise<{ address: string }[]>>(),
@@ -18,12 +26,13 @@ beforeEach(() => {
   network.get.mockReset();
 });
 
-function reply(statusCode: number, html = "", headers: Record<string, string> = {}) {
+function reply(statusCode: number, html: string | Buffer = "", headers: Record<string, string> = {}, onResponse?: () => void) {
   network.get.mockImplementationOnce((_, respond) => {
-    respond(Object.assign(Readable.from([Buffer.from(html)]), {
+    respond(Object.assign(Readable.from([typeof html === "string" ? Buffer.from(html) : html]), {
       statusCode,
       headers: { "content-type": "text/html; charset=UTF-8", ...headers },
     }));
+    onResponse?.();
     return new EventEmitter();
   });
 }
@@ -227,3 +236,171 @@ it("observes the final source and isolates successful pages on either side of a 
   expect(last.profiles).toEqual({});
   expect(last.recommendations.join(" ")).not.toContain("noindex");
 });
+
+// spec/engine/index.md, "Story: Research markets and search visibility"
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+it("keeps the current live page authoritative across document imports, withdrawals and failures", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "research-evidence-"));
+  const workspace = new Workspace(join(dir, "live.sqlite"), false);
+  try {
+    const id = "acme";
+    const url = "https://example.org/market";
+    const markets = ["Oregon"];
+    const goal = "Review venues";
+    workspace.create({ brief: { id, name: "Acme", url, description: "Venue research", markets,
+      goals: [goal], audience: "Owners", channels: ["research"] } });
+    visibility(workspace, id, { op: "plan", queries: [{ id: "walks", url, topic: "guided walks", query: "Where are guided walks?",
+      engine: "search", language: "en", location: "Oregon", surface: "search" }] });
+    const company = () => marketMap(workspace, id, { segment: "Guided walks", goal, markets, titles: ["Director"],
+      companies: [{ name: "Acme", domain: "example.org" }] }).companies[0];
+    const pasted = { url, html: "<p>Acme stopped guided walks in Oregon.</p>" };
+    await workspace.research(id, pasted);
+    expect(visibility(workspace, id)).toMatchObject({ queries: [{ page: { status: "unmeasured", evidence: null } }] });
+    network.lookup.mockResolvedValue([{ address }]);
+    const read = { intent: "public-read", urls: [url] };
+    const claim = "Acme offers guided walks in Oregon.";
+    reply(200, "<p>" + claim + "</p>");
+    const [page] = await workspace.research(id, read);
+    expect(page).toMatchObject({ origin: "page", usable: true, facts: [claim] });
+    const [document] = await workspace.research(id, pasted);
+    expect(document.usable).toBe(true);
+    await workspace.research(id, { ...pasted, url: url + "/notes" });
+    expect(visibility(workspace, id)).toMatchObject({ queries: [{ page: { status: "observed", topicCovered: true,
+      evidence: { origin: "page", facts: [claim] } } }] });
+    expect(company()).toMatchObject({ decision: "shortlist", observations: [{ origin: "page", status: "current" }] });
+    const task = workspace.claim(id, { taskId: "evidence", agent: "researcher" });
+    expect(task.prompt).toContain(claim);
+    expect(task.prompt).not.toContain(document.facts[0]);
+    const report = { status: "ready", sources: [{ id: "s", url, claim, observedOn: new Date(page.at).toISOString().slice(0, 10) }],
+      deliverables: task.deliverables.map(name => ({ name, content: claim, sourceIds: ["s"] })), gaps: [], nextStep: "Review." };
+    expect(workspace.run(id, "report", { taskId: task.taskId, token: task.token, report })).toMatchObject({
+      report: { status: "ready" }, provenance: [{ origin: "observed", capture: "page", supported: true }],
+    });
+    reply(200, "<p>Acme is in Oregon.</p>");
+    await workspace.research(id, read);
+    await workspace.research(id, { url, html: "<p>" + claim + "</p>" });
+    expect(company()).toMatchObject({ decision: "gap", matchedTerms: [] });
+    expect(workspace.run(id, "plan")).toContainEqual(expect.objectContaining({ id: "evidence", status: "blocked" }));
+    reply(503);
+    reply(200, "<p>" + claim + "</p>");
+    await workspace.research(id, { ...read, urls: [url, url + "?utm_source=guide"] });
+    expect(company()).toMatchObject({ decision: "refresh", observations: [{ origin: "page", status: "unavailable" }] });
+    expect(visibility(workspace, id)).toMatchObject({ queries: [{ page: { status: "unavailable", topicCovered: null,
+      evidence: { error: "Page unavailable (HTTP 503)." } } }] });
+    reply(200, "<p>" + claim + "</p>");
+    await workspace.research(id, read);
+    expect(company().decision).toBe("shortlist");
+    expect(workspace.run(id, "plan")).toContainEqual(expect.objectContaining({ id: "evidence", status: "ready" }));
+    expect(network.get).toHaveBeenCalledTimes(5);
+  } finally {
+    workspace.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+const productId = "acme";
+const publisherUrl = "https://example.org/";
+const feedUrl = publisherUrl + "news.xml";
+const press = { op: "read", intent: "public-read", productId, publisherUrl, feedUrl, topics: ["museums"] };
+const feedType = { "content-type": 'application/rss+xml; charset="UTF-8"' };
+const rss = '<rss version="2.0"><channel><title>Weekly</title><link>https://example.org/</link>' +
+  '<item><title>Museums reopen</title><link>https://example.org/arts</link><author>Robin Lake</author>' +
+  '<pubDate>Mon, 06 Jan 2025 12:00:00 GMT</pubDate></item></channel></rss>';
+const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Weekly</title><link href="https://example.org/"/>' +
+  '<link rel="self" href="https://example.org/news.xml"/><entry><title>Museums reopen</title>' +
+  '<link href="https://example.org/arts"/><author><name>Mira Vale</name></author>' +
+  '<updated>2025-01-06T12:00:00Z</updated></entry></feed>';
+const pressBrief = { id: productId, name: "Acme", url: publisherUrl, description: "Venue research", markets: ["Oregon"],
+  goals: ["Review venues"], audience: "Owners", channels: ["research"] };
+
+it("pins one reviewed feed per read and separates real observations from later imports on a simulated clock", async () => {
+  const w = new Workspace(":memory:");
+  try {
+    w.create({ brief: pressBrief });
+    w.run(productId, "advance", { milliseconds: 86_400_000 });
+    network.lookup.mockResolvedValue([{ address }]);
+    const before = Date.now();
+    reply(200, rss, { ...feedType, "set-cookie": "ignored=private" });
+    expect(await pressWatch(w, productId, press)).toMatchObject({ op: "read", simulated: true,
+      feeds: [{ origin: "feed", publisherUrl, feedUrl, seen: 1, matched: 1, inserted: 1 }] });
+    reply(200, atom, { "content-type": "application/atom+xml" });
+    await pressWatch(w, productId, press);
+    const after = Date.now();
+    await pressWatch(w, productId, { op: "refresh", productId, topics: press.topics, observedAt: new Date(w.now()).toISOString(),
+      feeds: [{ publisherUrl, xml: rss.replace("Robin Lake", "Local Writer") }] });
+    const saved = await pressWatch(w, productId, {});
+    if (saved.op !== "report") throw new Error("Expected press report");
+    expect(saved.history).toMatchObject([
+      { origin: "document", feedUrl: null, format: "rss" },
+      { origin: "feed", feedUrl, format: "atom", articles: [{ bylines: ["Mira Vale"] }] },
+      { origin: "feed", feedUrl, format: "rss", articles: [{ bylines: ["Robin Lake"] }] },
+    ]);
+    for (const snapshot of saved.history.slice(1)) {
+      expect(Date.parse(snapshot.observedAt)).toBeGreaterThanOrEqual(before);
+      expect(Date.parse(snapshot.observedAt)).toBeLessThanOrEqual(after);
+      expect(snapshot.recordedAt).toBe(w.now());
+    }
+    expect(saved.rows).toMatchObject([{ origin: "document", byline: "Local Writer" }, { origin: "feed", feedUrl, byline: "Mira Vale" }]);
+    expect(saved.publications).toHaveLength(2);
+    expect(w.tables(productId).contacts.list()).toEqual([]);
+    expect(w.tables(productId).actions.list()).toEqual([]);
+    expect(network.lookup).toHaveBeenCalledTimes(2);
+    expect(network.get).toHaveBeenCalledTimes(2);
+    for (const [options] of network.get.mock.calls) {
+      expect(options).toMatchObject({ hostname: address, servername: "example.org", path: "/news.xml", agent: false,
+        rejectUnauthorized: true, headers: { Host: "example.org", "Accept-Encoding": "identity" } });
+      expect(JSON.stringify(options.headers)).not.toMatch(/cookie|private|authorization|referer/i);
+    }
+  } finally { w.close(); }
+}, 90_000);
+
+it("refuses unreviewed or unsafe feeds before a request and discards changed, redirected or unsupported sources", async () => {
+  const w = new Workspace(":memory:");
+  try {
+    w.create({ brief: pressBrief });
+    const audit = w.store.verify();
+    for (const change of [
+      { intent: undefined }, { productId: undefined }, { productId: "other" }, { observedAt: "2025-01-08T00:00:00Z" },
+      { topics: ["health"] }, { feedUrl: "https://other.org/feed" }, { feedUrl: feedUrl + "?utm_source=tracker" },
+      { feedUrl: feedUrl + "#ref" }, { feedUrl: publisherUrl + "signin/feed" }, { feedUrl: "https://user@example.org/feed" },
+      { publisherUrl: "https://x.com/", feedUrl: "https://x.com/feed" }, { feeds: [{ publisherUrl, xml: rss }] },
+    ]) await expect(pressWatch(w, productId, { ...press, ...change })).rejects.toThrow();
+    expect(network.lookup).not.toHaveBeenCalled();
+    network.lookup.mockResolvedValueOnce([{ address }, { address: "127.0.0.1" }]).mockResolvedValue([{ address }]);
+    await expect(pressWatch(w, productId, press)).rejects.toThrow("private");
+    expect(network.get).not.toHaveBeenCalled();
+    reply(302, "", { ...feedType, location: "/other.xml" });
+    await expect(pressWatch(w, productId, press)).rejects.toThrow("redirect");
+    expect(network.get).toHaveBeenCalledTimes(1);
+    const invalid: Record<string, string>[] = [
+      {}, { "content-type": "text/xml; charset=ISO-8859-1" }, { ...feedType, "content-encoding": "gzip" },
+      { ...feedType, "content-length": "1000001" },
+    ];
+    for (const headers of invalid) {
+      reply(200, rss, headers);
+      await expect(pressWatch(w, productId, press)).rejects.toThrow();
+    }
+    for (const xml of [
+      "é".repeat(500_001), Buffer.of(0xff), '<?xml version="1.0" encoding="ISO-8859-1"?>' + rss,
+      "<!DOCTYPE rss>" + rss, atom.replace("news.xml", "other.xml"),
+      rss.replace("Mon, 06 Jan 2025", "01 Jan 2999"), rss.replace(".org/arts", ".com/arts"),
+    ]) {
+      reply(200, xml, { "content-type": "application/xml" });
+      await expect(pressWatch(w, productId, press)).rejects.toThrow();
+    }
+    expect(w.store.verify()).toEqual(audit);
+    const pending = pressWatch(w, productId, press);
+    const calls = network.get.mock.calls.length;
+    w.run(productId, "pause", { reason: "Hold research" });
+    await expect(pending).rejects.toThrow("paused");
+    expect(network.get).toHaveBeenCalledTimes(calls);
+    w.run(productId, "resume", { reason: "Reviewed" });
+    reply(200, rss, feedType, () => {
+      const amendment = { brief: { ...pressBrief, audience: "Museums" }, reason: "Change audience" };
+      const { preview } = S.decodeUnknownSync(S.Struct({ preview: S.String }))(w.run(productId, "brief-review", amendment));
+      w.run(productId, "brief-review", { ...amendment, preview, reviewer: "Operator" });
+    });
+    await expect(pressWatch(w, productId, press)).rejects.toThrow("brief changed");
+    expect(await pressWatch(w, productId, {})).toMatchObject({ rows: [], history: [] });
+  } finally { w.close(); }
+}, 90_000);

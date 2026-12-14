@@ -1,35 +1,46 @@
 import { randomUUID } from "node:crypto";
 import { checkAsset, media } from "./assets.ts";
 import { active, reading } from "./authority.ts";
-import { publication } from "./social-metrics.ts";
-import { readPublish } from "./social-input.ts";
+import { createInterface } from "node:readline/promises";
+import { releasePublication, socialService, startOrganic, validatePublication } from "./organic.ts";
 import { Schema as S } from "effect";
-import { mayRecover, rehearse } from "../gen/engine.ts";
+import { memberRelease, rehearse } from "../gen/engine.ts";
 import { handoff, openRehearsal, type BrowserOutcome } from "./browser.ts";
-import { measure } from "./report.ts";
+import { readSocial, socialLookup } from "./social-recovery.ts";
 import { reserve, settle } from "./dispatch.ts";
 import type { Workspace } from "./engine.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { id, label, type Action, type Tables } from "./records.ts";
 import { verifyPublicMedia } from "./research.ts";
-import { publishSocial, startSocialEmulator, type SocialOutcome } from "./social.ts";
+import { creatorWrite, SocialFlight } from "./social-flight.ts";
+import { rehearsalIdentity } from "./social-network.ts";
+import { startSocialEmulator, type SocialOutcome } from "./social.ts";
 
 type Browser = Awaited<ReturnType<typeof openRehearsal>>;
 type Social = { origin:string };
 export type Services = { browser?: Browser; social?: Social };
 
-function submission(row: Action, accountId: string | undefined, path?: string) {
+export function submission(row: Action, accountId: string | undefined, path?: string) {
   const p = row.packet;
   requireThat(accountId && p.kind === "post" && p.provider, "No linked provider account");
   const base = { channel: p.channel, accountId };
-  if (p.channel === "youtube" || p.channel === "tiktok") {
+  if (p.channel === "youtube" || p.channel === "tiktok" || (p.channel === "x" && p.asset)) {
     requireThat(path && p.assetHash, "Provide the reviewed video file");
     const { bytes, digest, format } = media(path);
     requireThat(format === "video/mp4" && digest === p.assetHash, "Video differs from approved file");
     requireThat(bytes.length <= 16 * 1024 * 1024, "Provider uploads are limited to 16 MiB");
     const videoBase64 = bytes.toString("base64");
+    if (p.channel === "x") return { ...base, videoBase64, original:p.original, assetHash:p.assetHash, text:p.body };
     return p.channel === "tiktok" ? { ...base, videoBase64 } : { ...base, videoBase64,
       title: p.subject, text:p.body, madeForKids:p.madeForKids, containsSyntheticMedia:p.synthetic, privacyStatus:p.privacy };
+  }
+  if (p.channel === "pinterest") {
+    requireThat(path && p.assetHash,"Provide the approved Pin image");
+    const {bytes,digest,format} = media(path);
+    requireThat(["image/jpeg","image/png"].includes(format) && digest === p.assetHash && bytes.length <= 8 * 1024 * 1024,
+      "Image differs from the approved Pin or exceeds 8 MiB");
+    return { ...base, boardId:p.target, title:p.subject, altText:p.altText, text:p.body, link:p.link,
+      original:p.original,assetHash:p.assetHash,imageBase64:bytes.toString("base64") };
   }
   if (p.channel === "instagram") {
     if (p.videoUrl) {
@@ -50,33 +61,40 @@ function submission(row: Action, accountId: string | undefined, path?: string) {
 
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
 export async function syncSocial(workspace: Workspace, productId: string, value: unknown, local?: Social) {
-  const { id:key } = parse(S.Struct({id}),value);
-  const saved = workspace.tables(productId).simulation.find(key);
+  const { id:key } = parse(socialLookup,value);
+  const tables = workspace.tables(productId);
+  const {channel} = tables.actions.get(key).packet;
+  requireThat(workspace.simulated || channel !== "linkedin", "Review live member analytics on LinkedIn");
+  const saved = tables.simulation.find(key);
+  const origin = socialService(channel);
+  const linked = local ?? (origin && workspace.simulated && !saved?.state ? {origin} : undefined);
   if (saved?.state) {
     requireThat(workspace.simulated && !local,"Keep the original private rehearsal");
-    const service = await startSocialEmulator(0,100000,saved.state);
+    const service = await startOrganic(channel,100000,saved.state);
     try { return await readSocial(workspace,productId,value,service); }
     finally { await service.close(); }
   }
-  if (saved?.originHash) requireThat(local && fingerprint(local.origin) === saved.originHash,"Use the original rehearsal service");
-  return readSocial(workspace,productId,value,local);
+  if (workspace.simulated) requireThat(linked && saved?.originHash && fingerprint(await rehearsalIdentity(linked)) === saved.originHash,
+    "Use the original rehearsal service");
+  return readSocial(workspace,productId,value,linked,saved?.originHash);
 }
 
 // spec/engine/index.md, "Story: Rehearse channel actions in the browser"
 export async function finishUpload(workspace:Workspace,productId:string,value:unknown) {
   requireThat(workspace.simulated, "Creator rehearsal is unavailable in live mode");
-  const { id:key } = parse(S.Struct({id}),value);
+  const { id:key,reading:telemetry } = parse(S.Struct({id,reading:S.optionalKey(reading)}),value);
   const tables = workspace.tables(productId);
   const row = tables.actions.get(key);
   const channel = row.packet.channel;
   const saved = tables.simulation.get(key);
   requireThat(row.state.phase === "Uncertain" && row.pendingReceipt && saved.state &&
     (channel === "youtube" || channel === "tiktok"),"Select a pending local upload");
+  requireThat(row.packet.privacy !== "private", "A private upload cannot be published in rehearsal");
   const service = await startSocialEmulator(0,100000,saved.state);
   try {
-    const response = await fetch(service.origin + "/_rehearsal/publish",{ method:"POST",redirect:"error",
+    const response = await creatorWrite(workspace,productId,row,saved,() => fetch(service.origin + "/_rehearsal/publish",{ method:"POST",redirect:"error",
       headers:{"content-type":"application/json",authorization:"Bearer rehearsal-"+channel},
-      body:JSON.stringify({receipt:row.pendingReceipt}),signal:AbortSignal.timeout(10000) });
+      body:JSON.stringify({receipt:row.pendingReceipt}),signal:AbortSignal.timeout(10000) }),telemetry);
     await response.body?.cancel();
     requireThat(response.ok,"Local creator publication was refused");
     workspace.store.transaction(() => {
@@ -86,53 +104,25 @@ export async function finishUpload(workspace:Workspace,productId:string,value:un
         fingerprint(saved) === fingerprint(tables.simulation.get(key)), "Another worker reconciled this receipt");
       tables.simulation.put(key,{at,state:parse(S.Json,service.snapshot())},at,"creator rehearsal completed");
     });
-    return await readSocial(workspace,productId,value,service);
+    return await readSocial(workspace,productId,{id:key},service);
   } finally { await service.close(); }
 }
 
-async function readSocial(workspace: Workspace, productId: string, value: unknown, local?: Social) {
-  const input = parse(S.Struct({ id }), value);
-  const tables = workspace.tables(productId);
-  const row = tables.actions.get(input.id);
-  const { packet } = row;
-  const pending = row.state.phase === "Uncertain" && row.pendingReceipt;
-  const receipt = pending || (row.state.phase === "Confirmed" ? row.receipt : undefined);
-  requireThat(packet.provider && receipt, "No social receipt");
-  const account = tables.accounts.get(packet.accountId);
-  requireThat(!!local === workspace.simulated && mayRecover(account.productId === productId,
-    !account.takeover && !account.suspended,true),"Select a healthy connected service");
-  const { result, receipt:published } = await publication({ channel:packet.channel, accountId:account.providerId, receipt }, local, packet.privacy,
-    packet.videoUrl ? { caption:packet.body, submittedAt:row.reservedAt ?? row.created } : undefined);
-  workspace.store.transaction(() => {
-    const current = tables.actions.get(input.id);
-    const at = workspace.now();
-    if (pending && current.state.phase === "Uncertain") {
-      requireThat(current.pendingReceipt === receipt, "Pending post changed during lookup");
-      settle(tables, {id:input.id, outcome:"confirmed", evidence:published, reviewer:"provider verification"}, at);
-    } else requireThat(current.receipt === published, "Receipt changed during lookup");
-  });
-  if (Object.values(result).some(count => count !== null)) workspace.store.transaction(() => {
-    const at = workspace.now();
-    requireThat(tables.actions.get(input.id).receipt === published,"Publication changed");
-    measure(tables, {actionId:input.id, observed:at, evidence:published, views:result.views,
-      ...Object.fromEntries(Object.entries(result).filter(([,value]) => value !== null))}, at);
-  });
-  return result;
-}
-
-function finish(workspace: Workspace, tables: Tables, actionId: string, result: BrowserOutcome | SocialOutcome, token:string, local?:Social, state?:unknown) {
+// spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
+function finish(workspace: Workspace, tables: Tables, actionId: string, result: BrowserOutcome | SocialOutcome, token:string, originHash?:string, state?:unknown) {
   return workspace.store.transaction(() => {
     const at = workspace.now();
-    if (local) {
+    if (state || originHash) {
       requireThat(workspace.simulated, "Cannot store a rehearsal in live mode");
-      tables.simulation.put(actionId,{at,...(state ? { state:parse(S.Json,state) } : { originHash:fingerprint(local.origin) })},at,"provider rehearsal");
+      tables.simulation.put(actionId,{at,...(state ? { state:parse(S.Json,state) } : { originHash })},at,"provider rehearsal");
     }
     const confirmed = result.state === "confirmed" && result.receipt;
-    const pending = !!result.receipt && !confirmed;
-    const outcome = confirmed ? "confirmed" : pending || result.state === "uncertain" ? "uncertain" :
-      result.state === "takeover" ? "takeover" : "cancelled";
-    const next = settle(tables, { id: actionId, outcome, evidence: result.receipt ?? result.text }, at, token);
-    return tables.actions.put(actionId, { ...next, ...(pending && result.receipt ? {pendingReceipt:result.receipt} : {}), result: pending ? result.receipt + " " + result.text : result.text,
+    const receipt = result.receipt ?? tables.actions.get(actionId).pendingReceipt;
+    const pending = !!receipt && !confirmed;
+    const outcome = confirmed ? "confirmed" : pending ? "uncertain" : result.state === "takeover" ? "takeover" :
+      result.state === "rejected" ? "cancelled" : "uncertain";
+    const next = settle(tables, { id: actionId, outcome, evidence: receipt ?? result.text }, at, token);
+    return tables.actions.put(actionId, { ...next, ...(pending && receipt ? {pendingReceipt:receipt} : {}), result: pending ? receipt + " " + result.text : result.text,
       ...("metrics" in result && result.metrics ? { metrics: result.metrics } : {}) }, at, "provider outcome");
   });
 }
@@ -141,18 +131,49 @@ function finish(workspace: Workspace, tables: Tables, actionId: string, result: 
 // spec/engine/index.md, "Story: Review one exact action before release"
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
 export async function deliver(workspace: Workspace, productId: string, input: unknown, services: Services = {}) {
+  return issue(workspace, productId, input, services, false);
+}
+
+// spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
+export async function shareMemberPost(workspace:Workspace,productId:string,input:unknown) {
+  requireThat(!workspace.simulated && process.stdin.isTTY && process.stderr.isTTY, "Sign in and share directly at a terminal");
+  const selection = parse(S.Struct({id,fingerprint:id,reading:S.optionalKey(reading)}),input);
+  const tables = workspace.tables(productId);
+  const action = tables.actions.get(selection.id);
+  const { packet } = action;
+  const account = tables.accounts.get(packet.accountId);
+  requireThat(packet.provider && packet.channel === "linkedin" && packet.kind === "post" && packet.target === "public" &&
+    !packet.dueAt && account.providerId && action.state.phase === "Approved" && active(tables,productId) &&
+    action.fingerprint === selection.fingerprint && fingerprint(packet) === selection.fingerprint, "Select a current, reviewed member post");
+  validatePublication(packet.channel,submission(action,account.providerId),false);
+  const code = "Share " + randomUUID().slice(0,8);
+  const ui = createInterface({input:process.stdin,output:process.stderr,terminal:true,historySize:0});
+  try {
+    const preview = JSON.stringify({ author:account.providerId, visibility:"PUBLIC", text:packet.body, fingerprint:selection.fingerprint },null,2);
+    const answer = await ui.question(preview + "\nOnly the author may share this text now on LinkedIn. Type " + code +
+      " to share or press Enter to cancel. ",{signal:AbortSignal.timeout(90000)});
+    requireThat(answer === code,"Member did not confirm this post");
+  } finally { ui.close(); }
+  return issue(workspace,productId,{...selection,intent:"publish"},{},true);
+}
+
+// spec/engine/index.md, "Story: Freeze operations and separate product accounts"
+async function issue(workspace: Workspace, productId: string, input: unknown, services: Services, member:boolean) {
   const args = parse(S.Struct({ id, fingerprint:id, intent:S.Literals(["rehearse","handoff","publish"]), path:S.optionalKey(label), reading:S.optionalKey(reading) }), input);
   const tables = workspace.tables(productId);
   const action = tables.actions.get(args.id);
   const { packet } = action;
   requireThat(!packet.community, "Community replies have a dedicated release path");
   const provider = !!packet.provider;
+  const memberPost = provider && packet.channel === "linkedin";
+  requireThat(!memberPost || memberRelease(workspace.simulated,true,!!packet.dueAt,member,action.fingerprint === args.fingerprint),
+    "Only the author can share this post using member-share");
   requireThat(workspace.simulated === (args.intent === "rehearse") &&
     (workspace.simulated || ((args.intent === "publish") === provider)), "Delivery intent does not match workspace or provider");
   if (workspace.simulated) requireThat(rehearse(true, true, packet.channel === "craigslist", packet.kind !== "research"), "Cannot rehearse this action");
   else requireThat(!services.browser && !services.social, "Live workspace cannot import a rehearsal");
   const request = provider ? submission(action, tables.accounts.get(packet.accountId).providerId, args.path) : undefined;
-  if (request) readPublish(request, workspace.simulated ? "local" : undefined);
+  if (request) validatePublication(packet.channel, request, workspace.simulated);
   if (!workspace.simulated && provider && packet.channel === "instagram") {
     const url = packet.videoUrl ?? packet.imageUrl;
     requireThat(action.state.phase === "Approved" && active(tables,productId) && action.fingerprint === args.fingerprint
@@ -162,21 +183,32 @@ export async function deliver(workspace: Workspace, productId: string, input: un
   }
   const base = process.env.MARKETING_BASE_URL;
   const ownBrowser = workspace.simulated && !provider && !services.browser ? await openRehearsal(base ? {origin:base, namespace:productId} : {}) : undefined;
-  const origin = process.env.SOCIAL_BASE_URL;
+  const origin = socialService(packet.channel);
   const managed = workspace.simulated && provider && origin ? {origin} : undefined;
-  const ownSocial = workspace.simulated && provider && !services.social && !managed ? await startSocialEmulator(0, 100000 + workspace.store.firstEvent(productId,"action",args.id) * 16) : undefined;
+  const ownSocial = workspace.simulated && provider && !services.social && !managed ? await startOrganic(packet.channel, 100000 + workspace.store.firstEvent(productId,"action",args.id) * 16) : undefined;
   const browser = services.browser ?? ownBrowser;
   const local = services.social ?? managed ?? ownSocial;
   try {
     requireThat(provider ? !!local === workspace.simulated : args.intent === "handoff" || browser, "Missing isolated service");
+    const originHash = provider && local && !ownSocial ? fingerprint(await rehearsalIdentity(local)) : undefined;
     const token = randomUUID();
-    const claimed = workspace.store.transaction(() => reserve(tables, productId, args.id, workspace.now(), args.fingerprint,
-      { reading:args.reading, ...(args.intent !== "handoff" ? {token} : {}) }));
+    const claimed = workspace.store.transaction(() => {
+      const at = workspace.now();
+      const row = reserve(tables, productId, args.id, at, args.fingerprint,
+        { reading:args.reading, ...(args.intent !== "handoff" ? {token} : {}) });
+      return provider && local ? tables.actions.put(args.id, { ...row, providerSubmittedAt:Date.now() }, at, "rehearsal submission clock") : row;
+    });
     if (args.intent === "handoff") return { action: claimed, handoff: handoff(packet), replies: [] };
     let outcome: BrowserOutcome | SocialOutcome;
     try {
       if (provider) {
-        outcome = await publishSocial(request, local);
+        const flight = new SocialFlight(workspace,productId,args,token,{originHash,snapshot:ownSocial?.snapshot});
+        outcome = flight.outcome(await releasePublication(packet.channel,request,local,member,flight));
+        if (originHash) requireThat(local && fingerprint(await rehearsalIdentity(local)) === originHash, "Rehearsal service changed");
+        if (memberPost && !workspace.simulated && outcome.receipt) {
+          process.stderr.write("Check this publication on LinkedIn before leaving this session. " + outcome.receipt + "\n");
+          outcome = {...outcome, receipt:"local-" + fingerprint(outcome.receipt)};
+        }
       } else {
         requireThat(browser && workspace.simulated, "Missing rehearsal browser");
         outcome = await browser.run(packet);
@@ -184,7 +216,7 @@ export async function deliver(workspace: Workspace, productId: string, input: un
     } catch {
       outcome = { state:"uncertain", text:"Interrupted before receipt. Inspect provider history." };
     }
-    const done = finish(workspace,tables,args.id,outcome,token,provider ? local : undefined,ownSocial?.snapshot());
+    const done = finish(workspace,tables,args.id,outcome,token,originHash,ownSocial?.snapshot());
     const replies: unknown[] = [];
     if (done.state.phase === "Confirmed" && packet.contactId && browser && !provider) {
       const inbox = await browser.inbox(productId, packet.accountId);

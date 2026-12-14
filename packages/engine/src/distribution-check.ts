@@ -4,7 +4,7 @@ import { revisionHash } from "./revisions.ts";
 // spec/engine/index.md, "Story: Review one exact action before release"
 import { isIP } from "node:net";
 import { Schema as S } from "effect";
-import { distributionPermitted, initial, sameAccount } from "../gen/engine.ts";
+import { distributionPermitted, placementRequired, initial, sameAccount } from "../gen/engine.ts";
 import { maxPlatformReportRisk } from "../gen/engine__marketingPolicy.ts";
 import { evidence, uncited } from "./agents.ts";
 import { checkAsset } from "./assets.ts";
@@ -307,6 +307,8 @@ export function reviewDistribution(tables: Tables, productId: string, plan: Dist
 
 export function requireDistributionEvidence(tables: Tables, packet: Packet, at: number) {
   const source = distributionSource(packet);
+  requireThat(placementRequired(tables.mode.get("clock").simulated,!!packet.amountCents,!!source),
+    "Prepare and verify the live placement through distribution");
   if (!source) return;
   const check = reviewDistribution(tables, packet.productId, source.plan, at, packet.id);
   requireThat(check.prepared?.fingerprint === fingerprint(packet), "Distribution evidence or conditions changed. " + check.holds.join(". "));

@@ -22,6 +22,10 @@ for (const example of Object.values(socialExamples)) Object.freeze(example);
 Object.freeze(socialExamples);
 
 const videoDigest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+export const xVideoExample = Object.freeze({
+  channel: "x", accountId: socialExamples.x.accountId, text, videoBase64, original: true,
+  assetHash: videoDigest(Buffer.from(videoBase64, "base64")),
+} satisfies SocialPublishInput);
 export const reelExample = Object.freeze({
   channel: "instagram", accountId: socialExamples.instagram.accountId, text, videoBase64,
   videoUrl: "https://media.example.com/" + videoDigest(Buffer.from(videoBase64, "base64")) + ".mp4",
@@ -40,6 +44,8 @@ const accountIds = {
 const copy = S.NonEmptyString.check(S.isTrimmed(), S.isMaxLength(5000));
 const video = S.NonEmptyString.check(S.isMaxLength(22369624));
 const publish = S.Union([
+  S.Struct({ channel: S.Literal("x"), accountId: S.String, text: copy, original: S.Literal(true),
+    assetHash: S.String.check(S.isPattern(/^[a-f0-9]{64}$/)), videoBase64: video }),
   S.Struct({ channel: S.Literals(["x", "facebook", "mastodon", "bluesky"]), accountId: S.String, text: copy }),
   S.Struct({ channel: S.Literal("instagram"), accountId: S.String, text: copy, imageUrl: S.String.check(S.isMaxLength(2048)) }),
   S.Struct({ channel: S.Literal("instagram"), accountId: S.String, text: copy, videoUrl: S.String.check(S.isMaxLength(2048)), videoBase64: video }),
@@ -81,6 +87,32 @@ function validateText(input: Exclude<SocialPublishInput, { channel: "tiktok" }>)
   }
 }
 
+function videoTrack(bytes:Buffer) {
+  let video = false;
+  let media = false;
+  let boxes = 0;
+  const hierarchy = ["moov","trak","mdia"];
+  function scan(start:number,end:number,level:number):boolean {
+    let pos = start;
+    while (pos + 8 <= end) {
+      if (++boxes > 4096) return false;
+      const length = bytes.readUInt32BE(pos);
+      const kind = bytes.toString("latin1",pos+4,pos+8);
+      const header = length === 1 ? 16 : 8;
+      if (pos + header > end) return false;
+      const size = length === 1 ? Number(bytes.readBigUInt64BE(pos+8)) : length || end-pos;
+      if (size < header || pos+size > end) return false;
+      if (level === 0 && kind === "mdat" && size > header) media = true;
+      if (level === 3 && kind === "hdlr" && size >= header+12 &&
+        bytes.toString("latin1",pos+header+8,pos+header+12) === "vide") video = true;
+      if (kind === hierarchy[level] && !scan(pos+header,pos+size,level+1)) return false;
+      pos += size;
+    }
+    return pos === end;
+  }
+  return scan(0,bytes.length,0) && video && media;
+}
+
 export function readPublish(input: unknown, local?: string) {
   const data = S.decodeUnknownSync(publish, { onExcessProperty: "error" })(input);
   checkAccount(data, local);
@@ -91,6 +123,17 @@ export function readPublish(input: unknown, local?: string) {
     if (bytes.length > 16777216 || bytes.length < 24 || bytes.toString("base64") !== data.videoBase64 ||
       bytes.toString("latin1", 4, 8) !== "ftyp" || (!local && bytes.length === 24)) {
       throw new SocialFailure("rejected", "Expected canonical base64 MP4 data up to 16 MiB.");
+    }
+    if (data.channel === "x") {
+      if (videoDigest(bytes) !== data.assetHash || /(?:https?:|www\.|[\p{L}\d-]+\.[\p{L}]{2,}|[$＄])/iu.test(data.text)) {
+        throw new SocialFailure("rejected", "Use the exact approved MP4 and a caption without links or cashtags.");
+      }
+      if (!local && !videoTrack(bytes)) {
+        throw new SocialFailure("rejected", "Select a complete MP4 with video and media data.");
+      }
+      if (!local && process.env.AUTOGTM_SOCIAL_X_VIDEO !== "publish") {
+        throw new SocialFailure("rejected", "Explicitly enable X video publishing for this user grant.");
+      }
     }
     if (data.channel === "instagram") {
       mediaAddress(data.videoUrl, local, videoDigest(bytes));

@@ -2,6 +2,7 @@
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
 import { Schema as S } from "effect";
 import { creativeComparable } from "../gen/engine.ts";
+import { acquisitionOwners } from "./acquisition.ts";
 import { distributionSource } from "./distribution-check.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { amount, id, type Action, type Tables } from "./records.ts";
@@ -96,12 +97,12 @@ function observations(tables: Tables, at: number) {
     const latestPerformance = performanceHistory.at(-1) ?? null;
     const events = (outcomes.get(actionId) ?? []).filter(event => event.at >= verifiedAt && event.at <= at);
     const attributed = attribution(events);
-    const acquired = attributed.revenueCents > 0 || events.some(event =>
-      ["signup", "activation", "hire", "funded"].includes(event.event));
+    const acquired = new Set(acquisitionOwners(new Map([[actionId, row]]), events).values());
     return {
       history, latest: history.at(-1) ?? null, performanceHistory, latestPerformance,
       authorizedCents: amountCents, measuredSpendCents: latestPerformance?.spentCents ?? null,
-      spendCents: latestPerformance?.spentCents ?? amountCents, ...attributed, acquisitions: Number(acquired),
+      spendCents: latestPerformance?.spentCents ?? amountCents, spendBasis: latestPerformance ? "observed" : amountCents ? "authorized" : "unpaid",
+      ...attributed, acquisitions: acquired.size,
     };
   };
 }

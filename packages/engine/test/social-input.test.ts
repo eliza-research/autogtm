@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { Schema as S } from "effect";
 import { expect, it } from "vitest";
 import { publishSocial, socialExamples, socialMetrics } from "../src/social.ts";
+import { validatePublication } from "../src/organic.ts";
+import { pinsExample } from "../src/pins.ts";
+import { linkedinExample } from "../src/professional.ts";
+import { threadsExample } from "../src/threads.ts";
 import { readPublish } from "../src/social-input.ts";
 import { decodeSocialResponse, nodeId, numberId, uploadAddress } from "../src/social-network.ts";
 
@@ -16,12 +20,18 @@ const capability = S.Struct({
 it("documents every provider, validates the example packets and reserves their account IDs for rehearsal", () => {
   const path = new URL("../../../resources/social/capabilities.json", import.meta.url);
   const { channels } = S.decodeUnknownSync(S.Struct({ channels: S.Record(S.String, capability) }))(JSON.parse(readFileSync(path, "utf8")));
-  expect(Object.keys(channels).sort()).toEqual(Object.keys(socialExamples).sort());
-  for (const input of Object.values(socialExamples)) {
+  const examples = { ...socialExamples, linkedin:linkedinExample, threads:threadsExample, pinterest:pinsExample };
+  expect(Object.keys(channels).sort()).toEqual(Object.keys(examples).sort());
+  for (const [name,input] of Object.entries(examples)) {
+    expect(input.channel).toBe(name);
     const entry = channels[input.channel];
     expect(Object.keys(entry.metrics).sort()).toEqual(["comments", "likes", "shares", "views"]);
     expect(entry.tokenEnv).toBe("AUTOGTM_SOCIAL_" + input.channel.toUpperCase() + "_TOKEN");
     for (const raw of [...entry.origins, ...entry.docs]) expect(new URL(raw).protocol).toBe("https:");
+    expect(() => validatePublication(name,input,true)).not.toThrow();
+    expect(() => validatePublication(name,input,false)).toThrow();
+  }
+  for (const input of Object.values(socialExamples)) {
     const parsed = readPublish(input, "http://127.0.0.1:8000");
     expect(parsed).toMatchObject(input);
     if ("bytes" in parsed) expect(parsed.bytes.toString("ascii", 4, 8)).toBe("ftyp");

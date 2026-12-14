@@ -54,38 +54,41 @@ function inspect(tables: Tables, staged: Tables, productId: string, at: number, 
 }
 
 export function roster(w: Workspace, productId: string, input: unknown) {
+  return w.store.transaction(() => rosterInTransaction(w, productId, input));
+}
+
+export function rosterInTransaction(w: Workspace, productId: string, input: unknown) {
+  requireThat(w.store.db.isTransaction, "Roster import requires an active transaction");
   const parsed = request(Array.isArray(input) ? { contacts: input } : input);
   requireThat(parsed._tag === "Some", "Supply 1 to 100 contacts and, to commit, the preview and reviewer");
   const { contacts, preview: expected, reviewer } = parsed.value;
   requireThat(!!expected === !!reviewer, "Commit requires both the exact preview and a reviewer");
   requireThat(Buffer.byteLength(JSON.stringify(contacts)) <= 2_000_000, "Roster exceeds 2 MB");
-  return w.store.transaction(() => {
-    const tables = w.tables(productId);
-    const product = tables.products.get(productId);
-    const paused = !active(tables, productId);
-    const at = w.now();
-    const scratch = new Ledger(":memory:");
-    try {
-      const staged = collections(scratch, productId);
-      const rows = scratch.transaction(() => {
-        staged.products.put(productId, product, at, "roster preview");
-        return contacts.map((contact, index) => inspect(tables, staged, productId, at, contact, index + 1));
-      });
-      const preview = fingerprint({ product, simulated: w.simulated, paused, contacts, rows });
-      const canCommit = !paused && rows.every(row => row.status === "new" || row.status === "duplicate");
-      let added = 0;
-      if (reviewer) {
-        requireThat(!paused, "Paused workspace or product");
-        requireThat(expected === preview, "Roster changed. Review a fresh preview");
-        requireThat(canCommit, "Resolve blocked roster rows before importing");
-        for (const row of rows) {
-          if (row.status !== "new") continue;
-          addContact(tables, productId, contacts[row.row - 1], at);
-          added++;
-        }
-        if (added) w.store.collection(productId, "roster", review).put(preview, { at, reviewer, added }, at, "reviewed import");
+  const tables = w.tables(productId);
+  const product = tables.products.get(productId);
+  const paused = !active(tables, productId);
+  const at = w.now();
+  const scratch = new Ledger(":memory:");
+  try {
+    const staged = collections(scratch, productId);
+    const rows = scratch.transaction(() => {
+      staged.products.put(productId, product, at, "roster preview");
+      return contacts.map((contact, index) => inspect(tables, staged, productId, at, contact, index + 1));
+    });
+    const preview = fingerprint({ product, simulated: w.simulated, paused, contacts, rows });
+    const canCommit = !paused && rows.every(row => row.status === "new" || row.status === "duplicate");
+    let added = 0;
+    if (reviewer) {
+      requireThat(!paused, "Paused workspace or product");
+      requireThat(expected === preview, "Roster changed. Review a fresh preview");
+      requireThat(canCommit, "Resolve blocked roster rows before importing");
+      for (const row of rows) {
+        if (row.status !== "new") continue;
+        addContact(tables, productId, contacts[row.row - 1], at);
+        added++;
       }
-      return { preview, paused, canCommit, rows, added };
-    } finally { scratch.close(); }
-  });
+      if (added) w.store.collection(productId, "roster", review).put(preview, { at, reviewer, added }, at, "reviewed import");
+    }
+    return { preview, paused, canCommit, rows, added };
+  } finally { scratch.close(); }
 }

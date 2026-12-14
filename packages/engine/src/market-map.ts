@@ -1,6 +1,7 @@
 // spec/engine/index.md, "Story: Research markets and search visibility"
 import { Schema as S } from "effect";
-import { freshObservation, hasEvidence, marketEvidence, marketFit } from "../gen/engine.ts";
+import { freshObservation, marketEvidence, marketFit } from "../gen/engine.ts";
+import { currentResearch, usableRead } from "./agents.ts";
 import { active } from "./authority.ts";
 import { canonical, day, isSuppressed, links } from "./contacts.ts";
 import type { Workspace } from "./engine.ts";
@@ -107,7 +108,7 @@ type Profile = { channel: string; url: string; source: Citation; identityVerifie
 
 function observed(row: Observation, now: number, window: number, simulated: boolean) {
   const current = freshObservation(row.at, now, window);
-  const reliable = row.usable && hasEvidence(row.url, row.facts.length, !!row.error);
+  const reliable = usableRead(row);
   const accepted = marketEvidence(simulated, row.origin === "page", row.origin === "document", reliable, current);
   const status = accepted ? "current" : !reliable ? "unavailable" : !current ? "stale" : "unverified";
   const observedAt = new Date(row.at).toISOString();
@@ -197,11 +198,14 @@ function build(workspace: Workspace, productId: string, input: unknown) {
   const groups = new Map(filter.companies.map(target => [target.domain, { target, pages: new Array<Page>() }]));
   const owners = new Map<string, Set<string>>();
   let observations = 0;
-  for (const row of tables.research.list()) {
+  const { simulated, pages: reads, unverified } = currentResearch(tables);
+  const hosts = new Set(reads.map(row => publicPage(row.url)?.hostname));
+  const pending = unverified.filter(row => !hosts.has(publicPage(row.url)?.hostname));
+  for (const row of [...reads, ...pending]) {
     const group = groups.get(publicPage(row.url)?.hostname ?? "");
     if (!group) continue;
     requireThat(++observations <= 100, "Narrow the company set to at most 100 first-party observations");
-    const page = observed(row, now, filter.maxAgeDays * day, workspace.simulated);
+    const page = observed(row, now, filter.maxAgeDays * day, simulated);
     group.pages.push(page);
     if (page.status !== "current") continue;
     for (const [channel, raw] of Object.entries(row.profiles)) {
@@ -231,9 +235,9 @@ function build(workspace: Workspace, productId: string, input: unknown) {
     maxAgeDays, companies: filter.companies };
   const expiresAt = companies.flatMap(row => row.observations.flatMap(source => source.expiresAt ?? [])).sort()[0] ?? null;
   return {
-    productId, briefVersion: version, simulated: workspace.simulated, asOf: new Date(now).toISOString(), expiresAt,
+    productId, briefVersion: version, simulated, asOf: new Date(now).toISOString(), expiresAt,
     query: request, briefExclusions: (brief.exclusions ?? []).map(exclusionLabel), rollup, companies,
-    digest: fingerprint({ productId, version, simulated: workspace.simulated, request, companies }),
+    digest: fingerprint({ productId, version, simulated, request, companies }),
     review: "Check quoted observations and organization links manually. Search proposals are scoped to one domain and selected titles. No identity or outreach permission is inferred.",
   };
 }

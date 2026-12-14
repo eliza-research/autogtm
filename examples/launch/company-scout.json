@@ -1,0 +1,28 @@
+{
+  "url": "https://directory.example/exhibitors",
+  "segment": "Independent venues",
+  "goal": "Book a venue pilot",
+  "markets": [
+    "Brooklyn",
+    "Queens"
+  ],
+  "titles": [
+    "Director",
+    "Head of Partnerships"
+  ],
+  "matchTerms": [
+    "independent venue",
+    "guided walks"
+  ],
+  "exclusions": [
+    "online only"
+  ],
+  "excludeDomains": [
+    "closed.example"
+  ],
+  "minTerms": 1,
+  "requireMarket": true,
+  "maxAgeDays": 30,
+  "limit": 20,
+  "html": "<!doctype html><html lang=\"en\"><head><title>Exhibitors</title><script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"ItemList\",\"itemListElement\":[{\"@type\":\"ListItem\",\"item\":{\"@type\":\"Organization\",\"name\":\"Bay Gallery\",\"url\":\"https://bay.example/\",\"description\":\"An independent venue for artists in Queens.\"}}]}</script></head><body><main><h1>Exhibitors</h1><article><a href=\"https://market.example/about\">Fictional Market</a><p>Our independent venue in Brooklyn offers guided walks.</p></article><article><h2>River Theatre</h2><a href=\"https://river.example/\">Visit website</a><p>Guided walks and performances in Queens.</p></article><article><a href=\"https://school.example/\">School Hall</a><p>Guided walks for school groups in Queens.</p></article><article><a href=\"https://closed.example/\">Closed Gallery</a><p>Brooklyn independent venue with guided walks.</p></article></main></body></html>"
+}

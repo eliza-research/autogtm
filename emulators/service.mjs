@@ -12,6 +12,18 @@ async function launch() {
     const { startApolloEmulator } = await import("../packages/engine/src/apollo.ts");
     return startApolloEmulator(port);
   }
+  if (name === "pinterest") {
+    const { startPinsEmulator } = await import("../packages/engine/src/pins-emulator.ts");
+    return startPinsEmulator(port);
+  }
+  if (name === "threads") {
+    const { startThreadsEmulator } = await import("../packages/engine/src/threads-emulator.ts");
+    return startThreadsEmulator(port);
+  }
+  if (name === "professional") {
+    const { startProfessionalEmulator } = await import("../packages/engine/src/professional-emulator.ts");
+    return startProfessionalEmulator(port);
+  }
   if (name === "social") {
     const { startSocialEmulator } = await import("../packages/engine/src/social-emulator.ts");
     return startSocialEmulator(port);
@@ -28,7 +40,7 @@ async function launch() {
     const { startMailEmulator, demoSender } = await import("../packages/engine/src/mail-emulator.ts");
     return startMailEmulator(demoSender, port);
   }
-  throw new Error("Expected marketing, apollo, social, boards, community or mail");
+  throw new Error("Expected marketing, apollo, social, professional, threads, pinterest, boards, community or mail");
 }
 
 const server = await launch();

@@ -2,6 +2,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Schema as S } from "effect";
+import { agenda } from "./agenda.ts";
+import { experimentSummary } from "./experiment.ts";
 import { registerAsset } from "./assets.ts";
 import { makeVideo, renderVideo } from "./effectcraft.ts";
 import { openRehearsal } from "./browser.ts";
@@ -17,9 +19,19 @@ function example(name: string): unknown {
   return JSON.parse(readFileSync(new URL("../../../examples/launch/" + name + ".json", import.meta.url), "utf8"));
 }
 
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
 export function dashboard(workspace: Workspace, productId: string, output: string) {
   requireThat(output.endsWith(".html"), "Use a new .html path");
-  const view = workspace.store.transaction(() => snapshot(workspace.tables(productId), productId, workspace.now(), workspace.simulated));
+  const view = workspace.store.transaction(() => {
+    const report = snapshot(workspace.tables(productId), productId, workspace.now(), workspace.simulated);
+    const work = agenda(workspace,productId,{limit:1});
+    const {stop,hold,review,descriptive} = experimentSummary(workspace,productId);
+    return { ...report, operations: {
+      pending:work.total, safety:work.groups.safety ?? 0, receipts:work.groups.receipts ?? 0, publishing:work.groups.publishing ?? 0,
+      stop,hold,review,descriptive,
+    } };
+  });
   writeFileSync(output, renderDashboard(view), { flag: "wx", mode: 0o600 });
   return { output: resolve(output), simulated: workspace.simulated, totals: view.totals };
 }

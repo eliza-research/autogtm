@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { Schema as S } from "effect";
 import { expect, it } from "vitest";
+import { versions } from "../src/cutdown.ts";
+import { nativeProject } from "../src/effectcraft-format.ts";
+import { compose } from "../src/effectcraft-scene.ts";
 import { editVideo, makeVideo, renderVideo } from "../src/effectcraft.ts";
 
 const run = promisify(execFile);
@@ -118,7 +121,8 @@ it("writes schema 2 with native groups, typed keys, titled layers, stable refere
 
 it("edits a serialized project without discarding custom motion, untouched colors or footage", () => {
   const media = { path: "clips/morning.mp4", width: 1280, height: 720, fps: 24 };
-  const project = makeVideo({ ...brief, media, keyframes: { title: keys }, colors: { background: "#001122" } });
+  const input = { ...brief, media, keyframes: { title: keys }, colors: { background: "#001122" } };
+  const project = makeVideo(input);
   const saved = JSON.stringify(project);
   const changes = { title: "First light", copy: "Start early", cta: "See times", aspect: "16:9", fps: 60,
     colors: { accent: "#abcdef" }, captions: [{ start: 0.25, end: 1, text: "Good morning." }] };
@@ -139,6 +143,14 @@ it("edits a serialized project without discarding custom motion, untouched color
   expect(JSON.stringify(variant)).toContain("See times");
   expect(editVideo({ project: variant, changes: { media: null, keyframes: { title: null }, captions: [] } }))
     .toEqual(makeVideo({ ...brief, ...changes, colors: { background: "#001122", accent: "#abcdef" }, captions: [] }));
+  const scene = compose(input);
+  const layers = scene.layers.toSorted((a, b) => Number(a.type === "Footage") - Number(b.type === "Footage"));
+  const legacy = nativeProject({ ...scene, layers });
+  const top = legacy.items[1].kind.layers[0];
+  expect(top.source.type).toBe("Footage");
+  expect(editVideo({ project: legacy, changes })).toEqual(variant);
+  top.switches.video = false;
+  expect(() => editVideo({ project: legacy, changes })).toThrow(/EffectCraft/);
 });
 
 it.each([
@@ -184,6 +196,53 @@ it("rejects unsupported documents, unsafe paths and invalid timing before spawni
   expect(() => editVideo({ project: modified, changes: { title: "Other" } })).toThrow(/EffectCraft/);
   await expect(renderVideo(modified, "movie.mp4")).rejects.toThrow(/EffectCraft/);
 });
+
+it("keeps the keyed hook and CTA plate in front of an opaque product shot in the editable cut and MP4", async () => {
+  const dir = await mkdtemp("effectcraft-test-");
+  try {
+    const path = join(dir, "shot.png");
+    await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=1280x720", "-frames:v", "1", path]);
+    const motion = [{ time: 0, x: 50, y: 25, opacity: 100 }, { time: 0.5, x: 50, y: 25, opacity: 0 }];
+    const cta = motion.map(k => ({ ...k, y: 34, opacity: 100 }));
+    const cut = (title: typeof motion) => versions({
+      campaign: "morning",
+      brief: { ...brief, aspect: "9:16", media: { path, width: 1280, height: 720 }, brand: "Daybreak",
+        captions: [{ start: 0, end: 1, text: "Early start" }] },
+      variants: [{ id: "dawn", channel: "tiktok", hook: "GO", keyframes: { title, cta } }],
+    }).versions[0].project;
+    expect(() => cut(motion.map(k => ({ ...k, opacity: 0 })))).toThrow(/Title overlay/);
+    const project = cut(motion);
+    const comp = inspect(project);
+    expect(comp.layers.map(l => l.name)).toEqual([
+      "Playback line", "Caption 1", "Brand", "Call to action", "Copy", "Title", "CTA plate", "Product shot", "Backdrop",
+    ]);
+    const title = comp.layers.find(l => l.name === "Title")?.props.children;
+    expect(title?.find(g => g.match === "text")?.children[0]).toMatchObject({ value: { v: { text: "GO", style: "Bold" } } });
+    const transform = title?.find(g => g.match === "transform")?.children;
+    expect(transform?.find(p => p.match === "position")).toMatchObject({ keys: [
+      { time: 0, value: { v: [360, 320, 0] } }, { time: second / 2, value: { v: [360, 320, 0] } },
+    ] });
+    expect(transform?.find(p => p.match === "opacity")).toMatchObject({ keys: [
+      { time: 0, value: { v: 100 } }, { time: second / 2, value: { v: 0 } },
+    ] });
+    const movie = await renderVideo(project, join(dir, "cut.mp4"));
+    const { stdout: luma } = await run("ffmpeg", ["-v", "error", "-i", movie.output, "-vf", "crop=400:240:160:224,scale=100:60",
+      "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" });
+    const frameBytes = 100 * 60;
+    const hook = (frame: number) => luma.subarray(frame * frameBytes, frame * frameBytes + 100 * 36);
+    expect(luma.length).toBe(24 * frameBytes);
+    expect(hook(0).filter(y => y > 200).length).toBeGreaterThan(40);
+    const halfway = Math.max(...hook(6));
+    expect(halfway).toBeGreaterThan(110);
+    expect(halfway).toBeLessThan(230);
+    expect(Math.min(...hook(23))).toBeGreaterThan(45);
+    expect(Math.max(...hook(23))).toBeLessThan(110);
+    const plate = luma.subarray(50 * 100, 50 * 100 + 12);
+    expect(Math.min(...plate)).toBeGreaterThan(180);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 90000);
 
 it("renders a playable local MP4 with real frame timing, refuses overwrite and handles local footage", async () => {
   const dir = await mkdtemp("effectcraft-test-");

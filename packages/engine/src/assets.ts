@@ -38,11 +38,12 @@ export function media(path: string) {
   return { format, digest, bytes };
 }
 
-export function registerAsset(workspace: Workspace, productId: string, input: unknown) {
+export function registerAsset(workspace: Workspace, productId: string, input: unknown, verify?: (digest: string) => void) {
   const { id: key, path, description } = parse(registration, input);
   const { digest, format } = media(path);
   const tables = workspace.tables(productId);
   return workspace.store.transaction(() => {
+    verify?.(digest);
     const prior = tables.media.find(key);
     requireThat(!tables.creative.find(key) && (!prior || (prior.digest === digest && prior.format === format &&
       prior.description === description)), "Use a new ID for each creative revision");

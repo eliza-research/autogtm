@@ -29,6 +29,10 @@ export function reviewed(action: Action) {
   const { packet, state, reservedAt } = action;
   requireThat(!action.erased && action.reviewedBy && state.attempts === 1 && S.is(amount)(reservedAt) &&
     action.fingerprint === fingerprint(packet), "Expected the exact reviewed mail action");
+  return { actionId: packet.id, fingerprint: action.fingerprint, ...mailContent(packet) };
+}
+
+export function mailContent(packet: Action["packet"]) {
   requireThat(channels.has(packet.channel) && packet.contactId && ["message", "reply"].includes(packet.kind) &&
     !packet.provider && !packet.asset && !packet.assetHash && !packet.imageUrl && !packet.amountCents,
   "Expected a direct plain-text mail action");
@@ -38,7 +42,7 @@ export function reviewed(action: Action) {
   requireThat(subject && S.is(label)(subject) && !/[\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(subject), "Unsafe or missing mail subject");
   requireThat(S.is(text)(body) && !/\r(?!\n)/.test(body) && !/[\p{Cc}\p{Cs}]/u.test(body.replaceAll(/[\r\n\t]/g, "")),
     "Unsafe or missing mail body");
-  return { actionId: packet.id, fingerprint: action.fingerprint, sender, target, subject };
+  return { sender, target, subject };
 }
 
 function subjectLine(subject: string) {
@@ -56,12 +60,16 @@ function subjectLine(subject: string) {
   return words.map(value => "=?UTF-8?B?" + Buffer.from(value).toString("base64") + "?=").join("\r\n ");
 }
 
-function render(action: Action, path: string, parent?: MailThread) {
+function canonicalBody(value: string) {
+  requireThat(!/\r(?!\n)/u.test(value), "Invalid mail line ending");
+  return Buffer.from(value.replaceAll(/\r?\n/gu, "\r\n"));
+}
+
+function compose(action: Action, unsent: boolean, parent?: MailThread) {
   const { reservedAt, packet } = action;
   requireThat(action.state.phase === "Reserved" && reservedAt !== undefined, "Reserve the approved action before drafting");
   const identity = reviewed(action);
   const { sender, target, subject } = identity;
-  requireThat(typeof path === "string" && /\.eml$/i.test(path) && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(path), "Expected an .eml path");
   if (packet.kind === "reply") {
     requireThat(parent && S.is(threadSchema)(parent) && parent.actionId === packet.parent &&
       parent.sender === sender && parent.target === target && parent.subject.replace(/^re: */i, "") === subject.replace(/^re: */i, ""),
@@ -69,13 +77,33 @@ function render(action: Action, path: string, parent?: MailThread) {
   } else requireThat(!parent && !packet.parent, "New mail cannot select a parent");
   const date = new Date(reservedAt).toUTCString().replace(/GMT$/, "+0000");
   const mid = "<" + fingerprint([identity.fingerprint, reservedAt]) + "@" + sender.split("@")[1] + ">";
-  const body = Buffer.from(packet.body.replaceAll(/\r?\n/g, "\r\n")).toString("base64");
+  const body = canonicalBody(packet.body).toString("base64");
   const bytes = Buffer.from([
     "Date: " + date, "From: " + sender, "To: " + target, "Subject: " + subjectLine(subject), "Message-ID: " + mid,
     ...(parent ? ["In-Reply-To: " + parent.messageId, "References: " + parent.messageId] : []),
-    "X-Unsent: 1", "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64",
+    ...(unsent ? ["X-Unsent: 1"] : []), "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64",
     "", ...(body.match(/.{1,76}/g) ?? []), "",
   ].join("\r\n"));
+  return { bytes, identity, mid };
+}
+
+export function mailContentDigest(sender: string, target: string, subject: string, content: string | Buffer) {
+  const value = typeof content === "string" ? content : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content);
+  const body = canonicalBody(value);
+  return fingerprint([sender, target, subject, createHash("sha256").update(body).digest("hex")]);
+}
+
+export function submission(action: Action) {
+  requireThat(action.packet.kind === "message" && action.packet.channel === "email", "Direct mail needs a new email message");
+  const { bytes, identity, mid } = compose(action, false);
+  const { sender, target, subject } = identity;
+  const digest = mailContentDigest(sender, target, subject, action.packet.body);
+  return { raw: bytes.toString("base64url"), messageId: mid, digest };
+}
+
+function render(action: Action, path: string, parent?: MailThread) {
+  requireThat(typeof path === "string" && /\.eml$/i.test(path) && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(path), "Expected an .eml path");
+  const { bytes, identity, mid } = compose(action, true, parent);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const saved: MailDraft = { ...identity, messageId: mid, path: resolve(path), sha256, ...(parent ? { parent } : {}) };
   return { saved, bytes };

@@ -32,7 +32,7 @@ const authPath = /(?:^|[/._-])(?:accounts?|admin|auth|authorize|oauth2?|log[-_]?
 
 class Refusal extends Error {}
 
-function publicUrl(value: string, base?: URL): URL | undefined {
+export function publicUrl(value: string, base?: URL): URL | undefined {
   if (!value.trim() || value.length > 2048 || /[\\\p{Cc}]/u.test(value)) return;
   if (!base && !/^https:\/\//i.test(value.trim())) return;
   const url = URL.parse(value, base);
@@ -133,28 +133,76 @@ export async function verifyPublicMedia(value: string, digest: string, mime: "im
   }
 }
 
-async function readHtml(response: IncomingMessage): Promise<string> {
-  const type = response.headers["content-type"] ?? "";
-  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(type)) {
-    throw new Refusal("Expected an HTML page.");
-  }
+async function boundedBody(response: IncomingMessage, limit: number, tooLarge: string) {
   if ((response.headers["content-encoding"] ?? "identity").toLowerCase() !== "identity") {
     throw new Refusal("Unexpected content encoding.");
   }
-  if (Number(response.headers["content-length"]) > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
+  if (Number(response.headers["content-length"]) > limit) throw new Refusal(tooLarge);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of response) {
     if (!Buffer.isBuffer(chunk)) throw new Refusal("Invalid page data.");
     size += chunk.length;
-    if (size > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
+    if (size > limit) throw new Refusal(tooLarge);
     chunks.push(chunk);
   }
-  const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(type)?.[1];
-  return new TextDecoder(charset).decode(Buffer.concat(chunks));
+  return Buffer.concat(chunks);
 }
 
-async function download(source: URL) {
+async function readHtml(response: IncomingMessage): Promise<string> {
+  const type = response.headers["content-type"] ?? "";
+  if (!/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(type)) {
+    throw new Refusal("Expected an HTML page.");
+  }
+  const bytes = await boundedBody(response, maxBytes, "HTML exceeds 2 MiB.");
+  const charset = /charset\s*=\s*["']?([\w-]+)/i.exec(type)?.[1];
+  return new TextDecoder(charset).decode(bytes);
+}
+
+export async function readPublicFeed(value: string, permitted: () => boolean) {
+  const url = publicUrl(value);
+  if (!url || url.href !== value || /[?#]/u.test(value)) throw new Refusal("Expected a direct public HTTPS feed.");
+  const signal = AbortSignal.timeout(12_000);
+  try {
+    const address = await pin(url.hostname, signal);
+    if (!permitted()) throw new Refusal("Press research paused or brief changed");
+    const response = await request(url, address, signal, "application/rss+xml, application/atom+xml, application/xml, text/xml");
+    try {
+      const type = response.headers["content-type"] ?? "";
+      if (response.statusCode !== 200 || !/^(?:application\/(?:(?:rss|atom)\+)?xml|text\/xml)(?:\s*;\s*charset\s*=\s*(?:"utf-8"|utf-8))?$/iu.test(type.trim())) {
+        throw new Refusal("Expected a UTF-8 XML feed without redirects.");
+      }
+      const bytes = await boundedBody(response, 1_000_000, "Press feed too large");
+      const xml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const encoding = /^<\?xml\s[^?]*\bencoding\s*=\s*["']([^"']+)/iu.exec(xml)?.[1];
+      if (encoding && encoding.toLowerCase() !== "utf-8") throw new Refusal("Expected UTF-8 XML.");
+      return xml;
+    } finally {
+      response.destroy();
+    }
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
+    throw new Refusal("Could not retrieve a UTF-8 feed over public HTTPS.");
+  }
+}
+
+// spec/engine/index.md, "Story: Research markets and search visibility"
+export async function readPublicDirectory(source: URL, permitted: () => boolean) {
+  const url = publicUrl(source.href);
+  if (!url || url.href !== source.href || /[?#]/u.test(source.href)) throw new Refusal("Use a direct public HTTPS directory");
+  const signal = AbortSignal.timeout(12_000);
+  const address = await pin(url.hostname, signal);
+  if (!permitted()) throw new Refusal("Directory research paused or brief changed");
+  const response = await request(url, address, signal);
+  try {
+    if (response.statusCode !== 200 || response.headers.refresh !== undefined) throw new Refusal("Expected a direct HTML response");
+    return { url, html: await readHtml(response), robots: String(response.headers["x-robots-tag"] ?? "") };
+  } finally {
+    response.destroy();
+  }
+}
+
+export async function download(source: URL) {
   const signal = AbortSignal.timeout(12_000);
   const address = await pin(source.hostname, signal);
   let url = source;
@@ -177,7 +225,7 @@ async function download(source: URL) {
   throw new Refusal("Too many redirects.");
 }
 
-async function offlineContext() {
+export async function offlineContext() {
   const args = ["--disable-background-networking", "--dns-prefetch-disable", "--host-resolver-rules=MAP * ~NOTFOUND"];
   const browser = await chromium.launch({ args }).catch((error: unknown) => {
     if (process.platform === "darwin" && error instanceof Error && /MachPortRendezvousServer.*Permission denied/.test(error.message)) {
@@ -327,15 +375,21 @@ function profilesFor(url: URL, base: URL | undefined, links: Observation["links"
   return Object.fromEntries(profiles);
 }
 
-function evidence(url: URL, page: Observation, header: string): PageEvidence {
+export function requirePublicPage(page: { title: string; h1s: readonly string[]; text: string; gated: boolean; refresh: boolean }) {
   const title = clean(page.title);
-  const description = clean(page.description);
   const headings = page.h1s.map(clean).filter(Boolean);
   if (page.refresh) throw new Refusal("Blocked a client-side refresh or redirect.");
   if (page.gated || [title, ...headings, page.text.trim()].some(text =>
     /^(sign in|log in|login|authentication required|access denied|just a moment|verify (that )?you are human|security check|captcha|forbidden|403|404|page not found|(?:please )?enable javascript to continue)\b/i.test(text))) {
     throw new Refusal("Authentication, challenge or unavailable page. Research stopped.");
   }
+}
+
+function evidence(url: URL, page: Observation, header: string): PageEvidence {
+  const title = clean(page.title);
+  const description = clean(page.description);
+  const headings = page.h1s.map(clean).filter(Boolean);
+  requirePublicPage(page);
   const blocks = page.blocks.map(({ tag, text }) => ({ tag, text: clean(text) })).filter(block => block.text);
   const paragraph = blocks.find(block => block.tag === "P")?.text;
   const summary = description || clean(page.socialDescription) || paragraph || headings[0] || blocks[0]?.text || clean(page.text);

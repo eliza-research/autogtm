@@ -8,7 +8,7 @@ import { startBoardsEmulator } from "./boards-emulator.ts";
 import { openRehearsal, renderCreative } from "./browser.ts";
 import { registerAsset } from "./assets.ts";
 import { versions } from "./cutdown.ts";
-import { deliver, finishUpload, syncSocial } from "./delivery.ts";
+import { deliver, finishUpload, shareMemberPost, syncSocial } from "./delivery.ts";
 import { draftMail, mailReviews, pollMail, verifyMail } from "./correspondence.ts";
 import { conversations } from "./conversations.ts";
 import { dashboard, demo } from "./demo.ts";
@@ -34,18 +34,28 @@ const help = [
   "  create @examples/launch/product.json   channels   plays motion   policy-examples   policy JSON",
   "  examples   board JSON   qualify @examples/motions/job.json   jobs @examples/motions/lever.json   social-examples",
   "  creative JSON --out card.png   video-create @examples/video/launch.json --out launch.ecproj",
-  "  demo-motions --out .autogtm",
+  "  demo-motions --out .autogtm   demo-video --out .autogtm",
   "  video-mix @examples/video/mix.json --out .autogtm/mix.mp4",
+  "  video-montage @examples/video/montage.json --out reel.mp4",
   "  video-versions @examples/video/versions.json --out cuts",
   "  video-edit @launch.ecproj JSON --out edit.ecproj   video-render @edit.ecproj --out edit.mp4",
   "With a product ID",
+  "  mail-send PRODUCT JSON    ad-results PRODUCT JSON",
+  "  cycle PRODUCT JSON   prospect-import PRODUCT @examples/launch/prospect-import.json",
+  "  company-scout PRODUCT @examples/launch/company-scout.json",
+  "  application PRODUCT @examples/motions/application.json [--out packet.json]",
+  "  discovery PRODUCT @examples/launch/discovery.json   investor-map PRODUCT @examples/motions/investor-map.json",
+  "  video-produce PRODUCT @examples/video/production.json --out NEW_DIR",
+  "  video-brief PRODUCT @examples/video/brief.json",
+  "  release-plan PRODUCT @examples/video/release.json   track-posts PRODUCT JSON",
+  "  agenda PRODUCT   outcomes PRODUCT   job-watch PRODUCT @examples/motions/watch.json   experiment PRODUCT   review-handoff PRODUCT JSON",
   "  market-map PRODUCT @examples/launch/market-map.json   video-report PRODUCT   press-watch PRODUCT @examples/launch/press-feed.json",
   "  tools   tools-http   assistant-offer   assistant-offers   assistant-withdraw   plan   replan   brief-review   brief-history   research   research-history   visibility   claim   report   work   attest   campaign-preview   campaign-draft   distribution",
   "  community-seed   community-pull   community-inbox   community-link   community-draft   community-release",
   "  lockdown   unlock   account   challenge   resolve   lease   pause   resume   limits   advance",
   "  contact   contacts   contact-review   roster   stop   forget   apollo-search   apollo-match   apollo-profile   apollo-reconcile   credits",
   "  opportunity   opportunities   opportunity-history   stage-source   stage   asset   asset-review   draft   action   approve   deliver   schedule   run-due   reconcile",
-  "  mail-verify   mail-draft   mail-poll   mail-review   history   performance   performance-history   campaign-health   campaign-signal   lookup   reply   measure   simulate-publish   social-metrics   attribute   audit   status   dashboard --out report.html",
+  "  mail-verify   mail-draft   mail-poll   mail-review   history   performance   performance-history   campaign-health   campaign-signal   lookup   reply   measure   simulate-publish   social-metrics   member-share   attribute   audit   status   dashboard --out report.html",
   "See README.md for inputs, service settings, review and recovery.",
 ].join("\n");
 
@@ -76,6 +86,11 @@ async function execute(args: string[]) {
   if (!command || values.help || command === "help") return help;
   requireThat(positionals.length <= 3, "Too many arguments. Pass one JSON object or @file.");
   switch (command) {
+    case "demo-video": {
+      requireThat(!live && !db && !first,"Video examples are isolated rehearsals");
+      const { releaseDemo } = await import("./release-demo.ts");
+      return releaseDemo(out ?? ".autogtm");
+    }
     case "demo-motions": {
       requireThat(!live && !db && !first,"Motion examples are isolated rehearsals");
       const { demonstrateMotions } = await import("./motion-demo.ts");
@@ -99,7 +114,12 @@ async function execute(args: string[]) {
     }
     case "policy-examples": return policyExamples;
     case "policy": return evaluatePolicy(json(first));
-    case "social-examples": return socialExamples;
+    case "social-examples": {
+      const {linkedinExample:linkedin} = await import("./professional.ts");
+      const {threadsExample:threads} = await import("./threads.ts");
+      const {pinsExample:pinterest} = await import("./pins.ts");
+      return {...socialExamples,linkedin,threads,pinterest};
+    }
     case "creative": {
       const brief = parse(S.Struct({ kind:S.Literals(["image","video"]), body:text }), json(first));
       const file = output(out, brief.kind === "image" ? ".png" : ".webm");
@@ -109,6 +129,10 @@ async function execute(args: string[]) {
     case "video-create": case "video-edit": {
       const project = command === "video-create" ? makeVideo(json(first)) : editVideo({ project:json(first), changes:json(second) });
       return save(output(out,".ecproj"), JSON.stringify(project));
+    }
+    case "video-montage": {
+      const { montage } = await import("./montage.ts");
+      return montage(json(first), out ?? "");
     }
     case "video-versions": {
       const directory = output(out);
@@ -140,6 +164,78 @@ async function execute(args: string[]) {
     }
     const value = second === undefined ? {} : json(second);
     switch (command) {
+      case "mail-send": {
+        const { sendMail } = await import("./mail.ts");
+        return await sendMail(w,key,value);
+      }
+      case "ad-results": {
+        const { adResults } = await import("./ad-results.ts");
+        return adResults(w,key,value);
+      }
+      case "company-scout": {
+        const { companyScout } = await import("./company-scout.ts");
+        return await companyScout(w,key,value);
+      }
+      case "application": {
+        const { application } = await import("./application.ts");
+        const result = await application(w,key,value);
+        if (!out) return result;
+        requireThat(result.acknowledged, "Review the application before exporting a private copy");
+        return save(output(out,".json"), JSON.stringify(result.packet,null,2));
+      }
+      case "video-produce": {
+        const { produceVideo } = await import("./production.ts");
+        return await produceVideo(w,key,value,out);
+      }
+      case "cycle": {
+        const { cycle } = await import("./cycle.ts");
+        return await cycle(w,key,value);
+      }
+      case "discovery": {
+        const { discovery } = await import("./discovery.ts");
+        return await discovery(w,key,value);
+      }
+      case "investor-map": {
+        const { investorMap } = await import("./investor-map.ts");
+        return investorMap(w,key,value);
+      }
+      case "video-brief": {
+        const { videoBrief } = await import("./video-brief.ts");
+        return videoBrief(w,key,value,out);
+      }
+      case "prospect-import": {
+        const { prospectImport } = await import("./prospect-import.ts");
+        return prospectImport(w,key,value);
+      }
+      case "release-plan": {
+        const { releasePlan } = await import("./release-plan.ts");
+        return releasePlan(w,key,value);
+      }
+      case "track-posts": {
+        const { trackPosts } = await import("./release-plan.ts");
+        return await trackPosts(w,key,value);
+      }
+      case "job-watch": {
+        const { jobWatch } = await import("./job-watch.ts");
+        return await jobWatch(w,key,value);
+      }
+      case "agenda": {
+        const { agenda } = await import("./agenda.ts");
+        return agenda(w,key,value);
+      }
+      case "outcomes": {
+        const { outcomes } = await import("./outcomes.ts");
+        return outcomes(w,key,value);
+      }
+      case "experiment": {
+        const { experiment } = await import("./experiment.ts");
+        return experiment(w,key,value);
+      }
+      case "review-handoff": {
+        requireThat(process.stdin.isTTY && process.stderr.isTTY, "Open supervised review from a local terminal");
+        const { reviewHandoff } = await import("./handoff.ts");
+        return await reviewHandoff(w,key,value);
+      }
       case "video-report": {
         const {creativeReport} = await import("./creative-report.ts");
         return w.store.transaction(() => creativeReport(w.tables(key),w.now(),value));
@@ -202,10 +298,8 @@ async function execute(args: string[]) {
       case "credits": return w.apollo(key).usage();
       case "asset": return registerAsset(w, key, value);
       case "simulate-publish": return await finishUpload(w,key,value);
-      case "social-metrics": {
-        const origin = process.env.SOCIAL_BASE_URL;
-        return await syncSocial(w, key, value, !live && origin ? {origin} : undefined);
-      }
+      case "member-share": return await shareMemberPost(w,key,value);
+      case "social-metrics": return await syncSocial(w,key,value);
       case "lookup": {
         const origin = process.env.MARKETING_BASE_URL;
         requireThat(!live && origin, "Lookup needs the original local MARKETING_BASE_URL service");

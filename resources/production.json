@@ -1,0 +1,25 @@
+{
+  "command": "video-produce PRODUCT JSON --out NEW_DIR",
+  "example": "pnpm -s gtm video-produce field-notes @examples/video/production.json --out .autogtm/market-dawn-v1",
+  "steps": [
+    "Use an existing product in the selected workspace. The fictional market invitation runs without recordings. Replace the description, copy, captions and asset ID for a different product. Omitted brand uses the product name when it fits 30 characters.",
+    "Run the example with a new destination under the existing .autogtm directory or outside a checkout. Keep the same directory for both calls. A preview reads local sources and returns the planned edit, WebVTT and review digest. It creates no production files or records.",
+    "Check each claim, gap, right, trim, caption and source digest. Return the original input with two added fields, preview copied exactly from the result and reviewer naming the operator. Run the same command with that reviewed JSON on the same UTC day.",
+    "Inspect the rendered video and manifest in the private output directory. A production review leaves the asset at VideoTrend. Complete the separate script, safety and creative QA steps before considering release.",
+    "Keep the bundle private. For edits, open edit.ecproj alongside reel.mp4 when present. Relative paths in mix.json use that same directory. From the bundle directory, render changes to a fresh MP4 and set video in a copy of mix.json to that file before remixing. Register and review the changed output separately."
+  ],
+  "inputs": {
+    "id": "A new asset ID for this product. A different ID cannot register duplicate bytes.",
+    "description": "One short description of the finished cut.",
+    "brief": "An authored video-create brief with timed captions. Omit media and use shots. Set brand to null to omit branding. Operator copy has no automatic fact verification.",
+    "script": "Instead of brief, pass one complete video-brief selection with one variant and no nested preview or reviewer. Its task, public first-party citations and excerpts must still match.",
+    "shots": "Optional shots array from video-montage. Use original local PNG, JPEG or H.264 MP4 files. Confirm rights to each. The silent reel uses the edit aspect and must equal its whole-second duration after overlaps.",
+    "tracks": "Optional tracks array from video-mix. Confirm rights to each track. Supply a 16-bit mono or stereo PCM WAV at 44.1 or 48 kHz or the eight-second daybreak instrumental. Timings are in milliseconds, gain in dB. No source audio from shots is carried over."
+  },
+  "limits": [
+    "Input files are relative to the invocation directory. Symlinks, traversal and multiply linked inputs are refused. The output parent must already exist. No files are overwritten.",
+    "Preview hashes originals and checks their declared timing. Actual visual decoding, dimensions and clip coverage are validated during production. Use local FFmpeg with ffprobe, drawtext and libx264. EffectCraft CLI is preferred for the editable composition when installed.",
+    "Each original SHA-256 covers the entire shot or WAV file. For daybreak it covers the original generated stereo PCM. The portable bundle stores trimmed WAV excerpts and the flattened silent shot reel. Keep original shots separately for timeline changes.",
+    "Production does not publish, approve creative, schedule actions or spend money. Review legibility, rights, factual claims and accessibility on the rendered file."
+  ]
+}

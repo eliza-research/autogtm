@@ -1,5 +1,5 @@
 import { Schema as S } from "effect";
-import { aliasSuppressed, contactReview, freshObservation, eligibleLead, fitPoints, humanReply, permittedRoute, suppress, touchAllowed } from "../gen/engine.ts";
+import { aliasSuppressed, contactReview, eligiblePermission, freshObservation, eligibleLead, fitPoints, humanReply, permittedRoute, suppress, touchAllowed } from "../gen/engine.ts";
 import { effectiveGmailDailyCap, canDispatchLocalGmail, shouldSuppressFromGmailPoll } from "../gen/engine__marketingPolicy.ts";
 import { classifyReply } from "./inbound.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
@@ -68,12 +68,30 @@ export function matchingContact(tables: Tables, profiles: Record<string, string>
   return tables.contacts.list().find(row => routes(row.profiles).some(key => keys.has(key)));
 }
 
+export function excluded(tables: Tables, productId:string,
+  data:Pick<typeof prospect.Type, "company"|"name"|"profiles"> &
+    Partial<Pick<typeof prospect.Type,"segment"|"industry"|"title">> & {domain?:string}) {
+  const { exclusions } = tables.products.get(productId).brief;
+  if (!exclusions?.length) return false;
+  const fold = (value:string) => value.trim().normalize("NFKC").toLowerCase();
+  const fields = [data.company, data.name, data.segment, data.industry, data.title, data.domain, ...Object.values(data.profiles)].map(v => v && fold(v));
+  const domains = Object.values(data.profiles).flatMap(value => {
+    if (address.test(value)) return [fold(value.split("@")[1])];
+    const url = URL.parse(value);
+    return url && /^https?:$/.test(url.protocol) ? [fold(url.hostname)] : [];
+  });
+  if (data.domain) domains.push(fold(data.domain));
+  return exclusions.some(value => {
+    const rule = fold(value);
+    const domain = rule.replace(/^@/, "");
+    return fields.includes(rule) || domains.some(name => name === domain || name.endsWith("." + domain));
+  });
+}
+
 // spec/engine/index.md, "Story: Qualify companies and manage introductions"
 function validateContact(tables: Tables, productId: string, input: unknown, at: number) {
   const data = parse(prospect, input);
-  const { brief } = tables.products.get(productId);
-  const fields = [data.company, data.name, data.segment, data.industry, ...Object.values(data.profiles)].map(v => v?.toLowerCase());
-  requireThat(!brief.exclusions?.some(excluded => fields.includes(excluded.toLowerCase())), "Excluded by brief");
+  requireThat(!excluded(tables,productId,data), "Excluded by brief");
   requireThat(data.sources.length && Object.keys(data.profiles).length, "Provide a source and a route");
   for (const source of data.sources) sourceUrl(source);
   if (data.profiles.email) requireThat(address.test(data.profiles.email), "Invalid single email route");
@@ -119,7 +137,10 @@ export function reviewContact(tables: Tables, productId: string, input: unknown,
     requireThat(other.id === key || !routes(other.profiles).some(route => hashes.has(route)), "Route belongs to another contact");
   }
   const pending = tables.actions.list().some(a => a.packet.contactId === key && !["Confirmed","Cancelled"].includes(a.state.phase));
-  const original = S.decodeUnknownSync(prospect)(row);
+  requireThat(!row.scope || review.scope, "Reconfirm the route and restrictions for this contact");
+  const original = { ...S.decodeUnknownSync(prospect)(row) };
+  delete original.introduction;
+  delete original.scope;
   const { data, score } = validateContact(tables,productId,{
     ...original, profiles, basis:review.basis, permission:review.permission,
     ...(review.introduction ? {introduction:review.introduction} : {}), ...(review.scope ? {scope:review.scope} : {}),
@@ -131,7 +152,10 @@ export function reviewContact(tables: Tables, productId: string, input: unknown,
   requireThat(contactReview(expected === preview, !!reviewer, isSuppressed(tables,profiles), !!data.permission, pending),
     "Stale approval or outstanding contact action");
   linkAliases(tables,profiles,at);
-  const contact = tables.contacts.put(key, { ...row, ...data, score, updated:at }, at, "operator verified permission");
+  const updated = { ...row, ...data, score, updated:at };
+  if (!review.introduction) delete updated.introduction;
+  if (!review.scope) delete updated.scope;
+  const contact = tables.contacts.put(key, updated, at, "operator verified permission");
   tables.permissions.put(key,{contactId:key, reviewer, digest:preview, at},at,"permission reviewed");
   return { preview, contact, committed:true };
 }
@@ -142,7 +166,11 @@ export function targetFor(contact: Contact, channel: string): string {
   return route;
 }
 
-export function checkPermission(contact: Contact, channel: string, campaign: string, at:number) {
+export function checkPermission(tables: Tables, productId:string, contact: Contact, channel: string, campaign: string, at:number) {
+  const denied = excluded(tables,productId,contact);
+  const approval = tables.permissions.find(contact.id);
+  requireThat(eligiblePermission(tables.mode.get("clock").simulated, !!approval && approval.contactId === contact.id, denied),
+    denied ? "Excluded by brief" : "Review contact permission before live outreach");
   const routes = Object.keys(contact.profiles).filter(name => name !== "apollo");
   const approvedChannel = contact.scope?.channel ?? (contact.profiles.email ? "email" : routes.length === 1 ? routes[0] : undefined);
   const match = approvedChannel === channel || (approvedChannel === "email" && postal.has(channel) &&
@@ -165,7 +193,7 @@ export function checkRecipient(tables: Tables, action: Action, at: number, used:
   const product = tables.products.get(packet.productId);
   const blocked = isSuppressed(tables, contact.profiles);
   const cold = contact.basis === "business";
-  checkPermission(contact,packet.channel,packet.campaign,at);
+  checkPermission(tables,packet.productId,contact,packet.channel,packet.campaign,at);
   requireThat(eligibleLead(contact.sources.length, contact.basis !== "research" && !!contact.permission,
     targetFor(contact, packet.channel) === packet.target,
     [...contact.sources, ...Object.values(contact.profiles), packet.source].some(restricted), blocked),
@@ -174,14 +202,16 @@ export function checkRecipient(tables: Tables, action: Action, at: number, used:
     requireThat(contact.basis === "intro" && contact.introduction, "Investor contact needs a reviewed introduction");
   }
   requireThat(!(cold && noSolicitation.has(packet.channel)), "This channel requires an invitation");
-  const history = tables.actions.list().filter(other => counted(other) && other.packet.contactId === contact.id);
-  const replies = tables.replies.list().filter(row => row.human);
-  const last = Math.max(0, ...history.map(row => row.reservedAt ?? 0));
+  const keys = new Set(routes(contact.profiles).flatMap(hash => tables.aliases.find(hash)?.keys ?? [hash]));
+  const history = tables.contactTouches(other => !!other.packet.contactId && counted(other) &&
+    (other.packet.productId !== packet.productId || other.packet.id !== packet.id) &&
+    keys.has(fingerprint(canonical(other.packet.channel,other.packet.target))));
+  const last = history.reduce((latest,touch) => Math.max(latest,touch.reservedAt),0);
   const local = new Intl.DateTimeFormat("en-GB", { timeZone: contact.timeZone, hour: "2-digit", hourCycle: "h23" });
   const localDay = new Intl.DateTimeFormat("sv-SE", { timeZone: contact.timeZone });
   requireThat(touchAllowed(blocked, contact.banned, contact.minor, product.paused, cold, Number(local.format(at)),
-    Math.floor((at - last) / day), history.filter(row => at - (row.reservedAt ?? 0) < 30 * day).length,
-    history.filter(row => !replies.some(reply => reply.actionId === row.packet.id)).length,
+    Math.floor((at - last) / day), history.filter(row => at - row.reservedAt < 30 * day).length,
+    history.filter(row => !row.answered).length,
     history.filter(row => localDay.format(row.reservedAt) === localDay.format(at)).length,
     used, cap, account.risk, (account.linkFree || cold) && links((packet.subject ?? "") + " " + packet.body).length > 0, account.suspended),
   "Contact safety, cooldown, local time or outreach cap blocks this action");

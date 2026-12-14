@@ -274,11 +274,11 @@ test("leases only listed research through session-local aliases without sharing 
   expect(second.status).toBe("available");
   expect(first.taskId).not.toBe(second.taskId);
   const listing = client.request("tools/list");
-  expect(listing).toMatchObject({ result: { tools: expect.arrayContaining([
-    expect.objectContaining({ name: "gtm_claim", inputSchema: expect.objectContaining({
-      properties: { taskId: { type: "string", enum: tasks.map(task => task.taskId) } },
-    }) }),
-  ]) } });
+  const listingSchema = S.Struct({ result: S.Struct({ tools: S.Array(S.Struct({ name: S.String, inputSchema: S.Unknown })) }) });
+  const tools = S.decodeUnknownSync(listingSchema)(listing).result.tools;
+  expect(tools.find(tool => tool.name === "gtm_claim")?.inputSchema).toMatchObject({
+    properties: { taskId: { type: "string", enum: tasks.map(task => task.taskId) } },
+  });
   const claim = { taskId: first.taskId };
   expect(peer.call("gtm_claim", claim)).toMatchObject({ result: { isError: true } });
   expect(client.call("gtm_claim", { taskId: west.id + ".evidence" })).toMatchObject({ error: { code: -32602 } });

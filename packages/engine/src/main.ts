@@ -90,6 +90,13 @@ function resolvePlays(input?: string) {
   return playsFor(adapter);
 }
 
+async function examplePosts() {
+  const {linkedinExample:linkedin} = await import("./professional.ts");
+  const {threadsExample:threads} = await import("./threads.ts");
+  const {pinsExample:pinterest} = await import("./pins.ts");
+  return {...socialExamples,linkedin,threads,pinterest};
+}
+
 async function execute(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals:true, options:{
     live:{type:"boolean"}, db:{type:"string"}, out:{type:"string"}, help:{type:"boolean", short:"h"},
@@ -128,12 +135,7 @@ async function execute(args: string[]) {
     }
     case "policy-examples": return policyExamples;
     case "policy": return evaluatePolicy(json(first));
-    case "social-examples": {
-      const {linkedinExample:linkedin} = await import("./professional.ts");
-      const {threadsExample:threads} = await import("./threads.ts");
-      const {pinsExample:pinterest} = await import("./pins.ts");
-      return {...socialExamples,linkedin,threads,pinterest};
-    }
+    case "social-examples": return examplePosts();
     case "creative": {
       const brief = parse(S.Struct({ kind:S.Literals(["image","video"]), body:text }), json(first));
       const file = output(out, brief.kind === "image" ? ".png" : ".webm");

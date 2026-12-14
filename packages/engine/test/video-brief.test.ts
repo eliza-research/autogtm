@@ -127,7 +127,9 @@ it("binds a reviewed storyboard to its audience when another campaign uses the s
     id, campaign:"pilot-" + id.replace(".", "-"), audience:id, hypothesis:"Offer a preview", channels:["video"], successMetric:"activation",
   })));
   expect(complete()).toMatchObject({ report:{ status:"ready" } });
-  const choice = { ...selection, taskId:"local.walkers.prepare-video", campaign:"pilot-local-walkers" };
+  const choice = { ...selection, taskId:"local.walkers.prepare-video", campaign:"pilot-local-walkers",
+    variants:[{ ...first, channel:"video" }] };
+  expect(() => apply({ ...choice, variants:[first] })).toThrow(/channel/u);
   const plan = apply(choice);
   expect(plan).toMatchObject({ provenance:{ taskId:choice.taskId }, manifest:{ campaign:choice.campaign }, created:0 });
   expect(() => apply({ ...choice, campaign:"pilot-visitors" })).toThrow("audience campaign");

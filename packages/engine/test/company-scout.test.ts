@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { Schema as S } from "effect";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, aroundAll, beforeEach, expect, it, vi } from "vitest";
 import { companyScout } from "../src/company-scout.ts";
 import { Workspace } from "../src/engine.ts";
+import type { ResearchBrowser } from "../src/research.ts";
 import { parse } from "../src/ledger.ts";
 import { marketMap } from "../src/market-map.ts";
 import { brief, limits, prospect } from "../src/records.ts";
@@ -31,18 +32,27 @@ const id = launch.brief.id;
 const text = "Our independent venue in Brooklyn offers guided walks.";
 const card = (host: string, name = "Demo Gallery", description = text) =>
   '<article><a href="https://' + host + '/">' + name + '</a><p>' + description + '</p></article>';
+let browser: ResearchBrowser;
+aroundAll(run => Workspace.withResearchBrowser(shared => {
+  browser = shared;
+  return run();
+}));
 let w: Workspace;
 beforeEach(() => {
   network.lookup.mockReset().mockRejectedValue(new Error("Unexpected DNS lookup"));
   network.get.mockReset().mockImplementation(() => { throw new Error("Unexpected HTTPS request"); });
-  w = new Workspace(":memory:");
+  w = new Workspace(":memory:", true, browser);
   w.create(launch);
   w.run(id, "advance", { milliseconds: 0 });
 });
-afterEach(() => w.close());
+afterEach(() => {
+  w.close();
+  expect(browser.activeContexts).toBe(0);
+});
 
 it("keeps directory leads separate from observed facts and prepares only the operator's exact pages", async () => {
   const audit = w.store.verify();
+  const inspected = browser.inspections;
   const preview = await companyScout(w, id, sample);
   expect(preview.source).toMatchObject({ origin: "document", url: sample.url, content: "untrusted-text" });
   expect(preview.leads.map(row => [row.name, row.score])).toEqual([
@@ -71,6 +81,7 @@ it("keeps directory leads separate from observed facts and prepares only the ope
   const [read] = await w.research(id, resource.offlineResearch);
   const after = w.store.verify();
   const refreshed = await companyScout(w, id, request);
+  expect(browser.inspections - inspected).toBe(4);
   expect(refreshed.leads).toEqual(preview.leads);
   expect(refreshed.firstParty[0]).toMatchObject({ status: "current", pages: [{ origin: "document",
     url: read.url, observedAt: new Date(read.at).toISOString(), status: "current" }] });
@@ -183,7 +194,7 @@ it("uses the latest evidence, keeps exclusions and erasure fences, and never exp
 
 it("does not promote supplied documents into live first-party observations", async () => {
   const dir = mkdtempSync(join(tmpdir(), "company-scout-"));
-  const live = new Workspace(join(dir, "live.sqlite"), false);
+  const live = new Workspace(join(dir, "live.sqlite"), false, browser);
   try {
     live.create(launch);
     await live.research(id, resource.offlineResearch);

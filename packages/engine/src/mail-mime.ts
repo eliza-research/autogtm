@@ -29,18 +29,13 @@ export function reviewed(action: Action) {
   const { packet, state, reservedAt } = action;
   requireThat(!action.erased && action.reviewedBy && state.attempts === 1 && S.is(amount)(reservedAt) &&
     action.fingerprint === fingerprint(packet), "Expected the exact reviewed mail action");
-  return { actionId: packet.id, fingerprint: action.fingerprint, ...mailFields(packet) };
+  return { actionId: packet.id, fingerprint: action.fingerprint, ...mailContent(packet) };
 }
 
 export function mailContent(packet: Action["packet"]) {
-  requireThat(!packet.tracking, "Use mail-draft to render the approved tracked email");
-  return mailFields(packet);
-}
-
-function mailFields(packet: Action["packet"]) {
   requireThat(channels.has(packet.channel) && packet.contactId && ["message", "reply"].includes(packet.kind) &&
-    !packet.provider && !packet.asset && !packet.assetHash && !packet.imageUrl && !packet.videoUrl && !packet.amountCents,
-  "Expected a direct mail action without attachments");
+    !packet.provider && !packet.asset && !packet.assetHash && !packet.imageUrl && !packet.amountCents,
+  "Expected a direct plain-text mail action");
   const { sender, target, subject, body } = packet;
   requireThat(mailbox(sender) && mailbox(target) && canonical("email", sender) !== canonical("email", target),
     "Expected distinct single mailboxes");
@@ -65,18 +60,13 @@ function subjectLine(subject: string) {
   return words.map(value => "=?UTF-8?B?" + Buffer.from(value).toString("base64") + "?=").join("\r\n ");
 }
 
-function canonicalBody(value: string) {
-  requireThat(!/\r(?!\n)/u.test(value), "Invalid mail line ending");
-  return Buffer.from(value.replaceAll(/\r?\n/gu, "\r\n"));
-}
-
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
 function content({ packet, fingerprint: digest }: Action) {
   const part = (format: string, body: string) => [
     "Content-Type: text/" + format + "; charset=UTF-8", "Content-Transfer-Encoding: base64",
-    "", ...(canonicalBody(body).toString("base64").match(/.{1,76}/g) ?? []), "",
+    "", ...Buffer.from(body).toString("base64").match(/.{1,76}/g) ?? [], "",
   ];
-  const plain = part("plain", packet.body);
+  const plain = part("plain", packet.body.replaceAll(/\r?\n/g, "\r\n"));
   if (!packet.tracking) return plain;
   const { origin, token, destination } = packet.tracking;
   const url = URL.parse(origin);
@@ -93,6 +83,11 @@ function content({ packet, fingerprint: digest }: Action) {
   return ['Content-Type: multipart/alternative; boundary="' + boundary + '"', "",
     "--" + boundary, ...plain, "--" + boundary, ...part("html", "<html><body>" + html + beacon + "</body></html>"),
     "--" + boundary + "--", ""];
+}
+
+function canonicalBody(value: string) {
+  requireThat(!/\r(?!\n)/u.test(value), "Invalid mail line ending");
+  return Buffer.from(value.replaceAll(/\r?\n/gu, "\r\n"));
 }
 
 function compose(action: Action, unsent: boolean, parent?: MailThread) {
@@ -122,8 +117,8 @@ export function mailContentDigest(sender: string, target: string, subject: strin
 }
 
 export function submission(action: Action) {
-  requireThat(action.packet.kind === "message" && action.packet.channel === "email", "Direct mail needs a new email message");
   requireThat(!action.packet.tracking, "Use mail-draft to render the approved tracked email");
+  requireThat(action.packet.kind === "message" && action.packet.channel === "email", "Direct mail needs a new email message");
   const { bytes, identity, mid } = compose(action, false);
   const { sender, target, subject } = identity;
   const digest = mailContentDigest(sender, target, subject, action.packet.body);

@@ -1,5 +1,7 @@
 // spec/engine/index.md, "Story: Publish reviewed social content and reconcile delivery"
 // spec/engine/index.md, "Story: Produce and track marketing videos"
+import { pageReelReview, previewPageReel, readPageReel } from "./page-reel-input.ts";
+import { isPageReel } from "./page-reel-store.ts";
 import { Schema as S } from "effect";
 import { releaseReady } from "../gen/engine.ts";
 import { checkAsset } from "./assets.ts";
@@ -20,8 +22,8 @@ const post = S.Union([
     privacy:S.Literals(["private","unlisted","public"]), synthetic:S.Boolean }),
   S.Struct({ ...destination, channel:S.Literal("instagram"), videoUrl:label }),
   S.Struct({ ...destination, channel:S.Literal("tiktok") }),
-  S.Struct({ ...destination, channel:S.Literal("x"), original:S.optionalKey(S.Literal(true)) }),
-  S.Struct({ ...destination, channel:S.Literals(["threads","linkedin","facebook","mastodon","bluesky"]) }),
+  S.Struct({ ...destination, channel:S.Literals(["x","facebook"]), original:S.optionalKey(S.Literal(true)) }),
+  S.Struct({ ...destination, channel:S.Literals(["threads","linkedin","mastodon","bluesky"]) }),
 ]);
 const release = S.Struct({
   asset:id, path:label, campaign:id, source:text, rights:text, review:text,
@@ -29,7 +31,7 @@ const release = S.Struct({
 });
 const track = S.Struct({ items:S.Array(S.Struct({id,fingerprint:id})).check(S.isBetweenLength(1,25)) });
 const video = (item:typeof post.Type) => ["youtube","instagram","tiktok"].includes(item.channel) ||
-  (item.channel === "x" && item.original === true);
+  ((item.channel === "x" || item.channel === "facebook") && item.original === true);
 
 export function releasePlan(w: Workspace, productId:string, input:unknown) {
   const { asset, path, posts, preview:expected, ...common } = parse(release,input);
@@ -44,9 +46,11 @@ export function releasePlan(w: Workspace, productId:string, input:unknown) {
       requireThat(!account.suspended && !account.takeover && account.risk <= 24 && account.warmupDay > 0, "Review publisher health");
       const media = video(item);
       const draft = {...common, ...item, kind:"post", provider:true, target, ...(media ? {asset} : {})};
-      const row = previewAction(tables,productId,draft,at,w.simulated);
+      const reel = media && item.channel === "facebook";
+      const row = reel ? previewPageReel(tables,productId,draft,at,w.simulated) : previewAction(tables,productId,draft,at,w.simulated);
       checkAsset(tables,row.packet);
-      validatePublication(item.channel, submission(row,account.providerId,media ? path : undefined), w.simulated);
+      if (reel) readPageReel(path,pageReelReview(tables,productId,row,w.simulated),w.simulated);
+      else validatePublication(item.channel, submission(row,account.providerId,media ? path : undefined), w.simulated);
       return { draft, channel:item.channel, packet:row.packet, fingerprint:row.fingerprint, id:item.id,
         route:item.channel === "tiktok" ? "creator-inbox" : item.channel === "linkedin" ? "member-share" : "publisher" };
     });
@@ -75,7 +79,9 @@ export async function trackPosts(w:Workspace, productId:string, input:unknown) {
   for (const item of items) {
     const row = tables.actions.get(item.id);
     requireThat(row.fingerprint === item.fingerprint && row.packet.provider && !row.erased && row.packet.kind === "post" &&
-      (row.state.phase === "Confirmed" || pendingPublication(row,w.now())) &&
+      (row.state.phase === "Confirmed" || pendingPublication(row,w.now()) ||
+        (isPageReel(row.packet) && row.state.phase === "Reserved" && !!row.flight && row.flight.until <= w.now() &&
+          !!tables.pageReels.attempts.find(item.id))) &&
       (w.simulated || row.packet.channel !== "linkedin"), "Select exact published posts or pending provider receipts");
   }
   const updates = [];

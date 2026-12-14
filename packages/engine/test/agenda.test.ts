@@ -6,6 +6,7 @@ import { Schema as S } from "effect";
 import { expect, onTestFinished, test } from "vitest";
 import { adResults } from "../src/ad-results.ts";
 import { agenda } from "../src/agenda.ts";
+import { analyticsCommand } from "../src/analytics.ts";
 import { registerAsset } from "../src/assets.ts";
 import { day } from "../src/contacts.ts";
 import { reserve } from "../src/dispatch.ts";
@@ -29,10 +30,10 @@ const contact = (id: string) => ({
   profiles: { email: id + "@private.example" }, sources: [evidence], basis: "consent", permission: "Private request",
   minor: false, banned: false, timeZone: "UTC", fit: { audience: true, market: true, stage: false, size: true },
 });
-function setup() {
+function setup(options:object = {}) {
   const w = new Workspace(":memory:");
   onTestFinished(() => w.close());
-  w.create({ brief });
+  w.create({ brief:{ ...brief, ...options } });
   const tables = w.tables(product);
   const run = (command: string, value: unknown = {}) => w.run(product, command, value);
   run("advance", { milliseconds: 0 });
@@ -106,6 +107,36 @@ test("orders local dates on either side of the date line and separates permissio
   expect(next({ group: "contacts" }).items.some(item => item.ref === rows.items[0].ref)).toBe(false);
   expect(agenda(w, "other", { group: "contacts" }).total).toBe(0);
   expect(next().optOutRequests).toBe(0);
+});
+
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
+// spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
+test("uses the selected audience for contact reminders and holds approved mail after tracking is revoked", () => {
+  const audience = { id:"Independents", campaign:"pilot", audience:"Independent teams", hypothesis:"Offer a pilot",
+    channels:["email"], successMetric:"activation" };
+  const { w, run, next, approve } = setup({ audiences:[audience] });
+  w.create({ brief:{ ...brief, id:"public", audiences:[{ ...audience, channels:["x"] }] } });
+  expect(agenda(w, "public", { group:"setup" }).items).toEqual([]);
+  expect(next({ group:"setup" }).items).toMatchObject([{ reason:"roster-empty" }]);
+  const today = new Date(w.now()).toISOString().slice(0,10);
+  run("contact", { ...contact("eligible"), nextOn:today, scope:{ channel:"email", campaign:"pilot" } });
+  run("contact", { ...contact("other"), nextOn:today, scope:{ channel:"email", campaign:"unrelated" } });
+  run("contact", { ...contact("outside"), nextOn:today, segment:"Other" });
+  const reminders = next({ group:"contacts" });
+  expect(reminders.items.filter(item => item.reason === "permission")).toHaveLength(2);
+  expect(reminders.items.filter(item => item.reason === "follow-up")).toMatchObject([{ next:{ pointer:"/0" } }]);
+  run("account", { ...account, channel:"email", sender:"team@studio.example", postalAddress:"1 Studio Lane" });
+  const tag = analyticsCommand(w, product, { operation:"issue", campaign:"pilot", actionId:"invite",
+    contactId:"eligible", consent:true, evidence:"Documented pilot opt-in" });
+  if (!("tracking" in tag)) throw new Error("Missing email measurement");
+  run("draft", { id:"invite", channel:"email", accountId:account.id, kind:"message", subject:"Invitation",
+    contactId:"eligible", body:"Pilot. 1 Studio Lane. Reply STOP to opt out.", source:evidence, campaign:"pilot", tracking:tag.tracking });
+  approve("invite");
+  expect(next({ group:"publishing" }).items).toMatchObject([{ reason:"approved-review" }]);
+  analyticsCommand(w, product, { operation:"revoke", id:tag.id });
+  const held = next({ group:"publishing" });
+  expect(held.items).toMatchObject([{ reason:"route-held", blocked:true }]);
+  expect(JSON.stringify(held)).not.toContain(tag.tracking.token);
 });
 
 test("holds a scheduled post during account challenges, active attempts, timeouts and workspace freeze", () => {
@@ -246,6 +277,28 @@ test("keeps a missing video sample distinct from missing views and a measured ze
   run("measure", { actionId: post.id, views: 0, observed: w.now(), evidence });
   expect(metrics().items).toEqual([]);
   expect(tables.samples.list()).toHaveLength(2);
+});
+
+// spec/engine/index.md, "Story: Qualify a job, recruiting mandate or compute deal"
+test("keeps custom milestones open until the adapter's final stage", () => {
+  const target = { id:"renewal", name:"Renewal", outcome:"Renewed", guidance:"Confirm a second booking", roles:["buyer"],
+    stages:["research","won","renewed"], requirements:[{ key:"request", requirement:"Confirm the request" }] };
+  const { w, run, next } = setup({ target });
+  const observedOn = new Date(w.now()).toISOString().slice(0,10);
+  const claim = "Renewal requested";
+  run("attest", { url:evidence, observedOn, claim, reviewer, note:"Reviewed locally" });
+  const id = "lead";
+  const details = { motion:"custom", target:target.id, facts:{ request:{ source:evidence, fact:claim, confirmed:true } } };
+  expect(run("opportunity", { id, details, evidence })).toMatchObject({ review:{ ready:true } });
+  const pipeline = () => next({ group:"pipeline" });
+  expect(pipeline()).toMatchObject({ motion:"renewal", items:[{ reason:"opportunity-review" }] });
+  for (const stage of ["won","renewed"]) {
+    const input = { id, stage, evidence:"Confirmed booking", source:{ url:evidence, observedOn } };
+    const source = S.decodeUnknownSync(S.Struct({ url:S.String, observedOn:S.String, claim:S.String }))(run("stage-source", input));
+    run("attest", { ...source, reviewer, note:"Checked booking" });
+    run("stage", { ...input, source });
+    expect(pipeline().items.map(row => row.reason)).toEqual(stage === "won" ? ["opportunity-review"] : []);
+  }
 });
 
 test("uses current evidence across five motions and drops terminal opportunities", () => {

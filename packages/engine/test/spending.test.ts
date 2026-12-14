@@ -222,6 +222,7 @@ test("billing, lockdown, positive caps and overdue reviews are rechecked before 
 });
 
 // spec/engine/index.md, "Story: Attribute responses and honor opt-outs"
+// spec/engine/index.md, "Story: Produce and track marketing videos"
 test("matches verified recipients, manual stops, net acquisitions and recorded spend across reports", () => {
   const { tables, run, workspace, ad, message, check, finish } = rehearsal();
   finish(ad("audience",500));
@@ -253,6 +254,7 @@ test("matches verified recipients, manual stops, net acquisitions and recorded s
   expect(S.decodeUnknownSync(S.Struct({channels:S.Array(S.Json)}))(report).channels).toEqual(expect.arrayContaining([
     expect.objectContaining({channel:"email",views:null,clicks:null,conversions:1}),
     expect.objectContaining({channel:"meta-ads",views:1050,clicks:10,spendCents:800}),
+    expect.objectContaining({channel:"meta-ads",impressions:1050,latestVideo:null}),
   ]));
   expect(campaignHealth(tables,campaign)).toMatchObject({contactedCount:3,stoppedCount:1,acquisitions:1,spentCents:800});
   expect(() => run("performance",{...next,actionId:"lee"})).toThrow("confirmed");

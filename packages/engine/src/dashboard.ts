@@ -31,6 +31,9 @@ export type Dashboard = {
   channels: (Measures & {
     channel: string;
     views: number | null;
+    impressions?: number | null;
+    latestVideo?: { observed: number; plays?:number; views: number | null; likes: number | null;
+      comments: number | null; shares: number | null } | null;
     clicks: number | null;
     likes?: number | null;
     comments?: number | null;
@@ -42,18 +45,19 @@ export type Dashboard = {
   actions: { id: string; channel: string; campaign: string; kind: string; phase: string }[];
   videos: { label: string; channel: string; views: number; completionBps: number | null; watchSeconds: number | null }[];
   alerts: string[];
-  operations?: {
-    pending:number; safety:number; receipts:number; publishing:number;
-    stop:number; hold:number; review:number; descriptive:number;
-  };
-  audiences?: (Omit<Measures, "sent"> & {
+  audiences?: {
     audience: string; campaign: string; hypothesis: string; goal: string; successes: number;
-    delivered: number; positive: number;
-  })[];
+    delivered: number; replies: number; positive: number; spendCents: number;
+    measuredSpendCents?: number | null; budgetExposureCents?: number;
+  }[];
   analytics?: { campaigns: {
     campaign: string; trackedDeliveries: number; opens: number; openBps: number | null; clicks: number;
     filteredHits: number; pageViews: number; ctaClicks: number; conversionSignals: number;
   }[] };
+  operations?: {
+    pending:number; safety:number; receipts:number; publishing:number;
+    stop:number; hold:number; review:number; descriptive:number;
+  };
   accounts: { id: string; channel: string; status: string }[];
 };
 
@@ -145,6 +149,28 @@ function metrics(entries: [string, string][]): string {
   return `<dl>${entries.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
+// spec/engine/index.md, "Story: Produce and track marketing videos"
+function videoSummary(channels: Dashboard["channels"]) {
+  const day = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+  const items = channels.flatMap(({ channel, latestVideo }) => {
+    if (!latestVideo) return [];
+    const { observed, views, likes, comments, shares } = latestVideo;
+    const basis = latestVideo.plays !== undefined ? "Reel plays excluding replays" : channel === "x" ? "Media views across posts" : channel === "instagram" ? "Reel views" :
+      channel === "youtube" || channel === "tiktok" ? "Video views" : "Reported video views";
+    return [`<li>
+<div><h3>${channelName(channel)}</h3><time datetime="${new Date(observed).toISOString()}" title="${stamp.format(observed)}">${day.format(observed)}</time></div>
+<p><strong>${noted(latestVideo.plays ?? views)}</strong> ${basis}</p>
+${metrics([["Likes", noted(likes)], [channel === "x" ? "Replies" : "Comments", noted(comments)],
+      [channel === "x" ? "Reposts" : "Shares", noted(shares)]])}
+</li>`];
+  });
+  return items.length ? `<section class="highlights" aria-labelledby="highlights-title" data-story='spec/engine/index.md, "Story: Produce and track marketing videos"' data-quint="videoHighlight">
+<div><h2 id="highlights-title">${icon("video")}Video by channel</h2>
+<p>Latest sample per channel · View definitions vary · — = unknown</p></div>
+<ul>${items.join("\n")}</ul>
+</section>` : "";
+}
+
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
 function growth(totals: Dashboard["totals"]) {
   const rate = totals.measuredResponseBps ?? null;
@@ -165,7 +191,7 @@ ${metrics([["Recipients", noted(totals.delivered)], ["Responders", count(totals.
 }
 
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
-function overview({ motion, product, simulated, asOf, tasks, alerts, totals, operations: progressData }: Dashboard): string {
+function overview({ motion, product, simulated, asOf, tasks, alerts, totals, channels, operations: progressData }: Dashboard): string {
   const date = new Date(asOf);
   const timestamp = Number.isFinite(date.getTime()) ? `<time datetime="${date.toISOString()}">${stamp.format(date)}</time>` : escape(asOf);
   const ready = tasks.filter(task => task.status === "ready").length;
@@ -180,6 +206,7 @@ function overview({ motion, product, simulated, asOf, tasks, alerts, totals, ope
 ${alerts.length ? `<section class="alerts" aria-label="Alerts">
 <h2>${icon("warning")}Needs attention</h2>
 <ul>${alerts.map(alert => `<li>${escape(alert)}</li>`).join("")}</ul></section>` : ""}
+${videoSummary(channels)}
 <div class="overview">
 ${growth(totals)}
 <section class="finance" aria-label="Spend and revenue" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="capCharge">
@@ -237,7 +264,7 @@ export function renderDashboard(snapshot: Dashboard): string {
 </div></header>
 <main aria-label="Campaign dashboard" data-story='spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"' data-quint="responseBps" class="wrap">
 ${overview(snapshot)}
-${panel("audiences", "Audience experiments", ["Audience", "Campaign", "Recipients", "Responders", "Positive", "Measured spend", "Budget exposure", "Goal", "Results"],
+${panel("audiences", "Audience experiments", ["Audience", "Campaign", "Recipients", "Replies", "Positive", "Measured spend", "Budget exposure", "Goal", "Results"],
     (snapshot.audiences ?? []).map(row => [`<b>${escape(row.audience)}</b><br>${escape(row.hypothesis)}`, escape(row.campaign),
       count(row.delivered), count(row.replies), count(row.positive), reportedMoney(row.measuredSpendCents),
       reportedMoney(row.budgetExposureCents), escape(row.goal), count(row.successes)]),
@@ -247,16 +274,17 @@ ${panel("analytics", "Email and web analytics", ["Campaign", "Tracked recipients
       row.openBps === null ? "—" : count(row.opens) + " · " + percent(row.openBps), count(row.clicks), count(row.filteredHits),
       count(row.pageViews), count(row.ctaClicks), count(row.conversionSignals)]), "No tracking data for this product.")}
 <p class="measurement-note">Open estimates exclude recognized automated and proxy loads. Web signals are observations. Only recorded outcomes count toward audience goals.</p>
-${panel("channels", "Channel performance", ["Channel", "Confirmed", "Responders", "Replies in review", "Views", "Likes", "Comments", "Shares", "Clicks", "Conversions", "Measured spend", "Budget exposure"],
+${panel("channels", "Channel performance", ["Channel", "Confirmed", "Responders", "Replies in review", "Latest video views", "Impressions", "Likes", "Comments", "Shares", "Clicks", "Conversions", "Measured spend", "Budget exposure"],
     channels.map(row => [channelLabel(row.channel), count(row.sent), count(row.replies), noted(row.ambiguousReplies),
-      noted(row.views), noted(row.likes), noted(row.comments), noted(row.shares), noted(row.clicks),
+      noted(row.latestVideo?.views), noted(row.impressions), noted(row.likes), noted(row.comments), noted(row.shares), noted(row.clicks),
       `<div class="measure">${bar(row.conversions, peak)}<b>${count(row.conversions)}</b></div>`,
       reportedMoney(row.measuredSpendCents), reportedMoney(row.budgetExposureCents)]),
     "No channels selected.")}
 ${panel("video", "Video performance", ["Video", "Channel", "Views", "Completion", "Watch time"],
     videos.map(row => [`<b>${escape(row.label)}</b>`, channelName(row.channel), count(row.views),
       row.completionBps === null ? missing : `<div class="measure">${bar(row.completionBps, 10000)}<b>${percent(row.completionBps)}</b></div>`,
-      row.watchSeconds === null ? missing : count(row.watchSeconds) + " s"]), "No video measurements yet.")}
+      row.watchSeconds === null ? missing : count(row.watchSeconds) + " s"]),
+    channels.some(row => row.latestVideo) ? "No video view counts reported yet." : "No video measurements yet.")}
 ${panel("pipeline", "Pipeline", ["Company", "Segment", "Score", "Stage", "Next step"],
     pipeline.map(row => [`<b>${escape(row.company)}</b>`, escape(row.segment), count(row.score), status(row.stage), escape(row.nextStep)]),
     "No opportunities yet.")}
@@ -336,7 +364,19 @@ h2 { font-size: 1.0625rem; font-weight: 660; line-height: 1.35; letter-spacing: 
 .overview, .work { display: grid; grid-template-columns: 1.35fr 1fr; gap: var(--space) }
 .work:has(tbody tr:nth-child(10)) { grid-template-columns: 1fr }
 section { scroll-margin-top: 1rem }
-.panel, .overview section { border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); box-shadow: 0 2px 4px #24205805 }
+.panel, .highlights, .overview section { border-radius: var(--radius); background: var(--card); border: 1px solid var(--border); box-shadow: 0 2px 4px #24205805 }
+.highlights { overflow: hidden; font-size: .8125rem }
+.highlights > div, .highlights li > div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .2rem .5rem }
+.highlights > div { padding: 1rem var(--gutter); align-items: center }
+.highlights ul { padding: 0; display: flex; flex-wrap: wrap; gap: 1px; background: var(--border); border-top: 1px solid var(--border); list-style: none }
+.highlights li { flex: 1 0 21%; background: var(--card); padding: 1rem var(--gutter) 1.15rem }
+.highlights h3 { font-size: .9375rem; letter-spacing: -.02em; margin: 0 }
+.highlights p, .highlights time { color: var(--quiet) }
+.highlights time, .highlights dt { font-size: .75rem }
+.highlights li p { margin: .4rem 0 .75rem }
+.highlights strong { font-size: 1.875rem; line-height: 1.2; letter-spacing: -.04em; color: var(--primary); margin-right: .25rem; vertical-align: middle }
+.highlights dl { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .3rem .625rem; max-width: 17rem }
+.highlights dd { font-size: .975rem; letter-spacing: 0 }
 .overview section { display: flex; flex-direction: column; gap: 1.4rem; padding: var(--gutter) }
 .overview .growth {
   color: white;
@@ -385,6 +425,7 @@ td b { font-weight: 610 }
 .measure b { width: 3ch; min-width: fit-content }
 #video .measure b { width: 7ch }
 #channels tr > :nth-child(n+2), #video tr > :nth-child(n+3) { text-align: right }
+#channels tr > :not(:first-child, :last-child) { padding-inline: .35rem }
 #pipeline tr > :last-child { width: 34% }
 .status { display: block; border-radius: .45rem; padding: .2rem .55rem }
 .active { background: var(--accent); color: #4435bd }
@@ -392,7 +433,13 @@ td b { font-weight: 610 }
 .warn { background: #fff1d9; color: #864208 }
 .muted { background: #eff0f6; color: #53576c }
 footer { justify-content: space-between; padding-block: 1.25rem 2rem }
+@media (min-width: 58rem) {
+  .highlights li:only-child { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; gap: var(--space) }
+  .highlights li:only-child > div { display: block }
+  .highlights li:only-child p { margin: 0 }
+}
 @media (max-width: 58rem) {
+  .highlights li { flex-basis: 46% }
   header .wrap { flex-wrap: wrap; gap: .25rem; padding-top: .8rem }
   nav { order: 1; width: 100%; justify-content: space-between; gap: .5rem }
   .overview, .work { grid-template-columns: 1fr }
@@ -402,6 +449,15 @@ footer { justify-content: space-between; padding-block: 1.25rem 2rem }
   .finance dl div:nth-child(n) { padding-block: 0; border: 0 }
 }
 @media (max-width: 40rem) {
+  .highlights > div, .highlights li { padding: .875rem }
+  .highlights li > div { display: block }
+  .highlights p { font-size: .75rem }
+  .highlights strong { display: block; margin: 0 }
+  .highlights li p { min-height: 4.5rem; margin: .375rem 0 }
+  .highlights dl { display: grid; grid-template-columns: 1fr; gap: .125rem }
+  .highlights dl div { display: flex; align-items: baseline; justify-content: space-between; gap: .25rem }
+  .highlights dt { margin: 0 }
+  .highlights dd { font-size: .875rem }
   .intro, .alerts { flex-direction: column; align-items: stretch; gap: 1rem }
   .alerts { gap: .4rem; padding: .875rem 1rem }
   .alerts ul { border: 0; padding: 0 0 0 1.9rem }

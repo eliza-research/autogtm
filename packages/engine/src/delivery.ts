@@ -1,3 +1,5 @@
+import { isPageReel } from "./page-reel-store.ts";
+import { pageReelPublication, publishPageReel, type PageReelTransport } from "./page-reels.ts";
 import { randomUUID } from "node:crypto";
 import { checkAsset, media } from "./assets.ts";
 import { active, reading } from "./authority.ts";
@@ -18,7 +20,7 @@ import { startSocialEmulator, type SocialOutcome } from "./social.ts";
 
 type Browser = Awaited<ReturnType<typeof openRehearsal>>;
 type Social = { origin:string };
-export type Services = { browser?: Browser; social?: Social };
+export type Services = { browser?: Browser; social?: Social; pageReels?:PageReelTransport };
 
 export function submission(row: Action, accountId: string | undefined, path?: string) {
   const p = row.packet;
@@ -63,7 +65,14 @@ export function submission(row: Action, accountId: string | undefined, path?: st
 export async function syncSocial(workspace: Workspace, productId: string, value: unknown, local?: Social) {
   const { id:key } = parse(socialLookup,value);
   const tables = workspace.tables(productId);
-  const {channel} = tables.actions.get(key).packet;
+  const selected = tables.actions.get(key);
+  const {channel} = selected.packet;
+  if (isPageReel(selected.packet)) {
+    parse(S.Struct({id}),value);
+    const result = await pageReelPublication(workspace,productId,{id:key,fingerprint:selected.fingerprint},local);
+    requireThat(result.state === "confirmed" && result.metrics.available,result.text);
+    return result.metrics;
+  }
   requireThat(workspace.simulated || channel !== "linkedin", "Review live member analytics on LinkedIn");
   const saved = tables.simulation.find(key);
   const origin = socialService(channel);
@@ -172,7 +181,14 @@ async function issue(workspace: Workspace, productId: string, input: unknown, se
   requireThat(workspace.simulated === (args.intent === "rehearse") &&
     (workspace.simulated || ((args.intent === "publish") === provider)), "Delivery intent does not match workspace or provider");
   if (workspace.simulated) requireThat(rehearse(true, true, packet.channel === "craigslist", packet.kind !== "research"), "Cannot rehearse this action");
-  else requireThat(!services.browser && !services.social, "Live workspace cannot import a rehearsal");
+  else requireThat(!services.browser && !services.social && !services.pageReels, "Live workspace cannot import a rehearsal");
+  if (isPageReel(packet)) {
+    requireThat(!services.social && !services.browser, "Use the Page Reel transport for this post");
+    const page = await publishPageReel(workspace,productId,input,services.pageReels);
+    const replies:unknown[] = [];
+    return {action:page.action,replies,stats:undefined,pageReel:page.metrics,guidance:page.text};
+  }
+  requireThat(!services.pageReels, "Page Reel transport requires an approved Facebook video");
   const request = provider ? submission(action, tables.accounts.get(packet.accountId).providerId, args.path) : undefined;
   if (request) validatePublication(packet.channel, request, workspace.simulated);
   if (!workspace.simulated && provider && packet.channel === "instagram") {

@@ -10,7 +10,7 @@ import { readVideo } from "../src/effectcraft-format.ts";
 import { editVideo } from "../src/effectcraft.ts";
 import { Workspace } from "../src/engine.ts";
 import { fingerprint, parse } from "../src/ledger.ts";
-import { brief } from "../src/records.ts";
+import { brief, type Experiment } from "../src/records.ts";
 import { planLaunch, type TaskReport } from "../src/strategy.ts";
 import { videoBrief } from "../src/video-brief.ts";
 
@@ -32,13 +32,13 @@ const story = [first.hook, selection.claim, selection.cta].join("\n");
 const gap = "Check the final sound mix.";
 type Source = TaskReport["sources"][number];
 
-function setup() {
+function setup(audiences?: Experiment[]) {
   const w = new Workspace(":memory:");
   onTestFinished(() => w.close());
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "autogtm-brief-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const out = join(dir, "cuts");
-  const { product } = w.create({ brief: { ...field, channels: ["video"], evidence: ["record:internal"] } });
+  const { product } = w.create({ brief: { ...field, channels: ["video"], evidence: ["record:internal"], ...(audiences && { audiences }) } });
   const run = (name: string, input: unknown = {}) => w.run(field.id, name, input);
   const apply = (input: unknown = selection, destination?: string) => videoBrief(w, field.id, input, destination);
   run("advance", { milliseconds: 0 });
@@ -46,7 +46,7 @@ function setup() {
   function complete(content = story, sources: Source[] = [supplied], gaps = [gap], status: TaskReport["status"] = "ready") {
     for (const step of planLaunch(w.tables(field.id).products.get(field.id).brief)) {
       const lease = w.claim(field.id, { taskId: step.id, agent: "studio-writer" });
-      const target = step.id === selection.taskId;
+      const target = step.channel === "video";
       const citations = target ? sources : [supplied];
       const report: TaskReport = {
         status: target ? status : "ready", gaps: target ? gaps : [], nextStep: "Review with the editor.",
@@ -119,6 +119,23 @@ it("previews the example with exact line and evidence hashes, then reopens every
   expect(readdirSync(out)).toEqual(names);
   expect(run("status")).toMatchObject({ actions: [], media: [], creative: [] });
   expect(w.store.verify()).toEqual(before);
+});
+
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
+it("binds a reviewed storyboard to its audience when another campaign uses the same video channel", () => {
+  const { apply, complete, out } = setup(["local.walkers", "visitors"].map<Experiment>(id => ({
+    id, campaign:"pilot-" + id.replace(".", "-"), audience:id, hypothesis:"Offer a preview", channels:["video"], successMetric:"activation",
+  })));
+  expect(complete()).toMatchObject({ report:{ status:"ready" } });
+  const choice = { ...selection, taskId:"local.walkers.prepare-video", campaign:"pilot-local-walkers" };
+  const plan = apply(choice);
+  expect(plan).toMatchObject({ provenance:{ taskId:choice.taskId }, manifest:{ campaign:choice.campaign }, created:0 });
+  expect(() => apply({ ...choice, campaign:"pilot-visitors" })).toThrow("audience campaign");
+  expect(() => apply({ ...choice, deliverable:"render-and-rights-checks" })).toThrow("creative deliverable");
+  const reviewed = { ...choice, preview:plan.preview, reviewer };
+  expect(() => apply({ ...reviewed, campaign:"pilot-visitors" }, out)).toThrow("audience campaign");
+  expect(existsSync(out)).toBe(false);
+  expect(apply(reviewed, out)).toMatchObject({ created:1, provenance:{ taskId:choice.taskId } });
 });
 
 it("accepts twelve distinct authored hooks and rejects a thirteenth, duplicates, unsourced edits and arbitrary overrides", () => {

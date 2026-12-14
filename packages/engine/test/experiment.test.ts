@@ -80,6 +80,32 @@ test("bind an immutable pre-flight review to the product and strategy before the
   expect(report()).toMatchObject({ hold: 1, authorizesSpend: false, experiments: [{ control: null, estimate: null }] });
 });
 
+// spec/engine/index.md, "Story: Plan a launch from product evidence"
+test("bind pilots to one audience even when several campaigns use the same channel", () => {
+  const { w, plan } = setup();
+  const audiences = ["owners", "visitors"].map((name, i) => ({
+    id:name, campaign:"test-" + name, audience:name, hypothesis:"Trial for " + name,
+    channels:i ? ["email"] : ["email","x"], successMetric:"activation",
+  }));
+  for (const motion of ["product", "job"]) {
+    w.create({ brief:{ ...brief, id:motion, motion, channels:["email","x"], audiences } });
+    const run = (value:unknown) => experiment(w, motion, value);
+    const selected = { ...plan, campaign:"test-visitors" };
+    const preview = (input:unknown) => run({ op:"preview", plan:input });
+    expect(() => preview(plan)).toThrow("configured audience");
+    expect(() => preview({ ...selected, campaign:"absent" })).toThrow("configured audience");
+    expect(() => preview({ ...selected, channel:"x" })).toThrow("configured audience");
+    const result = preview(selected);
+    if (result.op !== "preview") throw new Error("Expected a pilot preview");
+    const skill = motion === "job" ? "visitors.prepare-email" : "visitors.experiment";
+    expect(result.skill).toBe(skill);
+    const register = { op:"register", plan:selected, preview:result.preview, reviewer };
+    expect(() => run({ ...register, plan:{ ...selected, campaign:"test-owners" } })).toThrow("exact preview");
+    expect(run(register)).toMatchObject({ duplicate:false, registration:{ skill, plan:selected } });
+    expect(run({})).toMatchObject({ experiments:[{ registration:{ skill, plan:selected } }] });
+  }
+});
+
 test("wait for a full final UTC day and its exact evidence, then reopen an audited independent comparison", () => {
   const dir = mkdtempSync(join(tmpdir(), "autogtm-experiment-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));

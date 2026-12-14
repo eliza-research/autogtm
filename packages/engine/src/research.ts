@@ -6,7 +6,7 @@ import type { IncomingMessage } from "node:http";
 import { get } from "node:https";
 import { BlockList, isIP, isIPv6 } from "node:net";
 import { networkInterfaces } from "node:os";
-import { chromium, type BrowserContext } from "playwright";
+import { chromium, type Browser, type BrowserContext } from "playwright";
 
 export type PageEvidence = {
   url: string;
@@ -225,27 +225,80 @@ export async function download(source: URL) {
   throw new Refusal("Too many redirects.");
 }
 
-export async function offlineContext() {
+async function launchResearchBrowser() {
   const args = ["--disable-background-networking", "--dns-prefetch-disable", "--host-resolver-rules=MAP * ~NOTFOUND"];
-  const browser = await chromium.launch({ args }).catch((error: unknown) => {
+  return chromium.launch({ args }).catch((error: unknown) => {
     if (process.platform === "darwin" && error instanceof Error && /MachPortRendezvousServer.*Permission denied/.test(error.message)) {
       return chromium.launch({ args: [...args, "--single-process"] });
     }
     throw error;
   });
+}
+
+async function isolatedContext(browser: Browser) {
+  const context = await browser.newContext({
+    offline: true, javaScriptEnabled: false, serviceWorkers: "block", acceptDownloads: false,
+  });
   try {
-    const context = await browser.newContext({
-      offline: true,
-      javaScriptEnabled: false,
-      serviceWorkers: "block",
-      acceptDownloads: false,
-    });
-    await context.route("**/*", route => route.abort());
-    return { context, browser };
+    await context.route("**/*", route => route.abort("blockedbyclient"));
+    return context;
   } catch (error) {
+    await context.close();
+    throw error;
+  }
+}
+
+export async function offlineContext() {
+  const browser = await launchResearchBrowser();
+  try { return { context: await isolatedContext(browser), browser }; }
+  catch (error) {
     await browser.close();
     throw error;
   }
+}
+
+class OfflineBatch {
+  #browser?: Browser;
+  #launch?: Promise<Browser>;
+  #closed = false;
+  #inspections = 0;
+
+  get closed() { return this.#closed; }
+  get connected() { return this.#browser?.isConnected() ?? false; }
+  get activeContexts() { return this.#browser?.contexts().length ?? 0; }
+  get inspections() { return this.#inspections; }
+
+  async withContext<T>(read: (context: BrowserContext) => Promise<T>) {
+    if (this.#closed) throw new Error("Research browser scope ended");
+    if (!this.#browser?.isConnected()) {
+      this.#launch ??= launchResearchBrowser();
+      try { this.#browser = await this.#launch; }
+      finally { this.#launch = undefined; }
+    }
+    const context = await isolatedContext(this.#browser);
+    try {
+      this.#inspections++;
+      return await read(context);
+    } finally { await context.close(); }
+  }
+
+  async close() {
+    this.#closed = true;
+    const browser = await this.#launch ?? this.#browser;
+    await browser?.close();
+  }
+}
+
+export type ResearchBrowser = Omit<OfflineBatch, "close">;
+
+export async function withResearchBrowser<T>(read: (session: ResearchBrowser) => Promise<T>, shared?: ResearchBrowser) {
+  if (shared !== undefined) {
+    if (!(shared instanceof OfflineBatch) || shared.closed) throw new Error("Expected an active offline research browser");
+    return read(shared);
+  }
+  const session = new OfflineBatch();
+  try { return await read(session); }
+  finally { await session.close(); }
 }
 
 async function observe(context: BrowserContext, html: string) {
@@ -440,10 +493,9 @@ function evidence(url: URL, page: Observation, header: string): PageEvidence {
   return { url: url.href, title, summary, facts, profiles: profilesFor(url, base, page.links, schema.companies), recommendations };
 }
 
-async function inspect(inputs: { url: string; html?: string }[]): Promise<PageEvidence[]> {
-  const results: PageEvidence[] = [];
-  let session: Awaited<ReturnType<typeof offlineContext>> | undefined;
-  try {
+function inspect(inputs: { url: string; html?: string }[], shared?: ResearchBrowser): Promise<PageEvidence[]> {
+  return withResearchBrowser(async session => {
+    const results: PageEvidence[] = [];
     for (const input of inputs) {
       let source = "";
       let failure = "Could not retrieve this page over public HTTPS.";
@@ -456,12 +508,15 @@ async function inspect(inputs: { url: string; html?: string }[]): Promise<PageEv
         }
         source = url.href;
         const page = "html" in input ? { url, html: input.html, robots: "" } : await download(url);
-        if (!page.html) throw new Refusal("Empty HTML page.");
-        if (Buffer.byteLength(page.html) > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
+        const { html } = page;
+        if (!html) throw new Refusal("Empty HTML page.");
+        if (Buffer.byteLength(html) > maxBytes) throw new Refusal("HTML exceeds 2 MiB.");
         failure = "Could not start offline Playwright Chromium.";
-        if (!session?.browser.isConnected()) session = await offlineContext();
-        failure = "Could not inspect the static HTML in Playwright Chromium.";
-        results.push(evidence(page.url, await observe(session.context, page.html), page.robots));
+        const observation = await session.withContext(context => {
+          failure = "Could not inspect the static HTML in Playwright Chromium.";
+          return observe(context, html);
+        });
+        results.push(evidence(page.url, observation, page.robots));
       } catch (error) {
         results.push({
           url: source, title: "", summary: "", facts: [], profiles: {}, recommendations: [],
@@ -469,17 +524,15 @@ async function inspect(inputs: { url: string; html?: string }[]): Promise<PageEv
         });
       }
     }
-  } finally {
-    await session?.browser.close();
-  }
-  return results;
+    return results;
+  }, shared);
 }
 
-export async function inspectPages(urls: string[]): Promise<PageEvidence[]> {
-  return inspect(urls.map(url => ({ url })));
+export async function inspectPages(urls: string[], shared?: ResearchBrowser): Promise<PageEvidence[]> {
+  return inspect(urls.map(url => ({ url })), shared);
 }
 
-export async function inspectHtml(url: string, html: string): Promise<PageEvidence> {
-  const [page] = await inspect([{ url, html }]);
+export async function inspectHtml(url: string, html: string, shared?: ResearchBrowser): Promise<PageEvidence> {
+  const [page] = await inspect([{ url, html }], shared);
   return page;
 }

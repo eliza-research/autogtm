@@ -43,6 +43,8 @@ const help = [
   "  video-versions @examples/video/versions.json --out cuts",
   "  video-edit @launch.ecproj JSON --out edit.ecproj   video-render @edit.ecproj --out edit.mp4",
   "With a product ID",
+  "  analytics PRODUCT [{\"operation\":\"report\"}]   analytics-serve PRODUCT @settings.json",
+  '  audiences PRODUCT   plan PRODUCT {"audienceId":"contributors"}',
   "  mail-send PRODUCT JSON    ad-results PRODUCT JSON",
   "  cycle PRODUCT JSON   prospect-import PRODUCT @examples/launch/prospect-import.json",
   "  company-scout PRODUCT @examples/launch/company-scout.json",
@@ -50,10 +52,9 @@ const help = [
   "  discovery PRODUCT @examples/launch/discovery.json   investor-map PRODUCT @examples/motions/investor-map.json",
   "  video-produce PRODUCT @examples/video/production.json --out NEW_DIR",
   "  video-brief PRODUCT @examples/video/brief.json",
+  "  page-reel-status PRODUCT JSON",
   "  release-plan PRODUCT @examples/video/release.json   track-posts PRODUCT JSON",
   "  agenda PRODUCT   outcomes PRODUCT   job-watch PRODUCT @examples/motions/watch.json   experiment PRODUCT   review-handoff PRODUCT JSON",
-  "  analytics PRODUCT [{\"operation\":\"report\"}]   analytics-serve PRODUCT @settings.json",
-  '  audiences PRODUCT   plan PRODUCT {"audienceId":"contributors"}',
   "  market-map PRODUCT @examples/launch/market-map.json   video-report PRODUCT   press-watch PRODUCT @examples/launch/press-feed.json",
   "  tools   tools-http   assistant-offer   assistant-offers   assistant-withdraw   plan   replan   brief-review   brief-history   research   research-history   visibility   claim   report   work   attest   campaign-preview   campaign-draft   distribution",
   "  community-seed   community-pull   community-inbox   community-link   community-draft   community-release",
@@ -82,6 +83,13 @@ function save(file: string, data: string | Buffer) {
   return { output:file, bytes: Buffer.byteLength(data) };
 }
 
+function resolvePlays(input?: string) {
+  if (!input?.startsWith("@")) return playsFor(parse(motion, input ?? "product"));
+  const adapter = parse(target, json(input));
+  validateTarget(adapter);
+  return playsFor(adapter);
+}
+
 async function execute(args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals:true, options:{
     live:{type:"boolean"}, db:{type:"string"}, out:{type:"string"}, help:{type:"boolean", short:"h"},
@@ -104,12 +112,7 @@ async function execute(args: string[]) {
     case "demo":
       requireThat(!live && !db && !first, "Demo always creates its own rehearsal ledger");
       return demo(out ?? ".autogtm");
-    case "plays": {
-      if (!first?.startsWith("@")) return playsFor(parse(motion, first ?? "product"));
-      const adapter = parse(target, json(first));
-      validateTarget(adapter);
-      return playsFor(adapter);
-    }
+    case "plays": return resolvePlays(first);
     case "channels": return Object.fromEntries(channels.map(name => [name, channelBrief(name)]));
     case "examples": return motionExamples;
     case "target-test": return testTarget(json(first), second === undefined ? undefined : json(second));
@@ -197,6 +200,10 @@ async function execute(args: string[]) {
       case "video-produce": {
         const { produceVideo } = await import("./production.ts");
         return await produceVideo(w,key,value,out);
+      }
+      case "page-reel-status": {
+        const { pageReelEvidence } = await import("./page-reels.ts");
+        return pageReelEvidence(w,key,parse(S.Struct({id}),value).id);
       }
       case "cycle": {
         const { cycle } = await import("./cycle.ts");

@@ -213,6 +213,8 @@ pure def lawDiscoveryReference(adjacent: bool, restricted: bool, linked: bool): 
 
 ### Scout organizations from one selected public directory
 
+A local batch may reuse its offline Chromium process. Each static document gets a fresh isolated context with scripts, service workers, downloads and network routes blocked. Close the context even on failure. Keep the main page summary primary and include visible neighboring body paragraphs in bounded facts, so later restrictions remain visible to qualification.
+
 An operator selects one public HTTPS company index and a segment, exact
 brief goal, markets and job titles. Inspect either supplied static HTML or
 one explicit anonymous public read. Recheck the active brief before the
@@ -866,6 +868,25 @@ pure def lawCapCoversDelivery(authorized: int, observed: int): bool =
   capCharge(authorized, observed) >= observed and capCharge(authorized, observed) >= authorized
 ```
 
+### Separate measured engagement from private or automated fetches
+
+Only an active, consented source can add a new open, click or web signal.
+Ignore repeated or automated fetches, including recognized mail preloads
+and proxies, in the engagement estimate. An image request is not proof
+that a human read the message. No tracking signal qualifies a lead, grants
+permission, advances an opportunity or records a sale.
+
+```quint
+pure def countSignal(consent: bool, active: bool, automated: bool, duplicate: bool): bool =
+  consent and active and not(automated) and not(duplicate)
+
+pure def lawNoProxyOpen(consent: bool, active: bool, duplicate: bool): bool =
+  not(countSignal(consent, active, true, duplicate))
+
+pure def lawNoUnconsentedSignal(active: bool, automated: bool, duplicate: bool): bool =
+  not(countSignal(false, active, automated, duplicate))
+```
+
 ### Do not use internal work to justify more spending
 
 Only a confirmed message, reply, comment, post, submission or ad can
@@ -886,25 +907,6 @@ pure def lawNoAcquisitionFromResearch(confirmed: bool): bool =
   not(attributable("research", confirmed))
 
 pure def lawLivePaidReview(paid: bool): bool = paid implies not(placementRequired(false, paid, false))
-```
-
-### Separate measured engagement from private or automated fetches
-
-Only an active, consented source can add a new open, click or web signal.
-Ignore repeated or automated fetches, including recognized mail preloads
-and proxies, in the engagement estimate. An image request is not proof
-that a human read the message. No tracking signal qualifies a lead, grants
-permission, advances an opportunity or records a sale.
-
-```quint
-pure def countSignal(consent: bool, active: bool, automated: bool, duplicate: bool): bool =
-  consent and active and not(automated) and not(duplicate)
-
-pure def lawNoProxyOpen(consent: bool, active: bool, duplicate: bool): bool =
-  not(countSignal(consent, active, true, duplicate))
-
-pure def lawNoUnconsentedSignal(active: bool, automated: bool, duplicate: bool): bool =
-  not(countSignal(false, active, automated, duplicate))
 ```
 
 ### Authorize a bounded placement against verified claims
@@ -1409,6 +1411,27 @@ pure def lawFreshReviewedProduction(operating: bool, currentRevision: bool, fits
     (operating and currentRevision and fits and reviewed and exact)
 ```
 
+### Show a recent video observation for each measured channel
+
+Near the top of the campaign dashboard, show the most recent dated video
+measurement per channel in campaign order. Include only confirmed video
+publications with at least one measured counter, observed between confirmation
+and the snapshot. For tied observations use the last in ledger order. Keep
+unknown counters distinct from measured zero. Label platform definitions,
+including media views across posts on X. Never pool or rank views between
+channels. Show delivery impressions separately in channel performance and
+never substitute them for missing video views. Facebook Page Reel starts
+exclude replays. Keep these lifetime starts distinct from video views.
+
+```quint
+pure def videoHighlight(confirmed: bool, video: bool, measured: bool, verifiedAt: int, observed: int, asOf: int, previous: int): bool =
+  confirmed and video and measured and verifiedAt > 0 and observed >= verifiedAt and observed <= asOf and observed >= previous
+
+pure def lawVideoHighlightNeedsObservation(confirmed: bool, video: bool, measured: bool, verifiedAt: int, observed: int, asOf: int, previous: int): bool =
+  videoHighlight(confirmed, video, measured, verifiedAt, observed, asOf, previous) implies
+    (confirmed and video and measured and observed >= verifiedAt and observed <= asOf and observed >= previous)
+```
+
 ## Story: Publish reviewed social content and reconcile delivery
 
 > As a social account owner, I want to publish reviewed assets at the
@@ -1556,6 +1579,96 @@ pure def lawNoXCreationReplay(processed: bool, exactUpload: bool, currentAccount
 ### Recover a publication with independent evidence
 
 The optional providerStage is upload, publishing or candidate. Publishing records intent immediately before the request because a crash can prevent knowing whether it reached the provider. Pending media or containers never count as posts. Store acknowledged X post and Instagram media identifiers before readback. Verify the reviewed account, caption, time window, audience and video identity against the original approval. An operator recovering an unacknowledged publication supplies the action ID, unchanged fingerprint, provider post ID and reviewer. A known candidate ID or attempted X attachment key cannot be substituted. Reject duplicate X post attribution across plain and structured receipts. An owner who independently re-uploaded a file after an upload-only hold must attest to the approved assetHash if the returned X media key differs. Persist mediaAttestation with the reviewer, assetHash and time and report the source as human-attested. The same explicit check can upgrade an older manually recorded X post ID. Never treat an operator's statement as provider proof of transcoded bytes.
+
+### Publish one original Facebook Page Reel and verify its lifetime plays
+
+The operator selects an original MP4, usage rights, approved public caption
+and authorized Facebook Page. Bind that Page, creative digest, caption,
+destination and original-footage declaration to the reviewed packet. Require
+explicit video QA, approval of this fingerprint, a due schedule if present,
+the exact local file, an explicit delivery intent and a single reservation.
+Live operation requires a Page token and separate publishing opt-in. Recheck
+the Page, opt-in and current social flight before each write. The only writes
+are one start, one exact binary upload and one public finish in that order.
+
+Persist a pending receipt before each possible write and each acknowledgement
+before moving on. Keep the video ID as soon as it is known. Preserve partial
+evidence if a response is lost or the worker stops. An interrupted reservation
+can be examined after expiry. Never retry or resume a write. Reconciliation
+only reads the selected provider object. Leave a lost finish acknowledgement,
+conflicting identity or human stop for operator review.
+
+Confirm only a successful finish with a fresh independent read of the same
+published video on the same Page, the exact caption, a valid creation time
+and one matching lifetime Reel insight. Encoding readiness alone proves
+nothing about publication. Allow one minute of clock skew and a maximum of
+24 hours from submission to creation. Preserve earlier confirmation when a
+later measurement is unavailable. Record blue_reels_play_count separately.
+It counts lifetime plays excluding replays. Keep observed zero, leave missing
+counts unknown and never convert plays to reach, generic views or impressions.
+
+```quint
+pure def pageReelEligible(original: bool, mp4: bool, publicPost: bool, rights: bool, reviewed: bool): bool =
+  original and mp4 and publicPost and rights and reviewed
+
+pure def pageReelWrite(prior: str, requested: str, optedIn: bool, approved: bool, exactClaim: bool): bool =
+  optedIn and approved and exactClaim and (
+    (prior == "reserved" and requested == "starting") or
+    (prior == "started" and requested == "uploading") or
+    (prior == "uploaded" and requested == "finishing")
+  )
+
+pure def pageReelTime(submitted: int, created: int, now: int): bool =
+  submitted > 0 and created > 0 and submitted <= now + 60000 and
+  created >= submitted - 60000 and created <= submitted + 86400000 and created <= now + 60000
+
+pure def pageReelPublished(videoStatus: str, publishingPhase: str, publishStatus: str): bool =
+  videoStatus == "ready" and publishingPhase == "complete" and publishStatus == "published"
+
+pure def pageReelConfirmed(acknowledged: bool, exactVideo: bool, published: bool, reelInsight: bool): bool =
+  acknowledged and exactVideo and published and reelInsight
+
+pure def pageReelSample(confirmed: bool, prior: int, observed: int, plays: int): bool =
+  confirmed and observed > prior and plays >= 0 and plays <= 9007199254740991
+
+pure def lawPageReelNeedsOriginalAndReview(original: bool, mp4: bool, publicPost: bool, rights: bool, reviewed: bool): bool =
+  pageReelEligible(original, mp4, publicPost, rights, reviewed) implies (original and rights and reviewed)
+
+pure def lawPageReelOnlyOnApproval(prior: str, requested: str, optedIn: bool, approved: bool, exactClaim: bool): bool =
+  pageReelWrite(prior, requested, optedIn, approved, exactClaim) implies (optedIn and approved and exactClaim)
+
+pure def lawPageReelNeverReissues(requested: str): bool =
+  not(pageReelWrite("starting", requested, true, true, true)) and
+  not(pageReelWrite("uploading", requested, true, true, true)) and
+  not(pageReelWrite("finishing", requested, true, true, true)) and
+  not(pageReelWrite("acknowledged", requested, true, true, true))
+
+pure def lawPageReelFinishFollowsUpload(prior: str): bool =
+  pageReelWrite(prior, "finishing", true, true, true) implies (prior == "uploaded")
+
+pure def lawPageReelTimeBound(submitted: int, created: int, now: int): bool =
+  pageReelTime(submitted, created, now) implies
+    (created >= submitted - 60000 and created <= submitted + 86400000 and created <= now + 60000)
+
+pure def lawPageReelMissingAckStaysPending(exactVideo: bool, published: bool, reelInsight: bool): bool =
+  not(pageReelConfirmed(false, exactVideo, published, reelInsight))
+
+pure def lawPageReelNeedsExplicitPublication(phase: str, status: str): bool =
+  pageReelPublished("ready", phase, status) implies (phase == "complete" and status == "published")
+
+pure def lawPageReelReadyIsInsufficient(acknowledged: bool, exactVideo: bool, reelInsight: bool): bool =
+  not(pageReelConfirmed(acknowledged, exactVideo, false, reelInsight))
+
+pure def lawPageReelRequiresSpecificEvidence(acknowledged: bool, published: bool): bool =
+  not(pageReelConfirmed(acknowledged, true, published, false)) and
+  not(pageReelConfirmed(acknowledged, false, published, true))
+
+pure def lawPageReelCountsOnlyAfterConfirmation(prior: int, observed: int, plays: int): bool =
+  not(pageReelSample(false, prior, observed, plays))
+
+pure def lawPageReelAcceptsObservedZero(prior: int, observed: int): bool =
+  (observed > prior) implies pageReelSample(true, prior, observed, 0)
+```
 
 ## Story: Prepare a paced campaign from sourced agent work
 

@@ -5,10 +5,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Schema as S } from "effect";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, aroundAll, beforeEach, expect, it } from "vitest";
 import { agenda } from "../src/agenda.ts";
 import { day } from "../src/contacts.ts";
 import { Workspace } from "../src/engine.ts";
+import type { ResearchBrowser } from "../src/research.ts";
 import { investorMap } from "../src/investor-map.ts";
 import { brief } from "../src/records.ts";
 
@@ -37,13 +38,21 @@ const person = (key: string) => ({
   permission: "Private permission", introduction: "Private advisor introduction",
   fit: { audience: false, market: false, stage: false, size: false },
 });
+let browser: ResearchBrowser;
+aroundAll(run => Workspace.withResearchBrowser(shared => {
+  browser = shared;
+  return run();
+}));
 let w: Workspace;
 beforeEach(() => {
-  w = new Workspace(":memory:");
+  w = new Workspace(":memory:", true, browser);
   w.create(launch);
   w.run(id, "advance", { milliseconds: 0 });
 });
-afterEach(() => w.close());
+afterEach(() => {
+  w.close();
+  expect(browser.activeContexts).toBe(0);
+});
 const map = (changes: object = {}) => investorMap(w, id, { ...input, ...changes }).funds[0];
 const linked = (contactId: string) => map({ funds: [{ ...fund, contactId }] });
 
@@ -239,7 +248,7 @@ it("hands off exact research to qualification, rechecks introduction evidence an
 
 it("keeps supplied documents and imported intro claims separate from verified live evidence", async () => {
   const dir = mkdtempSync(join(tmpdir(), "investor-map-"));
-  const live = new Workspace(join(dir, "live.sqlite"), false);
+  const live = new Workspace(join(dir, "live.sqlite"), false, browser);
   try {
     live.create(launch);
     await live.research(id, { url, html });

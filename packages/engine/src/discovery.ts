@@ -7,7 +7,7 @@ import { active } from "./authority.ts";
 import type { Workspace } from "./engine.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { label } from "./records.ts";
-import { download, offlineContext, publicUrl, requirePublicPage } from "./research.ts";
+import { download, publicUrl, requirePublicPage, withResearchBrowser } from "./research.ts";
 
 const topic = label.check(S.isBetweenLength(2, 96), S.isPattern(/^[\p{L}\p{N}][\p{L}\p{N} .,'’&()+#?-]*$/u));
 const scope = { url: label, topics: S.optionalKey(S.Array(topic).check(S.isBetweenLength(1, 8))) };
@@ -313,13 +313,12 @@ export async function discovery(w: Workspace, productId: string, value: unknown)
   const topics = (input.topics ?? []).map(fold);
   requireThat(new Set(topics).size === topics.length, "Select distinct topics");
   const prior = "html" in input ? input.previousHtml : undefined;
-  const source = "html" in input ? { url, html: input.html, robots: null }
-    : await download(url).catch(() => { throw new Error("Public page unavailable or outside allowed public reads"); });
-  requireThat([source.html, prior ?? ""].every(markup => Buffer.byteLength(markup) <= 2 * 1024 * 1024), "HTML exceeds 2 MiB");
-  const { context, browser } = await offlineContext();
-  try {
+  return withResearchBrowser(async browser => {
+    const source = "html" in input ? { url, html: input.html, robots: null }
+      : await download(url).catch(() => { throw new Error("Public page unavailable or outside allowed public reads"); });
+    requireThat([source.html, prior ?? ""].every(markup => Buffer.byteLength(markup) <= 2 * 1024 * 1024), "HTML exceeds 2 MiB");
     async function audit(markup: string) {
-      const page = await inspect(context, markup);
+      const page = await browser.withContext(context => inspect(context, markup));
       requireThat(page, "Use at most 20,000 elements, 1,000 links and 500 heading or question candidates of at most 4,096 characters each");
       requirePublicPage({ ...page, title: page.titles[0] ?? "", h1s: page.headings.filter(h => h.level === 1).map(h => h.text) });
       requireThat(page.text, "No public text in static HTML");
@@ -343,7 +342,5 @@ export async function discovery(w: Workspace, productId: string, value: unknown)
       priority: queue.map(row => row.id), limits: guide.limits,
       unverified: ["robots.txt", "indexed", "canonical selection", "ranking", "rich results", "claim support", "AI citations"],
     };
-  } finally {
-    await browser.close();
-  }
+  }, w.researchBrowser);
 }

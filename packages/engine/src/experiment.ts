@@ -8,6 +8,7 @@ import type { Workspace } from "./engine.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { amount, id, label } from "./records.ts";
 import { revisionHash } from "./revisions.ts";
+import { audienceTask, experimentFor } from "./targets.ts";
 
 const alias = id.check(S.isPattern(/^[a-z][a-z0-9-]{0,63}$/u));
 const phrase = label.check(S.isPattern(/^(?!.*(?:\d[ .()-]*){7})[\p{L}\p{M}\p{N} ,.'’%()+-]+$/u));
@@ -16,6 +17,7 @@ const date = S.String.check(S.isPattern(/^\d{4}-\d{2}-\d{2}$/u));
 const count = S.Int.check(S.isGreaterThanOrEqualTo(0), S.isLessThanOrEqualTo(1_000_000_000));
 const bps = count.check(S.isLessThanOrEqualTo(10000));
 export const experimentPlan = S.Struct({
+  campaign: S.optionalKey(id),
   id: alias, channel: id, hypothesis: phrase, eligible: phrase, exclude: phrase, unit: S.Literals(["account", "visitor", "user"]),
   control: phrase, variant: phrase, design: S.Literals(["randomized", "descriptive"]), variantShareBps: S.optionalKey(bps),
   startsOn: date, through: date, primary: S.Literals(["activation", "sale"]), conversion: phrase,
@@ -216,8 +218,11 @@ export function experiment(w: Workspace, productId: string, value: unknown = {})
     }
     if (data.op === "preview" || data.op === "register") {
       const { plan } = data;
+      // spec/engine/index.md, "Story: Plan a launch from product evidence"
+      const audience = experimentFor(product.brief, plan.campaign, plan.channel);
       const tasks = queue(tables, productId, at).tasks;
-      const task = tasks.find(row => row.id === "experiment") ?? tasks.find(row => row.channel === plan.channel);
+      const task = tasks.find(row => row.id === audienceTask("experiment", audience)) ??
+        tasks.find(row => row.id === audienceTask("prepare-" + plan.channel, audience));
       requireThat(task && product.brief.channels.includes(plan.channel), "Register a selected channel and strategy");
       const strategyHash = fingerprint([task.prompt, task.revision]);
       const briefHash = revisionHash(product.brief, product.revision);

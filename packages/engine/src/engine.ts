@@ -15,7 +15,7 @@ import { enrichment } from "./enrichment.ts";
 import { fingerprint, Ledger, parse, requireThat } from "./ledger.ts";
 import { amount, brief, clock, collections, defaults, id, label, limits, target, text, product as productRecord, type Tables } from "./records.ts";
 import { attribute, measure, observePerformance, snapshot } from "./report.ts";
-import { inspectHtml, inspectPages, type PageEvidence } from "./research.ts";
+import { inspectHtml, inspectPages, withResearchBrowser, type PageEvidence, type ResearchBrowser } from "./research.ts";
 import { planLaunch } from "./strategy.ts";
 import { advance, forgetQualifications, listOpportunities, qualify, stageSource } from "./opportunities.ts";
 
@@ -28,7 +28,12 @@ export class Workspace {
   readonly simulated: boolean;
   readonly meta: ReturnType<typeof this.metadata>;
 
-  constructor(path: string, simulated = true) {
+  // spec/engine/index.md, "Story: Research markets and search visibility"
+  static readonly withResearchBrowser = withResearchBrowser;
+  readonly researchBrowser?: ResearchBrowser;
+
+  constructor(path: string, simulated = true, researchBrowser?: ResearchBrowser) {
+    this.researchBrowser = researchBrowser;
     this.store = new Ledger(path);
     this.simulated = simulated;
     this.meta = this.metadata();
@@ -99,7 +104,8 @@ export class Workspace {
     const input = parse(S.Union([S.Struct({ intent:S.Literal("public-read"), urls: S.mutable(S.Array(label)).check(S.isMinLength(1), S.isMaxLength(20)) }),
       S.Struct({ url: label, html: S.NonEmptyString.check(S.isMaxLength(2_000_000)) })]), value);
     requireThat(mayInspect("urls" in input,"intent" in input && input.intent === "public-read",!active(tables,productId)), "Research paused or missing public read intent");
-    const observations = "urls" in input ? await inspectPages(input.urls) : [await inspectHtml(input.url, input.html)];
+    const observations = "urls" in input ? await inspectPages(input.urls, this.researchBrowser)
+      : [await inspectHtml(input.url, input.html, this.researchBrowser)];
     return this.store.transaction(() => {
       requireThat(active(tables, productId), "Research paused");
       return observations.map(row => this.observe(tables, row, "urls" in input ? "page" : "document"));

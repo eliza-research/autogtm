@@ -1,3 +1,4 @@
+import { pageReelStorage } from "./page-reel-store.ts";
 import { Schema as S } from "effect";
 import { type Ledger } from "./ledger.ts";
 
@@ -132,6 +133,7 @@ export function collections(store: Ledger, scope: string) {
     products: store.collection("workspace", "product", product),
     revisions: store.collection(scope,"brief-revision",S.Struct({ brief, version:id, revision:amount, reviewer:label, reason:text, at:amount })),
     captures: store.collection(scope,"capture",observation),
+    pageReels: pageReelStorage(store,scope),
     simulation: store.collection(scope,"social-rehearsal",S.Struct({state:opt(S.Json),originHash:opt(id),at:amount})),
     control: store.collection("workspace", "control", S.Struct({ locked: flag, reviewer: label, at: amount, reasonDigest: id })),
     aliases: store.collection("workspace", "alias", S.Struct({ keys: list })),

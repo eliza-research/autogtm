@@ -5,12 +5,13 @@ import { surfaces } from "../packages/engine/src/browser-surfaces.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const manifest = loadManifest(root);
-const managed = new Set(["MARKETING_BASE_URL", "APOLLO_BASE_URL", "SOCIAL_BASE_URL", "BOARDS_BASE_URL", "COMMUNITY_BASE_URL", "MAIL_BASE_URL", "THREADS_BASE_URL", "PROFESSIONAL_BASE_URL", "PINS_BASE_URL"]);
+const managed = new Set(["MARKETING_BASE_URL", "APOLLO_BASE_URL", "SOCIAL_BASE_URL", "BOARDS_BASE_URL", "COMMUNITY_BASE_URL", "MAIL_BASE_URL", "THREADS_BASE_URL", "PROFESSIONAL_BASE_URL", "PINS_BASE_URL", "PAGE_REELS_BASE_URL"]);
 const sources = "packages/engine/src/";
 const all = readdirSync(resolve(root, sources)).sort();
 const filesFor = prefix => all.filter(name => name.startsWith(prefix) && name.endsWith(".ts")).map(name => sources + name);
 const browser = filesFor("browser");
 const social = filesFor("social");
+const pageReels = [...filesFor("page-reel"),sources+"social-network.ts",sources+"social-flight.ts"];
 const professional = [...filesFor("professional"),sources+"social-network.ts"];
 const threads = [...filesFor("threads"),sources+"social-network.ts"];
 const apollo = filesFor("apollo");
@@ -53,6 +54,8 @@ const entries = [
     "Use threads for text publishing and receipts or marketing for a supervised browser rehearsal.", 47841),
   entry("community", "COMMUNITY_BASE_URL", community,
     "Instagram and YouTube comment rehearsal. POST /__control/seed with the channel and receipt for a question and STOP. Limit 100 posts per channel.", 47837),
+  entry("page-reels", "PAGE_REELS_BASE_URL", pageReels,
+    "Original Facebook Page Reel approvals, upload phases, publication evidence and lifetime starts. Use Page 102.", 47843),
   entry("mail", "MAIL_BASE_URL", mail,
     "Gmail profile, draft and thread rehearsal for studio@field-notes.example. Draft access alone cannot submit. A separate rehearsal capability enables synthetic Sent receipts.", 47838),
 ];
@@ -73,9 +76,10 @@ for (const [service, { channels, api }] of groups) {
   const member = service === "linkedin";
   const comments = ["instagram", "youtube", "google", "facebook"].includes(service);
   const gmail = service === "google";
-  const contract = [...(member ? professional : []), ...(channels.length ? browser : []), ...(api ? social : []), ...(comments ? community : []), ...(gmail ? mail : [])];
+  const contract = [...(service === "facebook" ? pageReels : []), ...(member ? professional : []), ...(channels.length ? browser : []), ...(api ? social : []), ...(comments ? community : []), ...(gmail ? mail : [])];
   const surface = channels.length ? "Rehearse " + channels.join(", ") + " via marketing at /action/{channel}/{kind}. " : "";
   const notes = [surface.trim(), member && "Use professional for a local member-initiated text share.", api && "Use social for API simulations.", comments && "Use community for Instagram and YouTube comments.",
+    service === "facebook" && "Use page-reels for Page video uploads.",
     service === "t" && "The X emulator attaches a synthetic t.co media link to video post text. No link resolution or redirect is requested.",
     gmail && "Use mail for Gmail draft and thread rehearsal."].filter(Boolean).join(" ");
   entries.push(entry(service, channels.length ? "MARKETING_BASE_URL" : "SOCIAL_BASE_URL",

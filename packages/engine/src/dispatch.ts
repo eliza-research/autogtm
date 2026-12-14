@@ -1,6 +1,7 @@
+import { audienceMatch, pageReelEligible } from "../gen/engine.ts";
+import { requirePageReelReceipt } from "./page-reel-store.ts";
 import { currentBrief, revisionHash } from "./revisions.ts";
 import { Schema as S } from "effect";
-import { audienceMatch } from "../gen/engine.ts";
 import { apply, pinEligible, xVideoEligible, distinctSentProof, mayReconcile, decodeEvent, decodeState, initial, publishable, sameAccount } from "../gen/engine.store.ts";
 import { canSendOutreach } from "../gen/engine__marketingPolicy.ts";
 import { requireCampaignEvidence } from "./agents.ts";
@@ -64,13 +65,18 @@ export function previewAction(tables: Tables, productId: string, value: unknown,
   requireThat(!input.channel.endsWith("-ads") || ["ad","research","archive"].includes(input.kind), "Use a capped ad buy");
   requireThat(!input.amountCents || input.kind === "ad" || input.kind === "submit", "Unexpected charge");
   const pin = input.provider && input.channel === "pinterest";
+  const pageReel = !!(input.provider && input.channel === "facebook" && input.asset);
   const xVideo = !!(input.provider && input.channel === "x" && input.asset);
-  requireThat(pin || (input.altText === undefined && input.link === undefined && (xVideo || input.original === undefined)),
-    "Pin metadata is restricted to Pinterest. Original media confirmation is also supported on X videos.");
+  requireThat(pin || (input.altText === undefined && input.link === undefined && (xVideo || pageReel || input.original === undefined)),
+    "Pin metadata is restricted to Pinterest. Only X videos and Facebook Page Reels also accept original footage confirmation.");
   if (input.provider) {
     requireThat(input.kind === "post" && account.providerId && ["x","instagram","facebook","bluesky","mastodon","youtube","tiktok","threads","linkedin","pinterest"].includes(input.channel),
       "Automatic publishing requires an eligible provider and account");
     requireThat(simulated || input.channel !== "linkedin" || input.dueAt === undefined, "Member posts cannot be scheduled");
+    if (pageReel && input.asset) {
+      requireThat(pageReelEligible(input.original === true, tables.media.get(input.asset).format === "video/mp4",
+        input.target === "public", !!input.rights, !!input.review), "Review the original MP4, Page Reel rights and public audience");
+    }
     if (xVideo && input.asset) {
       requireThat(xVideoEligible(input.original === true, tables.media.get(input.asset).format === "video/mp4",
         input.target === "public", !!(input.review && input.rights)), "Review the original MP4, rights and public X audience");
@@ -94,7 +100,7 @@ export function previewAction(tables: Tables, productId: string, value: unknown,
     }
     requireThat((input.channel === "instagram") === !!(input.imageUrl || input.videoUrl) && !(input.imageUrl && input.videoUrl),
       "Instagram requires one reviewed JPEG or Reel URL");
-    requireThat((xVideo || ["youtube", "tiktok", "instagram", "pinterest"].includes(input.channel)) === !!input.asset, "Media uploads require an approved media ID");
+    requireThat((xVideo || pageReel || ["youtube", "tiktok", "instagram", "pinterest"].includes(input.channel)) === !!input.asset, "Media uploads require an approved media ID");
   }
   if (creative.has(input.kind)) requireThat(input.review && input.rights, "Creative review and rights evidence required");
   if (input.kind === "reply") {
@@ -204,6 +210,7 @@ export function settle(tables: Tables, input: unknown, at: number, token?: strin
   requireThat(!row.erased && mayReconcile(row.flight?.until ?? 0, at, owned, !!answer.reviewer),
     "Active execution or missing reconciliation reviewer");
   const confirmed = answer.outcome === "confirmed";
+  if (confirmed) requirePageReelReceipt(tables.pageReels, row, answer.evidence);
   requireThat(!confirmed || !/^(?:inbox|upload|container):/i.test(answer.evidence), "A pending upload is not a publication receipt");
   if (!tables.mode.get("clock").simulated && row.packet.provider && !token) {
     if (row.packet.channel === "linkedin") answer.evidence = "local-" + fingerprint(answer.evidence);

@@ -97,10 +97,9 @@ async function read(input: Input, url: URL, permitted: () => boolean) {
   return { html: page.html, robots: page.robots, origin: "page" as const };
 }
 
-async function inspect(html: string) {
+async function inspect(html: string, browser: research.ResearchBrowser) {
   requireThat(Buffer.byteLength(html) <= 1_000_000 && !!html.trim(), "Use nonempty directory HTML up to 1,000,000 bytes");
-  const { browser, context } = await research.offlineContext();
-  try {
+  return browser.withContext(async context => {
     const page = await context.newPage();
     await page.setContent('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">');
     const reading = page.evaluate(source => {
@@ -197,9 +196,7 @@ async function inspect(html: string) {
     requireThat(report, "Directory exceeds the static browser budget");
     research.requirePublicPage(report);
     return report;
-  } finally {
-    await browser.close();
-  }
+  });
 }
 
 const object = S.is(S.Record(S.String, S.Unknown));
@@ -373,9 +370,11 @@ export async function companyScout(w: Workspace, productId: string, value: unkno
     tables.products.get(productId).version === product.version, suppressed(tables, url)
       || excluded(tables, productId, { name: url.hostname, company: url.hostname, domain: url.hostname, profiles: {} }));
   requireThat(permitted(), "Directory research paused, excluded or brief changed");
-  const { html, robots, origin } = await read(input, url, permitted);
-  requireThat(permitted(), "Directory research paused, excluded or brief changed");
-  const page = await inspect(html);
+  const { html, robots, origin, page } = await research.withResearchBrowser(async browser => {
+    const source = await read(input, url, permitted);
+    requireThat(permitted(), "Directory research paused, excluded or brief changed");
+    return { ...source, page: await inspect(source.html, browser) };
+  }, w.researchBrowser);
   requireThat(!/\b(?:none|noindex|nofollow|nosnippet)\b|max-snippet\s*:\s*\d/iu.test(robots + " " + page.robots),
     "Directory restricts indexing, links or excerpts");
   const rows = [...page.cards, ...organizations(page.structured)];

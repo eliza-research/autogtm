@@ -1,9 +1,10 @@
 // spec/engine/index.md, "Story: Research markets and search visibility"
 import { readFileSync } from "node:fs";
 import { Schema as S } from "effect";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, aroundAll, beforeEach, expect, it } from "vitest";
 import { discovery } from "../src/discovery.ts";
 import { Workspace } from "../src/engine.ts";
+import type { ResearchBrowser } from "../src/research.ts";
 import { parse } from "../src/ledger.ts";
 import { brief, limits } from "../src/records.ts";
 
@@ -12,16 +13,27 @@ const launch = parse(S.Struct({ brief, limits }), file("product"));
 const example = parse(S.Struct({ url: S.String, topics: S.Array(S.String), html: S.String, previousHtml: S.String }), file("discovery"));
 const { url, html } = example;
 const id = launch.brief.id;
+let browser: ResearchBrowser;
+aroundAll(run => Workspace.withResearchBrowser(shared => {
+  browser = shared;
+  return run();
+}));
 let w: Workspace;
 beforeEach(() => {
-  w = new Workspace(":memory:");
+  w = new Workspace(":memory:", true, browser);
   w.create(launch);
 });
-afterEach(() => w.close());
+afterEach(() => {
+  w.close();
+  expect(browser.activeContexts).toBe(0);
+});
 
 it("compares the pilot page revisions, keeps the provenance local and leaves the workspace unchanged", async () => {
   const before = w.store.verify();
+  const inspected = browser.inspections;
   const report = await discovery(w, id, example);
+  expect(browser.inspections - inspected).toBe(2);
+  expect(browser.activeContexts).toBe(0);
   expect(report).toMatchObject({
     origin: "document", page: { httpStatus: null, redirected: false },
     signals: {

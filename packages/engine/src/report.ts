@@ -1,5 +1,5 @@
 // spec/engine/index.md, "Story: Measure acquisition and guard paid distribution"
-import { attributable, audienceMatch, capCharge, mayReconcile, responseBase, responseBps, videoSample } from "../gen/engine.ts";
+import { attributable, audienceMatch, capCharge, mayReconcile, responseBase, responseBps, videoHighlight, videoSample } from "../gen/engine.ts";
 import { measuredAsset } from "./assets.ts";
 import { queue } from "./agents.ts";
 import { analyticsReport } from "./analytics.ts";
@@ -129,6 +129,36 @@ function known(values: (number | null | undefined)[]) {
   return reported.length ? reported.reduce((sum,value) => sum + value,0) : null;
 }
 
+// spec/engine/index.md, "Story: Produce and track marketing videos"
+function isVideo(tables: Tables, packet: Action["packet"]) {
+  return packet.asset ? tables.media.find(packet.asset)?.format.startsWith("video/") === true :
+    ["youtube", "tiktok", "video"].includes(packet.channel);
+}
+
+// spec/engine/index.md, "Story: Produce and track marketing videos"
+function latestVideo(tables: Tables, rows: Action[], samples: (typeof videoMetrics.Type)[], at: number) {
+  const actions = new Map(rows.map(row => [row.packet.id, row]));
+  let latest: typeof videoMetrics.Type | undefined;
+  for (const sample of samples) {
+    const action = actions.get(sample.actionId);
+    if (!action || action.erased) continue;
+    const measured = [sample.views, sample.likes, sample.comments, sample.shares].some(value => typeof value === "number");
+    if (videoHighlight(action.state.phase === "Confirmed", isVideo(tables, action.packet), measured,
+      action.verifiedAt ?? 0, sample.observed, at, latest?.observed ?? 0)) latest = sample;
+  }
+  let reel: {observed:number; plays:number} | undefined;
+  for (const action of rows) {
+    if (action.erased || action.packet.channel !== "facebook" || !action.packet.assetHash) continue;
+    const sample = tables.pageReels.latest.find(action.packet.id);
+    if (sample && sample.receipt === action.receipt && sample.fingerprint === action.fingerprint &&
+      videoHighlight(action.state.phase === "Confirmed",isVideo(tables,action.packet),true,
+        action.verifiedAt ?? 0,sample.observed,at,reel?.observed ?? latest?.observed ?? 0)) reel = sample;
+  }
+  if (reel) return {observed:reel.observed,plays:reel.plays,views:null,likes:null,comments:null,shares:null};
+  return latest ? { observed: latest.observed, views: latest.views, likes: latest.likes ?? null,
+    comments: latest.comments ?? null, shares: latest.shares ?? null } : null;
+}
+
 // spec/engine/index.md, "Story: Freeze operations and separate product accounts"
 function reservationAlert(row: Action, at: number) {
   return mayReconcile(row.flight?.until ?? 0, at, false, true)
@@ -170,7 +200,6 @@ export function snapshot(tables: Tables, productId: string, at: number, simulate
   const analytics = analyticsReport(tables,productId);
   const win = brief.target?.stages.at(-1) ??
     (brief.motion === "job" || brief.motion === "recruit" ? "accepted" : brief.motion === "fundraise" ? "committed" : "won");
-  // spec/engine/index.md, "Story: Plan a launch from product evidence"
   const audiences = (brief.audiences ?? []).map(experiment => {
     const { campaign, successMetric } = experiment;
     const rows = all.filter(({ packet }) =>
@@ -188,7 +217,7 @@ export function snapshot(tables: Tables, productId: string, at: number, simulate
   return {
     product: brief.name, motion: brief.target?.name ?? brief.motion ?? "product", simulated, asOf: new Date(at).toISOString(),
     audiences, analytics,
-    metricNote: "Use measuredSpendCents, measuredResponseBps and measuredPositiveBps for reporting. Legacy spendCents uses the authorization for missing costs. Legacy responseBps and positiveBps are raw ratios. Budget exposure includes holds and the higher of authorized and measured cost per confirmed placement.",
+    metricNote: "Use measuredSpendCents, measuredResponseBps and measuredPositiveBps for reporting. Legacy spendCents uses the authorization for missing costs. Legacy responseBps and positiveBps are raw ratios. Budget exposure includes holds and the higher of authorized and measured cost per confirmed placement. Use latestVideo for a single video observation per channel and impressions for reported delivery. Legacy channel views may include impressions.",
     totals: {
       sent: outgoing.length, ...measures(all), stopped,
       revenueCents: value("sale") - value("refund"), committedCents: opportunities.filter(row => row.stage === "committed").reduce((sum,row) => sum + row.cents, 0),
@@ -202,6 +231,8 @@ export function snapshot(tables: Tables, productId: string, at: number, simulate
       return {
         channel, sent: rows.length, ...measures(channelActions),
         views: known(rows.map(row => tables.video.find(row.packet.id)?.views ?? row.metrics?.impressions)),
+        latestVideo: latestVideo(tables, rows, channelMetrics, at),
+        impressions: known(rows.map(row => row.metrics?.impressions)),
         clicks: known(rows.map(row => row.metrics?.clicks)),
         likes: known(channelMetrics.map(row => row.likes)), comments: known(channelMetrics.map(row => row.comments)),
         shares: known(channelMetrics.map(row => row.shares)),
@@ -219,8 +250,7 @@ export function snapshot(tables: Tables, productId: string, at: number, simulate
     engagement: metrics,
     videos: metrics.flatMap(row => {
       const { packet } = tables.actions.get(row.actionId);
-      if (row.views === null || !(["youtube","tiktok","video"].includes(packet.channel) ||
-        (packet.asset && tables.media.get(packet.asset).format.startsWith("video/")))) return [];
+      if (row.views === null || !isVideo(tables, packet)) return [];
       return [{ label: packet.asset ?? packet.id, channel: packet.channel, views: row.views, watchSeconds: row.watchSeconds ?? null,
         completionBps: row.completions === undefined || !row.views ? null : responseBps(row.completions, row.views) }];
     }),

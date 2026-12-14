@@ -3,6 +3,10 @@ const port = Number(process.env.PORT);
 if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error("Expected a local port between 1024 and 65535");
 
 async function launch() {
+  if (name === "page-reels") {
+    const { startPageReelsEmulator } = await import("../packages/engine/src/page-reels-emulator.ts");
+    return startPageReelsEmulator(port);
+  }
   if (name === "marketing") {
     const { startBrowserEmulator } = await import("../packages/engine/src/browser-emulator.ts");
     const server = await startBrowserEmulator(port);
@@ -40,7 +44,7 @@ async function launch() {
     const { startMailEmulator, demoSender } = await import("../packages/engine/src/mail-emulator.ts");
     return startMailEmulator(demoSender, port);
   }
-  throw new Error("Expected marketing, apollo, social, professional, threads, pinterest, boards, community or mail");
+  throw new Error("Expected marketing, page-reels, apollo, social, professional, threads, pinterest, boards, community or mail");
 }
 
 const server = await launch();

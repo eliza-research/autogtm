@@ -2,11 +2,12 @@
 import { readFileSync } from "node:fs";
 import { Schema as S } from "effect";
 import {
-  agendaContact, agendaPriority, agendaTiming, agendaVisible, eligiblePermission, mayReconcile, motionStage, suppress,
+  agendaContact, agendaPriority, agendaTiming, agendaVisible, eligiblePermission, mayReconcile, suppress,
 } from "../gen/engine.ts";
 import { maxPlatformReportRisk } from "../gen/engine__marketingPolicy.ts";
 import { paidChecks } from "./ad-results.ts";
 import { campaignDraftId, queue } from "./agents.ts";
+import { checkTracking } from "./analytics.ts";
 import { checkAsset } from "./assets.ts";
 import { identity } from "./authority.ts";
 import { checkPermission, counted, day, excluded, isSuppressed, targetFor } from "./contacts.ts";
@@ -19,6 +20,7 @@ import { currentBrief } from "./revisions.ts";
 import { schedule } from "./schedule.ts";
 import { reserved } from "./spending.ts";
 import { outreachTemplate } from "./strategy.ts";
+import { terminal } from "./targets.ts";
 import { opportunityDetails } from "./vertical.ts";
 
 const group = S.Literals(["safety", "receipts", "contacts", "publishing", "measurement", "pipeline", "agents", "setup"]);
@@ -119,7 +121,7 @@ function snapshot(w: Workspace, productId: string, query: ReturnType<typeof inpu
   const tables = w.tables(productId);
   const product = tables.products.get(productId);
   const { brief, limits } = product;
-  const motion = brief.motion ?? "product";
+  const motion = brief.target?.id ?? brief.motion ?? "product";
   const { paused, posts, at } = schedule(w, productId);
   const locked = tables.control.find("lockdown")?.locked ?? false;
   const dates = calendar(at);
@@ -197,8 +199,16 @@ function snapshot(w: Workspace, productId: string, query: ReturnType<typeof inpu
     const withheld = row.minor || row.banned || isSuppressed(tables, row.profiles) || excluded(tables, productId, row);
     if (withheld) restricted.add(id);
     const intro = (motion === "fundraise" || row.role === "investor") && (basis !== "intro" || !row.introduction);
+    // spec/engine/index.md, "Story: Plan a launch from product evidence"
+    const audience = brief.audiences?.find(item => item.id === row.segment);
     const authorized = basis !== "research" && !!row.permission && !intro && (scope?.expiresAt === undefined || scope.expiresAt > at) &&
-      eligiblePermission(w.simulated, tables.permissions.find(id)?.contactId === id, withheld);
+      eligiblePermission(w.simulated, tables.permissions.find(id)?.contactId === id, withheld) &&
+      (!brief.audiences || !!audience?.channels.some(channel => {
+        try {
+          checkPermission(tables, productId, row, channel, audience.campaign, at);
+          return !!targetFor(row, channel);
+        } catch { return false; }
+      }));
     const status = agendaContact(withheld, authorized, pending.has(id), !!row.nextOn);
     const next = locate("contacts", "/" + index);
     if (status === "restricted") {
@@ -220,11 +230,13 @@ function snapshot(w: Workspace, productId: string, query: ReturnType<typeof inpu
   const work = paused ? undefined : assignment(tables, productId, at, accounts, add);
   const pipeline = new Map<string, string>();
   if (!paused) {
-    if (!contacts.length && brief.channels.some(outreachTemplate)) {
+    const directPlan = brief.audiences?.some(audience => audience.channels.some(outreachTemplate)) ?? brief.channels.some(outreachTemplate);
+    if (!contacts.length && directPlan) {
       add("roster-empty", "contacts", locate("contacts", "", { command: "roster", fields: ["contacts"] }));
     }
     for (const [index, row] of listOpportunities(tables, productId, at).entries()) {
-      if (!motionStage(motion, row.stage, "lost", false, 0) || (row.contactId && restricted.has(row.contactId))) continue;
+      // spec/engine/index.md, "Story: Qualify a job, recruiting mandate or compute deal"
+      if (terminal(row.stage, brief.target) || (row.contactId && restricted.has(row.contactId))) continue;
       if (row.ready) pipeline.set(row.id, fingerprint(tables.opportunities.get(row.id)));
       const details = opportunityDetails(row.details);
       const context = dates("followUpOn" in details ? details.followUpOn : undefined);
@@ -251,6 +263,7 @@ function snapshot(w: Workspace, productId: string, query: ReturnType<typeof inpu
       if (!contact) return "route-held";
       try {
         checkPermission(tables, productId, contact, packet.channel, packet.campaign, at);
+        checkTracking(tables, packet, at);
         if (targetFor(contact, packet.channel) !== packet.target) return "route-held";
       } catch { return "route-held"; }
       if ((motion === "fundraise" || packet.channel === "vc" || contact.role === "investor") &&

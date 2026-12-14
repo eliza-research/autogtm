@@ -41,6 +41,7 @@ function accountFor(tables: Tables, productId: string, input: Request | typeof p
   const { packet } = action;
   requireThat(!action.erased && packet.productId === productId && action.fingerprint === input.fingerprint &&
     action.fingerprint === fingerprint(packet), "Select the current email packet and its exact fingerprint");
+  requireThat(!packet.tracking, "Use mail-draft to render the approved tracked email");
   requireThat(packet.channel === "email" && packet.kind === "message" && !packet.parent && !packet.provider &&
     !packet.scenario && packet.dueAt === undefined && packet.contactId, "Choose one new unscheduled email message");
   const account = tables.accounts.get(packet.accountId);

@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { Schema as S } from "effect";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, aroundAll, beforeEach, expect, it, vi } from "vitest";
 import { Workspace } from "../src/engine.ts";
 import { marketMap } from "../src/market-map.ts";
-import { pressWatch } from "../src/press-watch.ts";
-import { inspectHtml, inspectPages } from "../src/research.ts";
+import { pressWatch, withFeedBrowser } from "../src/press-watch.ts";
+import { inspectHtml, inspectPages, type ResearchBrowser } from "../src/research.ts";
 import { visibility } from "../src/visibility.ts";
 
 const network = vi.hoisted(() => ({
@@ -20,6 +20,19 @@ const network = vi.hoisted(() => ({
 
 vi.mock("node:dns/promises", () => ({ lookup: network.lookup }));
 vi.mock("node:https", () => ({ get: network.get }));
+
+let browser: ResearchBrowser;
+aroundAll(async run => {
+  await Workspace.withResearchBrowser(shared => {
+    browser = shared;
+    return run();
+  });
+  expect(browser.closed).toBe(true);
+  expect(browser.connected).toBe(false);
+});
+afterEach(() => {
+  expect(browser.activeContexts).toBe(0);
+});
 
 beforeEach(() => {
   network.lookup.mockReset();
@@ -76,7 +89,7 @@ it("reads public market evidence and company references without following links 
       <a href="https://github.com/personal">Website by Jane</a>
       <a href="https://www.youtube.com/@acme">Acme videos</a>
     </footer>
-  `);
+  `, browser);
   expect(page.error).toBeUndefined();
   expect(page).toMatchObject({ url: source, title: "Acme & Co", summary: "Warehouse planning for small retailers." });
   expect(page.profiles).toEqual({
@@ -102,9 +115,42 @@ it("keeps adjacent public restrictions without promoting hidden material, neighb
     "<p hidden>Invisible restriction</p><p aria-hidden='TRUE'>Unlisted visitors</p>" +
     "<p style='display:none'>Hidden notice</p><p>Private visitor@example.org</p><p>" + longer + "</p>" +
     "<aside><p>Sidebar promotion</p></aside><footer><p>Footer promotion</p></footer><nav><p>Navigation text</p></nav>";
-  const page = await inspectHtml(source, html);
+  const page = await inspectHtml(source, html, browser);
   expect(page.summary).toBe(paragraph);
   expect(page.facts).toEqual(["Walking tours", paragraph, "We serve school groups.", longer.slice(0, 400)]);
+  expect(network.lookup).not.toHaveBeenCalled();
+  expect(network.get).not.toHaveBeenCalled();
+});
+
+it("reuses only the offline browser and closes separate contexts even when an inspection throws", async () => {
+  const inspected = browser.inspections;
+  await expect(browser.withContext(async context => {
+    expect(browser.activeContexts).toBe(1);
+    await context.addCookies([{ url: source, name: "synthetic", value: "one" }]);
+    expect((await context.cookies()).map(cookie => cookie.name)).toEqual(["synthetic"]);
+    const page = await context.newPage();
+    const responses: string[] = [];
+    context.on("response", response => { responses.push(response.url()); });
+    const [blocked] = await Promise.all([
+      page.waitForEvent("requestfailed"),
+      page.setContent('<body><p>Original</p><script>document.querySelector("p").remove()</script><img src="https://unused.invalid/pixel">'),
+    ]);
+    expect(blocked.url()).toBe("https://unused.invalid/pixel");
+    expect(blocked.failure()).toBeTruthy();
+    expect(await page.locator("p").textContent()).toBe("Original");
+    expect(responses).toEqual([]);
+    throw new Error("Inspection ended");
+  })).rejects.toThrow("Inspection ended");
+  expect(browser.activeContexts).toBe(0);
+  expect(browser.connected).toBe(true);
+  await browser.withContext(async context => {
+    expect(context.pages()).toEqual([]);
+    expect(await context.cookies()).toEqual([]);
+  });
+  expect(browser.inspections - inspected).toBe(2);
+  expect(browser.activeContexts).toBe(0);
+  const retired = await Workspace.withResearchBrowser(scope => Promise.resolve(scope));
+  await expect(inspectPages([source], retired)).rejects.toThrow(/active offline/u);
   expect(network.lookup).not.toHaveBeenCalled();
   expect(network.get).not.toHaveBeenCalled();
 });
@@ -114,7 +160,7 @@ it("distinguishes quoted claims from SEO and answer suggestions on incomplete pa
     <meta name="robots" content="NOINDEX, nosnippet">
     <script type="application/ld+json">{oops</script>
     <p>Acme measures inventory daily.</p>
-  `);
+  `, browser);
   expect(page.summary).toBe("Acme measures inventory daily.");
   expect(page.facts).toContain(page.summary);
   expect(page.facts.join(" ")).not.toMatch(/ranking|AI answers/);
@@ -132,7 +178,7 @@ it("declines sign-ins, client redirects and empty or oversized documents without
     ["<script>document.write('Not a public fact')</script>", "No public text"],
     ["x".repeat(2 * 1024 * 1024 + 1), "2 MiB"],
   ]) {
-    const result = await inspectHtml(source, html);
+    const result = await inspectHtml(source, html, browser);
     expect(result.error).toContain(reason);
     expect(result).toMatchObject(empty);
   }
@@ -148,7 +194,7 @@ it("refuses unsafe targets and prohibited social hosts before DNS", async () => 
     "https://127.1", "https://0x7f000001", "https://[::ffff:127.0.0.1]", "https://169.254.169.254",
     "https://www.linkedin.com./company/acme", "https://m.facebook.com/acme", "https://x.com/acme",
   ];
-  const pages = await inspectPages(urls);
+  const pages = await inspectPages(urls, browser);
   expect(pages).toHaveLength(urls.length);
   expect(JSON.stringify(pages)).not.toMatch(/password|secret/);
   for (const page of pages) {
@@ -165,7 +211,7 @@ it("refuses the entire DNS answer when even one address is non-public", async ()
   for (const unsafe of ["10.2.3.4", "100.64.0.1", "169.254.169.254", "192.168.0.1", "198.18.0.1",
     "::1", "::ffff:10.1.2.3", "fc00::1", "fe80::1", "64:ff9b::7f00:1", "2002:7f00:1::", "2001:db8::1"]) {
     network.lookup.mockResolvedValueOnce([{ address }, { address: unsafe }]);
-    const [result] = await inspectPages(["https://example.org"]);
+    const [result] = await inspectPages(["https://example.org"], browser);
     expect(result.error).toMatch(/private/);
     expect(result).toMatchObject(empty);
   }
@@ -176,7 +222,7 @@ it("finishes each page before resolving the next and returns sanitized failures 
   const ipv6 = "2606:4700:4700::1111";
   network.lookup.mockResolvedValueOnce([{ address: ipv6 }]).mockRejectedValueOnce(new Error("private DNS detail"));
   reply(503);
-  const pending = inspectPages(["https://example.org/", "https://example.com/"]);
+  const pending = inspectPages(["https://example.org/", "https://example.com/"], browser);
   expect(network.lookup).toHaveBeenCalledTimes(1);
   const pages = await pending;
   expect(network.get).toHaveBeenCalledTimes(1);
@@ -192,7 +238,7 @@ it("pins the verified address through same-origin redirects, never forwards cook
   network.lookup.mockResolvedValueOnce([{ address }]).mockResolvedValueOnce([{ address: "10.0.0.2" }]);
   reply(302, "", { location: "/market", "set-cookie": "session=secret" });
   reply(401);
-  const [page, later] = await inspectPages(["https://example.org/start", "https://example.org/again"]);
+  const [page, later] = await inspectPages(["https://example.org/start", "https://example.org/again"], browser);
   expect(page.error).toContain("401");
   expect(page).toMatchObject(empty);
   expect(later.error).toMatch(/private/);
@@ -215,7 +261,7 @@ it("stops unsafe redirects and refuses non-HTML, failed and oversized responses"
   reply(200, "media", { "content-type": "video/mp4" });
   reply(200, "x".repeat(2 * 1024 * 1024 + 1));
   const paths = ["/cross", "/private", "/redirect", "/unavailable", "/media", "/large"];
-  const results = await inspectPages(paths.map(path => "https://example.org" + path));
+  const results = await inspectPages(paths.map(path => "https://example.org" + path), browser);
   expect(network.get.mock.calls.map(([options]) => options.path)).toEqual(paths);
   const reasons = ["redirect", "redirect", "redirect", "403", "HTML", "2 MiB"];
   for (const [index, result] of results.entries()) {
@@ -228,7 +274,7 @@ it("caps redirect loops and refuses protocol downgrades before opening another c
   network.lookup.mockResolvedValue([{ address }]);
   for (let hop = 0; hop < 4; hop++) reply(308, "", { location: "/loop" });
   reply(302, "", { location: "http://example.org/target" });
-  const [loop, downgrade] = await inspectPages(["https://example.org/loop", "https://example.org/start"]);
+  const [loop, downgrade] = await inspectPages(["https://example.org/loop", "https://example.org/start"], browser);
   expect(loop.error).toContain("Too many redirects");
   expect(downgrade.error).toContain("Blocked");
   expect(network.get).toHaveBeenCalledTimes(5);
@@ -240,7 +286,12 @@ it("observes the final source and isolates successful pages on either side of a 
   reply(200, '<title>Retail</title><h1>Oregon market</h1><a href="/pricing">Pricing</a>', { "x-robots-tag": "noindex" });
   reply(429);
   reply(200, "<p>Public page</p>");
-  const [first, failed, last] = await inspectPages(["https://example.org", "https://example.org/busy", "https://example.com"]);
+  const inspected = browser.inspections;
+  const [first, failed, last] = await inspectPages(["https://example.org", "https://example.org/busy", "https://example.com"], browser);
+  expect(browser.inspections - inspected).toBe(2);
+  expect(browser.activeContexts).toBe(0);
+  expect(network.lookup).toHaveBeenCalledTimes(3);
+  expect(network.get).toHaveBeenCalledTimes(4);
   expect(first.url).toBe("https://example.org/market");
   expect(first.facts).toContain("Oregon market");
   expect(first.profiles).toEqual({ pricing: "https://example.org/pricing" });
@@ -256,7 +307,7 @@ it("observes the final source and isolates successful pages on either side of a 
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 it("keeps the current live page authoritative across document imports, withdrawals and failures", async () => {
   const dir = mkdtempSync(join(tmpdir(), "research-evidence-"));
-  const workspace = new Workspace(join(dir, "live.sqlite"), false);
+  const workspace = new Workspace(join(dir, "live.sqlite"), false, browser);
   try {
     const id = "acme";
     const url = "https://example.org/market";
@@ -328,7 +379,7 @@ const atom = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Weekly</title><li
 const pressBrief = { id: productId, name: "Acme", url: publisherUrl, description: "Venue research", markets: ["Oregon"],
   goals: ["Review venues"], audience: "Owners", channels: ["research"] };
 
-it("pins one reviewed feed per read and separates real observations from later imports on a simulated clock", async () => {
+it("pins one reviewed feed per read and separates real observations from later imports on a simulated clock", () => withFeedBrowser(async feed => {
   const w = new Workspace(":memory:");
   try {
     w.create({ brief: pressBrief });
@@ -336,14 +387,14 @@ it("pins one reviewed feed per read and separates real observations from later i
     network.lookup.mockResolvedValue([{ address }]);
     const before = Date.now();
     reply(200, rss, { ...feedType, "set-cookie": "ignored=private" });
-    expect(await pressWatch(w, productId, press)).toMatchObject({ op: "read", simulated: true,
+    expect(await pressWatch(w, productId, press, feed)).toMatchObject({ op: "read", simulated: true,
       feeds: [{ origin: "feed", publisherUrl, feedUrl, seen: 1, matched: 1, inserted: 1 }] });
     reply(200, atom, { "content-type": "application/atom+xml" });
-    await pressWatch(w, productId, press);
+    await pressWatch(w, productId, press, feed);
     const after = Date.now();
     await pressWatch(w, productId, { op: "refresh", productId, topics: press.topics, observedAt: new Date(w.now()).toISOString(),
-      feeds: [{ publisherUrl, xml: rss.replace("Robin Lake", "Local Writer") }] });
-    const saved = await pressWatch(w, productId, {});
+      feeds: [{ publisherUrl, xml: rss.replace("Robin Lake", "Local Writer") }] }, feed);
+    const saved = await pressWatch(w, productId, {}, feed);
     if (saved.op !== "report") throw new Error("Expected press report");
     expect(saved.history).toMatchObject([
       { origin: "document", feedUrl: null, format: "rss" },
@@ -366,10 +417,11 @@ it("pins one reviewed feed per read and separates real observations from later i
         rejectUnauthorized: true, headers: { Host: "example.org", "Accept-Encoding": "identity" } });
       expect(JSON.stringify(options.headers)).not.toMatch(/cookie|private|authorization|referer/i);
     }
+    expect(feed.contexts()).toHaveLength(0);
   } finally { w.close(); }
-}, 90_000);
+}), 90_000);
 
-it("refuses unreviewed or unsafe feeds before a request and discards changed, redirected or unsupported sources", async () => {
+it("refuses unreviewed or unsafe feeds before a request and discards changed, redirected or unsupported sources", () => withFeedBrowser(async feed => {
   const w = new Workspace(":memory:");
   try {
     w.create({ brief: pressBrief });
@@ -379,13 +431,13 @@ it("refuses unreviewed or unsafe feeds before a request and discards changed, re
       { topics: ["health"] }, { feedUrl: "https://other.org/feed" }, { feedUrl: feedUrl + "?utm_source=tracker" },
       { feedUrl: feedUrl + "#ref" }, { feedUrl: publisherUrl + "signin/feed" }, { feedUrl: "https://user@example.org/feed" },
       { publisherUrl: "https://x.com/", feedUrl: "https://x.com/feed" }, { feeds: [{ publisherUrl, xml: rss }] },
-    ]) await expect(pressWatch(w, productId, { ...press, ...change })).rejects.toThrow();
+    ]) await expect(pressWatch(w, productId, { ...press, ...change }, feed)).rejects.toThrow();
     expect(network.lookup).not.toHaveBeenCalled();
     network.lookup.mockResolvedValueOnce([{ address }, { address: "127.0.0.1" }]).mockResolvedValue([{ address }]);
-    await expect(pressWatch(w, productId, press)).rejects.toThrow("private");
+    await expect(pressWatch(w, productId, press, feed)).rejects.toThrow("private");
     expect(network.get).not.toHaveBeenCalled();
     reply(302, "", { ...feedType, location: "/other.xml" });
-    await expect(pressWatch(w, productId, press)).rejects.toThrow("redirect");
+    await expect(pressWatch(w, productId, press, feed)).rejects.toThrow("redirect");
     expect(network.get).toHaveBeenCalledTimes(1);
     const invalid: Record<string, string>[] = [
       {}, { "content-type": "text/xml; charset=ISO-8859-1" }, { ...feedType, "content-encoding": "gzip" },
@@ -393,7 +445,7 @@ it("refuses unreviewed or unsafe feeds before a request and discards changed, re
     ];
     for (const headers of invalid) {
       reply(200, rss, headers);
-      await expect(pressWatch(w, productId, press)).rejects.toThrow();
+      await expect(pressWatch(w, productId, press, feed)).rejects.toThrow();
     }
     for (const xml of [
       "é".repeat(500_001), Buffer.of(0xff), '<?xml version="1.0" encoding="ISO-8859-1"?>' + rss,
@@ -401,10 +453,10 @@ it("refuses unreviewed or unsafe feeds before a request and discards changed, re
       rss.replace("Mon, 06 Jan 2025", "01 Jan 2999"), rss.replace(".org/arts", ".com/arts"),
     ]) {
       reply(200, xml, { "content-type": "application/xml" });
-      await expect(pressWatch(w, productId, press)).rejects.toThrow();
+      await expect(pressWatch(w, productId, press, feed)).rejects.toThrow();
     }
     expect(w.store.verify()).toEqual(audit);
-    const pending = pressWatch(w, productId, press);
+    const pending = pressWatch(w, productId, press, feed);
     const calls = network.get.mock.calls.length;
     w.run(productId, "pause", { reason: "Hold research" });
     await expect(pending).rejects.toThrow("paused");
@@ -415,7 +467,8 @@ it("refuses unreviewed or unsafe feeds before a request and discards changed, re
       const { preview } = S.decodeUnknownSync(S.Struct({ preview: S.String }))(w.run(productId, "brief-review", amendment));
       w.run(productId, "brief-review", { ...amendment, preview, reviewer: "Operator" });
     });
-    await expect(pressWatch(w, productId, press)).rejects.toThrow("brief changed");
-    expect(await pressWatch(w, productId, {})).toMatchObject({ rows: [], history: [] });
+    await expect(pressWatch(w, productId, press, feed)).rejects.toThrow("brief changed");
+    expect(await pressWatch(w, productId, {}, feed)).toMatchObject({ rows: [], history: [] });
+    expect(feed.contexts()).toHaveLength(0);
   } finally { w.close(); }
-}, 90_000);
+}), 90_000);

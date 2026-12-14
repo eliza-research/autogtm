@@ -64,7 +64,9 @@ function validate(tables:Tables, items:readonly Selection[], step:Step, simulate
         "Choose individually approved, due and unpaid provider posts outside member sharing");
     } else if (step === "measure") {
       requireThat(packet.kind === "post" && !!packet.provider && (simulated || packet.channel !== "linkedin") &&
-        (state.phase === "Confirmed" || (state.phase === "Uncertain" && !!row.pendingReceipt)),
+        (state.phase === "Confirmed" || (state.phase === "Uncertain" && !!row.pendingReceipt) ||
+          (packet.channel === "facebook" && !!packet.assetHash && state.phase === "Reserved" && !!row.flight &&
+            row.flight.until <= now && !!tables.pageReels.attempts.find(item.id))),
         "Select a confirmed post or outstanding provider readback");
     } else if (step === "mail") {
       requireThat(state.phase === "Confirmed" && !!tables.mail.find(item.id)?.threadId, "Choose a confirmed mail thread");

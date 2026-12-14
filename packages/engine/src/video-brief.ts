@@ -12,6 +12,7 @@ import type { Workspace } from "./engine.ts";
 import { fingerprint, parse, requireThat } from "./ledger.ts";
 import { id, label, text, type Tables } from "./records.ts";
 import { revisionHash } from "./revisions.ts";
+import { experimentFor } from "./targets.ts";
 
 const { title, copy, cta, aspect, duration, colors, fps } = brief.fields;
 const preset = S.Struct({ aspect: S.requiredKey(aspect), duration: S.requiredKey(duration) });
@@ -110,9 +111,14 @@ function prepare(tables: Tables, productId: string, choice: Selection, at: numbe
   const task = queue(tables, productId, at).tasks.find(row => row.id === taskId);
   requireThat(task?.status === "ready" && task.report?.status === "ready" && task.revision,
     "Select a completed, current sourced task for this brief");
+  // spec/engine/index.md, "Story: Plan a launch from product evidence"
+  const audience = experimentFor(product.brief, campaign, task.channel ?? undefined);
+  requireThat(!audience || (task.audienceId === audience.id && task.campaign === campaign),
+    "Choose a task from this audience campaign");
+  const skill = audience ? taskId.slice(audience.id.length + 1) : taskId;
   const { report } = task;
   const item = report.deliverables.find(row => row.name === deliverable);
-  requireThat(item && deliverables.get(taskId)?.includes(deliverable), "Choose a creative deliverable from the selected task");
+  requireThat(item && deliverables.get(skill)?.includes(deliverable), "Choose a creative deliverable from the selected task");
   const material = [report.nextStep, ...report.gaps, ...report.deliverables.map(row => row.content)];
   requireThat(!material.some(value => declined.test(fold(value))), "The task declined this work");
   requireThat(!material.some(value => sensitive.test(fold(value))) && report.gaps.every(clean) &&

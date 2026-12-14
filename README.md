@@ -5,6 +5,8 @@ autogtm is an automatic go-to-market (GTM) engine built with [Vibestack](https:/
 Start with the [product overview](spec/index.md), the [campaign rules](spec/engine/index.md) and the [Vibestack documentation](https://vibestack.fun/docs). The starter web app remains a toolchain example.
 
 
+Run `pnpm dev` and open [the interactive walkthrough](http://localhost:5173/engine.html#goals) on the app's local port, or download [the standalone HTML](docs/autogtm-engine.html) to read offline.
+
 ## Start with a goal
 
 AutoGTM runs from the command line. Pick one goal per product brief, then give an agent a bounded assignment. `agenda PRODUCT` lists work in priority order. It links to local reports without returning message text or people’s identities. Review the full private record before making a decision.

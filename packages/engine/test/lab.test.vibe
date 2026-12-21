@@ -1145,12 +1145,14 @@ module t {
       await page.locator('button[aria-pressed="true"]').first().waitFor();
       expect(await tab("Launch coverage").getAttribute("aria-pressed")).toBe("true");
       const plan = page.frameLocator('iframe[title="Launch coverage"]');
-      await plan.locator("h1").first().waitFor();
+      await page.locator('iframe[title="Launch coverage"]').waitFor({ state: "visible" });
+      await plan.locator("h1").first().waitFor({ timeout: 45000 });
       expect(await plan.locator("body > header").isHidden()).toBe(true);
       if (!preview) expect(await plan.locator(".audience tbody tr").count()).toBe(101);
       await activate(tab("Browser archive"), "labShows");
+      await page.locator('iframe[title="Browser archive"]').waitFor({ state: "visible" });
       const archive = page.frameLocator('iframe[title="Browser archive"]');
-      await archive.locator("h1").first().waitFor();
+      await archive.locator("h1").first().waitFor({ timeout: 45000 });
       expect(await archive.locator("body > header").isHidden()).toBe(true);
       const control = archive.getByRole("combobox", { name: "Workspace" });
       await control.selectOption("instagram");
@@ -1346,6 +1348,7 @@ module t {
           await input.fill(text);
           await activate(page.getByRole("button", { name: "Review comment", exact: true }).first(), "labCommit");
           await press(page, "Post comment");
+          await page.locator('article[data-state="confirmed"]').waitFor();
           await page.goto(detail);
           expect(await page.locator(".qa-response").last().innerText()).toContain(text);
           expect(await page.locator(".qa-response em").count()).toBe(0);

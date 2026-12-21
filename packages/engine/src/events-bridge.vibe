@@ -555,7 +555,10 @@ module impl {
         const event = eventsCol.get(input.eventId);
         if (input.contactId) {
           const contact = tables.contacts.get(input.contactId);
-          requireThat(!isSuppressed(tables, contact.profiles), "Suppressed contact cannot be attributed");
+          requireThat(!contact.minor && !contact.banned && !isSuppressed(tables, contact.profiles),
+            "Suppressed or restricted contact cannot be attributed");
+          requireThat(contact.basis !== "research" && !!contact.permission,
+            "Unconsented research contact cannot be attributed");
         }
         if (input.actionId) {
           tables.actions.get(input.actionId);

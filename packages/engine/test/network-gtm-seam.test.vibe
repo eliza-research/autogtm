@@ -9,7 +9,9 @@ module impl {
   import { afterEach, describe, expect, test } from "vitest";
   import { vibelangRegister } from "./cli-paths.vibe";
   import { isSuppressed } from "../src/contacts.vibe";
+  import { cuaHandoffCommand } from "../src/cua-handoff.vibe";
   import { Workspace } from "../src/engine.vibe";
+  import { eventsBridgeCommand } from "../src/events-bridge.vibe";
   import {
     bridgeCanonicalContact,
     bridgeContactDigest,
@@ -20,6 +22,7 @@ module impl {
   } from "../src/network-bridge-crypto.vibe";
   import { networkSync } from "../src/network-sync.vibe";
   import { outcomes } from "../src/outcomes.vibe";
+  import { schedule } from "../src/schedule.vibe";
   import { suppressionExport } from "../src/suppression-export.vibe";
   import { suppressionImport } from "../src/suppression-import.vibe";
 
@@ -143,6 +146,14 @@ module impl {
         body: "",
         nowS: NOW_S,
       })).toEqual({ ok: false, reason: "bad_signature" });
+
+      expect(verifyGtmBridgeAuth(BRIDGE_SECRET, {
+        method: "GET",
+        path,
+        headers: new Headers({ authorization: "Bearer " + BRIDGE_SECRET }),
+        body: "",
+        nowS: NOW_S,
+      })).toEqual({ ok: false, reason: "unauthorized" });
     });
 
     // spec/engine/index.md, "Honor prior opt-outs before importing contacts"
@@ -524,6 +535,9 @@ module impl {
         if (report.op === "report") {
           expect(report.totals.events.signup).toBe(1);
         }
+        expect(tables.contacts.list()).toHaveLength(2);
+        expect(tables.actions.list()).toHaveLength(1);
+        expect(schedule(w, PRODUCT).posts).toHaveLength(0);
 
         const secondPush = await networkSync(w, PRODUCT, { op: "suppressions-push" }, { fetchFn: mockNetworkFetch, env, nowS: () => NOW_S });
         expect(secondPush).toMatchObject({ pushed: 0 });
@@ -589,6 +603,297 @@ module impl {
             funnelEvents: [],
           },
         })).rejects.toThrow("k-anonymity floor");
+      } finally {
+        w.close();
+      }
+    });
+
+    // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+    // spec/engine/index.md, "Story: Measure acquisition"
+    // spec/engine/index.md, "Story: Review an action before release"
+    test("private pilots and unconsented people cannot cause outbound marketing, even when a pilot produces an outcome", async () => {
+      const w = setupWorkspace();
+      try {
+        const tables = w.tables(PRODUCT);
+        const beforeContacts = tables.contacts.list().length;
+        const beforeActions = tables.actions.list().length;
+
+        await expect(networkSync(w, PRODUCT, {
+          op: "supply-deficits",
+          payload: {
+            ok: true,
+            kFloor: 5,
+            generatedAt: new Date(NOW).toISOString(),
+            deficits: [{
+              city: "nyc",
+              appId: "friendship",
+              desireLane: "ideal_friends",
+              activeAdults: 10,
+              waitingAdults: 0,
+              openTicketCount: 2,
+              deficitScore: 25,
+              priority: "low",
+              topTags: ["climbing"],
+            }],
+            supplyGapSignals: [],
+          },
+        })).rejects.toThrow("open ticket count violates k-anonymity floor");
+
+        await expect(networkSync(w, PRODUCT, {
+          op: "supply-deficits",
+          minK: 10,
+          payload: {
+            ok: true,
+            kFloor: 5,
+            generatedAt: new Date(NOW).toISOString(),
+            deficits: [],
+            supplyGapSignals: [],
+          },
+        })).rejects.toThrow("k-anonymity floor");
+
+        await expect(networkSync(w, PRODUCT, {
+          op: "supply-deficits",
+          payload: {
+            ok: true,
+            kFloor: 5,
+            generatedAt: new Date(NOW).toISOString(),
+            deficits: [{
+              city: "nyc",
+              appId: "friendship",
+              desireLane: "ideal_friends",
+              activeAdults: 8,
+              waitingAdults: 5,
+              openTicketCount: 5,
+              deficitScore: 40,
+              priority: "medium",
+              topTags: ["pilot@example.org"],
+            }],
+            supplyGapSignals: [],
+          },
+        })).rejects.toThrow("personal or private identifiers");
+
+        await expect(networkSync(w, PRODUCT, {
+          op: "attribution-sync",
+          recordOutcomes: true,
+          reviewer: REVIEWER,
+          payload: {
+            ok: true,
+            kFloor: 5,
+            since: null,
+            until: new Date(NOW).toISOString(),
+            signups: [{
+              appId: "friendship",
+              entrySurface: "sms",
+              utmSource: null,
+              utmMedium: null,
+              utmCampaign: "private_tuesday_climbing_pilot",
+              utmContent: null,
+              qrCode: null,
+              mcCode: null,
+              signups: 2,
+              adultVerifiedSignups: 2,
+              firstAt: new Date(NOW - 3_600_000).toISOString(),
+              lastAt: new Date(NOW - 60_000).toISOString(),
+            }],
+            funnelEvents: [],
+          },
+        })).rejects.toThrow("k-anonymity floor");
+
+        await expect(networkSync(w, PRODUCT, {
+          op: "attribution-sync",
+          payload: {
+            ok: true,
+            kFloor: 5,
+            since: null,
+            until: new Date(NOW).toISOString(),
+            signups: [{
+              appId: "friendship",
+              entrySurface: "sms",
+              utmSource: null,
+              utmMedium: null,
+              utmCampaign: "private_pilot",
+              utmContent: null,
+              qrCode: null,
+              mcCode: null,
+              signups: 6,
+              adultVerifiedSignups: 5,
+              firstAt: new Date(NOW - 3_600_000).toISOString(),
+              lastAt: new Date(NOW - 60_000).toISOString(),
+            }],
+            funnelEvents: [],
+          },
+        })).rejects.toThrow("Unverified signup remainder violates k-anonymity floor");
+
+        const unmatchedOutcome = await networkSync(w, PRODUCT, {
+          op: "attribution-sync",
+          recordOutcomes: true,
+          reviewer: REVIEWER,
+          payload: {
+            ok: true,
+            kFloor: 5,
+            since: null,
+            until: new Date(NOW).toISOString(),
+            signups: [{
+              appId: "friendship",
+              entrySurface: "sms",
+              utmSource: null,
+              utmMedium: null,
+              utmCampaign: "private_tuesday_pilot_unmatched",
+              utmContent: null,
+              qrCode: null,
+              mcCode: null,
+              signups: 5,
+              adultVerifiedSignups: 5,
+              firstAt: new Date(NOW - 3_600_000).toISOString(),
+              lastAt: new Date(NOW - 60_000).toISOString(),
+            }],
+            funnelEvents: [],
+          },
+        });
+        expect(unmatchedOutcome).toMatchObject({ recordedResults: 0, matchedOutcomes: [] });
+        expect(tables.contacts.list()).toHaveLength(beforeContacts);
+        expect(tables.actions.list()).toHaveLength(beforeActions);
+        expect(tables.results.list()).toHaveLength(0);
+        expect(schedule(w, PRODUCT).posts).toHaveLength(0);
+
+        const pilotStopPhone = "+12125550177";
+        const pilotStopDigest = bridgeContactDigest("phone", pilotStopPhone)!.digest;
+        const pulled = await networkSync(w, PRODUCT, {
+          op: "suppressions-pull",
+          payload: {
+            ok: true,
+            digestScheme: "sha256",
+            items: [{
+              digest: pilotStopDigest,
+              channel: "phone",
+              reason: "stopped",
+              permanent: true,
+              source: "network",
+              at: new Date(NOW - 5_000).toISOString(),
+            }],
+            nextCursor: new Date(NOW - 5_000).toISOString(),
+            hasMore: false,
+          },
+        });
+        expect(pulled).toMatchObject({ added: 1, fetched: 1 });
+        expect(tables.contacts.list()).toHaveLength(beforeContacts);
+        expect(isSuppressed(tables, { sms: pilotStopPhone })).toBe(true);
+        expect(isSuppressed(tables, { whatsapp: pilotStopPhone })).toBe(true);
+        expect(isSuppressed(tables, { imessage: pilotStopPhone })).toBe(true);
+
+        await expect(networkSync(w, PRODUCT, {
+          op: "suppressions-pull",
+          origin: "https://api.ntwrk.party",
+          secret: BRIDGE_SECRET,
+        }, {
+          env: {},
+          fetchFn: async () => { throw new Error("should fail closed before remote fetch"); },
+        })).rejects.toThrow("AUTOGTM_SUPPRESSION_HMAC_KEY");
+
+        await expect(networkSync(w, PRODUCT, {
+          op: "suppressions-push",
+          origin: "https://api.ntwrk.party",
+          secret: BRIDGE_SECRET,
+        }, {
+          env: {},
+          fetchFn: async () => { throw new Error("should fail closed before remote fetch"); },
+        })).rejects.toThrow("AUTOGTM_SUPPRESSION_HMAC_KEY");
+
+        w.run(PRODUCT, "contact", {
+          id: "unconsented-research",
+          name: "Casey Private",
+          company: "Local Gym",
+          segment: "nyc-climbing",
+          role: "customer",
+          profiles: { email: "casey.private@example.test", sms: "+12125550178" },
+          sources: ["https://friends.help/pilot"],
+          timeZone: "America/New_York",
+          basis: "research",
+          minor: false,
+          banned: false,
+          fit: { audience: false, market: false, stage: false, size: false },
+        });
+        expect(() => w.run(PRODUCT, "draft", {
+          id: "unconsented-mail",
+          accountId: "mail-nyc",
+          channel: "email",
+          kind: "message",
+          contactId: "unconsented-research",
+          subject: "Tuesday climbing",
+          body: "Join our climbing campaign.",
+          source: "https://friends.help/pilot",
+          campaign: "nyc-climbing",
+        })).toThrow(/permission/i);
+
+        const irl = await eventsBridgeCommand(w, PRODUCT, {
+          op: "partiful-import",
+          campaign: "nyc-climbing",
+          title: "Tuesday Climbing Night",
+          url: "https://partiful.com/e/tuesdayClimb99",
+          startAt: "2026-12-22T23:00:00Z",
+          city: "New York",
+        });
+        if (irl.op !== "partiful-import") throw new Error("expected partiful-import");
+        await expect(eventsBridgeCommand(w, PRODUCT, {
+          op: "attribute",
+          eventId: irl.event.id,
+          campaign: "nyc-climbing",
+          status: "attended",
+          contactId: "unconsented-research",
+          evidence: "Unconsented person attended",
+          reviewer: REVIEWER,
+        })).rejects.toThrow(/Unconsented research contact/i);
+
+        w.run(PRODUCT, "account", {
+          id: "sms-nyc",
+          channel: "sms",
+          sender: "+12125550100",
+          dailyCap: 5,
+          warmupDay: 5,
+          risk: 0,
+          linkFree: false,
+          suspended: false,
+        });
+        w.run(PRODUCT, "contact", {
+          ...makeContact("pilot-opted-in", "riley@example.test", "+12125550179"),
+          scope: { channel: "sms", campaign: "nyc-climbing" },
+        });
+        const consentedDraft = w.run(PRODUCT, "draft", {
+          id: "sms-consented-1",
+          accountId: "sms-nyc",
+          channel: "sms",
+          kind: "message",
+          contactId: "pilot-opted-in",
+          body: "Opted-in pilot check-in. Reply STOP to opt out.",
+          source: "https://slop.date/pilot",
+          campaign: "nyc-climbing",
+        }) as { fingerprint: string };
+        w.run(PRODUCT, "approve", { id: "sms-consented-1", fingerprint: consentedDraft.fingerprint, reviewer: REVIEWER });
+
+        w.store.transaction(() => {
+          const current = tables.contacts.get("pilot-opted-in");
+          const revoked: Record<string, unknown> = { ...current, basis: "research" };
+          delete revoked.permission;
+          delete revoked.scope;
+          tables.contacts.put("pilot-opted-in", revoked as typeof current, NOW, "consent revoked");
+        });
+        expect(() => cuaHandoffCommand(w, PRODUCT, {
+          op: "prepare",
+          id: "sms-consented-1",
+          fingerprint: consentedDraft.fingerprint,
+          surface: "mac-app",
+          nativeApp: "Messages",
+          previewOnly: true,
+        })).toThrow(/permission/i);
+        expect(() => cuaHandoffCommand(w, PRODUCT, {
+          op: "prepare",
+          id: "sms-consented-1",
+          fingerprint: consentedDraft.fingerprint,
+          surface: "mac-app",
+          nativeApp: "Messages",
+          previewOnly: false,
+        })).toThrow(/permission/i);
+        expect(tables.actions.get("sms-consented-1").state.phase).toBe("Approved");
       } finally {
         w.close();
       }

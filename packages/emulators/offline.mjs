@@ -24,7 +24,7 @@ function resolveWorkers() {
   if (pack) return "1";
   const configured = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10);
   if (Number.isInteger(configured) && configured >= 1) return String(configured);
-  return String(Math.min(4, Math.max(1, availableParallelism())));
+  return String(Math.min(2, Math.max(1, availableParallelism())));
 }
 const program = motion ? [process.execPath, join(root, "packages/emulators/motion.mjs"), process.argv[3]] :
   pilot ? [process.execPath, "--import", register, join(root, "packages/emulators/pilots", process.argv[3] + ".mjs")] :

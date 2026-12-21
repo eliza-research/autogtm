@@ -8,7 +8,7 @@ module impl {
   import { Schema as S } from "effect";
   import { checkAsset, media as inspectMedia } from "./assets.vibe";
   import { active } from "./authority.vibe";
-  import { isSuppressed } from "./contacts.vibe";
+  import { checkPermission, isSuppressed } from "./contacts.vibe";
   import { reserve, settle } from "./dispatch.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
@@ -279,7 +279,7 @@ module impl {
     };
   }
 
-  function checkSuppressionAndStop(tables: Tables, productId: string, packet: Action["packet"]) {
+  function checkSuppressionAndStop(tables: Tables, productId: string, packet: Action["packet"], at: number) {
     requireThat(active(tables, productId), "Global STOP, lockdown or product pause blocks CUA handoff");
     requireThat(!tables.suppressed.find(fingerprint("global:stop")), "Global STOP marker blocks CUA handoff");
     requireThat(!isSuppressed(tables, { [packet.channel]: packet.target }) &&
@@ -287,7 +287,9 @@ module impl {
     "Channel or target is suppressed; CUA handoff blocked");
     if (packet.contactId) {
       const contact = tables.contacts.get(packet.contactId);
-      requireThat(!isSuppressed(tables, contact.profiles), "Recipient contact is suppressed; CUA handoff blocked");
+      requireThat(!contact.minor && !contact.banned && !isSuppressed(tables, contact.profiles),
+        "Recipient contact is suppressed or restricted; CUA handoff blocked");
+      checkPermission(tables, productId, contact, packet.channel, packet.campaign, at, packet);
     }
   }
 
@@ -391,7 +393,7 @@ module impl {
       const at = workspace.now();
       const row = tables.actions.get(input.id);
       const { packet } = row;
-      checkSuppressionAndStop(tables, productId, packet);
+      checkSuppressionAndStop(tables, productId, packet, at);
       requireThat(!row.erased && !!row.reviewedBy && row.fingerprint === input.fingerprint &&
         row.fingerprint === fingerprint(packet) && packet.productId === productId,
       "CUA handoff requires a human-approved action matching the exact SHA-256 fingerprint");

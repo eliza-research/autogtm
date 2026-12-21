@@ -87,6 +87,11 @@ function ConsoleHeader({
                 ? "SIMULATION — 0 LIVE SENDS"
                 : "LIVE LEDGER — APPROVALS ONLY (0 UI SENDS)"}
             </span>
+            {bootstrap.mode.simulated ? (
+              <span className="rounded-full border border-warn/40 bg-warn-wash px-2.5 py-0.5 text-xs font-semibold text-warn">
+                DEMO / REHEARSAL LEDGER — NOT LIVE
+              </span>
+            ) : null}
             <span
               className="rounded-md border border-border bg-muted px-2.5 py-1 font-mono text-xs text-muted-foreground"
               title={bootstrap.dbPath}

@@ -9,7 +9,19 @@ export default project({
     workspace,
     {
       name: "autogtm-browser-dependencies",
-      config: () => ({ optimizeDeps: { include: ["react-dom", "react-dom/client"] } }),
+      config: () => ({
+        optimizeDeps: {
+          include: [
+            "react",
+            "react/jsx-runtime",
+            "react/jsx-dev-runtime",
+            "react-dom",
+            "react-dom/client",
+            "effect",
+            "effect/persistence/KeyValueStore",
+          ],
+        },
+      }),
     },
   ],
 });

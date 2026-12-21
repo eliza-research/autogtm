@@ -14,6 +14,7 @@ module impl {
     suppressionHmacKeyFromEnv,
     type GtmDigestScheme,
   } from "./network-bridge-crypto.vibe";
+  import { looksPrivate } from "./privacy.vibe";
   import { amount, id, label, resultInput, type Action, type Tables } from "./records.vibe";
   import { suppressionExport } from "./suppression-export.vibe";
 
@@ -180,6 +181,11 @@ module impl {
     return parsed.origin;
   }
 
+  function isLoopbackOrigin(origin: string): boolean {
+    const parsed = new URL(origin);
+    return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  }
+
   function resolveBridgeSecret(raw: string | undefined, env: Readonly<Record<string, string | undefined>>): string {
     const secret = raw?.trim() || env.GTM_BRIDGE_SECRET?.trim() || env.NETWORK_GTM_BRIDGE_SECRET?.trim();
     requireThat(hasValidGtmSecret(secret), "GTM_BRIDGE_SECRET must be at least 32 bytes");
@@ -229,12 +235,23 @@ module impl {
     return parsed;
   }
 
-  function assertSupplyDeficitPrivacy(data: typeof supplyDeficitsResponseSchema.Type) {
+  const personalContactPattern = /(?:[^\s@,;<>]+@[a-z0-9.-]+\.[a-z]{2,63}|\+?\d[\d\s().-]{7,18}\d)/iu;
+
+  function assertAggregateLabelClean(value: string | null | undefined, context: string) {
+    if (!value) return;
+    requireThat(!personalContactPattern.test(value) && !looksPrivate(value),
+      context + " must not contain personal or private identifiers");
+  }
+
+  function assertSupplyDeficitPrivacy(data: typeof supplyDeficitsResponseSchema.Type, minK?: number) {
+    const floor = Math.max(GTM_K_ANONYMITY_FLOOR, minK ?? GTM_K_ANONYMITY_FLOOR);
     const k = data.kFloor;
-    requireThat(k >= GTM_K_ANONYMITY_FLOOR, "Supply deficits kFloor must be at least 5");
+    requireThat(k >= floor, "Supply deficits kFloor violates k-anonymity floor");
     for (const d of data.deficits) {
       requireThat(d.activeAdults >= k, "Supply deficit cohort violates k-anonymity floor");
       requireThat(d.waitingAdults === 0 || d.waitingAdults >= k, "Supply deficit waiting count violates k-anonymity floor");
+      requireThat(d.openTicketCount === 0 || d.openTicketCount >= k, "Supply deficit open ticket count violates k-anonymity floor");
+      for (const tag of d.topTags) assertAggregateLabelClean(tag, "Supply deficit tag");
       if (d.loveBalance) {
         for (const count of Object.values(d.loveBalance.byGender)) {
           requireThat(count >= k, "Love gender count violates k-anonymity floor");
@@ -251,18 +268,30 @@ module impl {
     }
     for (const sig of data.supplyGapSignals) {
       requireThat(sig.distinctAdults >= k, "Supply gap signal violates k-anonymity floor");
+      for (const tag of sig.tags) assertAggregateLabelClean(tag, "Supply gap tag");
     }
   }
 
-  function assertAttributionPrivacy(data: typeof attributionSummaryResponseSchema.Type) {
+  function assertAttributionPrivacy(data: typeof attributionSummaryResponseSchema.Type, minK?: number) {
+    const floor = Math.max(GTM_K_ANONYMITY_FLOOR, minK ?? GTM_K_ANONYMITY_FLOOR);
     const k = data.kFloor;
-    requireThat(k >= GTM_K_ANONYMITY_FLOOR, "Attribution summary kFloor must be at least 5");
+    requireThat(k >= floor, "Attribution summary kFloor violates k-anonymity floor");
     for (const row of data.signups) {
       requireThat(row.signups >= k, "Attribution signup bucket violates k-anonymity floor");
+      requireThat(row.adultVerifiedSignups <= row.signups, "Adult verified signups cannot exceed total signups");
       requireThat(row.adultVerifiedSignups === 0 || row.adultVerifiedSignups >= k, "Adult verified signup count violates k-anonymity floor");
+      const unverified = row.signups - row.adultVerifiedSignups;
+      requireThat(row.adultVerifiedSignups === 0 || unverified === 0 || unverified >= k,
+        "Unverified signup remainder violates k-anonymity floor");
+      for (const field of [row.utmSource, row.utmMedium, row.utmCampaign, row.utmContent, row.qrCode, row.mcCode]) {
+        assertAggregateLabelClean(field, "Attribution signup metadata");
+      }
     }
     for (const row of data.funnelEvents) {
       requireThat(row.count >= k, "Funnel event count violates k-anonymity floor");
+      for (const field of [row.utmSource, row.utmMedium, row.utmCampaign, row.utmContent, row.qrBatch, row.ref, row.cta]) {
+        assertAggregateLabelClean(field, "Attribution funnel metadata");
+      }
     }
   }
 
@@ -332,7 +361,7 @@ module impl {
       raw = await bridgeRequest(origin, secret, "GET", GTM_BRIDGE_PATHS.supplyDeficits + (qs ? "?" + qs : ""), undefined, deps);
     }
     const parsed = parse(supplyDeficitsResponseSchema, raw);
-    assertSupplyDeficitPrivacy(parsed);
+    assertSupplyDeficitPrivacy(parsed, input.minK);
 
     const recommendations = parsed.deficits.map(entry => ({
       city: entry.city,
@@ -402,6 +431,8 @@ module impl {
       pagesFetched = 1;
     } else {
       const origin = resolveBridgeOrigin(input.origin, env);
+      requireThat(isLoopbackOrigin(origin) || !!hmacKey,
+        "Remote HTTPS suppression sync requires AUTOGTM_SUPPRESSION_HMAC_KEY or GTM_SUPPRESSION_HMAC_KEY (>= 32 bytes)");
       const secret = resolveBridgeSecret(input.secret, env);
       for (let i = 0; i < maxPages; i++) {
         const params = new URLSearchParams({ limit: String(limit) });
@@ -478,6 +509,11 @@ module impl {
     deps: NetworkSyncDeps,
     env: Readonly<Record<string, string | undefined>>,
   ) {
+    const origin = resolveBridgeOrigin(input.origin, env);
+    const hmacKey = suppressionHmacKeyFromEnv(env);
+    requireThat(isLoopbackOrigin(origin) || !!hmacKey,
+      "Remote HTTPS suppression sync requires AUTOGTM_SUPPRESSION_HMAC_KEY or GTM_SUPPRESSION_HMAC_KEY (>= 32 bytes)");
+
     const initialTables = w.tables(productId);
     const storedCursor = readSyncState(initialTables).suppressionPushCursor;
     const since = input.since ?? storedCursor;
@@ -502,7 +538,6 @@ module impl {
       };
     }
 
-    const origin = resolveBridgeOrigin(input.origin, env);
     const secret = resolveBridgeSecret(input.secret, env);
     const raw = await bridgeRequest(
       origin,
@@ -571,7 +606,7 @@ module impl {
       raw = await bridgeRequest(origin, secret, "GET", GTM_BRIDGE_PATHS.attributionSummary + (qs ? "?" + qs : ""), undefined, deps);
     }
     const parsed = parse(attributionSummaryResponseSchema, raw);
-    assertAttributionPrivacy(parsed);
+    assertAttributionPrivacy(parsed, input.minK);
 
     return w.store.transaction(() => {
       const tables = w.tables(productId);

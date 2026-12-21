@@ -58,6 +58,8 @@ async function follow(name: string, href: string) {
 // spec/app/index.md, "Story: Browse the workspace"
 it("Open a product from the overview, reload, then return home", async () => {
   await open();
+  await expect.element(page.getByRole("note", { name: "Built-in demo fixture notice" })).toBeVisible();
+  expect(document.querySelector('[data-demo-fixture-banner="true"]')?.textContent).toContain("DEMO FIXTURE DATA");
   await expect.element(page.getByRole("main", { name: "Workspace overview" })).toBeVisible();
   expect(document.querySelector('[data-quint="open"]')?.getAttribute("data-story")).toBe('spec/app/index.md, "Story: Browse the workspace"');
   expect(storedView()).toBeNull();

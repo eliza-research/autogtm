@@ -27,7 +27,7 @@ export function ConsoleRoot({
       <div>
         {initialBootstrap ? (
           <div className="flex items-center justify-between border-b border-border bg-card px-4 py-2 text-xs">
-            <span className="text-muted-foreground">Viewing static AutoGTM demo showcase</span>
+            <span className="font-medium text-muted-foreground">Static demo showcase active (built-in fixture figures only — not your SQLite ledger)</span>
             <button
               type="button"
               onClick={() => setShowDemo(false)}
@@ -38,7 +38,7 @@ export function ConsoleRoot({
           </div>
         ) : bootError ? (
           <div role="alert" className="border-b border-destructive bg-destructive-wash px-4 py-2 text-xs text-destructive">
-            Local SQLite console unavailable ({bootError}). Showing static demo workspace.
+            Local SQLite console unavailable ({bootError}). Falling back to built-in static demo fixtures (0 live sends).
           </div>
         ) : null}
         <App runtime={runtime} />

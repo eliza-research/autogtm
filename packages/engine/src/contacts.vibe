@@ -16,7 +16,7 @@ export function links(value:string) {
 
 export const day = 86_400_000;
 const postal = new Set(["email", "sales", "vc", "press", "partners", "creators", "podcast", "referral"]);
-const noSolicitation = new Set(["linkedin", "instagram", "telegram", "whatsapp", "sms", "x", "discord", "slack"]);
+const noSolicitation = new Set(["linkedin", "instagram", "telegram", "whatsapp", "sms", "imessage", "x", "discord", "slack"]);
 const messaging = new Set([...postal, ...noSolicitation, "facebook", "threads", "bluesky", "youtube", "reddit",
   "pinterest", "mastodon", "github", "newsletter", "community", "producthunt", "tiktok"]);
 const address = /^[^\s@,;<>]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
@@ -35,7 +35,7 @@ function priorKey(channel: string, raw: string): string {
     const [local, domain] = value.split("@");
     return "email:" + (domain === "gmail.com" ? local.split("+")[0].replaceAll(".", "") + "@" + domain : value);
   }
-  if (channel === "sms" || channel === "whatsapp") return "phone:" + value.replace(/\D/g, "");
+  if (channel === "sms" || channel === "whatsapp" || channel === "imessage") return "phone:" + value.replace(/\D/g, "");
   const link = URL.parse(value);
   if (link) value = link.hostname.replace(/^www\./, "").replace(/^twitter\.com$/, "x.com") + link.pathname.replace(/\/+$/, "");
   return channel + ":" + value.replace(/^@/, "").replace(/^(?:x\.com|instagram\.com|linkedin\.com\/in)\//, "");

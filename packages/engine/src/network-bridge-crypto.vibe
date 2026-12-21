@@ -48,7 +48,7 @@ module impl {
 
   export function bridgeChannelFor(channel: string): GtmSuppressionChannel | undefined {
     const lower = channel.trim().toLowerCase();
-    if (lower === "sms" || lower === "whatsapp" || lower === "phone" || lower === "phone_hash") return "phone";
+    if (lower === "sms" || lower === "whatsapp" || lower === "imessage" || lower === "phone" || lower === "phone_hash") return "phone";
     if (["email", "sales", "vc", "press", "partners", "creators", "podcast", "referral", "email_hash"].includes(lower)) return "email";
     return undefined;
   }
@@ -149,27 +149,24 @@ module impl {
   export function verifyGtmBridgeAuth(
     secret: string | undefined,
     req: { method: string; path: string; headers: { get(name: string): string | null }; body: string; nowS?: number },
-  ): { ok: true; mode: "hmac"; id: string } | { ok: true; mode: "bearer" } | { ok: false; reason: "no_secret" | "missing" | "stale" | "bad_signature" | "unauthorized" } {
+  ): { ok: true; mode: "hmac"; id: string } | { ok: false; reason: "no_secret" | "missing" | "stale" | "bad_signature" | "unauthorized" } {
     if (!hasValidGtmSecret(secret)) return { ok: false, reason: "no_secret" };
     const rawTs = req.headers.get(GTM_BRIDGE_TS_HEADER);
     const id = req.headers.get(GTM_BRIDGE_ID_HEADER);
     const sig = req.headers.get(GTM_BRIDGE_SIG_HEADER);
-    if (rawTs !== null || id !== null || sig !== null) {
-      if (!rawTs || !TS_RE.test(rawTs) || !id || /[\r\n]/.test(id) || !sig || !DIGEST_HEX_RE.test(sig)) {
-        return { ok: false, reason: "missing" };
-      }
-      const ts = Number(rawTs);
-      const now = req.nowS ?? Math.floor(Date.now() / 1000);
-      if (!Number.isFinite(now) || Math.abs(now - ts) > GTM_BRIDGE_MAX_SKEW_S) {
-        return { ok: false, reason: "stale" };
-      }
-      const want = hmacHex(secret, gtmBridgeCanonical(req.method, req.path, ts, id, req.body));
-      return constantTimeEqual(want, sig) ? { ok: true, mode: "hmac", id } : { ok: false, reason: "bad_signature" };
+    if (rawTs === null && id === null && sig === null) {
+      return { ok: false, reason: "unauthorized" };
     }
-    const auth = req.headers.get("authorization") ?? "";
-    const bearer = /^Bearer\s+(.+)$/i.exec(auth);
-    if (!bearer) return { ok: false, reason: "unauthorized" };
-    return constantTimeEqual(bearer[1].trim(), secret) ? { ok: true, mode: "bearer" } : { ok: false, reason: "unauthorized" };
+    if (!rawTs || !TS_RE.test(rawTs) || !id || /[\r\n]/.test(id) || !sig || !DIGEST_HEX_RE.test(sig)) {
+      return { ok: false, reason: "missing" };
+    }
+    const ts = Number(rawTs);
+    const now = req.nowS ?? Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(now) || Math.abs(now - ts) > GTM_BRIDGE_MAX_SKEW_S) {
+      return { ok: false, reason: "stale" };
+    }
+    const want = hmacHex(secret, gtmBridgeCanonical(req.method, req.path, ts, id, req.body));
+    return constantTimeEqual(want, sig) ? { ok: true, mode: "hmac", id } : { ok: false, reason: "bad_signature" };
   }
 }
 

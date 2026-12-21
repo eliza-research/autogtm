@@ -445,6 +445,7 @@ it("renders operator safety banner, switches products, approves/rejects drafts, 
   );
 
   await expect.element(page.getByText("SIMULATION — 0 LIVE SENDS")).toBeVisible();
+  await expect.element(page.getByText("DEMO / REHEARSAL LEDGER — NOT LIVE")).toBeVisible();
   expect(document.querySelectorAll("main").length).toBe(1);
   await expect.element(page.getByText("2d06a46aa5f05869055524aaa77d028f09f7ebd0f15de66931779cd626e8b4f1")).toBeVisible();
 

@@ -13,7 +13,8 @@ import {
   type GojiberryWaveSlot,
   type GojiberryWowTracker,
 } from "../src/console/gojiberry-types.ts";
-import { readAccountRosterFromDb } from "./hq-roster.ts";
+import { hasVerifiedCuaScreenshot, readAccountRosterFromDb } from "./hq-roster.ts";
+import { readTriageFromDb } from "./hq-triage.ts";
 import { bool, isRecord, num, optBool, optNum, optStr, str, strList } from "./ledger-reader.ts";
 
 const BURST_DEDUP_MS = 5_000;
@@ -418,11 +419,16 @@ function buildApprovalQueue(
   );
 }
 
-function parseCuaActions(docs: readonly Record<string, unknown>[], productId: string): GojiberryCuaAction[] {
+function parseCuaActions(
+  docs: readonly Record<string, unknown>[],
+  dbPath: string,
+  productId: string,
+): GojiberryCuaAction[] {
   return docs
     .map((doc): GojiberryCuaAction => {
       const actionId = str(doc.actionId);
       const screenshotPath = optStr(doc.screenshotPath);
+      const verifiedScreenshot = hasVerifiedCuaScreenshot(dbPath, productId, screenshotPath);
       return {
         actionId,
         projectId: str(doc.projectId),
@@ -441,7 +447,7 @@ function parseCuaActions(docs: readonly Record<string, unknown>[], productId: st
         stopBeforeButton: str(doc.stopBeforeButton, "Send"),
         status: str(doc.status, "issued"),
         screenshotPath,
-        screenshotUrl: screenshotPath
+        screenshotUrl: verifiedScreenshot
           ? `/api/console/products/${encodeURIComponent(productId)}/gojiberry/cua/${encodeURIComponent(actionId)}/screenshot`
           : null,
         replyText: optStr(doc.replyText),
@@ -462,7 +468,7 @@ export function readGojiberrySnapshot(dbPath: string, productId: string): Gojibe
     const waves = parseWaves(readCollectionDocs(db, productId, "gojiberry-company-wave"));
     const warmTouches = parseWarmTouches(readCollectionDocs(db, productId, "gojiberry-warm-touch"));
     const contentQueue = parseContentQueue(readCollectionDocs(db, productId, "gojiberry-content"));
-    const cuaActions = parseCuaActions(readCollectionDocs(db, productId, "gojiberry-cua-action"), productId);
+    const cuaActions = parseCuaActions(readCollectionDocs(db, productId, "gojiberry-cua-action"), dbPath, productId);
     const wow = parseWow(readCollectionDocs(db, productId, "gojiberry-wow"));
     const pixelDocs = readCollectionDocs(db, productId, "pixel-event-log");
     const actionDocs = readCollectionDocs(db, productId, "action");
@@ -509,6 +515,7 @@ export function readGojiberrySnapshot(dbPath: string, productId: string): Gojibe
       approvalQueue,
       cuaActions,
       accountRoster: readAccountRosterFromDb(dbPath, productId),
+      triageItems: readTriageFromDb(dbPath, productId),
     };
   } finally {
     db.close();

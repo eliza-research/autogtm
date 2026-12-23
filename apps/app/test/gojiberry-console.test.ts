@@ -19,6 +19,8 @@ import {
   type ConsoleMutationResponse,
   type DomainCheckResponse,
   type DomainsAuditResponse,
+  type InboxTriageListResponse,
+  type InboxTriageMutationResponse,
   type ProductDetail,
   type SyncedMeetingsResponse,
 } from "../src/console/types.ts";
@@ -46,6 +48,16 @@ function seedGojiberryConsoleLedger(dbPath: string, cacheDir: string): void {
         screenshotPath: "screenshots/alpha-phone/staged.png",
         notes: "Staged pre-filled Gmail compose before Send",
       });
+      const legacy = nextActionCommand(workspace, { projectId: "meat-proxy" });
+      if (legacy.packet) {
+        recordOutcomeCommand(workspace, {
+          projectId: "meat-proxy",
+          actionId: legacy.packet.actionId,
+          status: "staged_ready_for_click",
+          screenshotPath: "/tmp/legacy-outside-sandbox-screenshot.png",
+          notes: "Legacy path outside allowed ledgerDir/screenshots/<productId>/ sandbox",
+        });
+      }
     } finally {
       workspace.close();
     }
@@ -204,19 +216,29 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(alpha.gojiberry?.variantMetrics.length).toBeGreaterThanOrEqual(2);
     expect(alpha.gojiberry?.cuaActions.some((a) => a.status === "staged_ready_for_click" && a.platform === "gmail")).toBe(true);
 
-    const screenshotUrl = alpha.gojiberry?.cuaActions.find((a) => a.screenshotPath === "screenshots/alpha-phone/staged.png")?.screenshotUrl;
-    if (!screenshotUrl) throw new Error("No staged screenshot");
+    const stagedBeforeFile = alpha.gojiberry?.cuaActions.find((a) => a.screenshotPath === "screenshots/alpha-phone/staged.png");
+    expect(stagedBeforeFile).toBeTruthy();
+    expect(stagedBeforeFile?.screenshotUrl).toBeNull();
+
     const folder = join(dir, "screenshots", "alpha-phone");
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const image = join(folder, "staged.png");
     const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
     writeFileSync(image, bytes, { mode: 0o600 });
+    const alphaWithFile = (await (await fetch(`${server.origin}/api/console/products/alpha-phone`)).json()) as ProductDetail;
+    const screenshotUrl = alphaWithFile.gojiberry?.cuaActions.find((a) => a.screenshotPath === "screenshots/alpha-phone/staged.png")?.screenshotUrl;
+    if (!screenshotUrl) throw new Error("Expected verified staged screenshotUrl");
     const staged = await fetch(server.origin + screenshotUrl);
     expect(staged.status).toBe(200);
     expect(Buffer.from(await staged.arrayBuffer())).toEqual(bytes);
+
     const outside = join(dir, "outside.png");
     renameSync(image, outside);
     symlinkSync(outside, image);
+    const alphaWithSymlink = (await (await fetch(`${server.origin}/api/console/products/alpha-phone`)).json()) as ProductDetail;
+    expect(
+      alphaWithSymlink.gojiberry?.cuaActions.find((a) => a.screenshotPath === "screenshots/alpha-phone/staged.png")?.screenshotUrl,
+    ).toBeNull();
     expect((await fetch(server.origin + screenshotUrl)).status).toBe(404);
 
     const meatRes = await fetch(`${server.origin}/api/console/products/meat-proxy`);
@@ -224,6 +246,9 @@ describe("Gojiberry v2 operator console bridge", () => {
     const meat = (await meatRes.json()) as ProductDetail;
     expect(meat.gojiberry?.hasData).toBe(true);
     expect(meat.gojiberry?.signals.length).toBeGreaterThanOrEqual(2);
+    const legacyAction = meat.gojiberry?.cuaActions.find((a) => a.screenshotPath === "/tmp/legacy-outside-sandbox-screenshot.png");
+    expect(legacyAction).toBeTruthy();
+    expect(legacyAction?.screenshotUrl).toBeNull();
 
     const networkRes = await fetch(`${server.origin}/api/console/products/the-network-vip`);
     expect(networkRes.status).toBe(200);
@@ -406,9 +431,11 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(first.autoSend).toBe(false);
     expect(first.liveSends).toBe(0);
     expect(first.domains.map((d) => d.domain)).toEqual([
+      "alphacompute.ai",
       "alphaphone.dev",
       "ntwrk.party",
       "meatproxy.app",
+      "meatproxy.help",
       "slop.cash",
       "slop.tech",
       "nubs.site",
@@ -420,7 +447,7 @@ describe("Gojiberry v2 operator console bridge", () => {
       "google-workspace-gmail",
     ]);
     const callsAfterFirst = domainAuditCalls;
-    expect(callsAfterFirst).toBe(6);
+    expect(callsAfterFirst).toBe(8);
 
     const cachedRes = await fetch(`${server.origin}/api/console/domains`);
     expect(cachedRes.status).toBe(200);
@@ -676,4 +703,113 @@ describe("Gojiberry v2 operator console bridge", () => {
     );
     expect(conflicting.map(c => [c.status, c.approvalItem])).toEqual([["held", null], ["held", null]]);
   });
+
+  it("manages cross-platform Replies & Triage over GET/POST /api/console/triage with dedup, STOP hints, and secret rejection", async () => {
+    if (!server) throw new Error("Bridge server not started");
+
+    expect((await fetch(`${server.origin}/api/console/triage?projectId=missing`)).status).toBe(404);
+    expect((await fetch(`${server.origin}/api/console/triage?platform=bogus`)).status).toBe(400);
+    expect((await fetch(`${server.origin}/api/console/triage?projectId=alpha-phone&projectId=slop-cash`)).status).toBe(400);
+
+    const seedRes = await fetch(`${server.origin}/api/console/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "seed-demo", projectId: "alpha-phone" }),
+    });
+    expect(seedRes.status).toBe(200);
+    const seeded = (await seedRes.json()) as InboxTriageMutationResponse;
+    expect(seeded.ok).toBe(true);
+    expect(seeded.armed).toBe(false);
+    expect(seeded.autoSend).toBe(false);
+    expect(seeded.liveSends).toBe(0);
+    expect(seeded.sends).toBe(0);
+    expect(seeded.zeroSecretsVerified).toBe(true);
+    expect(seeded.items.length).toBeGreaterThanOrEqual(3);
+
+    const upsertRes = await fetch(`${server.origin}/api/console/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "email",
+        threadKey: "gmail:api-triage-thread-1",
+        senderName: "Dana Brooks",
+        senderHandle: "dana.brooks@fieldops.example",
+        subject: "Re: Rugged Android field pilot",
+        snippet: "Can we test 5 handhelds next week?",
+        status: "needs_reply",
+        priority: "urgent",
+        suggestedReply: "Hi Dana — happy to set up a 15-minute walkthrough.",
+      }),
+    });
+    expect(upsertRes.status).toBe(200);
+    const upserted = (await upsertRes.json()) as InboxTriageMutationResponse;
+    expect(upserted.item?.status).toBe("needs_reply");
+    expect(upserted.stopFenceHint).toBeNull();
+    const createdId = upserted.item?.id;
+    if (!createdId) throw new Error("Expected created triage item id");
+
+    const dedupRes = await fetch(`${server.origin}/api/console/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "email",
+        threadKey: "GMAIL:API-TRIAGE-THREAD-1",
+        senderName: "Dana Brooks",
+        senderHandle: "dana.brooks@fieldops.example",
+        subject: "Re: Rugged Android field pilot",
+        snippet: "Updated: our ops director wants to join too.",
+        status: "hot_update",
+      }),
+    });
+    expect(dedupRes.status).toBe(200);
+    const deduped = (await dedupRes.json()) as InboxTriageMutationResponse;
+    expect(deduped.item?.id).toBe(createdId);
+    expect(deduped.item?.status).toBe("hot_update");
+
+    const stopRes = await fetch(`${server.origin}/api/console/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "update",
+        id: createdId,
+        projectId: "alpha-phone",
+        status: "closed_stop",
+      }),
+    });
+    expect(stopRes.status).toBe(200);
+    const stopped = (await stopRes.json()) as InboxTriageMutationResponse;
+    expect(stopped.item?.status).toBe("closed_stop");
+    expect(stopped.stopFenceHint).toMatchObject({
+      kind: "email",
+      target: "dana.brooks@fieldops.example",
+      domain: "fieldops.example",
+      action: "suppress_and_fence",
+    });
+
+    const secretRes = await fetch(`${server.origin}/api/console/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "update",
+        id: createdId,
+        projectId: "alpha-phone",
+        notes: "api_key=sk-supersecret1234567890",
+      }),
+    });
+    expect(secretRes.status).toBe(400);
+
+    const listRes = await fetch(`${server.origin}/api/console/triage?projectId=alpha-phone&platform=email&status=closed_stop`);
+    expect(listRes.status).toBe(200);
+    const listed = (await listRes.json()) as InboxTriageListResponse;
+    expect(listed.ok).toBe(true);
+    expect(listed.liveSends).toBe(0);
+    expect(listed.items.some((item) => item.id === createdId)).toBe(true);
+
+    const detail = (await (await fetch(`${server.origin}/api/console/products/alpha-phone`)).json()) as ProductDetail;
+    expect(detail.gojiberry?.triageItems?.some((item) => item.id === createdId)).toBe(true);
+  }, 60_000);
 });

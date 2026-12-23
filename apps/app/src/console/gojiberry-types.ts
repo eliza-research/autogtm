@@ -302,6 +302,137 @@ export interface GojiberrySnapshot {
   approvalQueue: GojiberryApprovalItem[];
   cuaActions: GojiberryCuaAction[];
   accountRoster?: AccountRosterEntry[];
+  triageItems?: InboxTriageItem[];
+}
+
+export type TriagePlatform =
+  | "email"
+  | "x"
+  | "discord"
+  | "telegram"
+  | "imessage"
+  | "linkedin"
+  | "reddit"
+  | "github";
+
+export type TriageStatus =
+  | "needs_reply"
+  | "open"
+  | "waiting_on_them"
+  | "hot_update"
+  | "seen"
+  | "closed_stop";
+
+export type TriagePriority = "urgent" | "high" | "normal" | "low";
+
+export interface TriageStopFenceHint {
+  kind: "email" | "domain";
+  target: string;
+  domain: string;
+  action: "suppress_and_fence";
+  note: string;
+}
+
+export interface InboxTriageItem {
+  id: string;
+  projectId: string;
+  platform: TriagePlatform;
+  threadKey: string;
+  senderName: string;
+  senderHandle: string;
+  subject: string;
+  snippet: string;
+  status: TriageStatus;
+  priority: TriagePriority;
+  lastMessageAt: number;
+  suggestedReply: string | null;
+  notes: string | null;
+  stopFenceHint: TriageStopFenceHint | null;
+  updatedAt: number;
+}
+
+export interface InboxTriageSummary {
+  total: number;
+  needsReply: number;
+  open: number;
+  hotUpdate: number;
+  waitingOnThem: number;
+  seen: number;
+  closedStop: number;
+  actionable: number;
+  byStatus: Record<TriageStatus, number>;
+  byPlatform: Record<TriagePlatform, number>;
+  byPriority: Record<TriagePriority, number>;
+}
+
+export interface InboxTriageListResponse {
+  ok: true;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroSecretsVerified: true;
+  projectId: string | null;
+  summary: InboxTriageSummary;
+  items: InboxTriageItem[];
+}
+
+export interface UpsertInboxTriageInput {
+  op: "upsert";
+  id?: string;
+  projectId: string;
+  platform: TriagePlatform;
+  threadKey: string;
+  senderName: string;
+  senderHandle: string;
+  subject: string;
+  snippet: string;
+  status?: TriageStatus;
+  priority?: TriagePriority;
+  lastMessageAt?: number;
+  suggestedReply?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateInboxTriageInput {
+  op: "update";
+  id: string;
+  projectId?: string;
+  status?: TriageStatus;
+  priority?: TriagePriority;
+  senderName?: string;
+  senderHandle?: string;
+  subject?: string;
+  snippet?: string;
+  lastMessageAt?: number;
+  suggestedReply?: string | null;
+  notes?: string | null;
+}
+
+export interface SeedDemoInboxTriageInput {
+  op: "seed-demo";
+  projectId?: string;
+}
+
+export type InboxTriageMutationInput =
+  | UpsertInboxTriageInput
+  | UpdateInboxTriageInput
+  | SeedDemoInboxTriageInput;
+
+export interface InboxTriageMutationResponse {
+  ok: true;
+  op: "upsert" | "update" | "seed-demo";
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroSecretsVerified: true;
+  projectId: string | null;
+  item?: InboxTriageItem | null;
+  stopFenceHint?: TriageStopFenceHint | null;
+  seededCount?: number;
+  summary: InboxTriageSummary;
+  items: InboxTriageItem[];
 }
 
 export type DomainDeliverabilityGrade = "A+" | "A" | "B" | "C" | "D" | "F";

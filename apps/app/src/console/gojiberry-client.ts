@@ -23,10 +23,18 @@ import {
   type GojiberryWaveSlot,
   type GojiberryWowTracker,
   type HqPlaybooksSnapshot,
+  type InboxTriageItem,
+  type InboxTriageListResponse,
+  type InboxTriageMutationResponse,
+  type InboxTriageSummary,
   type ProviderDnsRecordBlueprint,
   type ProviderSetupBlueprint,
   type SyncedFounderMeeting,
   type SyncedMeetingsResponse,
+  type TriagePlatform,
+  type TriagePriority,
+  type TriageStatus,
+  type TriageStopFenceHint,
 } from "./gojiberry-types.ts";
 
 function isRec(value: unknown): value is Record<string, unknown> {
@@ -457,6 +465,7 @@ export function decodeGojiberrySnapshot(raw: unknown): GojiberrySnapshot | undef
     approvalQueue: decodeApprovalQueue(raw.approvalQueue),
     cuaActions: decodeCuaActions(raw.cuaActions),
     accountRoster: decodeAccountRosterList(raw.accountRoster),
+    triageItems: decodeInboxTriageList(raw.triageItems),
   };
 }
 
@@ -645,5 +654,209 @@ export function decodeSyncedMeetingsResponse(raw: unknown): SyncedMeetingsRespon
     autoSend: false,
     liveSends: 0,
     meetings,
+  };
+}
+
+function decodeTriagePlatform(value: unknown): TriagePlatform {
+  if (
+    value === "email" ||
+    value === "x" ||
+    value === "discord" ||
+    value === "telegram" ||
+    value === "imessage" ||
+    value === "linkedin" ||
+    value === "reddit" ||
+    value === "github"
+  ) {
+    return value;
+  }
+  return "email";
+}
+
+function decodeTriageStatus(value: unknown): TriageStatus {
+  if (
+    value === "needs_reply" ||
+    value === "open" ||
+    value === "waiting_on_them" ||
+    value === "hot_update" ||
+    value === "seen" ||
+    value === "closed_stop"
+  ) {
+    return value;
+  }
+  return "open";
+}
+
+function decodeTriagePriority(value: unknown): TriagePriority {
+  if (value === "urgent" || value === "high" || value === "low") return value;
+  return "normal";
+}
+
+function decodeTriageStopFenceHint(raw: unknown): TriageStopFenceHint | null {
+  if (!isRec(raw)) return null;
+  const target = str(raw.target);
+  const domain = str(raw.domain);
+  const note = str(raw.note);
+  if (!target || !domain || !note) return null;
+  return {
+    kind: raw.kind === "domain" ? "domain" : "email",
+    target,
+    domain,
+    action: "suppress_and_fence",
+    note,
+  };
+}
+
+export function decodeInboxTriageItem(raw: unknown): InboxTriageItem | null {
+  if (!isRec(raw)) return null;
+  const id = str(raw.id);
+  const projectId = str(raw.projectId);
+  if (!id || !projectId) return null;
+  return {
+    id,
+    projectId,
+    platform: decodeTriagePlatform(raw.platform),
+    threadKey: str(raw.threadKey, id),
+    senderName: str(raw.senderName, "Unknown"),
+    senderHandle: str(raw.senderHandle),
+    subject: str(raw.subject, "(No subject)"),
+    snippet: str(raw.snippet),
+    status: decodeTriageStatus(raw.status),
+    priority: decodeTriagePriority(raw.priority),
+    lastMessageAt: num(raw.lastMessageAt),
+    suggestedReply: optStr(raw.suggestedReply),
+    notes: optStr(raw.notes),
+    stopFenceHint: decodeTriageStopFenceHint(raw.stopFenceHint),
+    updatedAt: num(raw.updatedAt),
+  };
+}
+
+export function decodeInboxTriageList(raw: unknown): InboxTriageItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(decodeInboxTriageItem).filter((item): item is InboxTriageItem => item !== null);
+}
+
+export function computeClientTriageSummary(items: readonly InboxTriageItem[]): InboxTriageSummary {
+  const byStatus: Record<TriageStatus, number> = {
+    needs_reply: 0,
+    open: 0,
+    waiting_on_them: 0,
+    hot_update: 0,
+    seen: 0,
+    closed_stop: 0,
+  };
+  const byPlatform: Record<TriagePlatform, number> = {
+    email: 0,
+    x: 0,
+    discord: 0,
+    telegram: 0,
+    imessage: 0,
+    linkedin: 0,
+    reddit: 0,
+    github: 0,
+  };
+  const byPriority: Record<TriagePriority, number> = {
+    urgent: 0,
+    high: 0,
+    normal: 0,
+    low: 0,
+  };
+  for (const item of items) {
+    byStatus[item.status] += 1;
+    byPlatform[item.platform] += 1;
+    byPriority[item.priority] += 1;
+  }
+  return {
+    total: items.length,
+    needsReply: byStatus.needs_reply,
+    open: byStatus.open,
+    hotUpdate: byStatus.hot_update,
+    waitingOnThem: byStatus.waiting_on_them,
+    seen: byStatus.seen,
+    closedStop: byStatus.closed_stop,
+    actionable: byStatus.needs_reply + byStatus.open + byStatus.hot_update,
+    byStatus,
+    byPlatform,
+    byPriority,
+  };
+}
+
+function decodeTriageSummary(raw: unknown, fallbackItems: readonly InboxTriageItem[]): InboxTriageSummary {
+  const fallback = computeClientTriageSummary(fallbackItems);
+  if (!isRec(raw)) return fallback;
+  const rawStatus = isRec(raw.byStatus) ? raw.byStatus : {};
+  const rawPlatform = isRec(raw.byPlatform) ? raw.byPlatform : {};
+  const rawPriority = isRec(raw.byPriority) ? raw.byPriority : {};
+  const byStatus: Record<TriageStatus, number> = {
+    needs_reply: num(rawStatus.needs_reply, fallback.byStatus.needs_reply),
+    open: num(rawStatus.open, fallback.byStatus.open),
+    waiting_on_them: num(rawStatus.waiting_on_them, fallback.byStatus.waiting_on_them),
+    hot_update: num(rawStatus.hot_update, fallback.byStatus.hot_update),
+    seen: num(rawStatus.seen, fallback.byStatus.seen),
+    closed_stop: num(rawStatus.closed_stop, fallback.byStatus.closed_stop),
+  };
+  return {
+    total: num(raw.total, fallback.total),
+    needsReply: num(raw.needsReply, byStatus.needs_reply),
+    open: num(raw.open, byStatus.open),
+    hotUpdate: num(raw.hotUpdate, byStatus.hot_update),
+    waitingOnThem: num(raw.waitingOnThem, byStatus.waiting_on_them),
+    seen: num(raw.seen, byStatus.seen),
+    closedStop: num(raw.closedStop, byStatus.closed_stop),
+    actionable: num(raw.actionable, byStatus.needs_reply + byStatus.open + byStatus.hot_update),
+    byStatus,
+    byPlatform: {
+      email: num(rawPlatform.email, fallback.byPlatform.email),
+      x: num(rawPlatform.x, fallback.byPlatform.x),
+      discord: num(rawPlatform.discord, fallback.byPlatform.discord),
+      telegram: num(rawPlatform.telegram, fallback.byPlatform.telegram),
+      imessage: num(rawPlatform.imessage, fallback.byPlatform.imessage),
+      linkedin: num(rawPlatform.linkedin, fallback.byPlatform.linkedin),
+      reddit: num(rawPlatform.reddit, fallback.byPlatform.reddit),
+      github: num(rawPlatform.github, fallback.byPlatform.github),
+    },
+    byPriority: {
+      urgent: num(rawPriority.urgent, fallback.byPriority.urgent),
+      high: num(rawPriority.high, fallback.byPriority.high),
+      normal: num(rawPriority.normal, fallback.byPriority.normal),
+      low: num(rawPriority.low, fallback.byPriority.low),
+    },
+  };
+}
+
+export function decodeInboxTriageListResponse(raw: unknown): InboxTriageListResponse {
+  const doc = isRec(raw) ? raw : {};
+  const items = decodeInboxTriageList(doc.items);
+  return {
+    ok: true,
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    zeroSecretsVerified: true,
+    projectId: optStr(doc.projectId),
+    summary: decodeTriageSummary(doc.summary, items),
+    items,
+  };
+}
+
+export function decodeInboxTriageMutationResponse(raw: unknown): InboxTriageMutationResponse {
+  const doc = isRec(raw) ? raw : {};
+  const items = decodeInboxTriageList(doc.items);
+  const op = doc.op === "seed-demo" ? "seed-demo" : doc.op === "upsert" ? "upsert" : "update";
+  return {
+    ok: true,
+    op,
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    zeroSecretsVerified: true,
+    projectId: optStr(doc.projectId),
+    item: decodeInboxTriageItem(doc.item),
+    stopFenceHint: decodeTriageStopFenceHint(doc.stopFenceHint),
+    ...(typeof doc.seededCount === "number" ? { seededCount: doc.seededCount } : {}),
+    summary: decodeTriageSummary(doc.summary, items),
+    items,
   };
 }

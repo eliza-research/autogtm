@@ -11,6 +11,7 @@ module impl {
   import { verifyEmailsCommand } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
   import { signalsCommand } from "./gojiberry-signals.vibe";
+  import { TRIAGE_PLATFORMS, TRIAGE_PRIORITIES, TRIAGE_STATUSES, triageCommand } from "./inbox-triage.vibe";
   import { parse, requireThat } from "./ledger.vibe";
   import { pixelEventsCommand } from "./pixel-intent.vibe";
   import { approvalQueueCommand, projectsCommand } from "./project-sync.vibe";
@@ -44,6 +45,7 @@ module impl {
     "gtm_accounts",
     "gtm_verify_email",
     "gtm_research_account",
+    "gtm_triage",
   ] as const;
 
   const toolNameSchema = S.Literals(GOJIBERRY_MCP_TOOLS);
@@ -279,18 +281,21 @@ module impl {
     },
     {
       name: "gtm_verify_email",
-      description: "Verify email addresses locally (syntax, disposable domain, role inbox, live DNS MX) or audit a sending domain's MX/SPF/DMARC/DKIM deliverability grade (A+ to F) with copy-paste DNS fixes (0 sends).",
+      description: "Verify email addresses locally (syntax, disposable domain, role inbox, live DNS MX), audit a sending domain's MX/SPF/DMARC/DKIM deliverability grade (A+ to F) with copy-paste DNS fixes, or infer company email naming patterns from known contacts with zero external credits (0 sends).",
       annotations: { readOnlyHint: true, openWorldHint: true, destructiveHint: false },
       inputSchema: {
         type: "object",
         properties: {
-          op: { type: "string", enum: ["verify-email", "check-domain"] },
+          op: { type: "string", enum: ["verify-email", "check-domain", "infer-pattern"] },
           email: { type: "string" },
           emails: { type: "array", items: { type: "string" } },
           checkMx: { type: "boolean" },
           domain: { type: "string" },
           dkimSelector: { type: "string" },
           dkimSelectors: { type: "array", items: { type: "string" } },
+          knownEmails: { type: "array", items: { type: "string" } },
+          targetFirstName: { type: "string" },
+          targetLastName: { type: "string" },
         },
         additionalProperties: false,
       },
@@ -317,6 +322,34 @@ module impl {
         additionalProperties: false,
       },
     },
+    {
+      name: "gtm_triage",
+      description: "Track cross-platform inbox replies and updates in SQLite (email, x, discord, telegram, imessage, linkedin, reddit, github) with thread deduplication, status transitions, STOP fence hints, and un-sent suggested reply drafts. Rejects secrets and performs 0 live sends.",
+      annotations: mutationAnnotations,
+      inputSchema: {
+        type: "object",
+        properties: {
+          op: { type: "string", enum: ["list", "upsert", "update", "summary", "seed-demo"] },
+          id: { type: "string" },
+          projectId: { type: "string" },
+          productId: { type: "string" },
+          platform: { type: "string", enum: [...TRIAGE_PLATFORMS] },
+          threadKey: { type: "string" },
+          senderName: { type: "string" },
+          senderHandle: { type: "string" },
+          subject: { type: "string" },
+          snippet: { type: "string" },
+          status: { type: "string", enum: [...TRIAGE_STATUSES] },
+          priority: { type: "string", enum: [...TRIAGE_PRIORITIES] },
+          lastMessageAt: { type: "integer" },
+          suggestedReply: { type: ["string", "null"] },
+          notes: { type: ["string", "null"] },
+          query: { type: "string" },
+          limit: { type: "integer" },
+        },
+        additionalProperties: false,
+      },
+    },
   ];
 
   // spec/engine/index.md, "Story: Freeze and isolate products"
@@ -326,11 +359,12 @@ module impl {
     const scope = selected ?? args.projectId ?? args.productId;
     requireThat((args.projectId === undefined || args.projectId === scope) &&
       (args.productId === undefined || args.productId === scope), "Conflicting project IDs for the selected project");
-    if (name === "gtm_next_action" || name === "gtm_record_outcome" || name === "gtm_accounts") {
+    if (name === "gtm_next_action" || name === "gtm_record_outcome" || name === "gtm_accounts" || name === "gtm_triage") {
       if (scope !== undefined) workspace.tables(parse(id, scope));
       const { projectId: _project, productId: _product, ...input } = args;
       const request = scope === undefined ? input : { ...input, projectId: scope };
       if (name === "gtm_accounts") return accountsCommand(workspace, request);
+      if (name === "gtm_triage") return triageCommand(workspace, request);
       return name === "gtm_next_action" ? nextActionCommand(workspace, request) : recordOutcomeCommand(workspace, request);
     }
     if (name === "gtm_projects") {

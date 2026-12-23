@@ -25,9 +25,11 @@ export interface DefaultHqDomainMeta {
 }
 
 export const DEFAULT_HQ_DOMAINS: readonly DefaultHqDomainMeta[] = [
+  { domain: "alphacompute.ai", projectId: "alpha-phone", projectLabel: "Alpha Phone", owner: "nubs" },
   { domain: "alphaphone.dev", projectId: "alpha-phone", projectLabel: "Alpha Phone", owner: "nubs" },
   { domain: "ntwrk.party", projectId: "the-network-vip", projectLabel: "The Network", owner: "nubs" },
   { domain: "meatproxy.app", projectId: "meat-proxy", projectLabel: "Meat Proxy", owner: "nubs" },
+  { domain: "meatproxy.help", projectId: "meat-proxy", projectLabel: "Meat Proxy", owner: "nubs" },
   { domain: "slop.cash", projectId: "slop-cash", projectLabel: "Slop.cash", owner: "shaw" },
   { domain: "slop.tech", projectId: "slop-tech", projectLabel: "Slop.tech", owner: "shaw" },
   { domain: "nubs.site", projectId: null, projectLabel: "Personal", owner: "nubs" },

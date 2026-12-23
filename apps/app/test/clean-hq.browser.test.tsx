@@ -10,9 +10,11 @@ import {
   type ConsoleMutationResponse,
   type DomainAuditItem,
   type GojiberrySnapshot,
+  type InboxTriageItem,
   type ProductDetail,
   type SyncedFounderMeeting,
 } from "../src/console/types.ts";
+import { computeClientTriageSummary } from "../src/console/gojiberry-client.ts";
 
 const mounted: { container: HTMLDivElement; root: Root }[] = [];
 
@@ -674,7 +676,9 @@ function makeCleanHqFixtures() {
   });
 
   const domains: DomainAuditItem[] = [
-    makeDomainAudit("alphaphone.dev", "Alpha Phone", "nubs", "Google Workspace", "A+", 96),
+    makeDomainAudit("alphacompute.ai", "Alpha Phone", "nubs", "Google Workspace", "A+", 96),
+    makeDomainAudit("alphaphone.dev", "Alpha Phone", "nubs", "Cloudflare Email Routing", "B", 70),
+    makeDomainAudit("meatproxy.help", "Meat Proxy", "nubs", "Not configured", "F", 0),
     makeDomainAudit("nubs.site", "Personal", "nubs", "Cloudflare Email Routing + Resend", "A+", 100),
   ];
 
@@ -806,15 +810,17 @@ it("renders 3-column Clean HQ across channels, messaging, People, Accounts, and 
         accounts: state.accounts,
       });
     },
-    loadDomains: () =>
-      Promise.resolve({
+    loadDomains: (opts) => {
+      state.calls.push(`domains-load:${opts?.refresh ? "refresh" : "initial"}`);
+      return Promise.resolve({
         ok: true,
         armed: false,
         autoSend: false,
         liveSends: 0,
         checkedAt: 1798782982000,
         domains: state.domains,
-      }),
+      });
+    },
     checkDomain: (rawDomain) => {
       const clean = rawDomain.trim().toLowerCase();
       state.calls.push(`domain-check:${clean}`);
@@ -934,9 +940,12 @@ it("renders 3-column Clean HQ across channels, messaging, People, Accounts, and 
   await expect.element(page.getByText("enterprise@alphaphone.example")).toBeVisible();
   await expect.element(page.getByText("@alphaphone_ops")).toBeVisible();
   await expect.element(page.getByRole("heading", { name: "Domains & Email DNS" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "nubs.site" })).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "nubs.site" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "alphacompute.ai" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "meatproxy.help" })).toBeVisible();
+  expect(state.calls).toContain("domains-load:initial");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  expect(state.calls).toContain("domains-load:refresh");
   await page.getByRole("button", { name: "nubs.site" }).click();
   await expect.element(page.getByRole("complementary", { name: "Domain DNS setup" })).toBeVisible();
   await expect.element(page.getByText("send.nubs.site", { exact: true })).toBeVisible();
@@ -1279,4 +1288,221 @@ it("renders Post Desk (Viral Cuts) inside Campaigns with MP4 preview, muted copy
   await expect.element(page.getByText(/local actions are tracked in issue #3134/u)).toBeVisible();
   await page.getByRole("button", { name: "Skip Cut" }).click();
   expect(calls.some((entry) => entry.includes(`skip:alpha-phone:content_item:cut-alpha-reddit-proof:${cutFingerprintB}`))).toBe(true);
+});
+
+// spec/app/index.md, "Story: Browse the workspace"
+it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (j/k/e/w), Copy Reply, and STOP fence hints", async () => {
+  const clipboard = captureClipboard();
+  const fixtures = makeCleanHqFixtures();
+  const alphaBase = fixtures.details["alpha-phone"];
+  if (!alphaBase?.gojiberry) throw new Error("Missing alpha-phone fixture");
+
+  let triageItems: InboxTriageItem[] = [
+    {
+      id: "trg-email-devon",
+      projectId: "alpha-phone",
+      platform: "email",
+      threadKey: "gmail:wrench-pilot-1",
+      senderName: "Devon Brooks",
+      senderHandle: "dbrooks@wrenchgroup.com",
+      subject: "Re: Alpha Phone on-device agent pilot",
+      snippet: "Can we test 5 rugged Android units next Tuesday?",
+      status: "needs_reply",
+      priority: "urgent",
+      lastMessageAt: 1798782982000,
+      suggestedReply: "Hi Devon — Tuesday at 10am PT works great for a live on-device agent demo.",
+      notes: "Warm Wave-1 buyer",
+      stopFenceHint: null,
+      updatedAt: 1798782982000,
+    },
+    {
+      id: "trg-discord-samir",
+      projectId: "alpha-phone",
+      platform: "discord",
+      threadKey: "discord:launcher-apk-2",
+      senderName: "Samir Rao",
+      senderHandle: "@samir_android",
+      subject: "Signed APK sideload feedback",
+      snippet: "Tested on Android 12 and offline chat worked immediately.",
+      status: "needs_reply",
+      priority: "high",
+      lastMessageAt: 1798782600000,
+      suggestedReply: "Thanks Samir — glad offline chat worked cleanly on Android 12.",
+      notes: null,
+      stopFenceHint: null,
+      updatedAt: 1798782600000,
+    },
+    {
+      id: "trg-github-kira",
+      projectId: "alpha-phone",
+      platform: "github",
+      threadKey: "gh:AlphaPhone/alpha#pr-12",
+      senderName: "Kira Patel",
+      senderHandle: "@kirapatel",
+      subject: "PR review: docs update",
+      snippet: "Left two comments on offline model storage.",
+      status: "hot_update",
+      priority: "high",
+      lastMessageAt: 1798781000000,
+      suggestedReply: "Updating the README section now.",
+      notes: null,
+      stopFenceHint: null,
+      updatedAt: 1798781000000,
+    },
+  ];
+
+  const alphaDetail: ProductDetail = {
+    ...alphaBase,
+    gojiberry: {
+      ...alphaBase.gojiberry,
+      triageItems,
+    },
+  };
+
+  const noopMutation = (productId: string): Promise<ConsoleMutationResponse> =>
+    Promise.resolve({
+      ok: true,
+      action: "noop",
+      productId,
+      detail: alphaDetail,
+      portfolio: fixtures.bootstrap.portfolio,
+      lockdown: null,
+    });
+
+  const calls: string[] = [];
+  const client: ConsoleClient = {
+    loadBootstrap: () => Promise.resolve(fixtures.bootstrap),
+    loadProduct: () => Promise.resolve(alphaDetail),
+    loadConnections: () => Promise.resolve({ connections: fixtures.bootstrap.connections, suppressions: [] }),
+    approveDraft: (p) => noopMutation(p),
+    rejectDraft: (p) => noopMutation(p),
+    pauseProduct: (p) => noopMutation(p),
+    resumeProduct: (p) => noopMutation(p),
+    lockdownWorkspace: () => noopMutation("alpha-phone"),
+    unlockWorkspace: () => noopMutation("alpha-phone"),
+    approveMetaTriage: () => Promise.reject(new Error("unused")),
+    dismissMetaTriage: () => Promise.reject(new Error("unused")),
+    generateMetaHandoffLink: () => Promise.reject(new Error("unused")),
+    loadTriage: () =>
+      Promise.resolve({
+        ok: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: computeClientTriageSummary(triageItems),
+        items: triageItems,
+      }),
+    mutateTriage: (input) => {
+      if (input.op === "update") {
+        calls.push(`triage-update:${input.id}:${input.status ?? "draft"}`);
+        triageItems = triageItems.map((item) => {
+          if (item.id !== input.id) return item;
+          const nextStatus = input.status ?? item.status;
+          const stopFenceHint =
+            nextStatus === "closed_stop" && item.senderHandle.includes("@") && !item.senderHandle.startsWith("@")
+              ? {
+                  kind: "email" as const,
+                  target: item.senderHandle,
+                  domain: item.senderHandle.split("@")[1] ?? "",
+                  action: "suppress_and_fence" as const,
+                  note: `Sender ${item.senderHandle} marked closed_stop; record STOP in gtm_waves.`,
+                }
+              : null;
+          return {
+            ...item,
+            status: nextStatus,
+            suggestedReply: input.suggestedReply !== undefined ? input.suggestedReply : item.suggestedReply,
+            stopFenceHint,
+            updatedAt: item.updatedAt + 1000,
+          };
+        });
+        const updated = triageItems.find((item) => item.id === input.id) ?? null;
+        return Promise.resolve({
+          ok: true,
+          op: "update",
+          armed: false,
+          autoSend: false,
+          liveSends: 0,
+          sends: 0,
+          zeroSecretsVerified: true,
+          projectId: "alpha-phone",
+          item: updated,
+          stopFenceHint: updated?.stopFenceHint ?? null,
+          summary: computeClientTriageSummary(triageItems),
+          items: triageItems,
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        op: "seed-demo",
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: computeClientTriageSummary(triageItems),
+        items: triageItems,
+      });
+    },
+  };
+
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  mounted.push({ container, root });
+  root.render(
+    <OperatorConsole
+      initialBootstrap={fixtures.bootstrap}
+      initialProduct={alphaDetail}
+      defaultView="hq"
+      client={client}
+    />,
+  );
+
+  const workspaceNav = page.getByRole("navigation", { name: "Workspace" });
+  await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+2$/u })).toBeVisible();
+  const navButtons = Array.from(container.querySelectorAll('nav[aria-label="Workspace"] button')).map(
+    (btn) => btn.textContent?.trim() ?? "",
+  );
+  expect(navButtons[0]).toMatch(/^Replies & Triage\s+2$/u);
+  expect(navButtons[1]).toMatch(/^People\b/u);
+
+  await workspaceNav.getByRole("button", { name: /^Replies & Triage\b/u }).click();
+  await expect.element(page.getByRole("heading", { name: "Re: Alpha Phone on-device agent pilot" })).toBeVisible();
+  await expect.element(page.getByText("j/k move · e seen · w waiting", { exact: true })).toBeVisible();
+
+  const draftBox = page.getByLabelText("Suggested reply draft");
+  await draftBox.fill("Hi Devon — Tuesday works well for an on-device walkthrough.");
+  await page.getByRole("button", { name: "Save Draft" }).click();
+  expect(calls).toContain("triage-update:trg-email-devon:draft");
+  await page.getByRole("button", { name: "Copy Reply" }).click();
+  await expect.element(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(clipboard.mock.lastCall?.[0]).toBe("Hi Devon — Tuesday works well for an on-device walkthrough.");
+
+  const reading = page.getByRole("region", { name: "Triage thread detail" });
+  await reading.click();
+  await userEvent.keyboard("j");
+  await expect.element(page.getByRole("heading", { name: "Signed APK sideload feedback" })).toBeVisible();
+  await userEvent.keyboard("e");
+  expect(calls).toContain("triage-update:trg-discord-samir:seen");
+  await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+1$/u })).toBeVisible();
+
+  await page.getByRole("tab", { name: /^Hot Updates\b/u }).click();
+  await expect.element(page.getByRole("heading", { name: "PR review: docs update" })).toBeVisible();
+
+  await page.getByRole("tab", { name: /^Needs Reply\b/u }).click();
+  await expect.element(page.getByRole("heading", { name: "Re: Alpha Phone on-device agent pilot" })).toBeVisible();
+  await page.getByRole("button", { name: "STOP / Close" }).click();
+  expect(calls).toContain("triage-update:trg-email-devon:closed_stop");
+  await page.getByRole("tab", { name: /^All\b/u }).click();
+  await page.getByLabelText("Filter by platform").selectOptions("email");
+  await expect.element(page.getByText(/STOP fence hint/u)).toBeVisible();
+  await expect.element(page.getByText("dbrooks@wrenchgroup.com").first()).toBeVisible();
+  await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+0$/u })).toBeVisible();
+
+  await page.getByRole("button", { name: /Switch to (?:dark|light) mode/u }).click();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 });

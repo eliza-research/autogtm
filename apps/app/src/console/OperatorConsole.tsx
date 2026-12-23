@@ -999,6 +999,11 @@ export function OperatorConsole({
         onUpdateAccounts={(accountRoster) => setDetail({
           ...rehearsal, gojiberry: { ...rehearsal.gojiberry, accountRoster },
         })}
+        onUpdateTriageItems={(triageItems) => setDetail((prev) =>
+          prev && prev.gojiberry
+            ? { ...prev, gojiberry: { ...prev.gojiberry, triageItems } }
+            : prev,
+        )}
         onDismissNotice={() => setNotice(null)}
         onSetNotice={setNotice}
         onSetBusyKey={setBusyKey}

@@ -190,6 +190,68 @@ interface VerifiedCuaScreenshot {
   format: string;
 }
 
+function resolveConfinedScreenshot(
+  dbPath: string,
+  productId: string,
+  screenshotPath: string | null,
+): { resolved: string; format: string } | null {
+  if (!screenshotPath || !ID_PATTERN.test(productId)) return null;
+  const ledgerDir = dirname(dbPath);
+  const resolved = resolve(ledgerDir, screenshotPath);
+  const folder = join(ledgerDir, "screenshots", productId);
+  if (dirname(resolved) !== folder) return null;
+  const format = IMAGE_MIME_BY_EXT.get(extname(resolved).toLowerCase());
+  if (!format) return null;
+  try {
+    if (realpathSync(folder) !== join(realpathSync(ledgerDir), "screenshots", productId)) return null;
+  } catch {
+    return null;
+  }
+  return { resolved, format };
+}
+
+function hasValidImageMagic(format: string, bytes: Buffer): boolean {
+  if (format === "image/png") return bytes.length >= 8 && bytes.toString("hex", 0, 8) === "89504e470d0a1a0a";
+  if (format === "image/jpeg") return bytes.length >= 3 && bytes.toString("hex", 0, 3) === "ffd8ff";
+  if (format === "image/webp") {
+    return bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+  }
+  return false;
+}
+
+function loadVerifiedScreenshotFile(
+  dbPath: string,
+  productId: string,
+  screenshotPath: string | null,
+): VerifiedCuaScreenshot | null {
+  const target = resolveConfinedScreenshot(dbPath, productId, screenshotPath);
+  if (!target) return null;
+  let fd: number;
+  try {
+    fd = openSync(target.resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.nlink !== 1 || info.size <= 0 || info.size > MAX_SCREENSHOT_BYTES) return null;
+    const bytes = readFileSync(fd);
+    if (bytes.length !== info.size) return null;
+    if (!hasValidImageMagic(target.format, bytes)) return null;
+    return { bytes, format: target.format };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function hasVerifiedCuaScreenshot(
+  dbPath: string,
+  productId: string,
+  screenshotPath: string | null,
+): boolean {
+  return loadVerifiedScreenshotFile(dbPath, productId, screenshotPath) !== null;
+}
+
 export function readVerifiedCuaScreenshot(
   dbPath: string,
   productId: string,
@@ -213,30 +275,5 @@ export function readVerifiedCuaScreenshot(
   } finally {
     db.close();
   }
-  if (!screenshotPath) return null;
-  const ledgerDir = dirname(dbPath);
-  const resolved = resolve(ledgerDir, screenshotPath);
-  const folder = join(ledgerDir, "screenshots", productId);
-  if (dirname(resolved) !== folder) return null;
-  const format = IMAGE_MIME_BY_EXT.get(extname(resolved).toLowerCase());
-  if (!format) return null;
-  let fd: number;
-  try {
-    if (realpathSync(folder) !== join(realpathSync(ledgerDir), "screenshots", productId)) return null;
-    fd = openSync(resolved, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return null;
-  }
-  try {
-    const info = fstatSync(fd);
-    if (!info.isFile() || info.nlink !== 1 || info.size <= 0 || info.size > MAX_SCREENSHOT_BYTES) return null;
-    const bytes = readFileSync(fd);
-    if (bytes.length !== info.size) return null;
-    if (format === "image/png" && bytes.toString("hex", 0, 8) !== "89504e470d0a1a0a") return null;
-    if (format === "image/jpeg" && bytes.toString("hex", 0, 3) !== "ffd8ff") return null;
-    if (format === "image/webp" && (bytes.toString("ascii", 0, 4) !== "RIFF" || bytes.toString("ascii", 8, 12) !== "WEBP")) return null;
-    return { bytes, format };
-  } finally {
-    closeSync(fd);
-  }
+  return loadVerifiedScreenshotFile(dbPath, productId, screenshotPath);
 }

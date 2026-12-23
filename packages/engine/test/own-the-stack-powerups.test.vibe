@@ -443,7 +443,7 @@ module t {
       expect(composeRaw).not.toMatch(/(?:sk-|ghp_|AKIA[A-Z0-9]{16}|password:\s*["']?[A-Za-z0-9]{6,})/u);
     });
 
-    test("serves 12 Core v1 tools over MCP JSON-RPC 2.0 including gtm_accounts, gtm_verify_email, and gtm_research_account", async () => {
+    test("serves 13 Core v1 tools over MCP JSON-RPC 2.0 including gtm_accounts, gtm_verify_email, gtm_research_account, and gtm_triage", async () => {
       const { w } = makeWorkspace();
       await projectsCommand(w, { op: "seed-v2" });
 
@@ -478,10 +478,11 @@ module t {
 
         const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
         expect(list.result.tools.map(t => t.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(12);
+        expect(list.result.tools).toHaveLength(13);
         expect(list.result.tools.map(t => t.name)).toContain("gtm_accounts");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_verify_email");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_research_account");
+        expect(list.result.tools.map(t => t.name)).toContain("gtm_triage");
 
         const verifyRes = await request("tools/call", {
           name: "gtm_verify_email",

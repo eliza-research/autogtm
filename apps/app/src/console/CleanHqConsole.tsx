@@ -8,8 +8,10 @@ import {
   type GojiberryApprovalItem,
   type GojiberrySnapshot,
   type HqPlaybooksSnapshot,
+  type InboxTriageItem,
   type ProductDetail,
   type SyncedFounderMeeting,
+  type TriageStatus,
   type UpsertAccountRosterInput,
 } from "./types.ts";
 import { HqAccountsView } from "./HqAccountsView.tsx";
@@ -18,6 +20,7 @@ import { HqCampaignsView } from "./HqCampaignsView.tsx";
 import { HqInboxView } from "./HqInboxView.tsx";
 import { HqNavRail } from "./HqNavRail.tsx";
 import { HqPeopleView } from "./HqPeopleView.tsx";
+import { HqTriageView } from "./HqTriageView.tsx";
 import {
   DEFAULT_HQ_PLAYBOOKS,
   type ChannelKey,
@@ -46,6 +49,7 @@ export interface CleanHqConsoleProps {
   onApproveGojiberryItem: (item: GojiberryApprovalItem) => void;
   onSkipGojiberryItem: (item: GojiberryApprovalItem) => void;
   onUpdateAccounts: (accounts: AccountRosterEntry[]) => void;
+  onUpdateTriageItems?: (items: InboxTriageItem[]) => void;
   onDismissNotice: () => void;
   onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
   onSetBusyKey: (value: string | null) => void;
@@ -80,6 +84,9 @@ function CleanHqMainContent({
   domainsLoading,
   meetings,
   meetingsLoading,
+  triageItems,
+  triageLoading,
+  triageScope,
   busyKey,
   onApproveGojiberryItem,
   onSkipGojiberryItem,
@@ -87,6 +94,10 @@ function CleanHqMainContent({
   onSaveAccount,
   onRefreshDomains,
   onCheckDomain,
+  onChangeTriageScope,
+  onRefreshTriage,
+  onSeedTriageDemo,
+  onUpdateTriageItem,
   onExportJson,
   onImportJson,
 }: {
@@ -102,6 +113,9 @@ function CleanHqMainContent({
   domainsLoading: boolean;
   meetings: SyncedFounderMeeting[] | null;
   meetingsLoading: boolean;
+  triageItems: InboxTriageItem[];
+  triageLoading: boolean;
+  triageScope: "project" | "all";
   busyKey: string | null;
   onApproveGojiberryItem: (item: GojiberryApprovalItem) => void;
   onSkipGojiberryItem: (item: GojiberryApprovalItem) => void;
@@ -109,6 +123,13 @@ function CleanHqMainContent({
   onSaveAccount: (input: UpsertAccountRosterInput) => Promise<boolean>;
   onRefreshDomains: () => void;
   onCheckDomain: (domain: string) => Promise<DomainAuditItem | null>;
+  onChangeTriageScope: (scope: "project" | "all") => void;
+  onRefreshTriage: () => void;
+  onSeedTriageDemo: () => void;
+  onUpdateTriageItem: (
+    item: InboxTriageItem,
+    patch: { status?: TriageStatus; suggestedReply?: string | null },
+  ) => Promise<boolean>;
   onExportJson: () => Promise<string | null>;
   onImportJson: (rawJson: string) => Promise<boolean>;
 }) {
@@ -124,6 +145,22 @@ function CleanHqMainContent({
         onApproveItem={onApproveGojiberryItem}
         onSkipItem={onSkipGojiberryItem}
         onOpenAccounts={onOpenAccounts}
+      />
+    );
+  }
+  if (selection.section === "triage") {
+    return (
+      <HqTriageView
+        key={`${projectId}:${triageScope}`}
+        projectId={projectId}
+        items={triageItems}
+        loading={triageLoading}
+        scope={triageScope}
+        busyKey={busyKey}
+        onChangeScope={onChangeTriageScope}
+        onRefresh={onRefreshTriage}
+        onSeedDemo={onSeedTriageDemo}
+        onUpdateItem={onUpdateTriageItem}
       />
     );
   }
@@ -176,54 +213,137 @@ function CleanHqMainContent({
   );
 }
 
-export function CleanHqConsole({
-  bootstrap,
-  detail,
-  playbooks,
-  busyKey,
-  notice,
+function useHqTriage({
   client,
-  onSelectProduct,
-  onApproveGojiberryItem,
-  onSkipGojiberryItem,
-  onUpdateAccounts,
-  onRefresh,
-  onDismissNotice,
+  projectId,
+  projectTriageItems,
+  onUpdateTriageItems,
   onSetNotice,
   onSetBusyKey,
-  onOpenClassic,
-}: CleanHqConsoleProps) {
-  const [selection, setSelection] = useState<NavSelection>({ kind: "channel", channel: "all" });
-  const [theme, setTheme] = useState<HqThemeSetting>(() => readInitialTheme());
+}: {
+  client: ConsoleClient;
+  projectId: string;
+  projectTriageItems: InboxTriageItem[];
+  onUpdateTriageItems?: (items: InboxTriageItem[]) => void;
+  onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
+  onSetBusyKey: (value: string | null) => void;
+}) {
+  const [scope, setScope] = useState<"project" | "all">("project");
+  const [allItems, setAllItems] = useState<InboxTriageItem[] | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const items = scope === "all" && allItems !== null ? allItems : projectTriageItems;
+
+  const load = async (targetScope: "project" | "all", targetProjectId = projectId): Promise<void> => {
+    if (!client.loadTriage) return;
+    setLoading(true);
+    try {
+      const res = await client.loadTriage(targetScope === "project" ? { projectId: targetProjectId } : undefined);
+      if (targetScope === "all") {
+        setAllItems(res.items);
+        onUpdateTriageItems?.(res.items.filter((item) => item.projectId === targetProjectId));
+      } else {
+        onUpdateTriageItems?.(res.items);
+      }
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load triage threads" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const updateItem = async (
+    item: InboxTriageItem,
+    patch: { status?: TriageStatus; suggestedReply?: string | null },
+  ): Promise<boolean> => {
+    if (!client.mutateTriage) {
+      onSetNotice({ tone: "error", text: "Triage API is unavailable" });
+      return false;
+    }
+    onSetBusyKey(`triage-update:${item.id}`);
+    onSetNotice(null);
+    try {
+      const res = await client.mutateTriage({
+        op: "update",
+        id: item.id,
+        ...(scope === "project" ? { projectId: item.projectId } : {}),
+        ...patch,
+      });
+      if (scope === "all") {
+        setAllItems(res.items);
+        onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId));
+      } else {
+        onUpdateTriageItems?.(res.items);
+      }
+      const note =
+        patch.status === "closed_stop" && res.stopFenceHint
+          ? `Marked ${item.senderName} STOP / Closed — fence hint ready for ${res.stopFenceHint.target}`
+          : patch.status
+            ? `Updated ${item.senderName} -> ${patch.status.replaceAll("_", " ")}`
+            : `Saved suggested reply draft for ${item.senderName} (0 live sends)`;
+      onSetNotice({ tone: "ok", text: note });
+      return true;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to update triage thread" });
+      return false;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const seedDemo = async (): Promise<void> => {
+    if (!client.mutateTriage) {
+      onSetNotice({ tone: "error", text: "Triage API is unavailable" });
+      return;
+    }
+    onSetBusyKey("triage-seed");
+    onSetNotice(null);
+    try {
+      const res = await client.mutateTriage({
+        op: "seed-demo",
+        ...(scope === "project" ? { projectId } : {}),
+      });
+      if (scope === "all") {
+        setAllItems(res.items);
+        onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId));
+      } else {
+        onUpdateTriageItems?.(res.items);
+      }
+      onSetNotice({ tone: "ok", text: `Loaded ${res.items.length} triage threads (0 live sends)` });
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load demo triage threads" });
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const changeScope = (nextScope: "project" | "all") => {
+    setScope(nextScope);
+    void load(nextScope, projectId);
+  };
+
+  return { scope, items, loading, load, updateItem, seedDemo, changeScope };
+}
+
+function useHqDomainsAndMeetings({
+  client,
+  onSetNotice,
+  onSetBusyKey,
+}: {
+  client: ConsoleClient;
+  onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
+  onSetBusyKey: (value: string | null) => void;
+}) {
   const [domains, setDomains] = useState<DomainAuditItem[] | null>(null);
   const [domainsLoading, setDomainsLoading] = useState(false);
   const [meetings, setMeetings] = useState<SyncedFounderMeeting[] | null>(null);
   const [meetingsLoading, setMeetingsLoading] = useState(false);
 
-  const resolvedPlaybooks = playbooks ?? DEFAULT_HQ_PLAYBOOKS;
-  const { productId: projectId, gojiberry: snapshot } = detail;
-  const isArmed = detail.armed || snapshot.armed;
-  const liveSends = snapshot.sends;
-  const projectIds = sortProductIds(bootstrap.portfolio.rows.map((row) => row.product));
-  const accounts = snapshot.accountRoster?.filter((account) => account.projectId === projectId) ?? [];
-  const messages = buildInboxMessages(snapshot, resolvedPlaybooks);
-  const peopleCount = buildPipelineRows(snapshot).length;
-  const campaignsCount = resolvedPlaybooks.projectPlaybooks[projectId]?.campaigns.length ?? 0;
-  const renderedTheme = resolveRenderedTheme(theme);
-
-  const channelCounts = computeChannelCounts(messages);
-
-  const handleToggleTheme = () => {
-    const next = nextTwoStateTheme(theme);
-    applyThemePreference(next);
-    setTheme(next);
-  };
-
-  const loadDomainsList = async (): Promise<void> => {
+  const loadDomains = async (refresh = false): Promise<void> => {
     if (!client.loadDomains) return;
     setDomainsLoading(true);
     try {
-      const res = await client.loadDomains({ refresh: true });
+      const res = await client.loadDomains({ refresh });
       setDomains(res.domains);
     } catch (error) {
       onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to audit domains" });
@@ -232,7 +352,7 @@ export function CleanHqConsole({
     }
   };
 
-  const loadMeetingsList = async (): Promise<void> => {
+  const loadMeetings = async (): Promise<void> => {
     if (!client.loadMeetings) return;
     setMeetingsLoading(true);
     try {
@@ -245,7 +365,7 @@ export function CleanHqConsole({
     }
   };
 
-  const handleCheckDomain = async (rawDomain: string): Promise<DomainAuditItem | null> => {
+  const checkDomain = async (rawDomain: string): Promise<DomainAuditItem | null> => {
     if (!client.checkDomain) {
       onSetNotice({ tone: "error", text: "Domain DNS audit API is unavailable" });
       return null;
@@ -268,10 +388,70 @@ export function CleanHqConsole({
     }
   };
 
+  return { domains, domainsLoading, meetings, meetingsLoading, loadDomains, loadMeetings, checkDomain };
+}
+
+export function CleanHqConsole({
+  bootstrap,
+  detail,
+  playbooks,
+  busyKey,
+  notice,
+  client,
+  onSelectProduct,
+  onApproveGojiberryItem,
+  onSkipGojiberryItem,
+  onUpdateAccounts,
+  onUpdateTriageItems,
+  onRefresh,
+  onDismissNotice,
+  onSetNotice,
+  onSetBusyKey,
+  onOpenClassic,
+}: CleanHqConsoleProps) {
+  const [selection, setSelection] = useState<NavSelection>({ kind: "channel", channel: "all" });
+  const [theme, setTheme] = useState<HqThemeSetting>(() => readInitialTheme());
+
+  const resolvedPlaybooks = playbooks ?? DEFAULT_HQ_PLAYBOOKS;
+  const { productId: projectId, gojiberry: snapshot } = detail;
+  const isArmed = detail.armed || snapshot.armed;
+  const liveSends = snapshot.sends;
+  const projectIds = sortProductIds(bootstrap.portfolio.rows.map((row) => row.product));
+  const accounts = snapshot.accountRoster?.filter((account) => account.projectId === projectId) ?? [];
+  const projectTriageItems = snapshot.triageItems?.filter((item) => item.projectId === projectId) ?? [];
+  const aux = useHqDomainsAndMeetings({ client, onSetNotice, onSetBusyKey });
+  const triage = useHqTriage({
+    client,
+    projectId,
+    projectTriageItems,
+    onUpdateTriageItems,
+    onSetNotice,
+    onSetBusyKey,
+  });
+  const triageNeedsReplyCount = projectTriageItems.filter((item) => item.status === "needs_reply").length;
+  const messages = buildInboxMessages(snapshot, resolvedPlaybooks);
+  const peopleCount = buildPipelineRows(snapshot).length;
+  const campaignsCount = resolvedPlaybooks.projectPlaybooks[projectId]?.campaigns.length ?? 0;
+  const renderedTheme = resolveRenderedTheme(theme);
+
+  const channelCounts = computeChannelCounts(messages);
+
+  const handleToggleTheme = () => {
+    const next = nextTwoStateTheme(theme);
+    applyThemePreference(next);
+    setTheme(next);
+  };
+
   const handleSelectNav = (next: NavSelection) => {
     setSelection(next);
-    if (next.kind === "workspace" && next.section === "agent" && meetings === null && !meetingsLoading) {
-      void loadMeetingsList();
+    if (next.kind === "workspace" && next.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
+      void aux.loadDomains(false);
+    }
+    if (next.kind === "workspace" && next.section === "agent" && aux.meetings === null && !aux.meetingsLoading) {
+      void aux.loadMeetings();
+    }
+    if (next.kind === "workspace" && next.section === "triage" && !triage.loading) {
+      void triage.load(triage.scope, projectId);
     }
   };
 
@@ -355,6 +535,7 @@ export function CleanHqConsole({
         selectedProjectId={projectId}
         selection={selection}
         channelCounts={channelCounts}
+        triageNeedsReplyCount={triageNeedsReplyCount}
         peopleCount={peopleCount}
         accountsCount={accounts.length}
         campaignsCount={campaignsCount}
@@ -365,6 +546,9 @@ export function CleanHqConsole({
         onSelectProject={(pid) => {
           onSelectProduct(pid);
           if (selection.kind === "channel") setSelection({ kind: "channel", channel: "all" });
+          if (selection.kind === "workspace" && selection.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
+            void aux.loadDomains(false);
+          }
         }}
         onSelectNav={handleSelectNav}
         onToggleTheme={handleToggleTheme}
@@ -399,17 +583,24 @@ export function CleanHqConsole({
           assets={detail.assets}
           snapshot={snapshot}
           resolvedPlaybooks={resolvedPlaybooks}
-          domains={domains}
-          domainsLoading={domainsLoading}
-          meetings={meetings}
-          meetingsLoading={meetingsLoading}
+          domains={aux.domains}
+          domainsLoading={aux.domainsLoading}
+          meetings={aux.meetings}
+          meetingsLoading={aux.meetingsLoading}
+          triageItems={triage.items}
+          triageLoading={triage.loading}
+          triageScope={triage.scope}
           busyKey={busyKey}
           onApproveGojiberryItem={onApproveGojiberryItem}
           onSkipGojiberryItem={onSkipGojiberryItem}
           onOpenAccounts={() => handleSelectNav({ kind: "workspace", section: "accounts" })}
           onSaveAccount={handleSaveAccount}
-          onRefreshDomains={() => void loadDomainsList()}
-          onCheckDomain={handleCheckDomain}
+          onRefreshDomains={() => void aux.loadDomains(true)}
+          onCheckDomain={aux.checkDomain}
+          onChangeTriageScope={triage.changeScope}
+          onRefreshTriage={() => void triage.load(triage.scope, projectId)}
+          onSeedTriageDemo={() => void triage.seedDemo()}
+          onUpdateTriageItem={triage.updateItem}
           onExportJson={handleExportJson}
           onImportJson={handleImportJson}
         />

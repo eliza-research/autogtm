@@ -15,7 +15,7 @@ import { ID_PATTERN, SHA256_PATTERN, isRecord, num, readWorkspaceMeta } from "./
 import { type MetaBridgeContext } from "./meta-cua-bridge.ts";
 
 const LABEL_PATTERN = /^[^\p{Cc}]{1,320}$/u;
-type SimulationContext = Pick<MetaBridgeContext,
+export type SimulationContext = Pick<MetaBridgeContext,
   "dbPath" | "sendJson" | "makeError" | "runEngine" | "buildMutationResult"> & {
     productIds: readonly string[];
     enqueueMutation: <T>(productId: string | undefined, work: () => Promise<T>) => Promise<T>;

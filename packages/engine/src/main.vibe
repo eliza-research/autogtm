@@ -80,7 +80,7 @@ module impl {
     "            funnel  coverage  agent-usage  dashboard",
     "  Agents    tools  tools-http  assistant-offer  assistant-offers  assistant-withdraw",
     "  Simulation only     signals  enrich  waves  pixel-events  approval-queue  next-action  record-outcome",
-    "                      accounts  research-account",
+    "                      accounts  research-account  triage",
     "  Safety    stop  forget  lockdown  unlock  pause  resume  limits  lease  account  account-release",
     "            challenge  resolve  advance  audit  status",
     "",
@@ -231,6 +231,7 @@ module impl {
   // spec/engine/index.md, "Story: Freeze and isolate products"
   const rehearsalTools = {
     projects: "gtm_projects", "simulate-e2e": "gtm_simulate_e2e", accounts: "gtm_accounts",
+    triage: "gtm_triage",
     "next-action": "gtm_next_action", "record-outcome": "gtm_record_outcome",
     signals: "gtm_signals", enrich: "gtm_enrich", waves: "gtm_waves", "pixel-events": "gtm_pixel_events",
     "approval-queue": "gtm_approval_queue", "research-account": "gtm_research_account",
@@ -240,7 +241,7 @@ module impl {
     second: string | undefined, db: string | undefined, out: string | undefined) {
     const file = ledgerFile(db, false);
     const global = command === "projects" || command === "simulate-e2e" || command === "mcp";
-    const optionalProduct = command === "accounts" || command === "next-action" || command === "record-outcome";
+    const optionalProduct = command === "accounts" || command === "triage" || command === "next-action" || command === "record-outcome";
     const product = global || (optionalProduct && !S.is(id)(first)) ? undefined : productOf(command, first);
     requireThat(product || second === undefined, "Pass at most one JSON object or @file for " + command);
     requireThat(command !== "mcp" || (!out && first === undefined), "Start MCP without positional JSON or --out");

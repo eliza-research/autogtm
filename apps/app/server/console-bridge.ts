@@ -53,6 +53,7 @@ import {
   readSyncedFounderMeetings,
   type DomainAuditRunner,
 } from "./hq-domains-meetings.ts";
+import { handleTriageGetRoute, handleTriagePostRoute } from "./hq-triage.ts";
 import {
   handleMetaGetRoute,
   handleMetaPostRoute,
@@ -1078,6 +1079,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
         sendJson(res, 200, readSyncedFounderMeetings(privateHqDir, options.localMeetingsDir));
         return true;
       }
+      if (handleTriageGetRoute(simulation, pathname, res)) return true;
       if (await handleGojiberryGetRoute(simulation, pathname, res, req)) return true;
     }
     sendJson(res, 404, { error: "Unknown console endpoint" });
@@ -1116,6 +1118,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
         sendJson(res, 200, await domainAuditor.checkDomain(body, simulation.makeError));
         return true;
       }
+      if (await handleTriagePostRoute(simulation, pathname, body, res)) return true;
       if (await handleGojiberryPostRoute(simulation, pathname, body, res)) return true;
     }
     sendJson(res, 404, { error: "Unknown console mutation endpoint" });

@@ -12,6 +12,7 @@ export interface HqNavRailProps {
   selectedProjectId: string;
   selection: NavSelection;
   channelCounts: Readonly<Record<ChannelKey, number>>;
+  triageNeedsReplyCount: number;
   peopleCount: number;
   accountsCount: number;
   campaignsCount: number;
@@ -98,6 +99,14 @@ function NavIcon({ kind }: { kind: string }) {
       </svg>
     );
   }
+  if (kind === "triage") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={base}>
+        <path d="M2.5 4.2A1.7 1.7 0 0 1 4.2 2.5h7.6a1.7 1.7 0 0 1 1.7 1.7v5.6a1.7 1.7 0 0 1-1.7 1.7H6.6L3.2 13.8v-2.3h-.7V4.2Z" />
+        <path d="M5.5 6.3h5M5.5 8.8h3.4" />
+      </svg>
+    );
+  }
   if (kind === "people") {
     return (
       <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={base}>
@@ -134,6 +143,7 @@ export function HqNavRail({
   selectedProjectId,
   selection,
   channelCounts,
+  triageNeedsReplyCount,
   peopleCount,
   accountsCount,
   campaignsCount,
@@ -153,6 +163,7 @@ export function HqNavRail({
   );
 
   const workspaceItems: ReadonlyArray<{ key: WorkspaceSection; label: string; count?: number }> = [
+    { key: "triage", label: "Replies & Triage", count: triageNeedsReplyCount },
     { key: "people", label: "People", count: peopleCount },
     { key: "accounts", label: "Accounts", count: accountsCount },
     { key: "campaigns", label: "Campaigns", count: campaignsCount },
@@ -302,7 +313,7 @@ export function HqNavRail({
                 {item.count !== undefined ? (
                   <>
                     {" "}
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{item.count}</span>
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{item.count}</span>
                   </>
                 ) : null}
               </button>

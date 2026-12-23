@@ -9,7 +9,7 @@ import {
 export type HqThemeSetting = "system" | "light" | "dark";
 export type IrBadgeKind = "clear" | "review" | null;
 export type ChannelKey = "all" | "email" | "x" | "linkedin" | "messaging" | "social" | "reddit" | "luma" | "github";
-export type WorkspaceSection = "people" | "accounts" | "campaigns" | "agent";
+export type WorkspaceSection = "triage" | "people" | "accounts" | "campaigns" | "agent";
 export type NavSelection =
   | { kind: "channel"; channel: ChannelKey }
   | { kind: "workspace"; section: WorkspaceSection };

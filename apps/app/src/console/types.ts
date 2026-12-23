@@ -7,7 +7,13 @@ import {
   type GojiberryApprovalKind,
   type GojiberrySnapshot,
   type HqPlaybooksSnapshot,
+  type InboxTriageListResponse,
+  type InboxTriageMutationInput,
+  type InboxTriageMutationResponse,
   type SyncedMeetingsResponse,
+  type TriagePlatform,
+  type TriagePriority,
+  type TriageStatus,
   type UpsertAccountRosterInput,
 } from "./gojiberry-types.ts";
 
@@ -669,6 +675,14 @@ export interface ConsoleClient {
   loadDomains?(options?: { refresh?: boolean }): Promise<DomainsAuditResponse>;
   checkDomain?(domain: string): Promise<DomainCheckResponse>;
   loadMeetings?(): Promise<SyncedMeetingsResponse>;
+  loadTriage?(options?: {
+    projectId?: string;
+    platform?: TriagePlatform;
+    status?: TriageStatus;
+    priority?: TriagePriority;
+    query?: string;
+  }): Promise<InboxTriageListResponse>;
+  mutateTriage?(input: InboxTriageMutationInput): Promise<InboxTriageMutationResponse>;
   loadPlaybooks?(): Promise<HqPlaybooksSnapshot>;
   exportSharedState?(): Promise<Record<string, unknown>>;
   importSharedState?(snapshot: unknown): Promise<{

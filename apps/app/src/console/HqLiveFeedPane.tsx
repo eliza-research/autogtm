@@ -1,3 +1,5 @@
+import { CloseIcon, LinkedText } from "./LinkedText.tsx";
+import { EXTERNAL_LINK_CLASS, formatCompactUrl, stripRedundantUrlLines } from "./link-helpers.ts";
 import { formatTimestamp } from "./format.ts";
 import { type LiveActivityItem } from "./gojiberry-types.ts";
 import {
@@ -192,10 +194,12 @@ export function LiveFeedReadingPane({
   item,
   busyKey,
   onMoveToNeedsReply,
+  onClose,
 }: {
   item: LiveActivityItem | null;
   busyKey: string | null;
   onMoveToNeedsReply?: (item: LiveActivityItem) => Promise<boolean>;
+  onClose?: () => void;
 }) {
   if (!item) {
     return (
@@ -213,6 +217,7 @@ export function LiveFeedReadingPane({
   const statusLabel = formatActivityStatus(item.status);
   const metricsText = formatActivityMetrics(item.metrics);
   const safeExternalUrl = item.permalink && item.permalink.startsWith("https://") ? item.permalink : null;
+  const cleanedBody = stripRedundantUrlLines(item.bodyPreview, safeExternalUrl);
   const moving = busyKey === `activity-triage:${item.id}`;
 
   return (
@@ -220,74 +225,100 @@ export function LiveFeedReadingPane({
       aria-label="Live activity detail"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-background lg:h-full"
     >
-      <div className="flex-1 overflow-y-auto px-8 py-7">
-        <div className="max-w-2xl">
-          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span aria-hidden="true" className={liveStatusDotClass(item)} />
-            <span className={item.status === "needs_reply" ? "font-medium text-warn" : "font-medium text-foreground"}>
-              {statusLabel}
-            </span>
-            {directionLabel !== statusLabel ? (
-              <>
-                <span>·</span>
-                <span>{directionLabel}</span>
-              </>
+      <div className="min-w-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8 sm:py-7">
+        <div className="min-w-0 max-w-2xl">
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span aria-hidden="true" className={liveStatusDotClass(item)} />
+              <span className={item.status === "needs_reply" ? "font-medium text-warn" : "font-medium text-foreground"}>
+                {statusLabel}
+              </span>
+              {directionLabel !== statusLabel ? (
+                <>
+                  <span>·</span>
+                  <span>{directionLabel}</span>
+                </>
+              ) : null}
+              <span>·</span>
+              <span className="rounded border border-border bg-card px-1.5 py-0.5 text-xs text-foreground">
+                {fullTypeLabel}
+              </span>
+            </div>
+
+            {onClose ? (
+              <button
+                type="button"
+                aria-label="Close detail pane"
+                title="Close panel (Esc)"
+                onClick={onClose}
+                className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <CloseIcon className="size-4" />
+              </button>
             ) : null}
-            <span>·</span>
-            <span className="rounded border border-border bg-card px-1.5 py-0.5 text-xs text-foreground">
-              {fullTypeLabel}
-            </span>
           </div>
 
-          <h1 className="text-base font-semibold tracking-tight text-foreground">
+          <h1 className="break-words text-base font-semibold tracking-tight text-foreground">
             {item.subject ?? `${formatChannelName(item.channel)} · ${item.fromAddr}`}
           </h1>
 
-          <dl className="mt-4 grid grid-cols-[96px_1fr] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
-            <dt className="text-muted-foreground">Account</dt>
-            <dd className="text-foreground">{item.accountLabel}</dd>
-
-            <dt className="text-muted-foreground">Account type</dt>
-            <dd className="text-foreground">{fullTypeLabel}</dd>
-
+          <dl className="mt-4 grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
             <dt className="text-muted-foreground">From</dt>
-            <dd className="font-mono text-foreground">{item.fromAddr}</dd>
+            <dd className="min-w-0 break-words font-mono text-foreground">{item.fromAddr}</dd>
 
             {item.toAddr ? (
               <>
                 <dt className="text-muted-foreground">To</dt>
-                <dd className="font-mono text-foreground">{item.toAddr}</dd>
+                <dd className="min-w-0 break-words font-mono text-foreground">{item.toAddr}</dd>
               </>
             ) : null}
 
-            <dt className="text-muted-foreground">Channel</dt>
-            <dd className="text-foreground">
-              {formatChannelName(item.channel)} · {directionLabel}
+            <dt className="text-muted-foreground">Account</dt>
+            <dd className="min-w-0 break-words text-foreground">{item.accountLabel}</dd>
+
+            <dt className="text-muted-foreground">Date</dt>
+            <dd
+              className="min-w-0 font-mono text-muted-foreground"
+              title={`Occurred: ${formatTimestamp(item.occurredAt)} · Synced: ${formatTimestamp(item.syncedAt)}`}
+            >
+              {formatCompactLiveTime(item.occurredAt) || formatTimestamp(item.occurredAt)}
             </dd>
 
-            <dt className="text-muted-foreground">Timestamp</dt>
-            <dd className="font-mono text-muted-foreground">{formatTimestamp(item.occurredAt)}</dd>
-
-            <dt className="text-muted-foreground">Synced</dt>
-            <dd className="font-mono text-muted-foreground">
-              {formatTimestamp(item.syncedAt)} · {item.source}
-            </dd>
+            {safeExternalUrl ? (
+              <>
+                <dt className="text-muted-foreground">Link</dt>
+                <dd className="min-w-0">
+                  <a
+                    href={safeExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={safeExternalUrl}
+                    className={EXTERNAL_LINK_CLASS}
+                  >
+                    <span>{formatCompactUrl(safeExternalUrl)}</span>
+                    <span aria-hidden="true" className="shrink-0 no-underline">↗</span>
+                  </a>
+                </dd>
+              </>
+            ) : null}
 
             {metricsText ? (
               <>
                 <dt className="text-muted-foreground">Metrics</dt>
-                <dd className="font-mono tabular-nums text-foreground">{metricsText}</dd>
+                <dd className="min-w-0 font-mono tabular-nums text-foreground">{metricsText}</dd>
               </>
             ) : null}
           </dl>
 
-          <div className="mt-6 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-            {item.bodyPreview}
-          </div>
+          {cleanedBody ? (
+            <div className="mt-6 min-w-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+              <LinkedText text={cleanedBody} />
+            </div>
+          ) : null}
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-8 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-3 sm:px-8">
         <div className="flex flex-wrap items-center gap-2">
           {onMoveToNeedsReply ? (
             <button
@@ -304,15 +335,16 @@ export function LiveFeedReadingPane({
               href={safeExternalUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
             >
-              Open original thread
+              <span>Open original thread</span>
+              <span aria-hidden="true">↗</span>
             </a>
           ) : null}
         </div>
 
-        <span className="hidden font-mono text-xs text-muted-foreground sm:inline">
-          j/k move · 0 auto-sends
+        <span className="hidden font-mono text-xs text-muted-foreground xl:inline">
+          j/k move · esc close · 0 auto-sends
         </span>
       </div>
     </section>

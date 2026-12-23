@@ -8,6 +8,13 @@ import {
   type TriageStatus,
 } from "./gojiberry-types.ts";
 import { formatChannelName, formatProjectLabel } from "./hq-helpers.ts";
+import { CloseIcon, LinkedText } from "./LinkedText.tsx";
+import {
+  EXTERNAL_LINK_CLASS,
+  extractFirstHttpUrl,
+  formatCompactUrl,
+  stripRedundantUrlLines,
+} from "./link-helpers.ts";
 
 export interface HqTriageViewProps {
   projectId: string;
@@ -25,7 +32,20 @@ export interface HqTriageViewProps {
   ) => Promise<boolean>;
 }
 
-type TriageFilterTab = "needs_reply" | "open" | "hot_update" | "waiting_on_them" | "seen" | "all";
+type TriageFilterTab =
+  | "needs_reply"
+  | "open"
+  | "hot_update"
+  | "waiting_on_them"
+  | "seen"
+  | "closed_stop"
+  | "all";
+
+interface TriageUndoAction {
+  item: InboxTriageItem;
+  previousStatus: TriageStatus;
+  nextStatus: TriageStatus;
+}
 
 const PLATFORM_FILTERS: ReadonlyArray<{ value: "all" | TriagePlatform; label: string }> = [
   { value: "all", label: "All platforms" },
@@ -74,64 +94,103 @@ function statusTextClass(status: TriageStatus): string {
   return "text-muted-foreground";
 }
 
-function formatCompactAge(ms: number): string {
+function formatReadableTime(ms: number): string {
   if (!ms || ms <= 0) return "";
-  return new Date(ms).toISOString().slice(5, 16).replace("T", " ");
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(new Date(ms));
 }
 
 function TriageReadingPane({
   item,
   busyKey,
-  onUpdateItem,
+  onUpdateStatus,
+  onSaveDraft,
+  onClose,
 }: {
   item: InboxTriageItem;
   busyKey: string | null;
-  onUpdateItem: (
-    item: InboxTriageItem,
-    patch: { status?: TriageStatus; suggestedReply?: string | null },
-  ) => Promise<boolean>;
+  onUpdateStatus: (item: InboxTriageItem, status: TriageStatus) => void;
+  onSaveDraft: (item: InboxTriageItem, suggestedReply: string | null) => void;
+  onClose: () => void;
 }) {
   const [draftReply, setDraftReply] = useState(item.suggestedReply ?? "");
+  const [confirmStop, setConfirmStop] = useState(false);
   const savedReply = item.suggestedReply ?? "";
   const draftDirty = draftReply.trim() !== savedReply.trim();
   const busy = busyKey !== null;
 
-  const handleSaveDraft = () => {
-    void onUpdateItem(item, { suggestedReply: draftReply.trim() || null });
-  };
+  const externalUrl = extractFirstHttpUrl(item.notes) ?? extractFirstHttpUrl(item.snippet);
+  const cleanedNotes = item.notes ? stripRedundantUrlLines(item.notes, externalUrl) : "";
 
   return (
     <section aria-label="Triage thread detail" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background lg:h-full">
-      <div className="flex-1 overflow-y-auto px-8 py-7">
-        <div className="max-w-2xl">
-          <div className={`mb-3 flex items-center gap-2 text-xs ${statusTextClass(item.status)}`}>
-            <span aria-hidden="true" className={statusDotClass(item.status, item.priority)} />
-            <span>{STATUS_LABELS[item.status]}</span>
-            <span className="text-muted-foreground">·</span>
-            <span className="text-muted-foreground">Priority: {PRIORITY_LABELS[item.priority]}</span>
+      <div className="min-w-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8 sm:py-7">
+        <div className="min-w-0 max-w-2xl">
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div className={`flex flex-wrap items-center gap-2 text-xs ${statusTextClass(item.status)}`}>
+              <span aria-hidden="true" className={statusDotClass(item.status, item.priority)} />
+              <span className="font-medium">{STATUS_LABELS[item.status]}</span>
+              <span className="text-muted-foreground">·</span>
+              <span className="text-muted-foreground">Priority: {PRIORITY_LABELS[item.priority]}</span>
+            </div>
+
+            <button
+              type="button"
+              aria-label="Close detail pane"
+              title="Close panel (Esc)"
+              onClick={onClose}
+              className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <CloseIcon className="size-4" />
+            </button>
           </div>
 
-          <h1 className="text-base font-semibold tracking-tight text-foreground">{item.subject}</h1>
+          <h1 className="break-words text-base font-semibold tracking-tight text-foreground">{item.subject}</h1>
 
-          <dl className="mt-4 grid grid-cols-[96px_1fr] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
+          <dl className="mt-4 grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
             <dt className="text-muted-foreground">From</dt>
-            <dd className="text-foreground">
+            <dd className="min-w-0 break-words text-foreground">
               {item.senderName} <span className="font-mono text-muted-foreground">· {item.senderHandle}</span>
             </dd>
 
-            <dt className="text-muted-foreground">Platform</dt>
-            <dd className="text-foreground">{formatChannelName(item.platform)}</dd>
-
-            <dt className="text-muted-foreground">Project</dt>
-            <dd className="text-foreground">{formatProjectLabel(item.projectId)}</dd>
-
-            <dt className="text-muted-foreground">Thread</dt>
-            <dd className="truncate font-mono text-muted-foreground" title={item.threadKey}>
-              {item.threadKey}
+            <dt className="text-muted-foreground">Channel</dt>
+            <dd className="min-w-0 break-words text-foreground">
+              {formatChannelName(item.platform)} · {formatProjectLabel(item.projectId)}
             </dd>
 
-            <dt className="text-muted-foreground">Last update</dt>
-            <dd className="font-mono text-muted-foreground">{formatTimestamp(item.lastMessageAt)}</dd>
+            <dt className="text-muted-foreground">Updated</dt>
+            <dd className="min-w-0 font-mono text-muted-foreground" title={formatTimestamp(item.lastMessageAt)}>
+              {formatReadableTime(item.lastMessageAt) || formatTimestamp(item.lastMessageAt)}
+            </dd>
+
+            {externalUrl ? (
+              <>
+                <dt className="text-muted-foreground">Link</dt>
+                <dd className="min-w-0">
+                  <a
+                    href={externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={externalUrl}
+                    className={EXTERNAL_LINK_CLASS}
+                  >
+                    <span>{formatCompactUrl(externalUrl)}</span>
+                    <span aria-hidden="true" className="shrink-0 no-underline">↗</span>
+                  </a>
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-muted-foreground">Thread</dt>
+                <dd className="min-w-0 truncate font-mono text-muted-foreground" title={item.threadKey}>
+                  {item.threadKey}
+                </dd>
+              </>
+            )}
           </dl>
 
           {item.status === "closed_stop" && item.stopFenceHint ? (
@@ -142,34 +201,38 @@ function TriageReadingPane({
               <div className="font-medium">
                 STOP fence hint ({item.stopFenceHint.kind}: <span className="font-mono">{item.stopFenceHint.target}</span>)
               </div>
-              <p className="mt-1 text-foreground/90">{item.stopFenceHint.note}</p>
+              <p className="mt-1 break-words text-foreground/90">{item.stopFenceHint.note}</p>
             </div>
           ) : null}
 
-          <div className="mt-6">
+          <div className="mt-6 min-w-0">
             <div className="mb-1.5 text-xs font-medium text-muted-foreground">Latest message</div>
-            <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">{item.snippet}</div>
+            <div className="min-w-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+              <LinkedText text={item.snippet} />
+            </div>
           </div>
 
-          {item.notes ? (
-            <div className="mt-5 border-t border-border pt-4">
+          {cleanedNotes ? (
+            <div className="mt-5 min-w-0 border-t border-border pt-4">
               <div className="mb-1 text-xs font-medium text-muted-foreground">Notes</div>
-              <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{item.notes}</p>
+              <p className="min-w-0 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                <LinkedText text={cleanedNotes} />
+              </p>
             </div>
           ) : null}
 
           <div className="mt-6 border-t border-border pt-5">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <label htmlFor={`triage-reply-${item.id}`} className="text-xs font-medium text-foreground">
-                Suggested Reply{" "}
-                <span className="font-normal text-muted-foreground">· Draft only, never auto-sent</span>
+                Reply Draft{" "}
+                <span className="font-normal text-muted-foreground">· Never auto-sent</span>
               </label>
               <div className="flex items-center gap-2">
                 {draftDirty ? (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={handleSaveDraft}
+                    onClick={() => onSaveDraft(item, draftReply.trim() || null)}
                     className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-45"
                   >
                     Save Draft
@@ -186,54 +249,89 @@ function TriageReadingPane({
             <Textarea
               id={`triage-reply-${item.id}`}
               aria-label="Suggested reply draft"
-              rows={4}
+              rows={3}
               value={draftReply}
               onChange={(event) => setDraftReply(event.target.value)}
-              placeholder="Write or refine a reply draft here, then click Copy Reply to paste manually..."
+              placeholder="Write or refine a reply draft here, then copy to paste manually..."
               className="w-full rounded-md border border-input bg-card px-3 py-2 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
             />
           </div>
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border px-8 py-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={busy || item.status === "seen"}
-            onClick={() => void onUpdateItem(item, { status: "seen" })}
-            className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
-          >
-            Mark Seen
-          </button>
-          <button
-            type="button"
-            disabled={busy || item.status === "waiting_on_them"}
-            onClick={() => void onUpdateItem(item, { status: "waiting_on_them" })}
-            className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
-          >
-            Waiting on Them
-          </button>
-          <button
-            type="button"
-            disabled={busy || item.status === "needs_reply"}
-            onClick={() => void onUpdateItem(item, { status: "needs_reply" })}
-            className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
-          >
-            Needs Reply
-          </button>
-          <button
-            type="button"
-            disabled={busy || item.status === "closed_stop"}
-            onClick={() => void onUpdateItem(item, { status: "closed_stop" })}
-            className="rounded-md border border-destructive/40 bg-destructive-wash px-3 py-1.5 text-xs font-medium text-destructive transition-opacity hover:opacity-90 disabled:opacity-45"
-          >
-            STOP / Close
-          </button>
-        </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-6 py-3 sm:px-8">
+        {confirmStop ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-medium text-destructive">Mark closed / STOP?</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setConfirmStop(false);
+                onUpdateStatus(item, "closed_stop");
+              }}
+              className="rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
+            >
+              Confirm STOP / Close
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmStop(false)}
+              className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={busy || item.status === "seen"}
+              onClick={() => onUpdateStatus(item, "seen")}
+              className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
+            >
+              Mark Seen
+            </button>
+            <button
+              type="button"
+              disabled={busy || item.status === "waiting_on_them"}
+              onClick={() => onUpdateStatus(item, "waiting_on_them")}
+              className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
+            >
+              Waiting on Them
+            </button>
+            <button
+              type="button"
+              disabled={busy || item.status === "needs_reply"}
+              onClick={() => onUpdateStatus(item, "needs_reply")}
+              className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
+            >
+              Needs Reply
+            </button>
+            <button
+              type="button"
+              disabled={busy || item.status === "closed_stop"}
+              onClick={() => setConfirmStop(true)}
+              className="rounded-md border border-destructive/40 bg-destructive-wash px-2.5 py-1.5 text-xs font-medium text-destructive transition-opacity hover:opacity-90 disabled:opacity-45"
+            >
+              STOP / Close
+            </button>
+            {externalUrl ? (
+              <a
+                href={externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+              >
+                Open link ↗
+              </a>
+            ) : null}
+          </div>
+        )}
 
         <span className="hidden font-mono text-xs text-muted-foreground sm:inline">
-          j/k move · e seen · w waiting
+          j/k move · e seen · w waiting · esc close
         </span>
       </div>
     </section>
@@ -253,6 +351,7 @@ function TriageListPane({
   totalCount,
   visible,
   selectedId,
+  fullWidth,
   onChangeScope,
   onRefresh,
   onSelectTab,
@@ -273,6 +372,7 @@ function TriageListPane({
   totalCount: number;
   visible: InboxTriageItem[];
   selectedId: string | null;
+  fullWidth: boolean;
   onChangeScope: (scope: "project" | "all") => void;
   onRefresh: () => void;
   onSelectTab: (tab: TriageFilterTab) => void;
@@ -284,7 +384,11 @@ function TriageListPane({
   return (
     <section
       aria-label="Replies and triage queue"
-      className="flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-[440px] lg:border-r lg:border-b-0"
+      className={
+        fullWidth
+          ? "flex min-h-0 min-w-0 flex-1 flex-col lg:h-full"
+          : "flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-[420px] lg:border-r lg:border-b-0"
+      }
     >
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <h2 className="truncate font-medium text-foreground">Replies &amp; Triage</h2>
@@ -397,7 +501,11 @@ function TriageListPane({
             const selected = selectedId === item.id;
             const rightMeta = [
               formatChannelName(item.platform),
-              item.priority === "urgent" ? "Urgent" : item.priority === "high" ? "High" : formatCompactAge(item.lastMessageAt),
+              item.priority === "urgent"
+                ? "Urgent"
+                : item.priority === "high"
+                  ? "High"
+                  : formatReadableTime(item.lastMessageAt),
             ]
               .filter(Boolean)
               .join(" · ");
@@ -450,6 +558,8 @@ export function HqTriageView({
   const [platformFilter, setPlatformFilter] = useState<"all" | TriagePlatform>("all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailClosed, setDetailClosed] = useState(false);
+  const [lastUndo, setLastUndo] = useState<TriageUndoAction | null>(null);
 
   const platformPool = platformFilter === "all"
     ? items
@@ -460,6 +570,7 @@ export function HqTriageView({
   const hotUpdateList = platformPool.filter((item) => item.status === "hot_update");
   const waitingList = platformPool.filter((item) => item.status === "waiting_on_them");
   const seenList = platformPool.filter((item) => item.status === "seen");
+  const closedList = platformPool.filter((item) => item.status === "closed_stop");
 
   const tabPool =
     activeTab === "needs_reply"
@@ -472,7 +583,9 @@ export function HqTriageView({
             ? waitingList
             : activeTab === "seen"
               ? seenList
-              : platformPool;
+              : activeTab === "closed_stop"
+                ? closedList
+                : platformPool;
 
   const q = query.trim().toLowerCase();
   const visible = q
@@ -483,7 +596,7 @@ export function HqTriageView({
       )
     : tabPool;
 
-  const selectedItem = visible.find((item) => item.id === selectedId) ?? visible[0] ?? null;
+  const selectedItem = detailClosed ? null : (visible.find((item) => item.id === selectedId) ?? visible[0] ?? null);
 
   const tabs: ReadonlyArray<{ key: TriageFilterTab; label: string; count: number }> = [
     { key: "needs_reply", label: "Needs Reply", count: needsReplyList.length },
@@ -491,8 +604,29 @@ export function HqTriageView({
     { key: "hot_update", label: "Hot Updates", count: hotUpdateList.length },
     { key: "waiting_on_them", label: "Waiting", count: waitingList.length },
     { key: "seen", label: "Seen", count: seenList.length },
+    { key: "closed_stop", label: "Closed", count: closedList.length },
     { key: "all", label: "All", count: platformPool.length },
   ];
+
+  const handleStatusChange = (item: InboxTriageItem, nextStatus: TriageStatus) => {
+    const previousStatus = item.status;
+    void onUpdateItem(item, { status: nextStatus }).then((ok) => {
+      if (ok) {
+        setLastUndo({ item, previousStatus, nextStatus });
+      }
+    });
+  };
+
+  const handleSaveDraft = (item: InboxTriageItem, suggestedReply: string | null) => {
+    void onUpdateItem(item, { suggestedReply });
+  };
+
+  const handleUndo = () => {
+    if (!lastUndo) return;
+    const { item, previousStatus } = lastUndo;
+    setLastUndo(null);
+    void onUpdateItem(item, { status: previousStatus });
+  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -512,22 +646,33 @@ export function HqTriageView({
     ) {
       return;
     }
+    if (event.key === "Escape" && !detailClosed) {
+      event.preventDefault();
+      setDetailClosed(true);
+      return;
+    }
     if (visible.length === 0) return;
     const currentIndex = selectedItem ? visible.findIndex((item) => item.id === selectedItem.id) : 0;
     if (event.key === "j" || event.key === "ArrowDown") {
       event.preventDefault();
       const next = visible[Math.min(visible.length - 1, currentIndex + 1)];
-      if (next) setSelectedId(next.id);
+      if (next) {
+        setDetailClosed(false);
+        setSelectedId(next.id);
+      }
     } else if (event.key === "k" || event.key === "ArrowUp") {
       event.preventDefault();
       const prev = visible[Math.max(0, currentIndex - 1)];
-      if (prev) setSelectedId(prev.id);
+      if (prev) {
+        setDetailClosed(false);
+        setSelectedId(prev.id);
+      }
     } else if (event.key === "e" && selectedItem && busyKey === null && selectedItem.status !== "seen") {
       event.preventDefault();
-      void onUpdateItem(selectedItem, { status: "seen" });
+      handleStatusChange(selectedItem, "seen");
     } else if (event.key === "w" && selectedItem && busyKey === null && selectedItem.status !== "waiting_on_them") {
       event.preventDefault();
-      void onUpdateItem(selectedItem, { status: "waiting_on_them" });
+      handleStatusChange(selectedItem, "waiting_on_them");
     }
   };
 
@@ -535,51 +680,91 @@ export function HqTriageView({
     <div
       tabIndex={-1}
       onKeyDown={handleKeyDown}
-      className="flex min-h-0 min-w-0 flex-1 flex-col outline-none lg:h-full lg:flex-row"
+      className="flex min-h-0 min-w-0 flex-1 flex-col outline-none lg:h-full"
     >
-      <TriageListPane
-        projectId={projectId}
-        simulated={simulated}
-        scope={scope}
-        loading={loading}
-        busyKey={busyKey}
-        tabs={tabs}
-        activeTab={activeTab}
-        query={query}
-        platformFilter={platformFilter}
-        totalCount={items.length}
-        visible={visible}
-        selectedId={selectedItem?.id ?? null}
-        onChangeScope={onChangeScope}
-        onRefresh={onRefresh}
-        onSelectTab={(tab) => {
-          setActiveTab(tab);
-          setSelectedId(null);
-        }}
-        onQueryChange={setQuery}
-        onPlatformChange={(next) => {
-          setPlatformFilter(next);
-          setSelectedId(null);
-        }}
-        onSelectItem={setSelectedId}
-        onSeedDemo={onSeedDemo}
-      />
-
-      {selectedItem ? (
-        <TriageReadingPane
-          key={selectedItem.id}
-          item={selectedItem}
-          busyKey={busyKey}
-          onUpdateItem={onUpdateItem}
-        />
-      ) : (
-        <section
-          aria-label="Triage thread detail"
-          className="flex flex-1 items-center justify-center bg-background p-8 text-xs text-muted-foreground"
+      {lastUndo ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-secondary/70 px-4 py-2 text-xs"
         >
-          Select a thread to inspect updates, edit a reply draft, or update triage state.
-        </section>
-      )}
+          <span className="truncate text-foreground">
+            Marked <strong className="font-medium">{lastUndo.item.subject}</strong> as{" "}
+            {STATUS_LABELS[lastUndo.nextStatus]}.
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={busyKey !== null}
+              onClick={handleUndo}
+              className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-45"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss undo notice"
+              onClick={() => setLastUndo(null)}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+        <TriageListPane
+          projectId={projectId}
+          simulated={simulated}
+          scope={scope}
+          loading={loading}
+          busyKey={busyKey}
+          tabs={tabs}
+          activeTab={activeTab}
+          query={query}
+          platformFilter={platformFilter}
+          totalCount={items.length}
+          visible={visible}
+          selectedId={selectedItem?.id ?? null}
+          fullWidth={detailClosed}
+          onChangeScope={onChangeScope}
+          onRefresh={onRefresh}
+          onSelectTab={(tab) => {
+            setActiveTab(tab);
+            setSelectedId(null);
+            setDetailClosed(false);
+          }}
+          onQueryChange={setQuery}
+          onPlatformChange={(next) => {
+            setPlatformFilter(next);
+            setSelectedId(null);
+            setDetailClosed(false);
+          }}
+          onSelectItem={(id) => {
+            setSelectedId(id);
+            setDetailClosed(false);
+          }}
+          onSeedDemo={onSeedDemo}
+        />
+
+        {detailClosed ? null : selectedItem ? (
+          <TriageReadingPane
+            key={selectedItem.id}
+            item={selectedItem}
+            busyKey={busyKey}
+            onUpdateStatus={handleStatusChange}
+            onSaveDraft={handleSaveDraft}
+            onClose={() => setDetailClosed(true)}
+          />
+        ) : (
+          <section
+            aria-label="Triage thread detail"
+            className="flex flex-1 items-center justify-center bg-background p-8 text-xs text-muted-foreground"
+          >
+            Select a thread to inspect updates, edit a reply draft, or update triage state.
+          </section>
+        )}
+      </div>
     </div>
   );
 }

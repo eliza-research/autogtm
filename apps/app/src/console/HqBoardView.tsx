@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   BOARD_CHANNEL_FILTERS,
   BOARD_COLUMNS,
@@ -35,6 +35,12 @@ export interface HqBoardViewProps {
   ) => Promise<boolean>;
 }
 
+interface BoardUndoAction {
+  item: InboxTriageItem;
+  previousStatus: TriageStatus;
+  nextLabel: string;
+}
+
 function statusDotClass(tone: BoardCard["statusTone"]): string {
   if (tone === "danger") return "size-1.5 shrink-0 rounded-full bg-destructive";
   if (tone === "warn") return "size-1.5 shrink-0 rounded-full bg-warn";
@@ -55,16 +61,13 @@ function BoardCardItem({
   showProject,
   busyKey,
   onNavigate,
-  onUpdateTriageItem,
+  onMoveTriage,
 }: {
   card: BoardCard;
   showProject: boolean;
   busyKey: string | null;
   onNavigate: (destination: NavSelection) => void;
-  onUpdateTriageItem: (
-    item: InboxTriageItem,
-    patch: { status?: TriageStatus; suggestedReply?: string | null },
-  ) => Promise<boolean>;
+  onMoveTriage: (item: InboxTriageItem, nextStatus: TriageStatus, nextLabel: string) => void;
 }) {
   const triage = card.triageItem;
   const busy = busyKey !== null;
@@ -86,11 +89,11 @@ function BoardCardItem({
           ) : null}
         </div>
 
-        <div className="mt-1.5 line-clamp-2 text-xs font-medium leading-snug text-foreground">
+        <div className="mt-1.5 line-clamp-2 break-words text-xs font-medium leading-snug text-foreground">
           {card.title}
         </div>
 
-        <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+        <p className="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">
           {card.subtitle}
         </p>
 
@@ -113,7 +116,7 @@ function BoardCardItem({
             disabled={busy || triage.status === "needs_reply"}
             onClick={(event) => {
               event.stopPropagation();
-              void onUpdateTriageItem(triage, { status: "needs_reply" });
+              onMoveTriage(triage, "needs_reply", "Needs Reply");
             }}
             className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
           >
@@ -124,7 +127,7 @@ function BoardCardItem({
             disabled={busy || triage.status === "waiting_on_them"}
             onClick={(event) => {
               event.stopPropagation();
-              void onUpdateTriageItem(triage, { status: "waiting_on_them" });
+              onMoveTriage(triage, "waiting_on_them", "Waiting");
             }}
             className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
           >
@@ -135,7 +138,7 @@ function BoardCardItem({
             disabled={busy || triage.status === "closed_stop"}
             onClick={(event) => {
               event.stopPropagation();
-              void onUpdateTriageItem(triage, { status: "closed_stop" });
+              onMoveTriage(triage, "closed_stop", "Done");
             }}
             className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
           >
@@ -155,7 +158,8 @@ function BoardColumn({
   showProject,
   busyKey,
   onNavigate,
-  onUpdateTriageItem,
+  onMoveTriage,
+  setColumnRef,
 }: {
   columnKey: BoardColumnKey;
   label: string;
@@ -164,16 +168,15 @@ function BoardColumn({
   showProject: boolean;
   busyKey: string | null;
   onNavigate: (destination: NavSelection) => void;
-  onUpdateTriageItem: (
-    item: InboxTriageItem,
-    patch: { status?: TriageStatus; suggestedReply?: string | null },
-  ) => Promise<boolean>;
+  onMoveTriage: (item: InboxTriageItem, nextStatus: TriageStatus, nextLabel: string) => void;
+  setColumnRef: (el: HTMLElement | null) => void;
 }) {
   return (
     <section
+      ref={setColumnRef}
       aria-label={`${label} column`}
       data-board-column={columnKey}
-      className="flex min-h-0 min-w-0 flex-col rounded-lg border border-border bg-muted/40"
+      className="flex h-full min-h-0 min-w-[260px] flex-1 flex-col rounded-lg border border-border bg-muted/40"
     >
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
         <div className="min-w-0">
@@ -185,7 +188,7 @@ function BoardColumn({
         </span>
       </header>
 
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
         {cards.length === 0 ? (
           <div className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
             No items in {label}.
@@ -198,7 +201,7 @@ function BoardColumn({
               showProject={showProject}
               busyKey={busyKey}
               onNavigate={onNavigate}
-              onUpdateTriageItem={onUpdateTriageItem}
+              onMoveTriage={onMoveTriage}
             />
           ))
         )}
@@ -222,6 +225,8 @@ export function HqBoardView({
   onUpdateTriageItem,
 }: HqBoardViewProps) {
   const [channelFilter, setChannelFilter] = useState<BoardChannelFilter>("all");
+  const [lastUndo, setLastUndo] = useState<BoardUndoAction | null>(null);
+  const columnMapRef = useRef<Partial<Record<BoardColumnKey, HTMLElement | null>>>({});
 
   const allCards = buildBoardCards({
     projectId,
@@ -232,14 +237,51 @@ export function HqBoardView({
   });
   const visibleCards = filterBoardCards(allCards, channelFilter);
 
+  const columnGroups = BOARD_COLUMNS.map((col) => ({
+    ...col,
+    cards: visibleCards.filter((card) => card.column === col.key),
+  }));
+
+  const handleMoveTriage = (item: InboxTriageItem, nextStatus: TriageStatus, nextLabel: string) => {
+    const previousStatus = item.status;
+    void onUpdateTriageItem(item, { status: nextStatus }).then((ok) => {
+      if (ok) {
+        setLastUndo({ item, previousStatus, nextLabel });
+      }
+    });
+  };
+
+  const handleUndo = () => {
+    if (!lastUndo) return;
+    const { item, previousStatus } = lastUndo;
+    setLastUndo(null);
+    void onUpdateTriageItem(item, { status: previousStatus });
+  };
+
   return (
     <section aria-label="Workspace board" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background lg:h-full">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-2.5">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h1 className="font-medium text-foreground">Board</h1>
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {visibleCards.length} {visibleCards.length === 1 ? "card" : "cards"} · derived live · 0 auto-sends
-          </span>
+          <div role="group" aria-label="Jump to board column" className="flex flex-wrap items-center gap-1">
+            {columnGroups.map((col) => (
+              <button
+                key={col.key}
+                type="button"
+                onClick={() => {
+                  columnMapRef.current[col.key]?.scrollIntoView({
+                    behavior: "smooth",
+                    inline: "nearest",
+                    block: "nearest",
+                  });
+                }}
+                className="rounded-md border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                {col.label}{" "}
+                <span className="font-mono tabular-nums text-foreground">{col.cards.length}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -284,19 +326,51 @@ export function HqBoardView({
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 xl:overflow-hidden">
-        <div className="grid min-h-0 grid-cols-1 gap-3 md:grid-cols-2 xl:h-full xl:grid-cols-4">
-          {BOARD_COLUMNS.map((col) => (
+      {lastUndo ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-secondary/70 px-5 py-2 text-xs"
+        >
+          <span className="truncate text-foreground">
+            Moved <strong className="font-medium">{lastUndo.item.subject}</strong> to {lastUndo.nextLabel}.
+          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={busyKey !== null}
+              onClick={handleUndo}
+              className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-45"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss undo notice"
+              onClick={() => setLastUndo(null)}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="min-h-0 flex-1 overflow-x-auto overflow-y-hidden p-4">
+        <div className="flex h-full min-h-0 min-w-full gap-3">
+          {columnGroups.map((col) => (
             <BoardColumn
               key={col.key}
               columnKey={col.key}
               label={col.label}
               description={col.description}
-              cards={visibleCards.filter((card) => card.column === col.key)}
+              cards={col.cards}
               showProject={scope === "all"}
               busyKey={busyKey}
               onNavigate={onNavigate}
-              onUpdateTriageItem={onUpdateTriageItem}
+              onMoveTriage={handleMoveTriage}
+              setColumnRef={(el) => {
+                columnMapRef.current[col.key] = el;
+              }}
             />
           ))}
         </div>

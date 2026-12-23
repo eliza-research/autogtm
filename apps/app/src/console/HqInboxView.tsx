@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useRef, useState } from "react";
+import { CloseIcon, LinkedText } from "./LinkedText.tsx";
 import {
   type AccountRosterEntry,
   type GojiberryApprovalItem,
@@ -55,18 +56,22 @@ function Dot({ tone }: { tone: "ok" | "warn" | "danger" | "neutral" }) {
 
 function MessageReadingPane({
   message,
+  simulated,
   senderAccount,
   busyKey,
   onApproveItem,
   onSkipItem,
   onExpandScreenshot,
+  onClose,
 }: {
   message: UnifiedInboxMessage | null;
+  simulated: boolean;
   senderAccount: AccountRosterEntry | null;
   busyKey: string | null;
   onApproveItem: (item: GojiberryApprovalItem) => void;
   onSkipItem: (item: GojiberryApprovalItem) => void;
   onExpandScreenshot: () => void;
+  onClose?: () => void;
 }) {
   if (!message) {
     return (
@@ -89,43 +94,58 @@ function MessageReadingPane({
 
   return (
     <section aria-label="Message detail" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background lg:h-full">
-      <div className="flex-1 overflow-y-auto px-8 py-7">
-        <div className="max-w-2xl">
-          {message.stopBeforeButton ? (
-            <div className="mb-3 flex items-center gap-2 text-xs text-warn">
-              <Dot tone="warn" />
-              <span>Staged in Chrome — paused before {message.stopBeforeButton}</span>
+      <div className="min-w-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8 sm:py-7">
+        <div className="min-w-0 max-w-2xl">
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div>
+              {message.stopBeforeButton ? (
+                <div className="flex items-center gap-2 text-xs text-warn">
+                  <Dot tone="warn" />
+                  <span>Staged in Chrome — paused before {message.stopBeforeButton}</span>
+                </div>
+              ) : message.needsIrReview ? (
+                <div className="flex items-center gap-2 text-xs text-warn">
+                  <Dot tone="warn" />
+                  <span>Needs IR sign-off before sending</span>
+                </div>
+              ) : message.bucket === "approved" ? (
+                <div className="flex items-center gap-2 text-xs text-ok">
+                  <Dot tone="ok" />
+                  <span>{simulated ? "Approved in this rehearsal" : "Approved"}</span>
+                </div>
+              ) : null}
             </div>
-          ) : message.needsIrReview ? (
-            <div className="mb-3 flex items-center gap-2 text-xs text-warn">
-              <Dot tone="warn" />
-              <span>Needs IR sign-off before sending</span>
-            </div>
-          ) : message.bucket === "approved" ? (
-            <div className="mb-3 flex items-center gap-2 text-xs text-ok">
-              <Dot tone="ok" />
-              <span>Approved in this rehearsal</span>
-            </div>
-          ) : null}
+            {onClose ? (
+              <button
+                type="button"
+                aria-label="Close detail pane"
+                title="Close panel (Esc)"
+                onClick={onClose}
+                className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <CloseIcon className="size-4" />
+              </button>
+            ) : null}
+          </div>
 
-          <h1 className="text-base font-semibold tracking-tight text-foreground">{message.subject}</h1>
+          <h1 className="break-words text-base font-semibold tracking-tight text-foreground">{message.subject}</h1>
 
-          <dl className="mt-4 grid grid-cols-[88px_1fr] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
+          <dl className="mt-4 grid grid-cols-[88px_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
             <dt className="text-muted-foreground">To</dt>
-            <dd className="text-foreground">{message.recipient}</dd>
+            <dd className="min-w-0 break-words text-foreground">{message.recipient}</dd>
 
             <dt className="text-muted-foreground">Suggested account</dt>
-            <dd className="text-foreground">{fromLabel}</dd>
+            <dd className="min-w-0 break-words text-foreground">{fromLabel}</dd>
 
             <dt className="text-muted-foreground">Channel</dt>
-            <dd className="text-foreground">{channelMeta}</dd>
+            <dd className="min-w-0 break-words text-foreground">{channelMeta}</dd>
 
             <dt className="text-muted-foreground">Campaign</dt>
-            <dd className="text-foreground">{message.campaignLabel}</dd>
+            <dd className="min-w-0 break-words text-foreground">{message.campaignLabel}</dd>
           </dl>
 
-          <div className="mt-6 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-            {message.body}
+          <div className="mt-6 min-w-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+            <LinkedText text={message.body} />
           </div>
 
           {message.screenshotUrl ? (
@@ -187,7 +207,9 @@ function MessageReadingPane({
               >
                 Expand screenshot
               </button>
-              <span className="text-xs text-muted-foreground">Rehearsal only</span>
+              <span className="text-xs text-muted-foreground">
+                {simulated ? "Rehearsal only" : "0 auto-sends"}
+              </span>
             </>
           ) : (
             <span className="text-xs text-muted-foreground">
@@ -401,6 +423,17 @@ function InboxChannelAccountBar({
   );
 }
 
+function stepSelection<T extends { id: string }>(
+  list: readonly T[],
+  current: T | null,
+  delta: 1 | -1,
+): string | null {
+  if (list.length === 0) return null;
+  const idx = current ? list.findIndex((item) => item.id === current.id) : 0;
+  const next = list[Math.max(0, Math.min(list.length - 1, idx + delta))];
+  return next?.id ?? null;
+}
+
 export function HqInboxView({
   channel,
   simulated,
@@ -435,6 +468,7 @@ export function HqInboxView({
   const [accountTypeFilter, setAccountTypeFilter] = useState<LiveAccountTypeFilter>("all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailClosed, setDetailClosed] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const activePool =
@@ -456,9 +490,9 @@ export function HqInboxView({
     : activePool;
 
   const visibleLive = filterLiveActivityItems(channelLiveItems, directionFilter, accountTypeFilter, query);
-  const selectedLive = visibleLive.find((item) => item.id === selectedId) ?? visibleLive[0] ?? null;
+  const selectedLive = detailClosed ? null : (visibleLive.find((item) => item.id === selectedId) ?? visibleLive[0] ?? null);
 
-  const selectedMessage = visible.find((m) => m.id === selectedId) ?? visible[0] ?? null;
+  const selectedMessage = detailClosed ? null : (visible.find((m) => m.id === selectedId) ?? visible[0] ?? null);
   const channelLabel = HQ_CHANNELS.find((c) => c.key === channel)?.label ?? "All";
   const selectedPlatform = selectedMessage?.cuaAction?.platform ?? selectedMessage?.approvalItem?.channel;
   const selectedHint = selectedMessage
@@ -489,39 +523,32 @@ export function HqInboxView({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
         event.repeat || event.nativeEvent.isComposing) return;
-    if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches("input, textarea, select"))) {
+    if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches("input, textarea, select"))) return;
+    if (event.key === "Escape" && !detailClosed) {
+      event.preventDefault();
+      setDetailClosed(true);
       return;
     }
-    if (bucket === "live") {
-      if (visibleLive.length === 0) return;
-      const currentIndex = selectedLive ? visibleLive.findIndex((item) => item.id === selectedLive.id) : 0;
-      if (event.key === "j" || event.key === "ArrowDown") {
+    const delta = event.key === "j" || event.key === "ArrowDown" ? 1 : event.key === "k" || event.key === "ArrowUp" ? -1 : null;
+    if (delta !== null) {
+      const nextId = bucket === "live"
+        ? stepSelection(visibleLive, selectedLive, delta)
+        : stepSelection(visible, selectedMessage, delta);
+      if (nextId) {
         event.preventDefault();
-        const next = visibleLive[Math.min(visibleLive.length - 1, currentIndex + 1)];
-        if (next) setSelectedId(next.id);
-      } else if (event.key === "k" || event.key === "ArrowUp") {
-        event.preventDefault();
-        const prev = visibleLive[Math.max(0, currentIndex - 1)];
-        if (prev) setSelectedId(prev.id);
+        setDetailClosed(false);
+        setSelectedId(nextId);
       }
       return;
     }
-    if (visible.length === 0) return;
-    const currentIndex = selectedMessage ? visible.findIndex((m) => m.id === selectedMessage.id) : 0;
-    if (event.key === "j" || event.key === "ArrowDown") {
-      event.preventDefault();
-      const next = visible[Math.min(visible.length - 1, currentIndex + 1)];
-      if (next) setSelectedId(next.id);
-    } else if (event.key === "k" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const prev = visible[Math.max(0, currentIndex - 1)];
-      if (prev) setSelectedId(prev.id);
-    } else if (event.key === "a" && selectedMessage?.approvalItem?.status === "pending" && busyKey === null) {
-      event.preventDefault();
-      onApproveItem(selectedMessage.approvalItem);
-    } else if (event.key === "s" && selectedMessage?.approvalItem?.status === "pending" && busyKey === null) {
-      event.preventDefault();
-      onSkipItem(selectedMessage.approvalItem);
+    if (bucket !== "live" && selectedMessage?.approvalItem?.status === "pending" && busyKey === null) {
+      if (event.key === "a") {
+        event.preventDefault();
+        onApproveItem(selectedMessage.approvalItem);
+      } else if (event.key === "s") {
+        event.preventDefault();
+        onSkipItem(selectedMessage.approvalItem);
+      }
     }
   };
 
@@ -548,7 +575,11 @@ export function HqInboxView({
     >
       <section
         aria-label={`${channelLabel} messages`}
-        className="flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-[420px] lg:border-r lg:border-b-0"
+        className={
+          detailClosed
+            ? "flex min-h-0 min-w-0 flex-1 flex-col lg:h-full"
+            : "flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-[420px] lg:border-r lg:border-b-0"
+        }
       >
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <h2 className="font-medium text-foreground">{channelLabel}</h2>
@@ -575,6 +606,7 @@ export function HqInboxView({
           onSelect={(next) => {
             setBucket(next);
             setSelectedId(null);
+            setDetailClosed(false);
           }}
         />
 
@@ -622,34 +654,43 @@ export function HqInboxView({
               totalChannelCount={channelLiveItems.length}
               loading={liveActivityLoading}
               selectedId={selectedLive?.id ?? null}
-              onSelect={setSelectedId}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setDetailClosed(false);
+              }}
             />
           ) : (
             <InboxDraftList
               bucket={bucket}
               visible={visible}
               selectedId={selectedMessage?.id ?? null}
-              onSelect={setSelectedId}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setDetailClosed(false);
+              }}
             />
           )}
         </div>
       </section>
 
-      {bucket === "live" ? (
+      {detailClosed ? null : bucket === "live" ? (
         <LiveFeedReadingPane
           item={selectedLive}
           busyKey={busyKey}
           onMoveToNeedsReply={onMoveToNeedsReply}
+          onClose={() => setDetailClosed(true)}
         />
       ) : (
         <>
           <MessageReadingPane
             message={selectedMessage}
+            simulated={simulated}
             senderAccount={readingAccount}
             busyKey={busyKey}
             onApproveItem={onApproveItem}
             onSkipItem={onSkipItem}
             onExpandScreenshot={openLightbox}
+            onClose={() => setDetailClosed(true)}
           />
 
           <InboxScreenshotLightbox dialogRef={dialogRef} message={selectedMessage} />

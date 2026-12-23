@@ -1487,7 +1487,7 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
 
   await workspaceNav.getByRole("button", { name: /^Replies & Triage\b/u }).click();
   await expect.element(page.getByRole("heading", { name: "Re: Alpha Phone on-device agent pilot" })).toBeVisible();
-  await expect.element(page.getByText("j/k move · e seen · w waiting", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("j/k move · e seen · w waiting · esc close", { exact: true })).toBeVisible();
 
   const draftBox = page.getByLabelText("Suggested reply draft");
   await draftBox.fill("Hi Devon — Tuesday works well for an on-device walkthrough.");
@@ -1510,10 +1510,24 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
 
   await page.getByRole("tab", { name: /^Needs Reply\b/u }).click();
   await expect.element(page.getByRole("heading", { name: "Re: Alpha Phone on-device agent pilot" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Close detail pane" }).click();
+  await expect.element(page.getByRole("region", { name: "Triage thread detail" })).not.toBeInTheDocument();
+  await page.getByText("Re: Alpha Phone on-device agent pilot").first().click();
+  await expect.element(page.getByRole("region", { name: "Triage thread detail" })).toBeVisible();
+
   await page.getByRole("button", { name: "STOP / Close" }).click();
+  expect(calls).not.toContain("triage-update:trg-email-devon:closed_stop");
+  await expect.element(page.getByRole("button", { name: "Confirm STOP / Close" })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(calls).not.toContain("triage-update:trg-email-devon:closed_stop");
+
+  await page.getByRole("button", { name: "STOP / Close" }).click();
+  await page.getByRole("button", { name: "Confirm STOP / Close" }).click();
   expect(calls).toContain("triage-update:trg-email-devon:closed_stop");
-  await page.getByRole("tab", { name: /^All\b/u }).click();
-  await page.getByLabelText("Filter by platform").selectOptions("email");
+  await expect.element(page.getByRole("button", { name: "Undo" })).toBeVisible();
+
+  await page.getByRole("tab", { name: /^Closed\b/u }).click();
   await expect.element(page.getByText(/STOP fence hint/u)).toBeVisible();
   await expect.element(page.getByText("dbrooks@wrenchgroup.com").first()).toBeVisible();
   await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+0$/u })).toBeVisible();
@@ -1898,11 +1912,20 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
 
   await page.getByRole("button", { name: "Move to Needs Reply" }).click();
   expect(calls).toContain("triage-upsert:email:needs_reply:Re: Signed MIT APK verification");
+  await page.getByRole("button", { name: "Close detail pane" }).click();
+  await expect.element(page.getByRole("region", { name: "Live activity detail" })).not.toBeInTheDocument();
+  await page.getByText("Re: Signed MIT APK verification").first().click();
+  await expect.element(page.getByRole("region", { name: "Live activity detail" })).toBeVisible();
+
   const workspaceNav = page.getByRole("navigation", { name: "Workspace" });
   await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+1$/u })).toBeVisible();
 
   await workspaceNav.getByRole("button", { name: /^Board\b/u }).click();
   await expect.element(page.getByRole("region", { name: "Workspace board" })).toBeVisible();
+  const jumpGroup = page.getByRole("group", { name: "Jump to board column" });
+  await expect.element(jumpGroup.getByRole("button", { name: /^Backlog\b/u })).toBeVisible();
+  await expect.element(jumpGroup.getByRole("button", { name: /^Review\b/u })).toBeVisible();
+  await expect.element(jumpGroup.getByRole("button", { name: /^Done\b/u })).toBeVisible();
   const doingCol = page.getByRole("region", { name: "Doing column" });
   const doneCol = page.getByRole("region", { name: "Done column" });
   await expect.element(doingCol.getByText("Re: Signed MIT APK verification")).toBeVisible();
@@ -1916,6 +1939,7 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
   expect(calls).toContain("triage-update:trg-from-live-1:waiting_on_them");
   await doingCol.getByRole("button", { name: "Done" }).click();
   expect(calls).toContain("triage-update:trg-from-live-1:closed_stop");
+  await expect.element(page.getByRole("button", { name: "Undo" })).toBeVisible();
   await expect.element(doneCol.getByText("Re: Signed MIT APK verification")).toBeVisible();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   await doneCol.getByText(/Shipped local-first approval cards/u).click();

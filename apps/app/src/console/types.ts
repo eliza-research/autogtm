@@ -2,6 +2,10 @@ import { Schema as S } from "effect";
 import {
   type AccountRosterEntry,
   type AccountRosterResponse,
+  type ActivityAccountType,
+  type ActivityChannel,
+  type ActivityDirection,
+  type ActivityStatus,
   type DomainCheckResponse,
   type DomainsAuditResponse,
   type GojiberryApprovalKind,
@@ -10,6 +14,9 @@ import {
   type InboxTriageListResponse,
   type InboxTriageMutationInput,
   type InboxTriageMutationResponse,
+  type LiveActivityListResponse,
+  type LiveActivityMutationInput,
+  type LiveActivityMutationResponse,
   type SyncedMeetingsResponse,
   type TriagePlatform,
   type TriagePriority,
@@ -683,6 +690,15 @@ export interface ConsoleClient {
     query?: string;
   }): Promise<InboxTriageListResponse>;
   mutateTriage?(input: InboxTriageMutationInput): Promise<InboxTriageMutationResponse>;
+  loadActivity?(options?: {
+    projectId?: string;
+    channel?: ActivityChannel;
+    accountType?: ActivityAccountType;
+    direction?: ActivityDirection;
+    status?: ActivityStatus;
+    query?: string;
+  }): Promise<LiveActivityListResponse>;
+  mutateActivity?(input: LiveActivityMutationInput): Promise<LiveActivityMutationResponse>;
   loadPlaybooks?(): Promise<HqPlaybooksSnapshot>;
   exportSharedState?(): Promise<Record<string, unknown>>;
   importSharedState?(snapshot: unknown): Promise<{

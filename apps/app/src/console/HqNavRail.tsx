@@ -16,6 +16,7 @@ export interface HqNavRailProps {
   peopleCount: number;
   accountsCount: number;
   campaignsCount: number;
+  simulated?: boolean;
   isArmed: boolean;
   liveSends: number;
   renderedTheme: "light" | "dark";
@@ -147,6 +148,7 @@ export function HqNavRail({
   peopleCount,
   accountsCount,
   campaignsCount,
+  simulated = true,
   isArmed,
   liveSends,
   renderedTheme,
@@ -172,7 +174,9 @@ export function HqNavRail({
 
   const safetyLabel =
     !isArmed && liveSends === 0
-      ? "Local sandbox"
+      ? simulated
+        ? "Local sandbox"
+        : "Live workspace"
       : isArmed
         ? `Armed · ${liveSends} sent`
         : `${liveSends} sent`;

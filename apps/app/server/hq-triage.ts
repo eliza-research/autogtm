@@ -382,6 +382,9 @@ export async function handleTriagePostRoute(
                 })();
 
   if (op === "seed-demo") {
+    if (!ctx.simulated) {
+      throw ctx.makeError(400, "triage seed-demo runs only in simulation mode (never --live)");
+    }
     const projectId =
       typeof body.projectId === "string" && body.projectId.trim().length > 0
         ? validateId(body.projectId.trim(), "projectId", ctx)

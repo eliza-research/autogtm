@@ -196,12 +196,151 @@ export interface GojiberryCuaAction {
 export type AccountRosterOwner = "nubs" | "shaw";
 export type AccountRosterStatus = "ready" | "needs_login" | "warm";
 
+export type ActivityChannel =
+  | "email"
+  | "x"
+  | "discord"
+  | "telegram"
+  | "imessage"
+  | "linkedin"
+  | "reddit"
+  | "github";
+
+export type ActivityAccountType =
+  | "personal_gmail"
+  | "proton_mail"
+  | "google_workspace"
+  | "domain_email"
+  | "social";
+
+export type ActivityDirection = "inbound" | "outbound" | "published";
+
+export type ActivityStatus =
+  | "sent"
+  | "received"
+  | "published"
+  | "replied"
+  | "needs_reply"
+  | "draft";
+
+export type ActivitySource = "chrome-live-sync" | "cli" | "manual";
+
+export interface LiveActivityMetrics {
+  views?: number;
+  likes?: number;
+  reposts?: number;
+  replies?: number;
+  bookmarks?: number;
+}
+
+export interface LiveActivityItem {
+  id: string;
+  projectId: string;
+  channel: ActivityChannel;
+  accountLabel: string;
+  accountType: ActivityAccountType;
+  direction: ActivityDirection;
+  status: ActivityStatus;
+  externalKey: string;
+  fromAddr: string;
+  toAddr: string | null;
+  subject: string | null;
+  bodyPreview: string;
+  permalink: string | null;
+  metrics: LiveActivityMetrics | null;
+  occurredAt: number;
+  syncedAt: number;
+  source: ActivitySource;
+  updatedAt: number;
+}
+
+export interface LiveActivitySummary {
+  total: number;
+  byChannel: Record<ActivityChannel, number>;
+  byAccountType: Record<ActivityAccountType, number>;
+  byDirection: Record<ActivityDirection, number>;
+  byStatus: Record<ActivityStatus, number>;
+  latestOccurredAt: number | null;
+  latestSyncedAt: number | null;
+}
+
+export interface LiveActivityListResponse {
+  ok: true;
+  simulated: boolean;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroSecretsVerified: true;
+  projectId: string | null;
+  summary: LiveActivitySummary;
+  items: LiveActivityItem[];
+}
+
+export interface UpsertLiveActivityInput {
+  op: "upsert";
+  id?: string;
+  projectId: string;
+  channel: ActivityChannel;
+  accountLabel: string;
+  accountType: ActivityAccountType;
+  direction: ActivityDirection;
+  status: ActivityStatus;
+  externalKey: string;
+  fromAddr: string;
+  toAddr?: string | null;
+  subject?: string | null;
+  bodyPreview: string;
+  permalink?: string | null;
+  metrics?: LiveActivityMetrics | null;
+  occurredAt?: number;
+  syncedAt?: number;
+  source?: ActivitySource;
+}
+
+export interface UpsertBatchLiveActivityInput {
+  op: "upsert-batch";
+  projectId?: string;
+  items: Array<Omit<UpsertLiveActivityInput, "op" | "projectId"> & { projectId?: string }>;
+}
+
+export interface RemoveLiveActivityInput {
+  op: "remove";
+  id: string;
+  projectId?: string;
+}
+
+export type LiveActivityMutationInput =
+  | UpsertLiveActivityInput
+  | UpsertBatchLiveActivityInput
+  | RemoveLiveActivityInput;
+
+export interface LiveActivityMutationResponse {
+  ok: true;
+  op: "upsert" | "upsert-batch" | "remove";
+  simulated: boolean;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroSecretsVerified: true;
+  projectId: string | null;
+  item?: LiveActivityItem | null;
+  removedId?: string;
+  createdCount?: number;
+  updatedCount?: number;
+  dedupedCount?: number;
+  summary: LiveActivitySummary;
+  items: LiveActivityItem[];
+}
+
 export interface AccountRosterEntry {
   id: string;
   projectId: string;
   platform: string;
   label: string;
   handleOrEmail: string;
+  accountType?: ActivityAccountType;
   chromeProfile: string;
   owner: AccountRosterOwner;
   loginStatus: AccountRosterStatus;
@@ -227,6 +366,7 @@ export interface UpsertAccountRosterInput {
   platform: string;
   label: string;
   handleOrEmail: string;
+  accountType?: ActivityAccountType;
   chromeProfile: string;
   owner: AccountRosterOwner;
   loginStatus: AccountRosterStatus;
@@ -303,6 +443,7 @@ export interface GojiberrySnapshot {
   cuaActions: GojiberryCuaAction[];
   accountRoster?: AccountRosterEntry[];
   triageItems?: InboxTriageItem[];
+  liveActivity?: LiveActivityItem[];
 }
 
 export type TriagePlatform =

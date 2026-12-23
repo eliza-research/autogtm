@@ -6,6 +6,7 @@ import { Input, Textarea } from "@autogtm/design-system";
 export interface HqAgentSyncViewProps {
   projectId: string;
   dbPath: string;
+  simulated?: boolean;
   playbooks: HqPlaybooksSnapshot;
   meetings: SyncedFounderMeeting[] | null;
   meetingsLoading: boolean;
@@ -38,6 +39,7 @@ function formatMeetingMeta(started: string | null, duration: string | null): str
 export function HqAgentSyncView({
   projectId,
   dbPath,
+  simulated = true,
   playbooks,
   meetings,
   meetingsLoading,
@@ -48,7 +50,10 @@ export function HqAgentSyncView({
   const [exportedText, setExportedText] = useState<string | null>(null);
   const [importText, setImportText] = useState("");
   const meetingList = meetings ?? [];
-  const mcpCommand = `pnpm -s gtm --db '${dbPath.replaceAll("'", "'\\''")}' mcp`;
+  const escapedDbPath = dbPath.replaceAll("'", "'\\''");
+  const mcpCommand = simulated
+    ? `pnpm -s gtm --db '${escapedDbPath}' mcp`
+    : `pnpm -s gtm --live --db '${escapedDbPath}' mcp`;
 
   const handleExport = async () => {
     const jsonText = await onExportJson();
@@ -85,7 +90,7 @@ export function HqAgentSyncView({
         <h1 className="font-medium text-foreground">Agent &amp; Sync</h1>
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <span aria-hidden="true" className="size-1.5 rounded-full bg-ok" />
-          Simulation
+          {simulated ? "Simulation" : "Live workspace"}
         </span>
       </header>
 
@@ -99,7 +104,9 @@ export function HqAgentSyncView({
             <div>
               <div className="wrap-anywhere font-mono text-xs text-foreground">{mcpCommand}</div>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Use this console’s simulation ledger. Keep drafts and evidence in the local rehearsal.
+                {simulated
+                  ? "Use this console’s simulation ledger. Keep drafts and evidence in the local rehearsal."
+                  : "Connect agents to this live zero-mock workspace ledger (armed: false, 0 auto-sends)."}
               </p>
             </div>
             <CopyLinkButton

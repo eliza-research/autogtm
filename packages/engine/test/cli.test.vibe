@@ -104,17 +104,19 @@ module t {
   // spec/engine/index.md, "Story: Freeze and isolate products"
   // spec/engine/index.md, "Story: Coordinate parallel agents"
   // spec/engine/index.md, "Story: Rehearse the plan offline"
-  test("keeps pipeline rehearsals off live ledgers and binds each command to its selected project", async () => {
+  test("keeps mock seeds off live ledgers while binding each command to its selected project", async () => {
     const { db, gtm, refused } = shell();
     expect(await refused("--live", "projects", '{"op":"seed-v2"}')).toContain("simulation mode");
-    expect(await refused("--live", "waves", "alpha-phone")).toContain("simulation mode");
-    expect(await refused("--live", "mcp")).toContain("simulation mode");
+    expect(await refused("--live", "simulate-e2e")).toContain("simulation mode");
+    expect(await refused("--live", "accounts", '{"op":"seed"}')).toContain("simulation mode");
+    expect(await refused("--live", "triage", '{"op":"seed-demo"}')).toContain("simulation mode");
     expect(existsSync(db)).toBe(false);
     await gtm("projects", '{"op":"seed-v2"}');
     expect(await refused("accounts", "alpha-phone", '{"op":"list","projectId":"slop-cash"}')).toContain("Conflicting project");
     expect(await refused("next-action", "alpha-phone", '{"productId":"slop-cash"}')).toContain("Conflicting project");
     expect(await refused("record-outcome", '{"productId":"alpha-phone","projectId":"slop-cash"}')).toContain("Conflicting project");
     expect(await gtm("accounts", "alpha-phone")).toMatchObject({ projectId: "alpha-phone", op: "list" });
+    expect(await gtm("activity", "alpha-phone")).toMatchObject({ projectId: "alpha-phone", op: "list", liveSends: 0 });
     expect(await gtm("prospecting", "alpha-phone")).toMatchObject({ productId: "alpha-phone" });
   }, 120_000);
 

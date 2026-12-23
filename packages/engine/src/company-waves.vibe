@@ -174,7 +174,7 @@ module impl {
   // spec/engine/index.md, "Rank each company once and preserve the first pass"
   export function isCurrentWave(workspace: Workspace, wave: CompanyWave, recipients?: ReadonlyMap<string, string | null>) {
     const tables = workspace.tables(wave.productId);
-    if (!workspace.simulated || !active(tables, wave.productId) || prospectingEnabled(tables) ||
+    if (!active(tables, wave.productId) || prospectingEnabled(tables) ||
       wave.status !== "active" || isCompanyExternallySuppressed(tables, wave)) return false;
     const leads = workspace.store.collection(wave.productId, "gojiberry-enrichment", enrichedLeadSchema);
     const owners = recipients ?? recipientOwners(leads.list());
@@ -228,8 +228,8 @@ module impl {
 
     return workspace.store.transaction(() => {
       const tables = workspace.tables(productId);
-      requireThat(workspace.simulated && active(tables, productId) && !prospectingEnabled(tables),
-        "Use an active simulation project without a reviewed prospecting pipeline");
+      requireThat(active(tables, productId) && !prospectingEnabled(tables),
+        "Use an active project without a reviewed prospecting pipeline");
       const now = workspace.now();
       const wavesCol = waveCollection(workspace, productId);
       const leads = workspace.store.collection(productId, "gojiberry-enrichment", enrichedLeadSchema).list()
@@ -710,7 +710,7 @@ module impl {
       const targetSlot = input.slotId
         ? wave.slots.find(slot => slot.id === input.slotId)
         : wave.slots.find(slot => slot.status === "sent") ?? wave.slots[0];
-      requireThat(workspace.simulated && wave.productId === productId && targetSlot, "Unknown wave slot for this simulation");
+      requireThat(wave.productId === productId && targetSlot, "Unknown wave slot for this project");
 
       const isStop = input.event === "stop" || input.event === "unsubscribe" || input.event === "decline" || input.event === "minor";
       const isBounce = input.event === "bounce";

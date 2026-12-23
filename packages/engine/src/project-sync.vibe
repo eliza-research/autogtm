@@ -382,7 +382,6 @@ module impl {
   }
 
   export function listProjectsSummary(workspace: Workspace) {
-    requireThat(workspace.simulated, "Only list simulation projects");
     const allProducts = workspace.store.collection("workspace", "product", productRecord).list()
       .sort((a, b) => a.brief.id.localeCompare(b.brief.id));
     const projects = allProducts.map(prod => {
@@ -434,7 +433,6 @@ module impl {
   }
 
   export function exportSharedState(workspace: Workspace, productIds?: readonly string[]): SharedStateSnapshot {
-    requireThat(workspace.simulated, "Only export simulation projects");
     const read = () => readSimulationState(workspace, productIds);
     return workspace.store.db.isTransaction ? read() : workspace.store.snapshot(read);
   }
@@ -444,7 +442,7 @@ module impl {
     const allProducts = products.filter(prod => !productIds || productIds.includes(prod.brief.id))
       .sort((a, b) => a.brief.id.localeCompare(b.brief.id));
     requireThat(!productIds || productIds.length > 0 && allProducts.length === productIds.length,
-      "Select distinct, existing simulation projects");
+      "Select distinct, existing projects");
 
     const exportedProjects = allProducts.map(prod => {
       const pid = prod.brief.id;
@@ -507,12 +505,11 @@ module impl {
   }
 
   export function importSharedState(workspace: Workspace, rawSnapshot: unknown) {
-    requireThat(workspace.simulated, "Only import into a simulation ledger");
     assertNoRosterSecrets(rawSnapshot);
     const snapshot = parse(sharedStateExportSchema, rawSnapshot);
     const { snapshotDigest, ...withoutDigest } = snapshot;
-    requireThat(snapshot.simulated && fingerprint(withoutDigest) === snapshotDigest,
-      "Shared state simulation mode or snapshotDigest mismatch");
+    requireThat(snapshot.simulated === workspace.simulated && fingerprint(withoutDigest) === snapshotDigest,
+      "Shared state mode or snapshotDigest mismatch");
 
     return workspace.store.transaction(() => {
       const { products, control, suppressed } = collections(workspace.store, "workspace");
@@ -612,7 +609,6 @@ module impl {
   }
 
   export async function projectsCommand(workspace: Workspace, value: unknown) {
-    requireThat(workspace.simulated, "Use a simulation ledger for rehearsal projects");
     const input = parse(projectsCommandSchema, value ?? { op: "list" });
     if (input.op === "seed-v2") return await seedV2Projects(workspace);
     if (input.op === "export") return exportSharedState(workspace, input.productIds);
@@ -692,7 +688,6 @@ module impl {
   }
 
   export function approvalQueueCommand(workspace: Workspace, productId: string, value: unknown) {
-    requireThat(workspace.simulated, "Use a simulation ledger for queue review");
     const input = parse(approvalCommandSchema, value ?? { op: "list" });
     const tables = workspace.tables(productId);
     if (input.op === "approve" || input.op === "skip") {

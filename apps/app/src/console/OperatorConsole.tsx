@@ -58,8 +58,14 @@ function useProspecting(client: ConsoleClient, setBusyKey: (value: string | null
   return { client, view, error, sync, socialBusy };
 }
 
-function rehearsalProduct(bootstrap: ConsoleBootstrap, detail: ProductDetail | null): HqProduct | null {
-  if (!bootstrap.mode.simulated || !detail?.mode.simulated || detail.gojiberry?.productId !== detail.productId) return null;
+function hqProductOf(bootstrap: ConsoleBootstrap, detail: ProductDetail | null): HqProduct | null {
+  if (
+    !detail ||
+    bootstrap.mode.simulated !== detail.mode.simulated ||
+    detail.gojiberry?.productId !== detail.productId
+  ) {
+    return null;
+  }
   return { ...detail, gojiberry: detail.gojiberry };
 }
 
@@ -849,12 +855,12 @@ export function OperatorConsole({
   const [bootstrap, setBootstrap] = useState(initialBootstrap);
   const [detail, setDetail] = useState(initialProduct);
   const activeProductId = detail?.productId ?? null;
-  const rehearsal = rehearsalProduct(bootstrap, detail);
+  const hqProduct = hqProductOf(bootstrap, detail);
   const [viewMode, setViewMode] = useState<"hq" | "classic">(
-    defaultView ?? (rehearsal?.gojiberry.hasData ? "hq" : "classic"),
+    defaultView ?? (hqProduct && (hqProduct.gojiberry.hasData || !bootstrap.mode.simulated) ? "hq" : "classic"),
   );
   const [activeTab, setActiveTab] = useState<ConsoleTab>(
-    rehearsal?.gojiberry.hasData ? "pipeline" : initialProduct?.drafts.length ? "approvals" : "overview",
+    hqProduct?.gojiberry.hasData ? "pipeline" : initialProduct?.drafts.length ? "approvals" : "overview",
   );
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(
     initialProduct?.drafts[0]?.id ?? null,
@@ -983,11 +989,13 @@ export function OperatorConsole({
     applyMutationResult,
   });
 
-  if (viewMode === "hq" && rehearsal) {
+  if (viewMode === "hq" && hqProduct) {
+    const patchGojiberry = (patch: Partial<HqProduct["gojiberry"]>) =>
+      setDetail((prev) => (prev?.gojiberry ? { ...prev, gojiberry: { ...prev.gojiberry, ...patch } } : prev));
     return (
       <CleanHqConsole
         bootstrap={bootstrap}
-        detail={rehearsal}
+        detail={hqProduct}
         playbooks={initialPlaybooks ?? null}
         busyKey={busyKey}
         notice={notice}
@@ -996,14 +1004,9 @@ export function OperatorConsole({
         onRefresh={refreshAll}
         onApproveGojiberryItem={(item) => void handleApproveGojiberryItem(item)}
         onSkipGojiberryItem={(item) => void handleSkipGojiberryItem(item)}
-        onUpdateAccounts={(accountRoster) => setDetail({
-          ...rehearsal, gojiberry: { ...rehearsal.gojiberry, accountRoster },
-        })}
-        onUpdateTriageItems={(triageItems) => setDetail((prev) =>
-          prev && prev.gojiberry
-            ? { ...prev, gojiberry: { ...prev.gojiberry, triageItems } }
-            : prev,
-        )}
+        onUpdateAccounts={(accountRoster) => patchGojiberry({ accountRoster })}
+        onUpdateTriageItems={(triageItems) => patchGojiberry({ triageItems })}
+        onUpdateLiveActivity={(liveActivity) => patchGojiberry({ liveActivity })}
         onDismissNotice={() => setNotice(null)}
         onSetNotice={setNotice}
         onSetBusyKey={setBusyKey}
@@ -1030,7 +1033,7 @@ export function OperatorConsole({
         onToggleLockdown={() => void handleToggleLockdown()}
         onOpenDrawer={() => setDrawerOpen(true)}
         onRefresh={() => void refreshAll()}
-        onOpenCleanHq={rehearsal ? () => setViewMode("hq") : undefined}
+        onOpenCleanHq={hqProduct ? () => setViewMode("hq") : undefined}
         onShowDemo={onShowDemo}
       />
 
@@ -1055,9 +1058,9 @@ export function OperatorConsole({
         {detail ? (
           <ConsoleViewTabs
             detail={detail}
-            gojiberry={rehearsal?.gojiberry}
+            gojiberry={hqProduct?.gojiberry}
             prospecting={prospecting}
-            activeTab={activeTab === "pipeline" && !rehearsal ? "overview" : activeTab}
+            activeTab={activeTab === "pipeline" && !hqProduct ? "overview" : activeTab}
             pendingDraftCount={pendingDraftCount}
             pendingTriageCount={pendingTriageCount}
             reviewer={reviewer}

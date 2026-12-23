@@ -32,7 +32,7 @@ async function renderConsole(runtime: Viewer) {
     initialBootstrap = await client.loadBootstrap();
     if (initialBootstrap.defaultProductId) {
       initialProduct = await client.loadProduct(initialBootstrap.defaultProductId);
-      if (initialBootstrap.mode.simulated && initialProduct.mode.simulated && initialProduct.gojiberry && client.loadPlaybooks) {
+      if (initialBootstrap.mode.simulated === initialProduct.mode.simulated && initialProduct.gojiberry && client.loadPlaybooks) {
         initialPlaybooks = await client.loadPlaybooks().catch(() => null);
       }
     }

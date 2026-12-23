@@ -35,6 +35,8 @@ import {
   decodeHqPlaybooksSnapshot,
   decodeInboxTriageListResponse,
   decodeInboxTriageMutationResponse,
+  decodeLiveActivityListResponse,
+  decodeLiveActivityMutationResponse,
   decodeSyncedMeetingsResponse,
 } from "./gojiberry-client.ts";
 import { decodeMetaCuaSnapshot, decodeMetaHandoffResponse } from "./meta-client.ts";
@@ -654,6 +656,20 @@ export function createHttpConsoleClient(baseUrl = ""): ConsoleClient {
     },
     async mutateTriage(input) {
       return decodeInboxTriageMutationResponse(await post("/api/console/triage", { ...input }));
+    },
+    async loadActivity(options) {
+      const params = new URLSearchParams();
+      if (options?.projectId) params.set("projectId", options.projectId);
+      if (options?.channel) params.set("channel", options.channel);
+      if (options?.accountType) params.set("accountType", options.accountType);
+      if (options?.direction) params.set("direction", options.direction);
+      if (options?.status) params.set("status", options.status);
+      if (options?.query) params.set("q", options.query);
+      const qs = params.toString();
+      return decodeLiveActivityListResponse(await fetchJson(`${baseUrl}/api/console/activity${qs ? `?${qs}` : ""}`));
+    },
+    async mutateActivity(input) {
+      return decodeLiveActivityMutationResponse(await post("/api/console/activity", { ...input }));
     },
     async loadPlaybooks() {
       return decodeHqPlaybooksSnapshot(await fetchJson(`${baseUrl}/api/console/playbooks`));

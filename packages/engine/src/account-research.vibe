@@ -360,7 +360,7 @@ module impl {
     requireThat(rawDomain || input.company, "Provide companyDomain/domain or company name to research");
 
     const tables = workspace.tables(productId);
-    requireThat(workspace.simulated && active(tables, productId), "Select an active simulation project");
+    requireThat(active(tables, productId), "Select an active project");
     const brief = tables.products.get(productId).brief;
     const now = workspace.now();
 

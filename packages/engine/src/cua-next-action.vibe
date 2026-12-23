@@ -312,7 +312,6 @@ module impl {
   }
 
   export function nextActionCommand(workspace: Workspace, value: unknown) {
-    requireThat(workspace.simulated, "CUA packets are only available in simulation");
     const input = parse(nextActionRequestSchema, value ?? {});
     const requestedProduct = selectedProject(input);
     return workspace.store.transaction(() => {
@@ -433,7 +432,6 @@ module impl {
   }
 
   export function recordOutcomeCommand(workspace: Workspace, value: unknown) {
-    requireThat(workspace.simulated, "CUA outcomes are only available in simulation");
     const input = parse(recordOutcomeRequestSchema, value);
     const requestedProduct = selectedProject(input);
     return workspace.store.transaction(() => {

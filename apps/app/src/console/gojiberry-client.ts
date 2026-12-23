@@ -3,6 +3,11 @@ import {
   type AccountRosterOwner,
   type AccountRosterResponse,
   type AccountRosterStatus,
+  type ActivityAccountType,
+  type ActivityChannel,
+  type ActivityDirection,
+  type ActivitySource,
+  type ActivityStatus,
   type DomainAuditItem,
   type DomainCheckResponse,
   type DomainDeliverabilityFix,
@@ -27,6 +32,11 @@ import {
   type InboxTriageListResponse,
   type InboxTriageMutationResponse,
   type InboxTriageSummary,
+  type LiveActivityItem,
+  type LiveActivityListResponse,
+  type LiveActivityMetrics,
+  type LiveActivityMutationResponse,
+  type LiveActivitySummary,
   type ProviderDnsRecordBlueprint,
   type ProviderSetupBlueprint,
   type SyncedFounderMeeting,
@@ -336,18 +346,33 @@ function decodeRosterStatus(value: unknown): AccountRosterStatus {
   return "needs_login";
 }
 
+function decodeAccountTypeOptional(value: unknown): ActivityAccountType | undefined {
+  if (
+    value === "personal_gmail" ||
+    value === "proton_mail" ||
+    value === "google_workspace" ||
+    value === "domain_email" ||
+    value === "social"
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
 export function decodeAccountRosterEntry(raw: unknown): AccountRosterEntry | null {
   if (!isRec(raw)) return null;
   const id = str(raw.id);
   const projectId = str(raw.projectId);
   if (!id || !projectId) return null;
   const loginStatus = decodeRosterStatus(raw.loginStatus ?? raw.status);
+  const accountType = decodeAccountTypeOptional(raw.accountType);
   return {
     id,
     projectId,
     platform: str(raw.platform, "gmail"),
     label: str(raw.label, id),
     handleOrEmail: str(raw.handleOrEmail),
+    ...(accountType ? { accountType } : {}),
     chromeProfile: str(raw.chromeProfile),
     owner: decodeRosterOwner(raw.owner),
     loginStatus,
@@ -466,6 +491,7 @@ export function decodeGojiberrySnapshot(raw: unknown): GojiberrySnapshot | undef
     cuaActions: decodeCuaActions(raw.cuaActions),
     accountRoster: decodeAccountRosterList(raw.accountRoster),
     triageItems: decodeInboxTriageList(raw.triageItems),
+    liveActivity: decodeLiveActivityList(raw.liveActivity),
   };
 }
 
@@ -857,6 +883,225 @@ export function decodeInboxTriageMutationResponse(raw: unknown): InboxTriageMuta
     stopFenceHint: decodeTriageStopFenceHint(doc.stopFenceHint),
     ...(typeof doc.seededCount === "number" ? { seededCount: doc.seededCount } : {}),
     summary: decodeTriageSummary(doc.summary, items),
+    items,
+  };
+}
+
+function decodeActivityChannel(value: unknown): ActivityChannel {
+  return decodeTriagePlatform(value);
+}
+
+function decodeActivityAccountType(value: unknown): ActivityAccountType {
+  return decodeAccountTypeOptional(value) ?? "social";
+}
+
+function decodeActivityDirection(value: unknown): ActivityDirection {
+  if (value === "inbound" || value === "outbound" || value === "published") return value;
+  return "published";
+}
+
+function decodeActivityStatus(value: unknown): ActivityStatus {
+  if (
+    value === "sent" ||
+    value === "received" ||
+    value === "published" ||
+    value === "replied" ||
+    value === "needs_reply" ||
+    value === "draft"
+  ) {
+    return value;
+  }
+  return "published";
+}
+
+function decodeActivitySource(value: unknown): ActivitySource {
+  if (value === "chrome-live-sync" || value === "cli" || value === "manual") return value;
+  return "cli";
+}
+
+function decodeActivityMetrics(raw: unknown): LiveActivityMetrics | null {
+  if (!isRec(raw)) return null;
+  const metrics: LiveActivityMetrics = {};
+  if (typeof raw.views === "number" && Number.isFinite(raw.views)) metrics.views = raw.views;
+  if (typeof raw.likes === "number" && Number.isFinite(raw.likes)) metrics.likes = raw.likes;
+  if (typeof raw.reposts === "number" && Number.isFinite(raw.reposts)) metrics.reposts = raw.reposts;
+  if (typeof raw.replies === "number" && Number.isFinite(raw.replies)) metrics.replies = raw.replies;
+  if (typeof raw.bookmarks === "number" && Number.isFinite(raw.bookmarks)) metrics.bookmarks = raw.bookmarks;
+  return Object.keys(metrics).length > 0 ? metrics : null;
+}
+
+function decodeSafePermalink(value: unknown): string | null {
+  const raw = optStr(value)?.trim();
+  if (!raw) return null;
+  if (raw.startsWith("https://") || raw.startsWith("http://")) return raw;
+  return null;
+}
+
+export function decodeLiveActivityItem(raw: unknown): LiveActivityItem | null {
+  if (!isRec(raw)) return null;
+  const id = str(raw.id);
+  const projectId = str(raw.projectId);
+  if (!id || !projectId) return null;
+  return {
+    id,
+    projectId,
+    channel: decodeActivityChannel(raw.channel),
+    accountLabel: str(raw.accountLabel, "Unknown account"),
+    accountType: decodeActivityAccountType(raw.accountType),
+    direction: decodeActivityDirection(raw.direction),
+    status: decodeActivityStatus(raw.status),
+    externalKey: str(raw.externalKey, id),
+    fromAddr: str(raw.fromAddr),
+    toAddr: optStr(raw.toAddr),
+    subject: optStr(raw.subject),
+    bodyPreview: str(raw.bodyPreview),
+    permalink: decodeSafePermalink(raw.permalink),
+    metrics: decodeActivityMetrics(raw.metrics),
+    occurredAt: num(raw.occurredAt),
+    syncedAt: num(raw.syncedAt),
+    source: decodeActivitySource(raw.source),
+    updatedAt: num(raw.updatedAt),
+  };
+}
+
+export function decodeLiveActivityList(raw: unknown): LiveActivityItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(decodeLiveActivityItem).filter((item): item is LiveActivityItem => item !== null);
+}
+
+export function computeClientActivitySummary(items: readonly LiveActivityItem[]): LiveActivitySummary {
+  const byChannel: Record<ActivityChannel, number> = {
+    email: 0,
+    x: 0,
+    discord: 0,
+    telegram: 0,
+    imessage: 0,
+    linkedin: 0,
+    reddit: 0,
+    github: 0,
+  };
+  const byAccountType: Record<ActivityAccountType, number> = {
+    personal_gmail: 0,
+    proton_mail: 0,
+    google_workspace: 0,
+    domain_email: 0,
+    social: 0,
+  };
+  const byDirection: Record<ActivityDirection, number> = {
+    inbound: 0,
+    outbound: 0,
+    published: 0,
+  };
+  const byStatus: Record<ActivityStatus, number> = {
+    sent: 0,
+    received: 0,
+    published: 0,
+    replied: 0,
+    needs_reply: 0,
+    draft: 0,
+  };
+  let latestOccurredAt: number | null = null;
+  let latestSyncedAt: number | null = null;
+  for (const item of items) {
+    byChannel[item.channel] += 1;
+    byAccountType[item.accountType] += 1;
+    byDirection[item.direction] += 1;
+    byStatus[item.status] += 1;
+    if (latestOccurredAt === null || item.occurredAt > latestOccurredAt) latestOccurredAt = item.occurredAt;
+    if (latestSyncedAt === null || item.syncedAt > latestSyncedAt) latestSyncedAt = item.syncedAt;
+  }
+  return {
+    total: items.length,
+    byChannel,
+    byAccountType,
+    byDirection,
+    byStatus,
+    latestOccurredAt,
+    latestSyncedAt,
+  };
+}
+
+function decodeActivitySummary(raw: unknown, fallbackItems: readonly LiveActivityItem[]): LiveActivitySummary {
+  const fallback = computeClientActivitySummary(fallbackItems);
+  if (!isRec(raw)) return fallback;
+  const rawChannel = isRec(raw.byChannel) ? raw.byChannel : {};
+  const rawAccountType = isRec(raw.byAccountType) ? raw.byAccountType : {};
+  const rawDirection = isRec(raw.byDirection) ? raw.byDirection : {};
+  const rawStatus = isRec(raw.byStatus) ? raw.byStatus : {};
+  return {
+    total: num(raw.total, fallback.total),
+    byChannel: {
+      email: num(rawChannel.email, fallback.byChannel.email),
+      x: num(rawChannel.x, fallback.byChannel.x),
+      discord: num(rawChannel.discord, fallback.byChannel.discord),
+      telegram: num(rawChannel.telegram, fallback.byChannel.telegram),
+      imessage: num(rawChannel.imessage, fallback.byChannel.imessage),
+      linkedin: num(rawChannel.linkedin, fallback.byChannel.linkedin),
+      reddit: num(rawChannel.reddit, fallback.byChannel.reddit),
+      github: num(rawChannel.github, fallback.byChannel.github),
+    },
+    byAccountType: {
+      personal_gmail: num(rawAccountType.personal_gmail, fallback.byAccountType.personal_gmail),
+      proton_mail: num(rawAccountType.proton_mail, fallback.byAccountType.proton_mail),
+      google_workspace: num(rawAccountType.google_workspace, fallback.byAccountType.google_workspace),
+      domain_email: num(rawAccountType.domain_email, fallback.byAccountType.domain_email),
+      social: num(rawAccountType.social, fallback.byAccountType.social),
+    },
+    byDirection: {
+      inbound: num(rawDirection.inbound, fallback.byDirection.inbound),
+      outbound: num(rawDirection.outbound, fallback.byDirection.outbound),
+      published: num(rawDirection.published, fallback.byDirection.published),
+    },
+    byStatus: {
+      sent: num(rawStatus.sent, fallback.byStatus.sent),
+      received: num(rawStatus.received, fallback.byStatus.received),
+      published: num(rawStatus.published, fallback.byStatus.published),
+      replied: num(rawStatus.replied, fallback.byStatus.replied),
+      needs_reply: num(rawStatus.needs_reply, fallback.byStatus.needs_reply),
+      draft: num(rawStatus.draft, fallback.byStatus.draft),
+    },
+    latestOccurredAt: optNum(raw.latestOccurredAt) ?? fallback.latestOccurredAt,
+    latestSyncedAt: optNum(raw.latestSyncedAt) ?? fallback.latestSyncedAt,
+  };
+}
+
+export function decodeLiveActivityListResponse(raw: unknown): LiveActivityListResponse {
+  const doc = isRec(raw) ? raw : {};
+  const items = decodeLiveActivityList(doc.items);
+  return {
+    ok: true,
+    simulated: bool(doc.simulated),
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    zeroSecretsVerified: true,
+    projectId: optStr(doc.projectId),
+    summary: decodeActivitySummary(doc.summary, items),
+    items,
+  };
+}
+
+export function decodeLiveActivityMutationResponse(raw: unknown): LiveActivityMutationResponse {
+  const doc = isRec(raw) ? raw : {};
+  const items = decodeLiveActivityList(doc.items);
+  const op = doc.op === "upsert-batch" ? "upsert-batch" : doc.op === "remove" ? "remove" : "upsert";
+  return {
+    ok: true,
+    op,
+    simulated: bool(doc.simulated),
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    zeroSecretsVerified: true,
+    projectId: optStr(doc.projectId),
+    item: decodeLiveActivityItem(doc.item),
+    ...(typeof doc.removedId === "string" ? { removedId: doc.removedId } : {}),
+    ...(typeof doc.createdCount === "number" ? { createdCount: doc.createdCount } : {}),
+    ...(typeof doc.updatedCount === "number" ? { updatedCount: doc.updatedCount } : {}),
+    ...(typeof doc.dedupedCount === "number" ? { dedupedCount: doc.dedupedCount } : {}),
+    summary: decodeActivitySummary(doc.summary, items),
     items,
   };
 }

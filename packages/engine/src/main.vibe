@@ -37,9 +37,10 @@ module impl {
     "",
     "  Start     demo  demo-launch  demo-job  demo-motions  demo-video  twins  launch-kit  launch-run",
     "            create",
-    "  Simulation only     projects  simulate-e2e  mcp",
+    "  Operator  projects  mcp",
+    "  Simulation only     simulate-e2e",
     "  Setup     agent-skill  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
-    "            policy  policy-examples  portfolio  verify-email  check-domain",
+    "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
     "  Targets   plays  qualify  target-test  examples  board  jobs  social-examples",
     "  Creative  creative  video-create  video-edit  video-render  video-mix  video-montage",
     "            video-transcode  video-versions",
@@ -79,8 +80,8 @@ module impl {
     "            campaign-signal  campaign-links  landing-review  placement-review  assisted-sales",
     "            funnel  coverage  agent-usage  dashboard",
     "  Agents    tools  tools-http  assistant-offer  assistant-offers  assistant-withdraw",
-    "  Simulation only     signals  enrich  waves  pixel-events  approval-queue  next-action  record-outcome",
-    "                      accounts  research-account  triage",
+    "  HQ        signals  enrich  waves  pixel-events  approval-queue  next-action  record-outcome",
+    "            accounts  research-account  triage  activity",
     "  Safety    stop  forget  lockdown  unlock  pause  resume  limits  lease  account  account-release",
     "            challenge  resolve  advance  audit  status",
     "",
@@ -231,26 +232,32 @@ module impl {
   // spec/engine/index.md, "Story: Freeze and isolate products"
   const rehearsalTools = {
     projects: "gtm_projects", "simulate-e2e": "gtm_simulate_e2e", accounts: "gtm_accounts",
-    triage: "gtm_triage",
+    triage: "gtm_triage", activity: "gtm_activity",
     "next-action": "gtm_next_action", "record-outcome": "gtm_record_outcome",
     signals: "gtm_signals", enrich: "gtm_enrich", waves: "gtm_waves", "pixel-events": "gtm_pixel_events",
     "approval-queue": "gtm_approval_queue", "research-account": "gtm_research_account",
   } as const;
 
   async function rehearsalCommand(command: keyof typeof rehearsalTools | "mcp", first: string | undefined,
-    second: string | undefined, db: string | undefined, out: string | undefined) {
-    const file = ledgerFile(db, false);
+    second: string | undefined, db: string | undefined, out: string | undefined, live: boolean) {
+    requireThat(!live || command !== "simulate-e2e", "simulate-e2e runs only in simulation mode (never --live)");
     const global = command === "projects" || command === "simulate-e2e" || command === "mcp";
-    const optionalProduct = command === "accounts" || command === "triage" || command === "next-action" || command === "record-outcome";
+    const optionalProduct = command === "accounts" || command === "triage" || command === "activity" || command === "next-action" || command === "record-outcome";
     const product = global || (optionalProduct && !S.is(id)(first)) ? undefined : productOf(command, first);
     requireThat(product || second === undefined, "Pass at most one JSON object or @file for " + command);
     requireThat(command !== "mcp" || (!out && first === undefined), "Start MCP without positional JSON or --out");
     const raw = product ? second : first;
     const payload = raw === undefined ? {} : parse(S.Record(S.String, S.Unknown), json(raw));
+    if (live) {
+      requireThat(!(command === "projects" && payload.op === "seed-v2"), "projects seed-v2 runs only in simulation mode (never --live)");
+      requireThat(!(command === "accounts" && payload.op === "seed"), "accounts seed runs only in simulation mode (never --live)");
+      requireThat(!(command === "triage" && payload.op === "seed-demo"), "triage seed-demo runs only in simulation mode (never --live)");
+    }
+    const file = ledgerFile(db, live);
     const creates = command === "simulate-e2e" || command === "projects" && (payload.op === "seed-v2" || payload.op === "import");
     requireThat(creates || command === "mcp" || existsSync(file), "No ledger at " + resolve(file) + ". Check --db or seed with projects");
     const { runRehearsalTool, serveGojiberryMcp } = await import("./gojiberry-mcp.vibe");
-    const w = new Workspace(file, true);
+    const w = new Workspace(file, !live);
     try {
       if (command === "mcp") return await serveGojiberryMcp(w);
       const result = await runRehearsalTool(w, rehearsalTools[command], payload, product);
@@ -260,7 +267,7 @@ module impl {
 
   // spec/engine/index.md, "Story: Qualify contacts"
   async function deliverabilityCliCommand(
-    command: "verify-email" | "check-domain",
+    command: "verify-email" | "check-domain" | "infer-pattern",
     first: string | undefined,
     second: string | undefined,
     out: string | undefined,
@@ -274,9 +281,11 @@ module impl {
         ? { email: rawArg }
         : { domain: rawArg };
     const { verifyEmailsCommand, checkDomainCommand } = await import("./deliverability.vibe");
-    const result = command === "verify-email"
-      ? await verifyEmailsCommand(payload)
-      : await checkDomainCommand(payload);
+    const result = command === "check-domain"
+      ? await checkDomainCommand(payload)
+      : command === "infer-pattern"
+        ? await verifyEmailsCommand({ op: "infer-pattern", ...(typeof payload === "object" && payload && !Array.isArray(payload) ? payload : {}) })
+        : await verifyEmailsCommand(payload);
     return out ? save(output(out, ".json"), JSON.stringify(result, null, 2)) : result;
   }
 
@@ -316,8 +325,7 @@ module impl {
     if (!command || values.help || command === "help") return help;
     requireThat(positionals.length <= 3, "Too many arguments. Pass one JSON object or @file.");
     if (isRehearsalCommand(command)) {
-      requireThat(!values.live, command + " runs only in simulation mode (never --live)");
-      return rehearsalCommand(command, first, second, values.db, values.out);
+      return rehearsalCommand(command, first, second, values.db, values.out, Boolean(values.live));
     }
     return execute(positionals, values);
   }
@@ -327,7 +335,7 @@ module impl {
     requireThat(out === undefined || !["plays", "examples", "target-test", "qualify", "jobs", "policy-examples", "policy", "social-examples"].includes(command),
       "Use " + command + " without --out");
     switch (command) {
-      case "verify-email": case "check-domain":
+      case "verify-email": case "check-domain": case "infer-pattern":
         return deliverabilityCliCommand(command, first, second, out);
       // spec/engine/index.md, "Story: Run a local prospecting pipeline"
       case "prospecting": case "prospecting-tools": case "apollo-companies":

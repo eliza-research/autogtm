@@ -216,7 +216,7 @@ module impl {
   ) {
     const tables = workspace.tables(productId);
     const domain = validateCompanyDomain(request.companyDomain);
-    requireThat(workspace.simulated && active(tables, productId), "Select an active simulation project");
+    requireThat(active(tables, productId), "Select an active project");
     const segment = request.segment ?? tables.products.get(productId).brief.audiences?.[0]?.id ?? "enterprise";
 
     const byKey = new Map<string, CandidateDraft>();

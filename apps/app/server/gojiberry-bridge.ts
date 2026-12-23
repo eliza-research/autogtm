@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   type AccountRosterOwner,
   type AccountRosterStatus,
+  type ActivityAccountType,
   type GojiberryApprovalKind,
 } from "../src/console/gojiberry-types.ts";
 import { readGojiberrySnapshot } from "./gojiberry-reader.ts";
@@ -15,29 +16,53 @@ import { ID_PATTERN, SHA256_PATTERN, isRecord, num, readWorkspaceMeta } from "./
 import { type MetaBridgeContext } from "./meta-cua-bridge.ts";
 
 const LABEL_PATTERN = /^[^\p{Cc}]{1,320}$/u;
-export type SimulationContext = Pick<MetaBridgeContext,
+const ACCOUNT_TYPE_SET = new Set<string>([
+  "personal_gmail",
+  "proton_mail",
+  "google_workspace",
+  "domain_email",
+  "social",
+]);
+
+export type HqBridgeContext = Pick<MetaBridgeContext,
   "dbPath" | "sendJson" | "makeError" | "runEngine" | "buildMutationResult"> & {
+    simulated: boolean;
     productIds: readonly string[];
     enqueueMutation: <T>(productId: string | undefined, work: () => Promise<T>) => Promise<T>;
   };
 
-export function simulationContext(ctx: MetaBridgeContext): SimulationContext | null {
+export type SimulationContext = HqBridgeContext;
+
+export function hqBridgeContext(ctx: MetaBridgeContext): HqBridgeContext {
   const { mode, productIds } = readWorkspaceMeta(ctx.dbPath);
-  if (!mode.simulated) return null;
   return {
     dbPath: ctx.dbPath,
+    simulated: mode.simulated,
     productIds,
     sendJson: ctx.sendJson,
     makeError: ctx.makeError,
     buildMutationResult: ctx.buildMutationResult,
-    runEngine: (args) => ctx.runEngine([...ctx.dbArgs(true), ...args]),
+    runEngine: (args) => ctx.runEngine([...ctx.dbArgs(mode.simulated), ...args]),
     enqueueMutation: (productId, work) => ctx.enqueueMutation(() => {
       const current = readWorkspaceMeta(ctx.dbPath);
-      if (!current.mode.simulated) throw ctx.makeError(409, "This operation requires a simulation ledger");
+      if (current.mode.simulated !== mode.simulated) {
+        throw ctx.makeError(409, "Selected ledger mode changed; refresh before retrying");
+      }
       if (productId && !current.productIds.includes(productId)) throw ctx.makeError(404, "Unknown product");
       return work();
     }),
   };
+}
+
+export function simulationContext(ctx: MetaBridgeContext): HqBridgeContext | null {
+  const hq = hqBridgeContext(ctx);
+  return hq.simulated ? hq : null;
+}
+
+function validateOptionalAccountType(value: unknown, ctx: HqBridgeContext): ActivityAccountType | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value === "string" && ACCOUNT_TYPE_SET.has(value)) return value as ActivityAccountType;
+  throw ctx.makeError(400, "accountType must be personal_gmail, proton_mail, google_workspace, domain_email, or social");
 }
 
 function decodeId(raw: string | undefined, name: string, ctx: SimulationContext): string {
@@ -187,6 +212,7 @@ export async function handleGojiberryPostRoute(
     const platform = decodeId(typeof body.platform === "string" ? body.platform.trim().toLowerCase() : "", "platform", ctx);
     const label = validateLabel(body.label, "label", ctx);
     const handleOrEmail = validateLabel(body.handleOrEmail, "handleOrEmail", ctx);
+    const accountType = validateOptionalAccountType(body.accountType, ctx);
     const chromeProfile = validateLabel(body.chromeProfile, "chromeProfile", ctx);
     const owner = validateOwner(body.owner, ctx);
     const loginStatus = validateRosterStatus(body.loginStatus ?? body.status ?? "needs_login", ctx);
@@ -202,6 +228,7 @@ export async function handleGojiberryPostRoute(
       platform,
       label,
       handleOrEmail,
+      ...(accountType ? { accountType } : {}),
       chromeProfile,
       owner,
       loginStatus,

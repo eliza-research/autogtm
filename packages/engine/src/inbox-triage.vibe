@@ -345,7 +345,6 @@ module impl {
   }
 
   export function listTriageItems(workspace: Workspace, projectId?: string): TriageItem[] {
-    requireThat(workspace.simulated, "Inbox triage ledger requires a simulation workspace");
     const products = workspace.store.collection("workspace", "product", productRecord);
     const selected = projectId ? [products.get(projectId)] : products.list();
     const items = selected.flatMap(item => triageCollection(workspace, item.brief.id).list().map(normalizeTriageItem));
@@ -593,11 +592,11 @@ module impl {
   }
 
   export function triageCommand(workspace: Workspace, value: unknown) {
-    requireThat(workspace.simulated, "Inbox triage ledger requires a simulation workspace");
     assertNoTriageSecrets(value);
     const input = parse(triageCommandSchema, value ?? { op: "list" });
 
     if (input.op === "seed-demo") {
+      requireThat(workspace.simulated, "triage seed-demo runs only in simulation mode (never --live)");
       const now = workspace.now();
       let seededCount = 0;
       workspace.store.transaction(() => {

@@ -13,6 +13,7 @@ import {
   type GojiberryWaveSlot,
   type GojiberryWowTracker,
 } from "../src/console/gojiberry-types.ts";
+import { readActivityFromDb } from "./hq-activity.ts";
 import { hasVerifiedCuaScreenshot, readAccountRosterFromDb } from "./hq-roster.ts";
 import { readTriageFromDb } from "./hq-triage.ts";
 import { bool, isRecord, num, optBool, optNum, optStr, str, strList } from "./ledger-reader.ts";
@@ -496,7 +497,19 @@ export function readGojiberrySnapshot(dbPath: string, productId: string): Gojibe
     const { totals: pixelTotals, rollups, byAction } = aggregatePixels(pixelDocs, actionById, contactById, repliedActionIds);
     const variantMetrics = buildVariantMetrics(waves, byAction);
     const approvalQueue = buildApprovalQueue(actionDocs, warmTouches, contentQueue);
-    const hasData = signals.length > 0 || waves.length > 0 || contentQueue.length > 0 || cuaActions.length > 0 || wow !== null || pixelDocs.length > 0;
+    const accountRoster = readAccountRosterFromDb(dbPath, productId);
+    const triageItems = readTriageFromDb(dbPath, productId);
+    const liveActivity = readActivityFromDb(dbPath, productId);
+    const hasData =
+      signals.length > 0 ||
+      waves.length > 0 ||
+      contentQueue.length > 0 ||
+      cuaActions.length > 0 ||
+      wow !== null ||
+      pixelDocs.length > 0 ||
+      accountRoster.length > 0 ||
+      triageItems.length > 0 ||
+      liveActivity.length > 0;
 
     return {
       productId,
@@ -514,8 +527,9 @@ export function readGojiberrySnapshot(dbPath: string, productId: string): Gojibe
       wow,
       approvalQueue,
       cuaActions,
-      accountRoster: readAccountRosterFromDb(dbPath, productId),
-      triageItems: readTriageFromDb(dbPath, productId),
+      accountRoster,
+      triageItems,
+      liveActivity,
     };
   } finally {
     db.close();

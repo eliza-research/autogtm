@@ -32,15 +32,20 @@ const FORBIDDEN_SECRET_KEYS = new Set([
   "refreshtoken",
   "cookie",
   "cookies",
+  "setcookie",
   "authorization",
   "credentials",
   "credential",
   "privatekey",
   "sessiontoken",
   "bearer",
+  "csrftoken",
+  "authtoken",
+  "clientsecret",
 ]);
 
-const SECRET_VALUE_PATTERN = /\b(?:sk-[a-zA-Z0-9_-]{12,}|gh[pousr]_[a-zA-Z0-9]{12,}|github_pat_[a-zA-Z0-9_]{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-zA-Z0-9-]{10,}|Bearer\s+[a-zA-Z0-9._-]{16,}|(?:password|api[_-]?key|(?:access|refresh)[_-]?token|cookie|authorization)\s*[:=]\s*\S+)/iu;
+const SECRET_VALUE_PATTERN = /\b(?:sk-[a-zA-Z0-9_-]{12,}|gh[pousr]_[a-zA-Z0-9]{12,}|github_pat_[a-zA-Z0-9_]{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-zA-Z0-9-]{10,}|Bearer\s+[a-zA-Z0-9._-]{16,}|eyJ[a-zA-Z0-9_-]{10,}\.eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|(?:password|passwd|passphrase|secret|api[_-]?key|(?:access|refresh|session|auth)[_-]?token|ct0|cookie|set-cookie|authorization)\s*[:=]\s*\S+)/iu;
+const PRIVATE_KEY_HEADER_PATTERN = /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/iu;
 
 const decodeRosterDoc = S.decodeUnknownOption(S.Struct({
   id: S.NonEmptyString,
@@ -48,6 +53,7 @@ const decodeRosterDoc = S.decodeUnknownOption(S.Struct({
   platform: S.NonEmptyString,
   label: S.NonEmptyString,
   handleOrEmail: S.NonEmptyString,
+  accountType: S.optionalKey(S.Literals(["personal_gmail", "proton_mail", "google_workspace", "domain_email", "social"])),
   chromeProfile: S.NonEmptyString,
   owner: S.Literals(["nubs", "shaw"]),
   loginStatus: S.Literals(["ready", "needs_login", "warm"]),
@@ -127,7 +133,7 @@ export function loadHqPlaybooksFixture(): HqPlaybooksSnapshot {
 
 export function assertNoApiSecrets(value: unknown, makeError: MetaBridgeErrorFactory): void {
   if (typeof value === "string") {
-    if (SECRET_VALUE_PATTERN.test(value)) {
+    if (SECRET_VALUE_PATTERN.test(value) || PRIVATE_KEY_HEADER_PATTERN.test(value)) {
       throw makeError(400, "Raw credentials or API tokens are forbidden; store only a 1Password/vault reference");
     }
     return;

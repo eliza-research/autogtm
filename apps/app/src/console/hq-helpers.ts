@@ -1,9 +1,14 @@
 import {
   type AccountRosterEntry,
+  type ActivityAccountType,
+  type ActivityDirection,
+  type ActivityStatus,
   type GojiberryApprovalItem,
   type GojiberryCuaAction,
   type GojiberrySnapshot,
   type HqPlaybooksSnapshot,
+  type LiveActivityItem,
+  type LiveActivityMetrics,
 } from "./gojiberry-types.ts";
 
 export type HqThemeSetting = "system" | "light" | "dark";
@@ -172,7 +177,17 @@ export function nextTwoStateTheme(current: HqThemeSetting): HqThemeSetting {
 
 export function normalizeChannelKey(raw: string): Exclude<ChannelKey, "all"> {
   const value = raw.trim().toLowerCase();
-  if (value === "email" || value === "gmail" || value === "apollo" || value === "instantly") return "email";
+  if (
+    value === "email" ||
+    value === "gmail" ||
+    value === "proton" ||
+    value === "protonmail" ||
+    value === "proton_mail" ||
+    value === "apollo" ||
+    value === "instantly"
+  ) {
+    return "email";
+  }
   if (value === "x" || value === "twitter" || value === "x-ads") return "x";
   if (value === "linkedin") return "linkedin";
   if (value === "telegram" || value === "imessage" || value === "sms" || value === "whatsapp" || value === "discord") {
@@ -191,6 +206,9 @@ export function formatChannelName(raw: string): string {
   const labels: Readonly<Record<string, string>> = {
     email: "Email",
     gmail: "Gmail",
+    proton: "Proton Mail",
+    protonmail: "Proton Mail",
+    proton_mail: "Proton Mail",
     x: "X",
     linkedin: "LinkedIn",
     instagram: "Instagram",
@@ -211,6 +229,184 @@ export function formatChannelName(raw: string): string {
     events: "Luma",
   };
   return labels[normalized] ?? raw;
+}
+
+export interface InferredAccountTypeInfo {
+  type: ActivityAccountType;
+  label: string;
+  shortLabel: string;
+}
+
+function formatSocialAccountLabel(platform: string, short: boolean): string {
+  const normalized = platform.trim().toLowerCase();
+  if (normalized === "x" || normalized === "twitter") return short ? "X" : "X / Twitter";
+  return formatChannelName(platform);
+}
+
+export type LiveDirectionFilter = "all" | "sent_published" | "received" | "needs_reply";
+export type LiveAccountTypeFilter = "all" | ActivityAccountType;
+
+export const LIVE_DIRECTION_FILTERS: ReadonlyArray<{ value: LiveDirectionFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "sent_published", label: "Sent / Published" },
+  { value: "received", label: "Received" },
+  { value: "needs_reply", label: "Needs Reply" },
+];
+
+export const LIVE_ACCOUNT_TYPE_FILTERS: ReadonlyArray<{ value: LiveAccountTypeFilter; label: string }> = [
+  { value: "all", label: "All Types" },
+  { value: "personal_gmail", label: "Personal Gmail" },
+  { value: "proton_mail", label: "Proton Mail" },
+  { value: "google_workspace", label: "Workspace" },
+  { value: "domain_email", label: "Domain Email" },
+  { value: "social", label: "Social" },
+];
+
+export function filterLiveActivityItems(
+  items: readonly LiveActivityItem[],
+  directionFilter: LiveDirectionFilter,
+  accountTypeFilter: LiveAccountTypeFilter,
+  rawQuery: string,
+): LiveActivityItem[] {
+  const q = rawQuery.trim().toLowerCase();
+  return items.filter((item) => {
+    if (directionFilter === "sent_published") {
+      if (
+        item.direction !== "outbound" &&
+        item.direction !== "published" &&
+        item.status !== "sent" &&
+        item.status !== "published"
+      ) {
+        return false;
+      }
+    } else if (directionFilter === "received") {
+      if (item.direction !== "inbound" && item.status !== "received" && item.status !== "replied") {
+        return false;
+      }
+    } else if (directionFilter === "needs_reply") {
+      if (item.status !== "needs_reply") return false;
+    }
+
+    if (accountTypeFilter !== "all" && item.accountType !== accountTypeFilter) {
+      return false;
+    }
+
+    if (q) {
+      const hay = `${item.accountLabel} ${item.accountType} ${item.channel} ${item.fromAddr} ${item.toAddr ?? ""} ${item.subject ?? ""} ${item.bodyPreview} ${item.externalKey}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+export function formatActivityAccountType(
+  accountType: ActivityAccountType,
+  channel?: string,
+  variant: "short" | "full" = "short",
+): string {
+  if (accountType === "personal_gmail") return "Personal Gmail";
+  if (accountType === "proton_mail") return "Proton Mail";
+  if (accountType === "google_workspace") return variant === "full" ? "Google Workspace" : "Workspace";
+  if (accountType === "domain_email") return "Domain Email";
+  if (channel) return formatSocialAccountLabel(channel, variant === "short");
+  return "Social";
+}
+
+export function inferAccountTypeInfo(
+  account: Pick<AccountRosterEntry, "platform" | "handleOrEmail" | "label" | "notes" | "accountType">,
+): InferredAccountTypeInfo {
+  if (account.accountType) {
+    const label = formatActivityAccountType(account.accountType, account.platform, "full");
+    const shortLabel = formatActivityAccountType(account.accountType, account.platform, "short");
+    return { type: account.accountType, label, shortLabel };
+  }
+
+  const platform = account.platform.trim().toLowerCase();
+  const handle = account.handleOrEmail.trim().toLowerCase();
+  const context = `${account.label} ${account.notes ?? ""}`.toLowerCase();
+
+  if (platform === "x" || platform === "twitter") {
+    return { type: "social", label: "X / Twitter", shortLabel: "X" };
+  }
+
+  const looksLikeEmail =
+    platform === "gmail" ||
+    platform === "email" ||
+    platform === "proton" ||
+    platform === "protonmail" ||
+    platform === "proton_mail" ||
+    (handle.includes("@") && !handle.startsWith("@"));
+
+  if (looksLikeEmail) {
+    const domain = handle.includes("@") && !handle.startsWith("@") ? (handle.split("@")[1] ?? "") : "";
+    if (
+      platform.includes("proton") ||
+      domain === "proton.me" ||
+      domain === "protonmail.com" ||
+      domain === "pm.me" ||
+      domain === "protonmail.ch" ||
+      context.includes("proton")
+    ) {
+      return { type: "proton_mail", label: "Proton Mail", shortLabel: "Proton Mail" };
+    }
+    if (
+      domain === "gmail.com" ||
+      domain === "googlemail.com" ||
+      context.includes("personal gmail")
+    ) {
+      return { type: "personal_gmail", label: "Personal Gmail", shortLabel: "Personal Gmail" };
+    }
+    if (
+      context.includes("domain email") ||
+      context.includes("website email") ||
+      context.includes("cloudflare") ||
+      context.includes("resend") ||
+      context.includes("custom domain") ||
+      (platform === "email" && !context.includes("workspace") && !context.includes("gsuite"))
+    ) {
+      return { type: "domain_email", label: "Domain Email", shortLabel: "Domain Email" };
+    }
+    if (
+      context.includes("workspace") ||
+      context.includes("gsuite") ||
+      (platform === "gmail" && domain.length > 0)
+    ) {
+      return { type: "google_workspace", label: "Google Workspace", shortLabel: "Workspace" };
+    }
+    return { type: "domain_email", label: "Domain Email", shortLabel: "Domain Email" };
+  }
+
+  return {
+    type: "social",
+    label: formatSocialAccountLabel(platform, false),
+    shortLabel: formatSocialAccountLabel(platform, true),
+  };
+}
+
+export function formatActivityDirection(direction: ActivityDirection): string {
+  if (direction === "inbound") return "Received";
+  if (direction === "outbound") return "Sent";
+  return "Published";
+}
+
+export function formatActivityStatus(status: ActivityStatus): string {
+  if (status === "needs_reply") return "Needs Reply";
+  if (status === "sent") return "Sent";
+  if (status === "received") return "Received";
+  if (status === "published") return "Published";
+  if (status === "replied") return "Replied";
+  return "Draft";
+}
+
+export function formatActivityMetrics(metrics: LiveActivityMetrics | null): string | null {
+  if (!metrics) return null;
+  const parts: string[] = [];
+  if (typeof metrics.views === "number") parts.push(`${metrics.views.toLocaleString("en-US")} views`);
+  if (typeof metrics.likes === "number") parts.push(`${metrics.likes.toLocaleString("en-US")} likes`);
+  if (typeof metrics.reposts === "number") parts.push(`${metrics.reposts.toLocaleString("en-US")} reposts`);
+  if (typeof metrics.replies === "number") parts.push(`${metrics.replies.toLocaleString("en-US")} replies`);
+  if (typeof metrics.bookmarks === "number") parts.push(`${metrics.bookmarks.toLocaleString("en-US")} bookmarks`);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export function extractIrStatus(

@@ -11,6 +11,7 @@ import { formatChannelName, formatProjectLabel } from "./hq-helpers.ts";
 
 export interface HqTriageViewProps {
   projectId: string;
+  simulated?: boolean;
   items: InboxTriageItem[];
   loading: boolean;
   scope: "project" | "all";
@@ -241,6 +242,7 @@ function TriageReadingPane({
 
 function TriageListPane({
   projectId,
+  simulated,
   scope,
   loading,
   busyKey,
@@ -260,6 +262,7 @@ function TriageListPane({
   onSeedDemo,
 }: {
   projectId: string;
+  simulated: boolean;
   scope: "project" | "all";
   loading: boolean;
   busyKey: string | null;
@@ -378,7 +381,7 @@ function TriageListPane({
                 ? "No triage threads tracked yet."
                 : `No threads in ${tabs.find((t) => t.key === activeTab)?.label ?? activeTab}.`}
             </div>
-            {totalCount === 0 ? (
+            {totalCount === 0 && simulated ? (
               <button
                 type="button"
                 disabled={busyKey !== null}
@@ -433,6 +436,7 @@ function TriageListPane({
 
 export function HqTriageView({
   projectId,
+  simulated = true,
   items,
   loading,
   scope,
@@ -535,6 +539,7 @@ export function HqTriageView({
     >
       <TriageListPane
         projectId={projectId}
+        simulated={simulated}
         scope={scope}
         loading={loading}
         busyKey={busyKey}

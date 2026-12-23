@@ -4,12 +4,13 @@ import {
   type AccountRosterEntry,
   type AccountRosterOwner,
   type AccountRosterStatus,
+  type ActivityAccountType,
   type DomainAuditItem,
   type UpsertAccountRosterInput,
 } from "./gojiberry-types.ts";
 import { Input } from "@autogtm/design-system";
 import { HqDomainDnsDrawer } from "./HqDomainDnsDrawer.tsx";
-import { formatChannelName } from "./hq-helpers.ts";
+import { formatChannelName, inferAccountTypeInfo } from "./hq-helpers.ts";
 
 export interface HqAccountsViewProps {
   projectId: string;
@@ -24,6 +25,8 @@ export interface HqAccountsViewProps {
 
 const PLATFORM_OPTIONS = [
   { value: "gmail", label: "Gmail" },
+  { value: "proton", label: "Proton Mail" },
+  { value: "email", label: "Domain / Website Email" },
   { value: "x", label: "X / Twitter" },
   { value: "instagram", label: "Instagram" },
   { value: "linkedin", label: "LinkedIn" },
@@ -38,6 +41,15 @@ const PLATFORM_OPTIONS = [
   { value: "facebook", label: "Facebook" },
   { value: "youtube", label: "YouTube" },
 ] as const;
+
+const ACCOUNT_TYPE_OPTIONS: ReadonlyArray<{ value: "auto" | ActivityAccountType; label: string }> = [
+  { value: "auto", label: "Auto-detect" },
+  { value: "personal_gmail", label: "Personal Gmail" },
+  { value: "proton_mail", label: "Proton Mail" },
+  { value: "google_workspace", label: "Google Workspace" },
+  { value: "domain_email", label: "Domain Email" },
+  { value: "social", label: "Social" },
+];
 
 function StatusDot({ status }: { status: AccountRosterStatus }) {
   const cls =
@@ -62,6 +74,7 @@ function AddAccountDrawer({
 }) {
   const formId = useId();
   const [platform, setPlatform] = useState("gmail");
+  const [accountType, setAccountType] = useState<"auto" | ActivityAccountType>("auto");
   const [label, setLabel] = useState("");
   const [handleOrEmail, setHandleOrEmail] = useState("");
   const [chromeProfile, setChromeProfile] = useState("");
@@ -81,6 +94,7 @@ function AddAccountDrawer({
     const ok = await onSaveAccount({
       projectId,
       platform,
+      ...(accountType !== "auto" ? { accountType } : {}),
       label: label.trim(),
       handleOrEmail: handleOrEmail.trim(),
       chromeProfile: chromeProfile.trim(),
@@ -252,6 +266,36 @@ function AddAccountDrawer({
             placeholder="Optional note"
             className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
           />
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor={`${formId}-account-type`} className="block text-xs text-muted-foreground">
+            Account Type
+          </label>
+          <select
+            id={`${formId}-account-type`}
+            name="accountType"
+            value={accountType}
+            onChange={(event) => {
+              const val = event.target.value;
+              setAccountType(
+                val === "personal_gmail" ||
+                  val === "proton_mail" ||
+                  val === "google_workspace" ||
+                  val === "domain_email" ||
+                  val === "social"
+                  ? val
+                  : "auto",
+              );
+            }}
+            className="w-full rounded-md border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+          >
+            {ACCOUNT_TYPE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -502,6 +546,7 @@ export function HqAccountsView({
       id: entry.id,
       projectId: entry.projectId,
       platform: entry.platform,
+      ...(entry.accountType ? { accountType: entry.accountType } : {}),
       label: entry.label,
       handleOrEmail: entry.handleOrEmail,
       chromeProfile: entry.chromeProfile,
@@ -570,10 +615,14 @@ export function HqAccountsView({
                   </tr>
                 ) : (
                   accounts.map((entry) => {
+                    const accountTypeInfo = inferAccountTypeInfo(entry);
                     return (
                       <tr key={entry.id} className="transition-colors hover:bg-secondary/50">
-                        <th scope="row" className="truncate px-5 py-2.5 font-medium text-foreground">
-                          {formatChannelName(entry.platform)}
+                        <th scope="row" className="px-5 py-2.5 text-left font-medium text-foreground">
+                          <div className="truncate">{formatChannelName(entry.platform)}</div>
+                          <div className="mt-0.5 truncate text-[11px] font-normal text-muted-foreground">
+                            {accountTypeInfo.label}
+                          </div>
                         </th>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center justify-between gap-2">

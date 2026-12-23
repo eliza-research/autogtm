@@ -3,28 +3,43 @@ import {
   type AccountRosterEntry,
   type GojiberryApprovalItem,
   type GojiberryVariantMetric,
+  type LiveActivityItem,
 } from "./gojiberry-types.ts";
 import { Input } from "@autogtm/design-system";
 import {
+  LiveFeedFilterBar,
+  LiveFeedList,
+  LiveFeedReadingPane,
+} from "./HqLiveFeedPane.tsx";
+import {
   HQ_CHANNELS,
   type ChannelKey,
+  type LiveAccountTypeFilter,
+  type LiveDirectionFilter,
   type UnifiedInboxMessage,
+  filterLiveActivityItems,
   findChannelAccount,
   formatAccountLocation,
+  normalizeChannelKey,
 } from "./hq-helpers.ts";
 
 export interface HqInboxViewProps {
   channel: ChannelKey;
+  simulated: boolean;
   messages: UnifiedInboxMessage[];
+  liveActivity: LiveActivityItem[];
+  liveActivityLoading?: boolean;
   accounts: AccountRosterEntry[];
   variantMetrics: GojiberryVariantMetric[];
   busyKey: string | null;
   onApproveItem: (item: GojiberryApprovalItem) => void;
   onSkipItem: (item: GojiberryApprovalItem) => void;
   onOpenAccounts: () => void;
+  onRefreshLiveActivity?: () => void;
+  onMoveToNeedsReply?: (item: LiveActivityItem) => Promise<boolean>;
 }
 
-type InboxBucket = "review" | "staged" | "approved" | "skipped";
+type InboxBucket = "live" | "review" | "staged" | "approved" | "skipped";
 
 function Dot({ tone }: { tone: "ok" | "warn" | "danger" | "neutral" }) {
   const cls =
@@ -241,28 +256,186 @@ function InboxScreenshotLightbox({
   );
 }
 
+function InboxDraftList({
+  bucket,
+  visible,
+  selectedId,
+  onSelect,
+}: {
+  bucket: InboxBucket;
+  visible: readonly UnifiedInboxMessage[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  if (visible.length === 0) {
+    return (
+      <div className="px-4 py-10 text-center text-xs text-muted-foreground">
+        No messages in {bucket}.
+      </div>
+    );
+  }
+  return (
+    <>
+      {visible.map((msg) => {
+        const selected = selectedId === msg.id;
+        const dotTone =
+          msg.bucket === "staged" || msg.needsIrReview
+            ? "warn"
+            : msg.bucket === "approved"
+              ? "ok"
+              : "neutral";
+        const rightMeta = msg.needsIrReview
+          ? `${msg.channelLabel} · IR review`
+          : msg.waveLabel
+            ? `${msg.channelLabel} · ${msg.waveLabel}`
+            : msg.channelLabel;
+        return (
+          <button
+            key={msg.id}
+            type="button"
+            onClick={() => onSelect(msg.id)}
+            className={
+              selected
+                ? "block w-full bg-secondary px-4 py-3 text-left transition-colors"
+                : "block w-full px-4 py-3 text-left transition-colors hover:bg-secondary/50"
+            }
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-2">
+                <Dot tone={dotTone} />
+                <span className="truncate font-medium text-foreground">{msg.recipient}</span>
+              </span>
+              <span className="shrink-0 text-xs text-muted-foreground">{rightMeta}</span>
+            </div>
+            <div className="mt-1 truncate pl-3.5 text-xs text-muted-foreground">
+              {msg.waveLabel === "Warm touch" ? `${msg.subject} · ${msg.preview}` : msg.subject}
+            </div>
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+function InboxTabBar({
+  tabs,
+  bucket,
+  onSelect,
+}: {
+  tabs: ReadonlyArray<{ key: InboxBucket; label: string; count: number }>;
+  bucket: InboxBucket;
+  onSelect: (next: InboxBucket) => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <div role="tablist" aria-label="Inbox folders" className="flex items-center gap-3.5 overflow-x-auto whitespace-nowrap">
+        {tabs.map((tab) => {
+          const selected = bucket === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              data-hq-tab=""
+              aria-selected={selected}
+              onClick={() => onSelect(tab.key)}
+              className={
+                selected
+                  ? "shrink-0 py-2.5 text-xs font-medium text-foreground"
+                  : "shrink-0 py-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              }
+            >
+              {tab.label}
+              {tab.count > 0 ? (
+                <>
+                  {" "}
+                  <span className="ml-1 tabular-nums text-muted-foreground">{tab.count}</span>
+                </>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function InboxChannelAccountBar({
+  channelLabel,
+  account,
+  onOpenAccounts,
+}: {
+  channelLabel: string;
+  account: AccountRosterEntry | null;
+  onOpenAccounts: () => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-4 py-1.5 text-xs text-muted-foreground">
+      {account ? (
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          <Dot
+            tone={
+              account.loginStatus === "ready"
+                ? "ok"
+                : account.loginStatus === "warm"
+                  ? "warn"
+                  : "danger"
+            }
+          />
+          <span className="truncate">
+            {account.handleOrEmail} · {formatAccountLocation(account)} ·{" "}
+            {account.owner === "shaw" ? "Shaw" : "Nubs"}
+          </span>
+        </span>
+      ) : (
+        <span className="truncate">No {channelLabel} account bound yet</span>
+      )}
+      <button
+        type="button"
+        onClick={onOpenAccounts}
+        className="shrink-0 text-foreground underline-offset-4 hover:underline"
+      >
+        Manage
+      </button>
+    </div>
+  );
+}
+
 export function HqInboxView({
   channel,
+  simulated,
   messages,
+  liveActivity,
+  liveActivityLoading = false,
   accounts,
   variantMetrics,
   busyKey,
   onApproveItem,
   onSkipItem,
   onOpenAccounts,
+  onRefreshLiveActivity,
+  onMoveToNeedsReply,
 }: HqInboxViewProps) {
-  const [bucket, setBucket] = useState<InboxBucket>("review");
-  const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-
   const channelMessages =
     channel === "all" ? messages : messages.filter((m) => m.channelKey === channel);
+  const channelLiveItems =
+    channel === "all"
+      ? liveActivity
+      : liveActivity.filter((item) => normalizeChannelKey(item.channel) === channel);
 
   const reviewList = channelMessages.filter((m) => m.bucket === "review" || m.bucket === "staged");
   const stagedList = channelMessages.filter((m) => m.bucket === "staged");
   const approvedList = channelMessages.filter((m) => m.bucket === "approved");
   const skippedList = channelMessages.filter((m) => m.bucket === "skipped");
+
+  const [bucket, setBucket] = useState<InboxBucket>(() =>
+    !simulated || (channelLiveItems.length > 0 && reviewList.length === 0) ? "live" : "review",
+  );
+  const [directionFilter, setDirectionFilter] = useState<LiveDirectionFilter>("all");
+  const [accountTypeFilter, setAccountTypeFilter] = useState<LiveAccountTypeFilter>("all");
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const activePool =
     bucket === "review"
@@ -271,7 +444,9 @@ export function HqInboxView({
         ? stagedList
         : bucket === "approved"
           ? approvedList
-          : skippedList;
+          : bucket === "skipped"
+            ? skippedList
+            : [];
 
   const q = query.trim().toLowerCase();
   const visible = q
@@ -279,6 +454,9 @@ export function HqInboxView({
         `${m.recipient} ${m.subject} ${m.preview} ${m.channelLabel}`.toLowerCase().includes(q),
       )
     : activePool;
+
+  const visibleLive = filterLiveActivityItems(channelLiveItems, directionFilter, accountTypeFilter, query);
+  const selectedLive = visibleLive.find((item) => item.id === selectedId) ?? visibleLive[0] ?? null;
 
   const selectedMessage = visible.find((m) => m.id === selectedId) ?? visible[0] ?? null;
   const channelLabel = HQ_CHANNELS.find((c) => c.key === channel)?.label ?? "All";
@@ -314,6 +492,20 @@ export function HqInboxView({
     if (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.matches("input, textarea, select"))) {
       return;
     }
+    if (bucket === "live") {
+      if (visibleLive.length === 0) return;
+      const currentIndex = selectedLive ? visibleLive.findIndex((item) => item.id === selectedLive.id) : 0;
+      if (event.key === "j" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const next = visibleLive[Math.min(visibleLive.length - 1, currentIndex + 1)];
+        if (next) setSelectedId(next.id);
+      } else if (event.key === "k" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const prev = visibleLive[Math.max(0, currentIndex - 1)];
+        if (prev) setSelectedId(prev.id);
+      }
+      return;
+    }
     if (visible.length === 0) return;
     const currentIndex = selectedMessage ? visible.findIndex((m) => m.id === selectedMessage.id) : 0;
     if (event.key === "j" || event.key === "ArrowDown") {
@@ -333,12 +525,20 @@ export function HqInboxView({
     }
   };
 
-  const tabs: ReadonlyArray<{ key: InboxBucket; label: string; count: number }> = [
+  const baseTabs: ReadonlyArray<{ key: InboxBucket; label: string; count: number }> = [
     { key: "review", label: "Review", count: reviewList.length },
     { key: "staged", label: "Staged", count: stagedList.length },
     { key: "approved", label: "Approved", count: approvedList.length },
     { key: "skipped", label: "Skipped", count: skippedList.length },
   ];
+  const liveTab: { key: InboxBucket; label: string; count: number } = {
+    key: "live",
+    label: "Live Feed",
+    count: channelLiveItems.length,
+  };
+  const tabs: ReadonlyArray<{ key: InboxBucket; label: string; count: number }> = !simulated
+    ? [liveTab, ...baseTabs]
+    : [...baseTabs, liveTab];
 
   return (
     <div
@@ -348,78 +548,57 @@ export function HqInboxView({
     >
       <section
         aria-label={`${channelLabel} messages`}
-        className="flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-96 lg:border-r lg:border-b-0"
+        className="flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-[420px] lg:border-r lg:border-b-0"
       >
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
           <h2 className="font-medium text-foreground">{channelLabel}</h2>
-          {copySummary ? (
-            <span className="text-xs tabular-nums text-muted-foreground">{copySummary}</span>
-          ) : null}
+          <div className="flex items-center gap-2">
+            {copySummary ? (
+              <span className="text-xs tabular-nums text-muted-foreground">{copySummary}</span>
+            ) : null}
+            {bucket === "live" && onRefreshLiveActivity ? (
+              <button
+                type="button"
+                disabled={liveActivityLoading || busyKey !== null}
+                onClick={onRefreshLiveActivity}
+                className="rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-45"
+              >
+                {liveActivityLoading ? "Syncing..." : "Refresh"}
+              </button>
+            ) : null}
+          </div>
         </header>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-          <div role="tablist" aria-label="Inbox folders" className="flex items-center gap-4">
-            {tabs.map((tab) => {
-              const selected = bucket === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  data-hq-tab=""
-                  aria-selected={selected}
-                  onClick={() => {
-                    setBucket(tab.key);
-                    setSelectedId(null);
-                  }}
-                  className={
-                    selected
-                      ? "py-2.5 text-xs font-medium text-foreground"
-                      : "py-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                  }
-                >
-                  {tab.label}
-                  {tab.count > 0 ? (
-                    <>
-                      {" "}
-                      <span className="ml-1 tabular-nums text-muted-foreground">{tab.count}</span>
-                    </>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <InboxTabBar
+          tabs={tabs}
+          bucket={bucket}
+          onSelect={(next) => {
+            setBucket(next);
+            setSelectedId(null);
+          }}
+        />
 
         {channel !== "all" ? (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-4 py-1.5 text-xs text-muted-foreground">
-            {channelAccount ? (
-              <span className="flex min-w-0 items-center gap-1.5 truncate">
-                <Dot
-                  tone={
-                    channelAccount.loginStatus === "ready"
-                      ? "ok"
-                      : channelAccount.loginStatus === "warm"
-                        ? "warn"
-                        : "danger"
-                  }
-                />
-                <span className="truncate">
-                  {channelAccount.handleOrEmail} · {formatAccountLocation(channelAccount)} ·{" "}
-                  {channelAccount.owner === "shaw" ? "Shaw" : "Nubs"}
-                </span>
-              </span>
-            ) : (
-              <span className="truncate">No {channelLabel} account bound yet</span>
-            )}
-            <button
-              type="button"
-              onClick={onOpenAccounts}
-              className="shrink-0 text-foreground underline-offset-4 hover:underline"
-            >
-              Manage
-            </button>
-          </div>
+          <InboxChannelAccountBar
+            channelLabel={channelLabel}
+            account={channelAccount}
+            onOpenAccounts={onOpenAccounts}
+          />
+        ) : null}
+
+        {bucket === "live" ? (
+          <LiveFeedFilterBar
+            directionFilter={directionFilter}
+            accountTypeFilter={accountTypeFilter}
+            onChangeDirection={(next) => {
+              setDirectionFilter(next);
+              setSelectedId(null);
+            }}
+            onChangeAccountType={(next) => {
+              setAccountTypeFilter(next);
+              setSelectedId(null);
+            }}
+          />
         ) : null}
 
         <div className="shrink-0 border-b border-border px-3 py-2">
@@ -428,7 +607,7 @@ export function HqInboxView({
             aria-label={`Search ${channelLabel} messages`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Filter messages..."
+            placeholder={bucket === "live" ? "Filter live emails and posts..." : "Filter messages..."}
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
@@ -437,62 +616,45 @@ export function HqInboxView({
         </div>
 
         <div className="flex-1 divide-y divide-border overflow-y-auto">
-          {visible.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs text-muted-foreground">
-              No messages in {bucket}.
-            </div>
+          {bucket === "live" ? (
+            <LiveFeedList
+              items={visibleLive}
+              totalChannelCount={channelLiveItems.length}
+              loading={liveActivityLoading}
+              selectedId={selectedLive?.id ?? null}
+              onSelect={setSelectedId}
+            />
           ) : (
-            visible.map((msg) => {
-              const selected = selectedMessage?.id === msg.id;
-              const dotTone =
-                msg.bucket === "staged" || msg.needsIrReview
-                  ? "warn"
-                  : msg.bucket === "approved"
-                    ? "ok"
-                    : "neutral";
-              const rightMeta = msg.needsIrReview
-                ? `${msg.channelLabel} · IR review`
-                : msg.waveLabel
-                  ? `${msg.channelLabel} · ${msg.waveLabel}`
-                  : msg.channelLabel;
-              return (
-                <button
-                  key={msg.id}
-                  type="button"
-                  onClick={() => setSelectedId(msg.id)}
-                  className={
-                    selected
-                      ? "block w-full bg-secondary px-4 py-3 text-left transition-colors"
-                      : "block w-full px-4 py-3 text-left transition-colors hover:bg-secondary/50"
-                  }
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Dot tone={dotTone} />
-                      <span className="truncate font-medium text-foreground">{msg.recipient}</span>
-                    </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{rightMeta}</span>
-                  </div>
-                  <div className="mt-1 truncate pl-3.5 text-xs text-muted-foreground">
-                    {msg.waveLabel === "Warm touch" ? `${msg.subject} · ${msg.preview}` : msg.subject}
-                  </div>
-                </button>
-              );
-            })
+            <InboxDraftList
+              bucket={bucket}
+              visible={visible}
+              selectedId={selectedMessage?.id ?? null}
+              onSelect={setSelectedId}
+            />
           )}
         </div>
       </section>
 
-      <MessageReadingPane
-        message={selectedMessage}
-        senderAccount={readingAccount}
-        busyKey={busyKey}
-        onApproveItem={onApproveItem}
-        onSkipItem={onSkipItem}
-        onExpandScreenshot={openLightbox}
-      />
+      {bucket === "live" ? (
+        <LiveFeedReadingPane
+          item={selectedLive}
+          busyKey={busyKey}
+          onMoveToNeedsReply={onMoveToNeedsReply}
+        />
+      ) : (
+        <>
+          <MessageReadingPane
+            message={selectedMessage}
+            senderAccount={readingAccount}
+            busyKey={busyKey}
+            onApproveItem={onApproveItem}
+            onSkipItem={onSkipItem}
+            onExpandScreenshot={openLightbox}
+          />
 
-      <InboxScreenshotLightbox dialogRef={dialogRef} message={selectedMessage} />
+          <InboxScreenshotLightbox dialogRef={dialogRef} message={selectedMessage} />
+        </>
+      )}
     </div>
   );
 }

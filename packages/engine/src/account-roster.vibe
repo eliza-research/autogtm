@@ -11,11 +11,20 @@ module impl {
 
   export const ACCOUNT_ROSTER_OWNERS = ["nubs", "shaw"] as const;
   export const ACCOUNT_ROSTER_STATUSES = ["ready", "needs_login", "warm"] as const;
+  export const ACCOUNT_ROSTER_TYPES = [
+    "personal_gmail",
+    "proton_mail",
+    "google_workspace",
+    "domain_email",
+    "social",
+  ] as const;
   export type AccountRosterOwner = (typeof ACCOUNT_ROSTER_OWNERS)[number];
   export type AccountRosterStatus = (typeof ACCOUNT_ROSTER_STATUSES)[number];
+  export type AccountRosterType = (typeof ACCOUNT_ROSTER_TYPES)[number];
 
   const ownerSchema = S.Literals(ACCOUNT_ROSTER_OWNERS);
   const statusSchema = S.Literals(ACCOUNT_ROSTER_STATUSES);
+  const accountTypeSchema = S.Literals(ACCOUNT_ROSTER_TYPES);
 
   export const accountRosterEntrySchema = S.Struct({
     id,
@@ -23,6 +32,7 @@ module impl {
     platform: id,
     label,
     handleOrEmail: label,
+    accountType: opt(accountTypeSchema),
     chromeProfile: label,
     owner: ownerSchema,
     loginStatus: statusSchema,
@@ -67,6 +77,7 @@ module impl {
     platform: id,
     label,
     handleOrEmail: label,
+    accountType: opt(accountTypeSchema),
     chromeProfile: label,
     owner: ownerSchema,
     loginStatus: opt(statusSchema),
@@ -173,7 +184,6 @@ module impl {
   }
 
   export function listAccountRoster(workspace: Workspace, projectId?: string): AccountRosterEntry[] {
-    requireThat(workspace.simulated, "Only inspect a simulation roster");
     const products = workspace.store.collection("workspace", "product", productRecord);
     const selected = projectId ? [products.get(projectId)] : products.list();
     const results = selected.flatMap(item => rosterCollection(workspace, item.brief.id).list());
@@ -184,11 +194,11 @@ module impl {
   }
 
   export function accountsCommand(workspace: Workspace, value: unknown) {
-    requireThat(workspace.simulated, "Use a simulation ledger for account profiles");
     assertNoRosterSecrets(value);
     const input = parse(accountRosterCommandSchema, value ?? { op: "list" });
 
     if (input.op === "seed") {
+      requireThat(workspace.simulated, "accounts seed runs only in simulation mode (never --live)");
       const entries = seedAccountRoster(workspace, input.projectId);
       return {
         op: "seed" as const,
@@ -239,6 +249,7 @@ module impl {
           platform: input.platform,
           label: input.label,
           handleOrEmail: input.handleOrEmail,
+          ...(input.accountType ? { accountType: input.accountType } : {}),
           chromeProfile: input.chromeProfile,
           owner: input.owner,
           loginStatus: resolvedStatus,
@@ -278,6 +289,7 @@ module impl {
 export {
   ACCOUNT_ROSTER_OWNERS,
   ACCOUNT_ROSTER_STATUSES,
+  ACCOUNT_ROSTER_TYPES,
   accountRosterCommandSchema,
   accountRosterEntrySchema,
   accountRosterUpsertSchema,
@@ -289,4 +301,5 @@ export {
   type AccountRosterEntry,
   type AccountRosterOwner,
   type AccountRosterStatus,
+  type AccountRosterType,
 } from impl;

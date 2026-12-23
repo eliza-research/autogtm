@@ -46,8 +46,9 @@ import {
   str,
   strList,
 } from "./ledger-reader.ts";
-import { handleGojiberryGetRoute, handleGojiberryPostRoute, simulationContext } from "./gojiberry-bridge.ts";
+import { handleGojiberryGetRoute, handleGojiberryPostRoute, hqBridgeContext } from "./gojiberry-bridge.ts";
 import { readGojiberrySnapshot } from "./gojiberry-reader.ts";
+import { handleActivityGetRoute, handleActivityPostRoute } from "./hq-activity.ts";
 import {
   createDomainAuditor,
   readSyncedFounderMeetings,
@@ -63,6 +64,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const MAX_BODY_BYTES = 64 * 1024;
+const MAX_ACTIVITY_BODY_BYTES = 512 * 1024;
 const MAX_IMPORT_BODY_BYTES = 2 * 1024 * 1024;
 const LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost)(?::\d{1,5})?$/u;
 const LABEL_PATTERN = /^[^\p{Cc}]{1,320}$/u;
@@ -106,9 +108,10 @@ function engineChildEnv(): NodeJS.ProcessEnv {
 }
 
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
-export function resolveConsoleDbPath(explicitPath?: string): string {
+export function resolveConsoleDbPath(explicitPath?: string, live = false): string {
   const home = (process.env.AUTOGTM_HOME?.trim() || "~/.autogtm").replace(/^~(?=\/|$)/u, homedir());
-  const candidate = explicitPath ?? process.env.AUTOGTM_DB ?? join(home, "simulation.sqlite");
+  const defaultFile = live ? "live.sqlite" : "simulation.sqlite";
+  const candidate = explicitPath ?? process.env.AUTOGTM_DB ?? join(home, defaultFile);
   const path = resolve(candidate.trim());
   const info = lstatSync(path, { throwIfNoEntry: false });
   if (!info) throw new ConsoleBridgeError(404, "SQLite ledger not found. Check the selected --db PATH or AUTOGTM_DB.");
@@ -756,7 +759,7 @@ function assembleProductDetail(
     suppressions: meta.suppressions,
     channelRules,
     metaCua,
-    ...(meta.mode.simulated ? { gojiberry: readGojiberrySnapshot(dbPath, productId) } : {}),
+    gojiberry: readGojiberrySnapshot(dbPath, productId),
   };
 }
 
@@ -1067,21 +1070,20 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
       sendJson(res, 200, await getProductDetail(productId));
       return true;
     }
-    const simulation = simulationContext(metaContext);
-    if (simulation) {
-      const [routePath, query] = pathname.split("?", 2);
-      if (routePath === "/api/console/domains") {
-        const refresh = new URLSearchParams(query).get("refresh");
-        sendJson(res, 200, await domainAuditor.listDomains({ refresh: refresh === "1" || refresh === "true" }));
-        return true;
-      }
-      if (pathname === "/api/console/meetings") {
-        sendJson(res, 200, readSyncedFounderMeetings(privateHqDir, options.localMeetingsDir));
-        return true;
-      }
-      if (handleTriageGetRoute(simulation, pathname, res)) return true;
-      if (await handleGojiberryGetRoute(simulation, pathname, res, req)) return true;
+    const hq = hqBridgeContext(metaContext);
+    const [routePath, query] = pathname.split("?", 2);
+    if (routePath === "/api/console/domains") {
+      const refresh = new URLSearchParams(query).get("refresh");
+      sendJson(res, 200, await domainAuditor.listDomains({ refresh: refresh === "1" || refresh === "true" }));
+      return true;
     }
+    if (pathname === "/api/console/meetings") {
+      sendJson(res, 200, readSyncedFounderMeetings(privateHqDir, options.localMeetingsDir));
+      return true;
+    }
+    if (handleActivityGetRoute(hq, pathname, res)) return true;
+    if (handleTriageGetRoute(hq, pathname, res)) return true;
+    if (await handleGojiberryGetRoute(hq, pathname, res, req)) return true;
     sendJson(res, 404, { error: "Unknown console endpoint" });
     return true;
   };
@@ -1091,7 +1093,12 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     res: ServerResponse,
     pathname: string,
   ): Promise<boolean> => {
-    const maxBytes = pathname === "/api/console/gojiberry/import" ? MAX_IMPORT_BODY_BYTES : MAX_BODY_BYTES;
+    const maxBytes =
+      pathname === "/api/console/gojiberry/import"
+        ? MAX_IMPORT_BODY_BYTES
+        : pathname === "/api/console/activity"
+          ? MAX_ACTIVITY_BODY_BYTES
+          : MAX_BODY_BYTES;
     const body = await readJsonBody(req, maxBytes);
     const route = prospectPath.exec(pathname);
     if (route) {
@@ -1112,15 +1119,14 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     if (await handleMetaPostRoute(metaContext, pathname, body, res)) {
       return true;
     }
-    const simulation = simulationContext(metaContext);
-    if (simulation) {
-      if (pathname === "/api/console/domains/check") {
-        sendJson(res, 200, await domainAuditor.checkDomain(body, simulation.makeError));
-        return true;
-      }
-      if (await handleTriagePostRoute(simulation, pathname, body, res)) return true;
-      if (await handleGojiberryPostRoute(simulation, pathname, body, res)) return true;
+    const hq = hqBridgeContext(metaContext);
+    if (pathname === "/api/console/domains/check") {
+      sendJson(res, 200, await domainAuditor.checkDomain(body, hq.makeError));
+      return true;
     }
+    if (await handleActivityPostRoute(hq, pathname, body, res)) return true;
+    if (await handleTriagePostRoute(hq, pathname, body, res)) return true;
+    if (await handleGojiberryPostRoute(hq, pathname, body, res)) return true;
     sendJson(res, 404, { error: "Unknown console mutation endpoint" });
     return true;
   };

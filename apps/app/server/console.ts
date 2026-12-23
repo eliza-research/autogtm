@@ -8,9 +8,10 @@ import { readWorkspaceMeta } from "./ledger-reader.ts";
 const USAGE = [
   "AutoGTM Local Operator Web Console (loopback 127.0.0.1 only, 0 external sends)",
   "",
-  "Usage: pnpm console [--db PATH] [--port PORT] [--media-dir PATH]",
+  "Usage: pnpm console [--live] [--db PATH] [--port PORT] [--media-dir PATH]",
   "",
   "Options:",
+  "  --live            Open live zero-mock workspace ledger (defaults to ~/.autogtm/live.sqlite)",
   "  --db PATH         SQLite ledger path (defaults to AUTOGTM_DB or ~/.autogtm/simulation.sqlite)",
   "  --port PORT       Loopback port on 127.0.0.1 (defaults to AUTOGTM_CONSOLE_PORT or 4173)",
   "  --media-dir PATH  Optional media directory for digest-verified MP4 playback",
@@ -31,6 +32,7 @@ async function run() {
   const { values } = parseArgs({
     args: process.argv.slice(2),
     options: {
+      live: { type: "boolean" },
       db: { type: "string" },
       port: { type: "string" },
       "media-dir": { type: "string" },
@@ -44,9 +46,12 @@ async function run() {
     return;
   }
 
-  const dbPath = resolveConsoleDbPath(values.db);
+  const dbPath = resolveConsoleDbPath(values.db, Boolean(values.live));
   const port = parsePort(values.port);
   const meta = readWorkspaceMeta(dbPath);
+  if (values.live && meta.mode.simulated) {
+    throw new Error("Refused --live on a simulation ledger. Point --db to a live ledger (e.g. ~/.autogtm/live.sqlite).");
+  }
 
   process.env.AUTOGTM_CONSOLE = "1";
   process.env.AUTOGTM_DB = dbPath;
@@ -70,7 +75,7 @@ async function run() {
   await server.listen();
   const resolvedAddress = server.httpServer?.address();
   const actualPort = typeof resolvedAddress === "object" && resolvedAddress ? resolvedAddress.port : port;
-  const modeBanner = meta.mode.simulated ? "SIMULATION — 0 LIVE SENDS" : "LIVE LEDGER — APPROVALS ONLY";
+  const modeBanner = meta.mode.simulated ? "SIMULATION — 0 LIVE SENDS" : "LIVE WORKSPACE — ZERO MOCK · 0 AUTO-SENDS";
 
   process.stdout.write(
     [

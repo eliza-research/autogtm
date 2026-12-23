@@ -11,10 +11,11 @@ import {
   type DomainAuditItem,
   type GojiberrySnapshot,
   type InboxTriageItem,
+  type LiveActivityItem,
   type ProductDetail,
   type SyncedFounderMeeting,
 } from "../src/console/types.ts";
-import { computeClientTriageSummary } from "../src/console/gojiberry-client.ts";
+import { computeClientActivitySummary, computeClientTriageSummary } from "../src/console/gojiberry-client.ts";
 
 const mounted: { container: HTMLDivElement; root: Root }[] = [];
 
@@ -1029,7 +1030,7 @@ it("renders 3-column Clean HQ across channels, messaging, People, Accounts, and 
 });
 
 // spec/app/index.md, "Story: Browse the workspace"
-it("keeps the operator console available without rehearsal actions on a live or mismatched ledger", async () => {
+it("falls back to the classic operator console on a mismatched or empty ledger while unlocking Clean HQ on a consistent live ledger", async () => {
   const { bootstrap, details } = makeCleanHqFixtures();
   const alpha = details["alpha-phone"];
   if (!alpha?.gojiberry) throw new Error("Missing product snapshot");
@@ -1038,12 +1039,12 @@ it("keeps the operator console available without rehearsal actions on a live or 
   const root = createRoot(container);
   mounted.push({ container, root });
   const live = { ...bootstrap.mode, simulated: false, principal: "live" };
-  const cases = [
-    { key: "live", ledger: { ...bootstrap, mode: live }, detail: { ...alpha, mode: live } },
+  const blockedCases = [
+    { key: "mode-mismatch", ledger: { ...bootstrap, mode: live }, detail: alpha },
     { key: "mismatch", ledger: bootstrap, detail: { ...alpha, gojiberry: { ...alpha.gojiberry, productId: "other" } } },
     { key: "empty", ledger: { ...bootstrap, defaultProductId: null }, detail: null },
   ];
-  for (const { key, ledger, detail } of cases) {
+  for (const { key, ledger, detail } of blockedCases) {
     root.render(<OperatorConsole key={key} initialBootstrap={ledger} initialProduct={detail} defaultView="hq" client={client} />);
     await expect.element(page.getByRole("button", { name: "Global Lockdown" })).toBeVisible();
     if (detail) await expect.element(page.getByRole("button", { name: "Prospecting" })).toBeVisible();
@@ -1052,6 +1053,20 @@ it("keeps the operator console available without rehearsal actions on a live or 
     await expect.element(page.getByRole("button", { name: "Clean HQ" })).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: /^GTM Pipeline/u })).not.toBeInTheDocument();
   }
+
+  root.render(
+    <OperatorConsole
+      key="live-ok"
+      initialBootstrap={{ ...bootstrap, mode: live }}
+      initialProduct={{ ...alpha, mode: live }}
+      client={client}
+    />,
+  );
+  await expect.element(page.getByText("Live workspace")).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: /^Live Feed\b/u, selected: true })).toBeVisible();
+  await page.getByRole("button", { name: "Audit", exact: true }).click();
+  await expect.element(page.getByRole("button", { name: "Global Lockdown" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Clean HQ" })).toBeVisible();
 });
 
 // spec/app/index.md, "Story: Browse the workspace"
@@ -1505,4 +1520,373 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
 
   await page.getByRole("button", { name: /Switch to (?:dark|light) mode/u }).click();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
+// spec/app/index.md, "Story: Browse the workspace"
+it("renders Clean HQ Live Feed in --live zero-mock mode across all email types and X metrics with Move to Needs Reply and Account Type labels", async () => {
+  const clipboard = captureClipboard();
+  const fixtures = makeCleanHqFixtures();
+  const alphaBase = fixtures.details["alpha-phone"];
+  if (!alphaBase?.gojiberry) throw new Error("Missing alpha-phone fixture");
+
+  const liveMode = { simulated: false, principal: "live", time: 1_798_200_000_000 };
+  const calls: string[] = [];
+  let triageItems: InboxTriageItem[] = [];
+
+  const liveAccounts: AccountRosterEntry[] = [
+    {
+      id: "acc-personal-gmail",
+      projectId: "alpha-phone",
+      platform: "gmail",
+      label: "Personal Gmail",
+      handleOrEmail: "nubsontopgang@gmail.com",
+      accountType: "personal_gmail",
+      chromeProfile: "Live · Personal Gmail",
+      owner: "nubs",
+      loginStatus: "ready",
+      status: "ready",
+      vaultRef: "1Password · Personal Gmail",
+      notes: null,
+      updatedAt: 1_798_200_000_000,
+    },
+    {
+      id: "acc-proton-mail",
+      projectId: "alpha-phone",
+      platform: "proton",
+      label: "Proton Security",
+      handleOrEmail: "nubscarson@proton.me",
+      chromeProfile: "Live · Proton Mail",
+      owner: "nubs",
+      loginStatus: "ready",
+      status: "ready",
+      vaultRef: "1Password · Proton Mail",
+      notes: null,
+      updatedAt: 1_798_200_000_000,
+    },
+    {
+      id: "acc-workspace",
+      projectId: "alpha-phone",
+      platform: "gmail",
+      label: "Slop.cash Workspace",
+      handleOrEmail: "nubs@slop.cash",
+      chromeProfile: "Live · Google Workspace",
+      owner: "nubs",
+      loginStatus: "ready",
+      status: "ready",
+      vaultRef: "1Password · Slop.cash Google Workspace",
+      notes: "Google Workspace sending inbox",
+      updatedAt: 1_798_200_000_000,
+    },
+    {
+      id: "acc-domain-email",
+      projectId: "alpha-phone",
+      platform: "email",
+      label: "nubs.site Domain Email",
+      handleOrEmail: "nubs@nubs.site",
+      chromeProfile: "Live · Cloudflare + Resend",
+      owner: "nubs",
+      loginStatus: "ready",
+      status: "ready",
+      vaultRef: "1Password · nubs.site Resend",
+      notes: "Cloudflare Email Routing + Resend",
+      updatedAt: 1_798_200_000_000,
+    },
+    {
+      id: "acc-x-nubsvault",
+      projectId: "alpha-phone",
+      platform: "x",
+      label: "Nubs Vault X",
+      handleOrEmail: "@nubsvault",
+      chromeProfile: "Live · X",
+      owner: "nubs",
+      loginStatus: "ready",
+      status: "ready",
+      vaultRef: "1Password · X @nubsvault",
+      notes: null,
+      updatedAt: 1_798_200_000_000,
+    },
+  ];
+
+  const liveActivity: LiveActivityItem[] = [
+    {
+      id: "act-x-1",
+      projectId: "alpha-phone",
+      channel: "x",
+      accountLabel: "X · @nubsvault",
+      accountType: "social",
+      direction: "published",
+      status: "published",
+      externalKey: "x:189999001",
+      fromAddr: "@nubsvault",
+      toAddr: null,
+      subject: null,
+      bodyPreview: "Shipped local-first approval cards on stock Android 10+. Zero cloud lock-in.",
+      permalink: "https://x.com/nubsvault/status/189999001",
+      metrics: { views: 12400, likes: 318, reposts: 64, replies: 29 },
+      occurredAt: 1_798_200_500_000,
+      syncedAt: 1_798_200_510_000,
+      source: "chrome-live-sync",
+      updatedAt: 1_798_200_510_000,
+    },
+    {
+      id: "act-proton-1",
+      projectId: "alpha-phone",
+      channel: "email",
+      accountLabel: "Proton Mail · nubscarson@proton.me",
+      accountType: "proton_mail",
+      direction: "inbound",
+      status: "needs_reply",
+      externalKey: "proton:thread-01",
+      fromAddr: "security@auditlab.example",
+      toAddr: "nubscarson@proton.me",
+      subject: "Re: Signed MIT APK verification",
+      bodyPreview: "Checked the release hash on Pixel 8 Pro. Ready for Thursday walkthrough?",
+      permalink: null,
+      metrics: null,
+      occurredAt: 1_798_200_400_000,
+      syncedAt: 1_798_200_410_000,
+      source: "chrome-live-sync",
+      updatedAt: 1_798_200_410_000,
+    },
+    {
+      id: "act-gws-1",
+      projectId: "alpha-phone",
+      channel: "email",
+      accountLabel: "Google Workspace · nubs@slop.cash",
+      accountType: "google_workspace",
+      direction: "inbound",
+      status: "received",
+      externalKey: "gws:thread-02",
+      fromAddr: "lead@protocol.example",
+      toAddr: "nubs@slop.cash",
+      subject: "Protocol bounty scope confirmed",
+      bodyPreview: "Looping in our core Rust maintainer for the 10-issue pool.",
+      permalink: null,
+      metrics: null,
+      occurredAt: 1_798_200_300_000,
+      syncedAt: 1_798_200_310_000,
+      source: "chrome-live-sync",
+      updatedAt: 1_798_200_310_000,
+    },
+    {
+      id: "act-domain-1",
+      projectId: "alpha-phone",
+      channel: "email",
+      accountLabel: "Domain Email · nubs@nubs.site",
+      accountType: "domain_email",
+      direction: "outbound",
+      status: "sent",
+      externalKey: "domain:thread-03",
+      fromAddr: "nubs@nubs.site",
+      toAddr: "ops@fieldteam.example",
+      subject: "Alpha Phone rugged Android demo",
+      bodyPreview: "Sharing the GitHub link and airplane-mode recording.",
+      permalink: null,
+      metrics: null,
+      occurredAt: 1_798_200_200_000,
+      syncedAt: 1_798_200_210_000,
+      source: "cli",
+      updatedAt: 1_798_200_210_000,
+    },
+    {
+      id: "act-personal-1",
+      projectId: "alpha-phone",
+      channel: "email",
+      accountLabel: "Personal Gmail · nubsontopgang@gmail.com",
+      accountType: "personal_gmail",
+      direction: "outbound",
+      status: "sent",
+      externalKey: "gmail:thread-04",
+      fromAddr: "nubsontopgang@gmail.com",
+      toAddr: "friend@sfbuilders.example",
+      subject: "Coffee at 9 Claude Lane",
+      bodyPreview: "See you Thursday morning to test the local agent flow.",
+      permalink: null,
+      metrics: null,
+      occurredAt: 1_798_200_100_000,
+      syncedAt: 1_798_200_110_000,
+      source: "chrome-live-sync",
+      updatedAt: 1_798_200_110_000,
+    },
+  ];
+
+  const liveDetail: ProductDetail = {
+    ...alphaBase,
+    mode: liveMode,
+    gojiberry: {
+      ...alphaBase.gojiberry,
+      signals: [],
+      waves: [],
+      warmTouches: [],
+      contentQueue: [],
+      approvalQueue: [],
+      cuaActions: [],
+      accountRoster: liveAccounts,
+      triageItems: [],
+      liveActivity,
+      hasData: true,
+    },
+  };
+
+  const liveBootstrap: ConsoleBootstrap = {
+    ...fixtures.bootstrap,
+    dbPath: "/Users/nubs/.autogtm/live.sqlite",
+    mode: liveMode,
+    portfolio: { ...fixtures.bootstrap.portfolio, simulated: false },
+  };
+
+  const client: ConsoleClient = {
+    loadBootstrap: () => Promise.resolve(liveBootstrap),
+    loadProduct: () => Promise.resolve(liveDetail),
+    loadConnections: () =>
+      Promise.resolve({ connections: liveBootstrap.connections, suppressions: liveBootstrap.suppressions }),
+    approveDraft: () => Promise.reject(new Error("unused")),
+    rejectDraft: () => Promise.reject(new Error("unused")),
+    pauseProduct: () => Promise.reject(new Error("unused")),
+    resumeProduct: () => Promise.reject(new Error("unused")),
+    lockdownWorkspace: () => Promise.reject(new Error("unused")),
+    unlockWorkspace: () => Promise.reject(new Error("unused")),
+    approveMetaTriage: () => Promise.reject(new Error("unused")),
+    dismissMetaTriage: () => Promise.reject(new Error("unused")),
+    generateMetaHandoffLink: () => Promise.reject(new Error("unused")),
+    loadDomains: () =>
+      Promise.resolve({
+        ok: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        checkedAt: 1_798_200_000_000,
+        domains: [],
+      }),
+    loadMeetings: () =>
+      Promise.resolve({
+        ok: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        meetings: [],
+      }),
+    loadActivity: () =>
+      Promise.resolve({
+        ok: true,
+        simulated: false,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: computeClientActivitySummary(liveActivity),
+        items: liveActivity,
+      }),
+    loadTriage: () =>
+      Promise.resolve({
+        ok: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: computeClientTriageSummary(triageItems),
+        items: triageItems,
+      }),
+    mutateTriage: (input) => {
+      if (input.op === "upsert") {
+        calls.push(`triage-upsert:${input.platform}:${input.status ?? "needs_reply"}:${input.subject}`);
+        const created: InboxTriageItem = {
+          id: "trg-from-live-1",
+          projectId: input.projectId,
+          platform: input.platform,
+          threadKey: input.threadKey,
+          senderName: input.senderName,
+          senderHandle: input.senderHandle,
+          subject: input.subject,
+          snippet: input.snippet,
+          status: input.status ?? "needs_reply",
+          priority: input.priority ?? "high",
+          lastMessageAt: input.lastMessageAt ?? 1_798_200_400_000,
+          suggestedReply: input.suggestedReply ?? null,
+          notes: input.notes ?? null,
+          stopFenceHint: null,
+          updatedAt: 1_798_200_600_000,
+        };
+        triageItems = [created];
+        return Promise.resolve({
+          ok: true,
+          op: "upsert",
+          armed: false,
+          autoSend: false,
+          liveSends: 0,
+          sends: 0,
+          zeroSecretsVerified: true,
+          projectId: input.projectId,
+          item: created,
+          stopFenceHint: null,
+          summary: computeClientTriageSummary(triageItems),
+          items: triageItems,
+        });
+      }
+      return Promise.reject(new Error("unexpected triage op"));
+    },
+  };
+
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  mounted.push({ container, root });
+  root.render(
+    <OperatorConsole
+      initialBootstrap={liveBootstrap}
+      initialProduct={liveDetail}
+      client={client}
+    />,
+  );
+
+  await expect.element(page.getByText("Live workspace")).toBeVisible();
+  await expect.element(page.getByText("Local sandbox")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("tab", { name: "Live Feed 5", selected: true })).toBeVisible();
+
+  await expect.element(page.getByText("12,400 views · 318 likes · 64 reposts · 29 replies").first()).toBeVisible();
+  const threadLink = page.getByRole("link", { name: "Open original thread" });
+  await expect.element(threadLink).toHaveAttribute("href", "https://x.com/nubsvault/status/189999001");
+
+  const typeGroup = page.getByRole("group", { name: "Filter by account type" });
+  await typeGroup.getByRole("button", { name: "Personal Gmail" }).click();
+  await expect.element(page.getByText("Coffee at 9 Claude Lane").first()).toBeVisible();
+  await expect.element(page.getByText("Re: Signed MIT APK verification")).not.toBeInTheDocument();
+
+  await typeGroup.getByRole("button", { name: "Proton Mail" }).click();
+  await expect.element(page.getByText("Re: Signed MIT APK verification").first()).toBeVisible();
+
+  await typeGroup.getByRole("button", { name: "Workspace" }).click();
+  await expect.element(page.getByText("Protocol bounty scope confirmed").first()).toBeVisible();
+
+  await typeGroup.getByRole("button", { name: "Domain Email" }).click();
+  await expect.element(page.getByText("Alpha Phone rugged Android demo").first()).toBeVisible();
+
+  await typeGroup.getByRole("button", { name: "Social" }).click();
+  await expect.element(page.getByText(/Shipped local-first approval cards/u).first()).toBeVisible();
+
+  await typeGroup.getByRole("button", { name: "All Types" }).click();
+  const dirGroup = page.getByRole("group", { name: "Filter by direction" });
+  await dirGroup.getByRole("button", { name: "Needs Reply" }).click();
+  await expect.element(page.getByText("Re: Signed MIT APK verification").first()).toBeVisible();
+  await expect.element(page.getByText("Coffee at 9 Claude Lane")).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Move to Needs Reply" }).click();
+  expect(calls).toContain("triage-upsert:email:needs_reply:Re: Signed MIT APK verification");
+  const workspaceNav = page.getByRole("navigation", { name: "Workspace" });
+  await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+1$/u })).toBeVisible();
+
+  await workspaceNav.getByRole("button", { name: /^Accounts\b/u }).click();
+  const accountsTable = page.getByRole("region", { name: "Accounts table" });
+  await expect.element(accountsTable.getByText("Personal Gmail", { exact: true }).first()).toBeVisible();
+  await expect.element(accountsTable.getByText("Proton Mail", { exact: true }).first()).toBeVisible();
+  await expect.element(accountsTable.getByText("Google Workspace", { exact: true }).first()).toBeVisible();
+  await expect.element(accountsTable.getByText("Domain Email", { exact: true }).first()).toBeVisible();
+  await expect.element(accountsTable.getByText("X / Twitter", { exact: true }).first()).toBeVisible();
+
+  await workspaceNav.getByRole("button", { name: /^Agent & Sync\b/u }).click();
+  await page.getByRole("button", { name: "Copy", exact: true }).first().click();
+  expect(clipboard.mock.lastCall?.[0]).toBe("pnpm -s gtm --live --db '/Users/nubs/.autogtm/live.sqlite' mcp");
 });

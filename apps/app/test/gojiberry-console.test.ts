@@ -21,6 +21,8 @@ import {
   type DomainsAuditResponse,
   type InboxTriageListResponse,
   type InboxTriageMutationResponse,
+  type LiveActivityListResponse,
+  type LiveActivityMutationResponse,
   type ProductDetail,
   type SyncedMeetingsResponse,
 } from "../src/console/types.ts";
@@ -811,5 +813,186 @@ describe("Gojiberry v2 operator console bridge", () => {
 
     const detail = (await (await fetch(`${server.origin}/api/console/products/alpha-phone`)).json()) as ProductDetail;
     expect(detail.gojiberry?.triageItems?.some((item) => item.id === createdId)).toBe(true);
+  }, 60_000);
+
+  it("manages cross-platform Live Feed activity over GET/POST /api/console/activity with dedup, email-type filtering, permalink validation, and secret rejection", async () => {
+    if (!server) throw new Error("Bridge server not started");
+
+    expect((await fetch(`${server.origin}/api/console/activity?projectId=missing`)).status).toBe(404);
+    expect((await fetch(`${server.origin}/api/console/activity?accountType=bogus`)).status).toBe(400);
+    expect((await fetch(`${server.origin}/api/console/activity?channel=email&channel=x`)).status).toBe(400);
+
+    const batchRes = await fetch(`${server.origin}/api/console/activity`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "upsert-batch",
+        projectId: "alpha-phone",
+        items: [
+          {
+            channel: "email",
+            accountLabel: "Personal Gmail · nubsontopgang@gmail.com",
+            accountType: "personal_gmail",
+            direction: "outbound",
+            status: "sent",
+            externalKey: "gmail:api-001",
+            fromAddr: "nubsontopgang@gmail.com",
+            toAddr: "buyer@fieldops.example",
+            subject: "Personal Gmail check-in",
+            bodyPreview: "Following up on our Android launcher walkthrough.",
+            occurredAt: 1_798_100_100_000,
+            source: "chrome-live-sync",
+          },
+          {
+            channel: "email",
+            accountLabel: "Proton Mail · nubscarson@proton.me",
+            accountType: "proton_mail",
+            direction: "inbound",
+            status: "needs_reply",
+            externalKey: "proton:api-002",
+            fromAddr: "audit@security.example",
+            toAddr: "nubscarson@proton.me",
+            subject: "Re: APK hash",
+            bodyPreview: "Checksum verified — ready for call.",
+            occurredAt: 1_798_100_200_000,
+            source: "chrome-live-sync",
+          },
+          {
+            channel: "email",
+            accountLabel: "Google Workspace · nubs@slop.cash",
+            accountType: "google_workspace",
+            direction: "inbound",
+            status: "received",
+            externalKey: "gws:api-003",
+            fromAddr: "ops@protocol.example",
+            toAddr: "nubs@slop.cash",
+            subject: "Workspace thread",
+            bodyPreview: "Confirmed timeline for Q1 pool.",
+            occurredAt: 1_798_100_300_000,
+            source: "chrome-live-sync",
+          },
+          {
+            channel: "email",
+            accountLabel: "Domain Email · nubs@nubs.site",
+            accountType: "domain_email",
+            direction: "outbound",
+            status: "sent",
+            externalKey: "domain:api-004",
+            fromAddr: "nubs@nubs.site",
+            toAddr: "editor@devnews.example",
+            subject: "Domain Email pitch",
+            bodyPreview: "Sharing the open-source MIT APK link.",
+            occurredAt: 1_798_100_400_000,
+            source: "cli",
+          },
+          {
+            channel: "x",
+            accountLabel: "X · @nubsvault",
+            accountType: "social",
+            direction: "published",
+            status: "published",
+            externalKey: "x:api-005",
+            fromAddr: "@nubsvault",
+            bodyPreview: "Live post metrics synced into AutoGTM Live Feed.",
+            permalink: "https://x.com/nubsvault/status/1234567890",
+            metrics: { views: 3400, likes: 92, reposts: 15, replies: 8 },
+            occurredAt: 1_798_100_500_000,
+            source: "chrome-live-sync",
+          },
+        ],
+      }),
+    });
+    expect(batchRes.status).toBe(200);
+    const batched = (await batchRes.json()) as LiveActivityMutationResponse;
+    expect(batched.ok).toBe(true);
+    expect(batched.armed).toBe(false);
+    expect(batched.autoSend).toBe(false);
+    expect(batched.liveSends).toBe(0);
+    expect(batched.createdCount).toBe(5);
+    expect(batched.items).toHaveLength(5);
+
+    const xItem = batched.items.find((item) => item.channel === "x");
+    if (!xItem) throw new Error("Expected synced X item");
+
+    const dedupRes = await fetch(`${server.origin}/api/console/activity`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "upsert",
+        projectId: "alpha-phone",
+        channel: "x",
+        accountLabel: "X · @nubsvault",
+        accountType: "social",
+        direction: "published",
+        status: "published",
+        externalKey: "X:API-005",
+        fromAddr: "@nubsvault",
+        bodyPreview: "Live post metrics synced into AutoGTM Live Feed.",
+        permalink: "https://x.com/nubsvault/status/1234567890",
+        metrics: { views: 4100, likes: 110, reposts: 19, replies: 9 },
+        source: "chrome-live-sync",
+      }),
+    });
+    expect(dedupRes.status).toBe(200);
+    const deduped = (await dedupRes.json()) as LiveActivityMutationResponse;
+    expect(deduped.item?.id).toBe(xItem.id);
+    expect(deduped.item?.metrics?.views).toBe(4100);
+
+    const badPermalinkRes = await fetch(`${server.origin}/api/console/activity`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "upsert",
+        projectId: "alpha-phone",
+        channel: "x",
+        accountLabel: "X · @nubsvault",
+        accountType: "social",
+        direction: "published",
+        status: "published",
+        externalKey: "x:bad-link",
+        fromAddr: "@nubsvault",
+        bodyPreview: "Should reject javascript: permalink",
+        permalink: "javascript:alert(1)",
+      }),
+    });
+    expect(badPermalinkRes.status).toBe(400);
+
+    const badSecretRes = await fetch(`${server.origin}/api/console/activity`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "upsert",
+        projectId: "alpha-phone",
+        channel: "email",
+        accountLabel: "Personal Gmail · nubsontopgang@gmail.com",
+        accountType: "personal_gmail",
+        direction: "inbound",
+        status: "received",
+        externalKey: "gmail:secret",
+        fromAddr: "bad@example.test",
+        bodyPreview: "cookie=auth_token_leaked_123456789",
+      }),
+    });
+    expect(badSecretRes.status).toBe(400);
+
+    const protonListRes = await fetch(`${server.origin}/api/console/activity?projectId=alpha-phone&accountType=proton_mail&direction=inbound`);
+    expect(protonListRes.status).toBe(200);
+    const protonListed = (await protonListRes.json()) as LiveActivityListResponse;
+    expect(protonListed.items).toHaveLength(1);
+    expect(protonListed.items[0]?.fromAddr).toBe("audit@security.example");
+    expect(protonListed.liveSends).toBe(0);
+
+    const detail = (await (await fetch(`${server.origin}/api/console/products/alpha-phone`)).json()) as ProductDetail;
+    expect(detail.gojiberry?.liveActivity?.length).toBeGreaterThanOrEqual(5);
+
+    const removeRes = await fetch(`${server.origin}/api/console/activity`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "remove", projectId: "alpha-phone", id: xItem.id }),
+    });
+    expect(removeRes.status).toBe(200);
+    const removed = (await removeRes.json()) as LiveActivityMutationResponse;
+    expect(removed.removedId).toBe(xItem.id);
+    expect(removed.items).toHaveLength(4);
   }, 60_000);
 });

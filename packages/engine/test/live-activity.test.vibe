@@ -1,0 +1,460 @@
+// spec/engine/index.md, "Story: Measure acquisition"
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+// spec/engine/index.md, "Story: Freeze and isolate products"
+module t {
+  import { existsSync, mkdtempSync, rmSync } from "node:fs";
+  import { tmpdir } from "node:os";
+  import { join } from "node:path";
+  import { createInterface } from "node:readline";
+  import { PassThrough } from "node:stream";
+  import { Schema as S } from "effect";
+  import { expect, onTestFinished, test } from "vitest";
+  import { researchAccountCommand } from "../src/account-research.vibe";
+  import { accountsCommand } from "../src/account-roster.vibe";
+  import { wavesCommand } from "../src/company-waves.vibe";
+  import { nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
+  import { Workspace } from "../src/engine.vibe";
+  import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
+  import { signalsCommand } from "../src/gojiberry-signals.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import {
+    ACTIVITY_ACCOUNT_TYPES,
+    ACTIVITY_CHANNELS,
+    activityCommand,
+    cleanPermalink,
+    rejectSensitive,
+  } from "../src/live-activity.vibe";
+  import { executeCli } from "../src/main.vibe";
+  import { pixelEventsCommand } from "../src/pixel-intent.vibe";
+  import {
+    approvalQueueCommand,
+    exportSharedState,
+    importSharedState,
+    projectsCommand,
+  } from "../src/project-sync.vibe";
+  import { runGojiberryE2E } from "../src/simulate-e2e.vibe";
+  import { enrichCommand } from "../src/waterfall-enrich.vibe";
+
+  export function register() {
+    function makeWorkspace(simulated: boolean) {
+      const dir = mkdtempSync(join(tmpdir(), "autogtm-live-activity-test-"));
+      const db = join(dir, simulated ? "sim.sqlite" : "live.sqlite");
+      const w = new Workspace(db, simulated);
+      if (simulated) w.startClock(Date.UTC(2026, 11, 23, 20, 0, 0));
+      onTestFinished(() => {
+        w.close();
+        rmSync(dir, { recursive: true, force: true });
+      });
+      return { dir, db, w };
+    }
+
+    function createLiveProduct(w: Workspace, id = "alpha-phone") {
+      w.create({
+        brief: {
+          id,
+          name: "Alpha Phone",
+          url: "https://alphaphone.example/",
+          description: "Open-source on-device Android agent launcher",
+          audience: "Field service ops and Android builders",
+          markets: ["US"],
+          goals: ["Review real operator inbox activity"],
+          channels: ["email", "x"],
+        },
+      });
+    }
+
+    test("stores real cross-platform activity with dedup, batch upsert, secret rejection, and permalink validation", () => {
+      const { w } = makeWorkspace(false);
+      createLiveProduct(w, "alpha-phone");
+
+      const batch = activityCommand(w, {
+        op: "upsert-batch",
+        projectId: "alpha-phone",
+        items: [
+          {
+            channel: "email",
+            accountLabel: "Personal Gmail · nubsontopgang@gmail.com",
+            accountType: "personal_gmail",
+            direction: "outbound",
+            status: "sent",
+            externalKey: "gmail:msg-001",
+            fromAddr: "nubsontopgang@gmail.com",
+            toAddr: "founder@fieldops.example",
+            subject: "Quick question on rugged Android fleet",
+            bodyPreview: "Wanted to share the signed MIT APK release notes.",
+            occurredAt: 1_798_000_100_000,
+            source: "chrome-live-sync",
+          },
+          {
+            channel: "email",
+            accountLabel: "Proton Mail · nubscarson@proton.me",
+            accountType: "proton_mail",
+            direction: "inbound",
+            status: "needs_reply",
+            externalKey: "proton:msg-002",
+            fromAddr: "security@audit.example",
+            toAddr: "nubscarson@proton.me",
+            subject: "Re: APK signature verification",
+            bodyPreview: "Verified the SHA-256 checksum on Pixel 8. Can we sync Thursday?",
+            occurredAt: 1_798_000_200_000,
+            source: "chrome-live-sync",
+          },
+          {
+            channel: "email",
+            accountLabel: "Domain Email · nubs@nubs.site",
+            accountType: "domain_email",
+            direction: "outbound",
+            status: "sent",
+            externalKey: "domain:msg-003",
+            fromAddr: "nubs@nubs.site",
+            toAddr: "press@technews.example",
+            subject: "Alpha Phone open-source launcher",
+            bodyPreview: "Sharing the GitHub repo and airplane-mode demo clip.",
+            occurredAt: 1_798_000_300_000,
+            source: "cli",
+          },
+          {
+            channel: "email",
+            accountLabel: "Google Workspace · nubs@slop.cash",
+            accountType: "google_workspace",
+            direction: "inbound",
+            status: "received",
+            externalKey: "gws:msg-004",
+            fromAddr: "maintainer@protocol.example",
+            toAddr: "nubs@slop.cash",
+            subject: "Rust crate pool follow-up",
+            bodyPreview: "Looping in our security lead for next week.",
+            occurredAt: 1_798_000_400_000,
+            source: "chrome-live-sync",
+          },
+          {
+            channel: "x",
+            accountLabel: "X · @nubsvault",
+            accountType: "social",
+            direction: "published",
+            status: "published",
+            externalKey: "x:status:18999111222",
+            fromAddr: "@nubsvault",
+            toAddr: null,
+            subject: null,
+            bodyPreview: "Shipped local-first approval cards on stock Android 10+. Zero cloud lock-in.",
+            permalink: "https://x.com/nubsvault/status/18999111222",
+            metrics: { views: 4200, likes: 128, reposts: 24, replies: 11, bookmarks: 37 },
+            occurredAt: 1_798_000_500_000,
+            source: "chrome-live-sync",
+          },
+        ],
+      });
+
+      expect(batch.op).toBe("upsert-batch");
+      if (batch.op !== "upsert-batch") throw new Error("Expected upsert-batch result");
+      expect(batch.simulated).toBe(false);
+      expect(batch.armed).toBe(false);
+      expect(batch.autoSend).toBe(false);
+      expect(batch.liveSends).toBe(0);
+      expect(batch.sends).toBe(0);
+      expect(batch.zeroSecretsVerified).toBe(true);
+      expect(batch.createdCount).toBe(5);
+      expect(batch.updatedCount).toBe(0);
+      expect(batch.summary.total).toBe(5);
+      expect(batch.summary.byAccountType).toEqual({
+        personal_gmail: 1,
+        proton_mail: 1,
+        google_workspace: 1,
+        domain_email: 1,
+        social: 1,
+      });
+
+      const originalXId = batch.items.find(item => item.channel === "x")?.id;
+      if (!originalXId) throw new Error("Missing X item");
+
+      const deduped = activityCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        channel: "x",
+        accountLabel: "X · @nubsvault",
+        accountType: "social",
+        direction: "published",
+        status: "published",
+        externalKey: "X:STATUS:18999111222",
+        fromAddr: "@nubsvault",
+        bodyPreview: "Shipped local-first approval cards on stock Android 10+. Zero cloud lock-in.",
+        permalink: "https://x.com/nubsvault/status/18999111222",
+        metrics: { views: 5100, likes: 160, reposts: 31, replies: 14 },
+        source: "chrome-live-sync",
+      });
+      if (deduped.op !== "upsert") throw new Error("Expected upsert result");
+      expect(deduped.created).toBe(false);
+      expect(deduped.deduped).toBe(true);
+      expect(deduped.item.id).toBe(originalXId);
+      expect(deduped.item.metrics?.views).toBe(5100);
+      expect(deduped.liveSends).toBe(0);
+
+      const protonOnly = activityCommand(w, { op: "list", projectId: "alpha-phone", accountType: "proton_mail" });
+      if (protonOnly.op !== "list") throw new Error("Expected list result");
+      expect(protonOnly.count).toBe(1);
+      expect(protonOnly.items[0]?.fromAddr).toBe("security@audit.example");
+
+      const searched = activityCommand(w, { op: "list", projectId: "alpha-phone", q: "airplane-mode" });
+      if (searched.op !== "list") throw new Error("Expected list result");
+      expect(searched.count).toBe(1);
+      expect(searched.items[0]?.accountType).toBe("domain_email");
+
+      const summary = activityCommand(w, { op: "summary", projectId: "alpha-phone" });
+      if (summary.op !== "summary") throw new Error("Expected summary result");
+      expect(summary.summary.total).toBe(5);
+      expect(summary.summary.byChannel.email).toBe(4);
+      expect(summary.summary.byChannel.x).toBe(1);
+
+      const removed = activityCommand(w, { op: "remove", projectId: "alpha-phone", id: originalXId });
+      if (removed.op !== "remove") throw new Error("Expected remove result");
+      expect(removed.removedId).toBe(originalXId);
+      expect(removed.liveSends).toBe(0);
+
+      const afterRemove = activityCommand(w, { op: "list", projectId: "alpha-phone" });
+      if (afterRemove.op !== "list") throw new Error("Expected list result");
+      expect(afterRemove.count).toBe(4);
+
+      expect(ACTIVITY_CHANNELS).toContain("email");
+      expect(ACTIVITY_CHANNELS).toContain("x");
+      expect(ACTIVITY_ACCOUNT_TYPES).toEqual([
+        "personal_gmail",
+        "proton_mail",
+        "google_workspace",
+        "domain_email",
+        "social",
+      ]);
+
+      expect(() => cleanPermalink("javascript:alert(1)")).toThrow(/javascript|http/iu);
+      expect(() => cleanPermalink("data:text/html,<script>alert(1)</script>")).toThrow(/javascript|http/iu);
+      expect(() => cleanPermalink("file:///etc/passwd")).toThrow(/javascript|http/iu);
+      expect(cleanPermalink("https://x.com/nubsvault/status/123")).toBe("https://x.com/nubsvault/status/123");
+
+      const secretPayloads: unknown[] = [
+        { password: "raw-password-123" },
+        { cookie: "auth_token=abcdef123456" },
+        { bodyPreview: "Authorization: Bearer abcdef1234567890abcdef" },
+        { bodyPreview: "api_key=sk-livekey1234567890abcd" },
+        { bodyPreview: "ct0=deadbeef1234567890" },
+        { bodyPreview: "-----BEGIN PRIVATE KEY-----\nabc" },
+      ];
+      for (const bad of secretPayloads) {
+        expect(() => rejectSensitive(bad)).toThrow(/secret|cookie|password|forbidden/iu);
+      }
+    });
+
+    test("unlocks --live zero-mock operator mode across real commands and 14-tool MCP while strictly blocking mock seeds", async () => {
+      const { db: liveDb, w: live } = makeWorkspace(false);
+      createLiveProduct(live, "alpha-phone");
+
+      await expect(projectsCommand(live, { op: "seed-v2" })).rejects.toThrow(/simulation/iu);
+      await expect(runGojiberryE2E(live)).rejects.toThrow(/simulation/iu);
+      expect(() => accountsCommand(live, { op: "seed", projectId: "alpha-phone" })).toThrow(/simulation/iu);
+      expect(() => triageCommand(live, { op: "seed-demo", projectId: "alpha-phone" })).toThrow(/simulation/iu);
+
+      const { w: sim } = makeWorkspace(true);
+      await projectsCommand(sim, { op: "seed-v2" });
+      const simExport = exportSharedState(sim, ["alpha-phone"]);
+      expect(simExport.simulated).toBe(true);
+      expect(() => importSharedState(live, simExport)).toThrow(/mode|mismatch/iu);
+
+      const projList = await projectsCommand(live, { op: "list" });
+      expect(projList).toMatchObject({ op: "list", simulated: false, armed: false, autoSend: false, sends: 0, count: 1 });
+
+      const accUpsert = accountsCommand(live, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "proton",
+        accountType: "proton_mail",
+        label: "Proton Mail · Nubs",
+        handleOrEmail: "nubscarson@proton.me",
+        chromeProfile: "Live · Proton",
+        owner: "nubs",
+        loginStatus: "ready",
+        vaultRef: "1Password · Personal / Proton",
+      });
+      expect(accUpsert).toMatchObject({ op: "upsert", armed: false, autoSend: false, liveSends: 0 });
+      expect(accountsCommand(live, { op: "list", projectId: "alpha-phone" }).accounts[0]?.accountType).toBe("proton_mail");
+
+      const triageUpsert = triageCommand(live, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "email",
+        threadKey: "live:proton:001",
+        senderName: "Sam",
+        senderHandle: "sam@partner.example",
+        subject: "Pilot specs",
+        snippet: "Can we test next week?",
+        status: "needs_reply",
+        priority: "high",
+      });
+      expect(triageUpsert).toMatchObject({ op: "upsert", armed: false, autoSend: false, liveSends: 0, sends: 0 });
+
+      const sigIngest = signalsCommand(live, "alpha-phone", {
+        op: "ingest",
+        items: [{
+          kind: "social_post",
+          company: "FieldOps",
+          companyDomain: "fieldops.example",
+          personName: "Dana Brooks",
+          personTitle: "VP Operations",
+          email: "dana@fieldops.example",
+          summary: "Evaluating rugged Android tablets for field teams",
+        }],
+      });
+      expect(sigIngest).toMatchObject({ op: "ingest" });
+
+      const enriched = await enrichCommand(live, "alpha-phone", {
+        op: "company",
+        company: "FieldOps",
+        companyDomain: "fieldops.example",
+        useApolloEmulator: true,
+        contacts: [{
+          name: "Dana Brooks",
+          title: "VP Operations",
+          email: "dana@fieldops.example",
+          sourceUrl: "https://fieldops.example/team",
+        }],
+      });
+      expect(enriched).toMatchObject({ op: "company", stagesAttempted: ["public-bundle"] });
+
+      const planned = wavesCommand(live, "alpha-phone", { op: "plan", companyDomain: "fieldops.example" });
+      expect(planned).toMatchObject({ op: "plan", armed: false, autoSend: false });
+
+      const pixels = pixelEventsCommand(live, "alpha-phone", { op: "list" });
+      expect(pixels).toMatchObject({ op: "list" });
+
+      const queue = approvalQueueCommand(live, "alpha-phone", { op: "list" });
+      expect(queue).toMatchObject({ op: "list", armed: false, autoSend: false, sends: 0 });
+
+      const dossier = researchAccountCommand(live, "alpha-phone", { op: "research", companyDomain: "fieldops.example" });
+      expect(dossier).toMatchObject({ op: "research", armed: false, autoSend: false, sends: 0 });
+
+      const next = nextActionCommand(live, { projectId: "alpha-phone" });
+      expect(next).toMatchObject({ op: "next-action", armed: false, autoSend: false, sends: 0 });
+      if (next.available && next.packet) {
+        const outcome = recordOutcomeCommand(live, {
+          projectId: "alpha-phone",
+          actionId: next.packet.actionId,
+          status: "staged_ready_for_click",
+          notes: "Live supervised staging check",
+        });
+        expect(outcome).toMatchObject({ op: "record-outcome", armed: false, autoSend: false, liveSends: 0, sends: 0 });
+      }
+
+      const liveExport = exportSharedState(live, ["alpha-phone"]);
+      expect(liveExport.simulated).toBe(false);
+      expect(liveExport.armed).toBe(false);
+      expect(liveExport.autoSend).toBe(false);
+      const { w: liveMirror } = makeWorkspace(false);
+      expect(importSharedState(liveMirror, liveExport)).toMatchObject({
+        op: "import",
+        armed: false,
+        autoSend: false,
+        sends: 0,
+        projectsCreated: 1,
+      });
+
+      const input = new PassThrough();
+      const output = new PassThrough();
+      const lines = createInterface({ input: output });
+      const replies = lines[Symbol.asyncIterator]();
+      const serving = serveGojiberryMcp(live, input, output);
+      let rpcId = 0;
+
+      const decodeText = S.decodeUnknownSync(S.Struct({
+        result: S.Struct({
+          isError: S.optionalKey(S.Boolean),
+          content: S.NonEmptyArray(S.Struct({ type: S.Literal("text"), text: S.String })),
+        }),
+      }));
+
+      async function request(method: string, params: unknown = {}) {
+        const id = ++rpcId;
+        input.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        const reply = await replies.next();
+        if (reply.done) throw new Error("Missing MCP reply");
+        return JSON.parse(reply.value) as unknown;
+      }
+
+      try {
+        await request("initialize", {
+          protocolVersion: "2025-11-25",
+          clientInfo: { name: "live-mcp-test", version: "1.0" },
+          capabilities: {},
+        });
+        input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }) + "\n");
+
+        const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
+        expect(list.result.tools.map(tool => tool.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
+        expect(list.result.tools).toHaveLength(14);
+        expect(list.result.tools.map(tool => tool.name)).toContain("gtm_activity");
+
+        const actRes = decodeText(await request("tools/call", {
+          name: "gtm_activity",
+          arguments: {
+            op: "upsert",
+            projectId: "alpha-phone",
+            channel: "x",
+            accountLabel: "X · @nubsvault",
+            accountType: "social",
+            direction: "published",
+            status: "published",
+            externalKey: "x:live-mcp-1",
+            fromAddr: "@nubsvault",
+            bodyPreview: "Live zero-mock MCP post verification.",
+            permalink: "https://x.com/nubsvault/status/999000111",
+            metrics: { views: 880, likes: 31, reposts: 7, replies: 3 },
+            source: "chrome-live-sync",
+          },
+        }));
+        expect(actRes.result.isError).toBeUndefined();
+        expect(JSON.parse(actRes.result.content[0].text)).toMatchObject({
+          op: "upsert",
+          simulated: false,
+          armed: false,
+          autoSend: false,
+          liveSends: 0,
+        });
+
+        for (const [toolName, args] of [
+          ["gtm_simulate_e2e", {}],
+          ["gtm_projects", { op: "seed-v2" }],
+          ["gtm_accounts", { op: "seed", projectId: "alpha-phone" }],
+          ["gtm_triage", { op: "seed-demo", projectId: "alpha-phone" }],
+        ] as const) {
+          const blocked = decodeText(await request("tools/call", { name: toolName, arguments: args }));
+          expect(blocked.result.isError).toBe(true);
+          expect(blocked.result.content[0].text).toMatch(/simulation/iu);
+        }
+      } finally {
+        input.end();
+        await serving;
+        lines.close();
+        output.end();
+      }
+
+      const cliListed = await executeCli([
+        "--live",
+        "--db",
+        liveDb,
+        "activity",
+        "alpha-phone",
+        JSON.stringify({ op: "list" }),
+      ]) as { op: string; simulated: boolean; count: number; liveSends: number };
+      expect(cliListed).toMatchObject({ op: "list", simulated: false, count: 1, liveSends: 0 });
+
+      const freshDir = mkdtempSync(join(tmpdir(), "autogtm-live-block-"));
+      onTestFinished(() => rmSync(freshDir, { recursive: true, force: true }));
+      const untouchedDb = join(freshDir, "untouched.sqlite");
+      await expect(executeCli(["--live", "--db", untouchedDb, "projects", '{"op":"seed-v2"}'])).rejects.toThrow(/simulation mode/iu);
+      await expect(executeCli(["--live", "--db", untouchedDb, "simulate-e2e"])).rejects.toThrow(/simulation mode/iu);
+      await expect(executeCli(["--live", "--db", untouchedDb, "accounts", '{"op":"seed"}'])).rejects.toThrow(/simulation mode/iu);
+      await expect(executeCli(["--live", "--db", untouchedDb, "triage", '{"op":"seed-demo"}'])).rejects.toThrow(/simulation mode/iu);
+      expect(existsSync(untouchedDb)).toBe(false);
+    });
+  }
+}
+
+import { register } from t;
+register();

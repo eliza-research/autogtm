@@ -418,7 +418,7 @@ describe("Local ledger API bridge", () => {
   });
 
   // spec/engine/index.md, "Story: Freeze and isolate products"
-  it("keeps supervised reviews available on a live ledger while refusing rehearsal data and writes", async () => {
+  it("unlocks zero-mock Clean HQ and operator routes on a live ledger while refusing mock seeds and corrupted mode state", async () => {
     vi.stubEnv("AUTOGTM_OPERATOR_KEY_FILE", undefined);
     onTestFinished(() => { vi.unstubAllEnvs(); });
     const livePath = join(tempDir, "supervised.sqlite");
@@ -430,25 +430,80 @@ describe("Local ledger API bridge", () => {
           goals: ["Review results"], channels: ["email"] } });
       } finally { workspace.close(); }
     `);
-    const local = await startConsoleBridgeServer({ dbPath: livePath, port: 0,
-      domainChecker: () => Promise.reject(new Error("Unexpected DNS request")) });
+    const local = await startConsoleBridgeServer({
+      dbPath: livePath,
+      port: 0,
+      domainChecker: (domain) => Promise.resolve({
+        op: "check-domain",
+        domain,
+        score: 95,
+        grade: "A",
+        readyForColdEmail: true,
+        mx: { valid: true, nullMx: false, providerHint: "Google Workspace", records: [{ exchange: "smtp.google.com", priority: 1 }] },
+        spf: { present: true, valid: true, duplicateRecords: false, qualifier: "~all", lookupCount: 1, exceedsLookupLimit: false, record: "v=spf1 include:_spf.google.com ~all" },
+        dmarc: { present: true, valid: true, host: `_dmarc.${domain}`, policy: "reject", subdomainPolicy: null, pct: 100, rua: null, record: "v=DMARC1; p=reject;" },
+        dkim: { checkedSelectors: ["google"], verifiedSelectors: ["google"], valid: true, results: [] },
+        fixes: [],
+        armed: false,
+        autoSend: false,
+        sends: 0,
+      }),
+    });
     onTestFinished(() => local.close());
     const api = local.origin + "/api/console/";
     const product = "products/alpha-phone";
     const detail = await local.bridge.getProductDetail("alpha-phone");
     expect(detail.mode.simulated).toBe(false);
-    expect(detail.gojiberry).toBeUndefined();
+    expect(detail.gojiberry).toMatchObject({ productId: "alpha-phone", armed: false, autoSend: false, sends: 0 });
     expect((await fetch(api + product + "/prospecting")).status).toBe(200);
-    for (const route of ["accounts?projectId=alpha-phone", "domains?refresh=1", "meetings", "playbooks",
-      "gojiberry/export", product + "/gojiberry", product + "/gojiberry/cua/sample/screenshot"]) {
-      expect((await fetch(api + route)).status).toBe(404);
+    for (const route of ["accounts?projectId=alpha-phone", "triage?projectId=alpha-phone", "activity?projectId=alpha-phone",
+      "domains", "meetings", "playbooks", "gojiberry/export", product + "/gojiberry"]) {
+      expect((await fetch(api + route)).status).toBe(200);
     }
-    for (const route of ["accounts", "domains/check", "gojiberry/import", product + "/gojiberry/approval/content_item/sample/approve"]) {
-      const result = await fetch(api + route, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
-      });
-      expect(result.status).toBe(404);
-    }
+    expect((await fetch(api + product + "/gojiberry/cua/sample/screenshot")).status).toBe(404);
+
+    const liveActivityRes = await fetch(api + "activity", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "upsert",
+        projectId: "alpha-phone",
+        channel: "email",
+        accountLabel: "Domain Email · nubs@nubs.site",
+        accountType: "domain_email",
+        direction: "outbound",
+        status: "sent",
+        externalKey: "live-bridge-msg-1",
+        fromAddr: "nubs@nubs.site",
+        toAddr: "ops@example.test",
+        subject: "Live workspace check",
+        bodyPreview: "Real operator email synced cleanly with 0 live sends.",
+        source: "chrome-live-sync",
+      }),
+    });
+    expect(liveActivityRes.status).toBe(200);
+    expect(await liveActivityRes.json()).toMatchObject({
+      ok: true,
+      simulated: false,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+    });
+
+    const blockedSeedTriage = await fetch(api + "triage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "seed-demo", projectId: "alpha-phone" }),
+    });
+    expect(blockedSeedTriage.status).toBe(400);
+
+    const blockedSeedAccounts = await fetch(api + "accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "seed", projectId: "alpha-phone" }),
+    });
+    expect(blockedSeedAccounts.status).toBe(400);
+
     const db = new DatabaseSync(livePath);
     try {
       for (const patch of ["UPDATE documents SET data='{}'", "DELETE FROM documents"]) {

@@ -227,8 +227,12 @@ export function LiveFeedReadingPane({
             <span className={item.status === "needs_reply" ? "font-medium text-warn" : "font-medium text-foreground"}>
               {statusLabel}
             </span>
-            <span>·</span>
-            <span>{directionLabel}</span>
+            {directionLabel !== statusLabel ? (
+              <>
+                <span>·</span>
+                <span>{directionLabel}</span>
+              </>
+            ) : null}
             <span>·</span>
             <span className="rounded border border-border bg-card px-1.5 py-0.5 text-xs text-foreground">
               {fullTypeLabel}

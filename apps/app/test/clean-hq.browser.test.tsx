@@ -1827,6 +1827,27 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
           items: triageItems,
         });
       }
+      if (input.op === "update") {
+        calls.push(`triage-update:${input.id}:${input.status ?? "draft"}`);
+        triageItems = triageItems.map((item) =>
+          item.id === input.id && input.status ? { ...item, status: input.status } : item,
+        );
+        const updated = triageItems.find((item) => item.id === input.id) ?? null;
+        return Promise.resolve({
+          ok: true,
+          op: "update",
+          armed: false,
+          autoSend: false,
+          liveSends: 0,
+          sends: 0,
+          zeroSecretsVerified: true,
+          projectId: input.projectId ?? "alpha-phone",
+          item: updated,
+          stopFenceHint: null,
+          summary: computeClientTriageSummary(triageItems),
+          items: triageItems,
+        });
+      }
       return Promise.reject(new Error("unexpected triage op"));
     },
   };
@@ -1847,6 +1868,8 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
   await expect.element(page.getByRole("tab", { name: "Live Feed 5", selected: true })).toBeVisible();
 
   await expect.element(page.getByText("12,400 views · 318 likes · 64 reposts · 29 replies").first()).toBeVisible();
+  const detailRegion = page.getByRole("region", { name: "Live activity detail" });
+  expect(detailRegion.element().textContent).not.toContain("Published · Published");
   const threadLink = page.getByRole("link", { name: "Open original thread" });
   await expect.element(threadLink).toHaveAttribute("href", "https://x.com/nubsvault/status/189999001");
 
@@ -1877,6 +1900,26 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
   expect(calls).toContain("triage-upsert:email:needs_reply:Re: Signed MIT APK verification");
   const workspaceNav = page.getByRole("navigation", { name: "Workspace" });
   await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+1$/u })).toBeVisible();
+
+  await workspaceNav.getByRole("button", { name: /^Board\b/u }).click();
+  await expect.element(page.getByRole("region", { name: "Workspace board" })).toBeVisible();
+  const doingCol = page.getByRole("region", { name: "Doing column" });
+  const doneCol = page.getByRole("region", { name: "Done column" });
+  await expect.element(doingCol.getByText("Re: Signed MIT APK verification")).toBeVisible();
+  await expect.element(doneCol.getByText(/Shipped local-first approval cards/u)).toBeVisible();
+  const boardFilter = page.getByRole("group", { name: "Filter board by channel" });
+  await boardFilter.getByRole("button", { name: "X" }).click();
+  await expect.element(doneCol.getByText(/Shipped local-first approval cards/u)).toBeVisible();
+  await expect.element(doingCol.getByText("Re: Signed MIT APK verification")).not.toBeInTheDocument();
+  await boardFilter.getByRole("button", { name: "All" }).click();
+  await doingCol.getByRole("button", { name: "Waiting" }).click();
+  expect(calls).toContain("triage-update:trg-from-live-1:waiting_on_them");
+  await doingCol.getByRole("button", { name: "Done" }).click();
+  expect(calls).toContain("triage-update:trg-from-live-1:closed_stop");
+  await expect.element(doneCol.getByText("Re: Signed MIT APK verification")).toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  await doneCol.getByText(/Shipped local-first approval cards/u).click();
+  await expect.element(page.getByRole("heading", { name: "X / Twitter" })).toBeVisible();
 
   await workspaceNav.getByRole("button", { name: /^Accounts\b/u }).click();
   const accountsTable = page.getByRole("region", { name: "Accounts table" });

@@ -436,7 +436,7 @@ describe("Gojiberry v2 operator console bridge", () => {
       "alphacompute.ai",
       "alphaphone.dev",
       "ntwrk.party",
-      "meatproxy.app",
+      "nubscarson.com",
       "meatproxy.help",
       "slop.cash",
       "slop.tech",

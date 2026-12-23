@@ -17,11 +17,13 @@ import {
 } from "./types.ts";
 import { HqAccountsView } from "./HqAccountsView.tsx";
 import { HqAgentSyncView } from "./HqAgentSyncView.tsx";
+import { HqBoardView } from "./HqBoardView.tsx";
 import { HqCampaignsView } from "./HqCampaignsView.tsx";
 import { HqInboxView } from "./HqInboxView.tsx";
 import { HqNavRail } from "./HqNavRail.tsx";
 import { HqPeopleView } from "./HqPeopleView.tsx";
 import { HqTriageView } from "./HqTriageView.tsx";
+import { buildBoardCards } from "./board-helpers.ts";
 import {
   DEFAULT_HQ_PLAYBOOKS,
   type ChannelKey,
@@ -87,6 +89,7 @@ function CleanHqMainContent({
   simulated,
   messages,
   liveActivity,
+  boardActivityItems,
   liveActivityLoading,
   accounts,
   assets,
@@ -103,8 +106,11 @@ function CleanHqMainContent({
   onApproveGojiberryItem,
   onSkipGojiberryItem,
   onOpenAccounts,
+  onNavigate,
   onRefreshLiveActivity,
   onMoveToNeedsReply,
+  onChangeBoardScope,
+  onRefreshBoard,
   onSaveAccount,
   onRefreshDomains,
   onCheckDomain,
@@ -121,6 +127,7 @@ function CleanHqMainContent({
   simulated: boolean;
   messages: ReturnType<typeof buildInboxMessages>;
   liveActivity: LiveActivityItem[];
+  boardActivityItems: LiveActivityItem[];
   liveActivityLoading: boolean;
   accounts: AccountRosterEntry[];
   assets: readonly CreativeAsset[];
@@ -137,8 +144,11 @@ function CleanHqMainContent({
   onApproveGojiberryItem: (item: GojiberryApprovalItem) => void;
   onSkipGojiberryItem: (item: GojiberryApprovalItem) => void;
   onOpenAccounts: () => void;
+  onNavigate: (destination: NavSelection) => void;
   onRefreshLiveActivity: () => void;
   onMoveToNeedsReply: (item: LiveActivityItem) => Promise<boolean>;
+  onChangeBoardScope: (scope: "project" | "all") => void;
+  onRefreshBoard: () => void;
   onSaveAccount: (input: UpsertAccountRosterInput) => Promise<boolean>;
   onRefreshDomains: () => void;
   onCheckDomain: (domain: string) => Promise<DomainAuditItem | null>;
@@ -192,6 +202,25 @@ function CleanHqMainContent({
   if (selection.section === "people") {
     return <HqPeopleView key={projectId} snapshot={snapshot} />;
   }
+  if (selection.section === "board") {
+    return (
+      <HqBoardView
+        key={`${projectId}:${triageScope}`}
+        projectId={projectId}
+        scope={triageScope}
+        triageItems={triageItems}
+        activityItems={boardActivityItems}
+        snapshot={snapshot}
+        assets={assets}
+        loading={triageLoading || liveActivityLoading}
+        busyKey={busyKey}
+        onChangeScope={onChangeBoardScope}
+        onRefresh={onRefreshBoard}
+        onNavigate={onNavigate}
+        onUpdateTriageItem={onUpdateTriageItem}
+      />
+    );
+  }
   if (selection.section === "accounts") {
     return (
       <HqAccountsView
@@ -242,6 +271,7 @@ function CleanHqMainContent({
 function useHqLiveActivity({
   client,
   projectId,
+  projectLiveActivity,
   onUpdateLiveActivity,
   onUpdateTriageItems,
   onSetNotice,
@@ -249,25 +279,35 @@ function useHqLiveActivity({
 }: {
   client: ConsoleClient;
   projectId: string;
+  projectLiveActivity: LiveActivityItem[];
   onUpdateLiveActivity?: (items: LiveActivityItem[]) => void;
   onUpdateTriageItems?: (items: InboxTriageItem[]) => void;
   onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
   onSetBusyKey: (value: string | null) => void;
 }) {
   const [loading, setLoading] = useState(false);
+  const [allItems, setAllItems] = useState<LiveActivityItem[] | null>(null);
 
-  const refresh = async (targetProjectId = projectId): Promise<void> => {
+  const refresh = async (targetScope: "project" | "all" = "project", targetProjectId = projectId): Promise<void> => {
     if (!client.loadActivity) return;
     setLoading(true);
     try {
-      const res = await client.loadActivity({ projectId: targetProjectId });
-      onUpdateLiveActivity?.(res.items);
+      const res = await client.loadActivity(targetScope === "project" ? { projectId: targetProjectId } : undefined);
+      if (targetScope === "all") {
+        setAllItems(res.items);
+        onUpdateLiveActivity?.(res.items.filter((item) => item.projectId === targetProjectId));
+      } else {
+        onUpdateLiveActivity?.(res.items);
+      }
     } catch (error) {
       onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load live activity" });
     } finally {
       setLoading(false);
     }
   };
+
+  const itemsForScope = (scope: "project" | "all") =>
+    scope === "all" && allItems !== null ? allItems : projectLiveActivity;
 
   const moveToNeedsReply = async (item: LiveActivityItem): Promise<boolean> => {
     if (!client.mutateTriage) {
@@ -311,7 +351,92 @@ function useHqLiveActivity({
     }
   };
 
-  return { loading, refresh, moveToNeedsReply };
+  return { loading, itemsForScope, refresh, moveToNeedsReply };
+}
+
+function createHqAccountAndSyncActions({
+  client,
+  projectId,
+  onUpdateAccounts,
+  onRefresh,
+  onSetNotice,
+  onSetBusyKey,
+}: {
+  client: ConsoleClient;
+  projectId: string;
+  onUpdateAccounts: (accounts: AccountRosterEntry[]) => void;
+  onRefresh: () => Promise<boolean>;
+  onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
+  onSetBusyKey: (value: string | null) => void;
+}) {
+  const handleSaveAccount = async (input: UpsertAccountRosterInput): Promise<boolean> => {
+    if (!client.upsertAccount || input.projectId !== projectId) {
+      onSetNotice({ tone: "error", text: "Accounts API is unavailable" });
+      return false;
+    }
+    onSetBusyKey("account-save");
+    onSetNotice(null);
+    try {
+      const res = await client.upsertAccount(input);
+      onUpdateAccounts(res.accounts);
+      onSetNotice({ tone: "ok", text: `Saved ${res.entry.label} (${res.entry.chromeProfile})` });
+      return true;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to save account" });
+      return false;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const handleExportJson = async (): Promise<string | null> => {
+    if (!client.exportSharedState) {
+      onSetNotice({ tone: "error", text: "Export API is unavailable" });
+      return null;
+    }
+    onSetBusyKey("export-json");
+    onSetNotice(null);
+    try {
+      const data = await client.exportSharedState();
+      const text = JSON.stringify(data, null, 2);
+      onSetNotice({ tone: "ok", text: "Exported shared state JSON for Shaw" });
+      return text;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Export failed" });
+      return null;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const handleImportJson = async (rawJson: string): Promise<boolean> => {
+    if (!client.importSharedState) {
+      onSetNotice({ tone: "error", text: "Import API is unavailable" });
+      return false;
+    }
+    onSetBusyKey("import-json");
+    onSetNotice(null);
+    try {
+      const parsed: unknown = JSON.parse(rawJson);
+      const res = await client.importSharedState(parsed);
+      const summary = res.projectsCreated === 0
+        ? "The snapshot matches this ledger. No projects changed."
+        : `Created ${res.projectsCreated} ${res.projectsCreated === 1 ? "project" : "projects"} from the snapshot.`;
+      if (await onRefresh()) {
+        onSetNotice({ tone: "ok", text: summary });
+      } else {
+        onSetNotice({ tone: "error", text: summary + " Reload the console to refresh the ledger." });
+      }
+      return true;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Invalid snapshot JSON" });
+      return false;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  return { handleSaveAccount, handleExportJson, handleImportJson };
 }
 
 function useHqTriage({
@@ -535,14 +660,31 @@ export function CleanHqConsole({
   const liveActivityState = useHqLiveActivity({
     client,
     projectId,
+    projectLiveActivity,
     onUpdateLiveActivity,
     onUpdateTriageItems,
+    onSetNotice,
+    onSetBusyKey,
+  });
+  const syncActions = createHqAccountAndSyncActions({
+    client,
+    projectId,
+    onUpdateAccounts,
+    onRefresh,
     onSetNotice,
     onSetBusyKey,
   });
   const triageNeedsReplyCount = projectTriageItems.filter((item) => item.status === "needs_reply").length;
   const messages = buildInboxMessages(snapshot, resolvedPlaybooks);
   const peopleCount = buildPipelineRows(snapshot).length;
+  const boardActivityItems = liveActivityState.itemsForScope(triage.scope);
+  const boardCount = buildBoardCards({
+    projectId,
+    triageItems: projectTriageItems,
+    activityItems: projectLiveActivity,
+    snapshot,
+    assets: detail.assets,
+  }).length;
   const campaignsCount = resolvedPlaybooks.projectPlaybooks[projectId]?.campaigns.length ?? 0;
   const renderedTheme = resolveRenderedTheme(theme);
 
@@ -562,76 +704,22 @@ export function CleanHqConsole({
     if (next.kind === "workspace" && next.section === "agent" && aux.meetings === null && !aux.meetingsLoading) {
       void aux.loadMeetings();
     }
-    if (next.kind === "workspace" && next.section === "triage" && !triage.loading) {
+    if (next.kind === "workspace" && (next.section === "triage" || next.section === "board") && !triage.loading) {
       void triage.load(triage.scope, projectId);
     }
-  };
-
-  const handleSaveAccount = async (input: UpsertAccountRosterInput): Promise<boolean> => {
-    if (!client.upsertAccount || input.projectId !== projectId) {
-      onSetNotice({ tone: "error", text: "Accounts API is unavailable" });
-      return false;
-    }
-    onSetBusyKey("account-save");
-    onSetNotice(null);
-    try {
-      const res = await client.upsertAccount(input);
-      onUpdateAccounts(res.accounts);
-      onSetNotice({ tone: "ok", text: `Saved ${res.entry.label} (${res.entry.chromeProfile})` });
-      return true;
-    } catch (error) {
-      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to save account" });
-      return false;
-    } finally {
-      onSetBusyKey(null);
+    if (next.kind === "workspace" && next.section === "board" && !liveActivityState.loading) {
+      void liveActivityState.refresh(triage.scope, projectId);
     }
   };
 
-  const handleExportJson = async (): Promise<string | null> => {
-    if (!client.exportSharedState) {
-      onSetNotice({ tone: "error", text: "Export API is unavailable" });
-      return null;
-    }
-    onSetBusyKey("export-json");
-    onSetNotice(null);
-    try {
-      const data = await client.exportSharedState();
-      const text = JSON.stringify(data, null, 2);
-      onSetNotice({ tone: "ok", text: "Exported shared state JSON for Shaw" });
-      return text;
-    } catch (error) {
-      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Export failed" });
-      return null;
-    } finally {
-      onSetBusyKey(null);
-    }
+  const handleChangeBoardScope = (nextScope: "project" | "all") => {
+    triage.changeScope(nextScope);
+    void liveActivityState.refresh(nextScope, projectId);
   };
 
-  const handleImportJson = async (rawJson: string): Promise<boolean> => {
-    if (!client.importSharedState) {
-      onSetNotice({ tone: "error", text: "Import API is unavailable" });
-      return false;
-    }
-    onSetBusyKey("import-json");
-    onSetNotice(null);
-    try {
-      const parsed: unknown = JSON.parse(rawJson);
-      const res = await client.importSharedState(parsed);
-      const summary = res.projectsCreated === 0
-        ? "The snapshot matches this ledger. No projects changed."
-        : `Created ${res.projectsCreated} ${res.projectsCreated === 1 ? "project" : "projects"} from the snapshot.`;
-      if (await onRefresh()) {
-        onSetNotice({ tone: "ok", text: summary });
-      } else {
-        onSetNotice({ tone: "error", text: summary + " Reload the console to refresh the ledger." });
-      }
-      return true;
-    } catch (error) {
-      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Invalid snapshot JSON" });
-      return false;
-    } finally {
-      onSetBusyKey(null);
-    }
+  const handleRefreshBoard = () => {
+    void triage.load(triage.scope, projectId);
+    void liveActivityState.refresh(triage.scope, projectId);
   };
 
   return (
@@ -649,6 +737,7 @@ export function CleanHqConsole({
         channelCounts={channelCounts}
         triageNeedsReplyCount={triageNeedsReplyCount}
         peopleCount={peopleCount}
+        boardCount={boardCount}
         accountsCount={accounts.length}
         campaignsCount={campaignsCount}
         simulated={simulated}
@@ -694,6 +783,7 @@ export function CleanHqConsole({
           simulated={simulated}
           messages={messages}
           liveActivity={projectLiveActivity}
+          boardActivityItems={boardActivityItems}
           liveActivityLoading={liveActivityState.loading}
           accounts={accounts}
           assets={detail.assets}
@@ -710,17 +800,20 @@ export function CleanHqConsole({
           onApproveGojiberryItem={onApproveGojiberryItem}
           onSkipGojiberryItem={onSkipGojiberryItem}
           onOpenAccounts={() => handleSelectNav({ kind: "workspace", section: "accounts" })}
-          onRefreshLiveActivity={() => void liveActivityState.refresh(projectId)}
+          onNavigate={handleSelectNav}
+          onRefreshLiveActivity={() => void liveActivityState.refresh("project", projectId)}
           onMoveToNeedsReply={liveActivityState.moveToNeedsReply}
-          onSaveAccount={handleSaveAccount}
+          onChangeBoardScope={handleChangeBoardScope}
+          onRefreshBoard={handleRefreshBoard}
+          onSaveAccount={syncActions.handleSaveAccount}
           onRefreshDomains={() => void aux.loadDomains(true)}
           onCheckDomain={aux.checkDomain}
           onChangeTriageScope={triage.changeScope}
           onRefreshTriage={() => void triage.load(triage.scope, projectId)}
           onSeedTriageDemo={() => void triage.seedDemo()}
           onUpdateTriageItem={triage.updateItem}
-          onExportJson={handleExportJson}
-          onImportJson={handleImportJson}
+          onExportJson={syncActions.handleExportJson}
+          onImportJson={syncActions.handleImportJson}
         />
       </main>
     </div>

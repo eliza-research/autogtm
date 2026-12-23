@@ -950,6 +950,9 @@ module impl {
     return baseProvider;
   }
 
+  const OUTBOUND_SPF_SENDER_RE = /(?:_spf\.google\.com|amazonses\.com|protection\.outlook\.com|sendgrid\.net|mailgun\.org|mtasv\.net|protonmail\.ch|messagingengine\.com|zoho\.com|\bip4:|\bip6:)/iu;
+  const CLOUDFLARE_INBOUND_DKIM_SELECTORS = new Set(["cf2024-1", "cf2024-2", "cloudflare"]);
+
   export async function checkDomainDeliverability(
     rawDomain: string,
     options?: { dkimSelectors?: readonly string[]; resolver?: DnsResolver },
@@ -1007,6 +1010,12 @@ module impl {
       verifiedSelectors,
     );
     const providerBlueprints = buildProviderBlueprints(domain);
+    const hasOutboundSpfSender = OUTBOUND_SPF_SENDER_RE.test(spf.record ?? "");
+    const onlyCloudflareInboundDkim = verifiedSelectors.every(sel => CLOUDFLARE_INBOUND_DKIM_SELECTORS.has(sel));
+    const inboundOnlyCloudflareRouting =
+      providerHint === "Cloudflare Email Routing"
+      && !hasOutboundSpfSender
+      && onlyCloudflareInboundDkim;
 
     let score = 0;
     if (mxValid) score += 25;
@@ -1100,12 +1109,22 @@ module impl {
       });
     }
 
+    if (inboundOnlyCloudflareRouting) {
+      fixes.push({
+        recordType: "SPF",
+        severity: "high",
+        host: `send.${domain}`,
+        issue: `Cloudflare Email Routing is inbound forwarding only — connect Resend (send.${domain} + resend._domainkey.${domain}) or Google Workspace before sending outbound email (otherwise DMARC will reject it).`,
+        suggestedRecord: `send.${domain}. 3600 IN TXT "v=spf1 include:amazonses.com ~all"`,
+      });
+    }
+
     return {
       op: "check-domain",
       domain,
       score,
       grade,
-      readyForColdEmail: mxValid && spf.valid && dmarc.present && dmarc.valid && dkimValid,
+      readyForColdEmail: mxValid && spf.valid && dmarc.present && dmarc.valid && dkimValid && !inboundOnlyCloudflareRouting,
       mx: {
         valid: mxValid,
         nullMx,

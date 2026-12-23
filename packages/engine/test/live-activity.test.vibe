@@ -13,6 +13,7 @@ module t {
   import { accountsCommand } from "../src/account-roster.vibe";
   import { wavesCommand } from "../src/company-waves.vibe";
   import { nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
+  import { checkDomainDeliverability, type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
   import { signalsCommand } from "../src/gojiberry-signals.vibe";
@@ -452,6 +453,79 @@ module t {
       await expect(executeCli(["--live", "--db", untouchedDb, "accounts", '{"op":"seed"}'])).rejects.toThrow(/simulation mode/iu);
       await expect(executeCli(["--live", "--db", untouchedDb, "triage", '{"op":"seed-demo"}'])).rejects.toThrow(/simulation mode/iu);
       expect(existsSync(untouchedDb)).toBe(false);
+    });
+
+    test("flags inbound-only Cloudflare Email Routing as not readyForColdEmail while keeping Cloudflare+Resend and Google Workspace ready", async () => {
+      const makeResolver = (
+        mx: Record<string, DnsMxRecord[]>,
+        txt: Record<string, string[][]>,
+      ): DnsResolver => ({
+        async resolveMx(host: string) {
+          return mx[host.toLowerCase()] ?? [];
+        },
+        async resolveTxt(host: string) {
+          return txt[host.toLowerCase()] ?? [];
+        },
+      });
+
+      const dkimKey = "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtestkey123456";
+
+      const inboundOnly = await checkDomainDeliverability("nubs.site", {
+        resolver: makeResolver(
+          {
+            "nubs.site": [{ exchange: "route1.mx.cloudflare.net", priority: 10 }],
+          },
+          {
+            "nubs.site": [["v=spf1 include:_spf.mx.cloudflare.net ~all"]],
+            "_dmarc.nubs.site": [["v=DMARC1; p=reject; pct=100; rua=mailto:dmarc@nubs.site"]],
+            "cf2024-1._domainkey.nubs.site": [[dkimKey]],
+          },
+        ),
+      });
+      expect(inboundOnly.mx.providerHint).toBe("Cloudflare Email Routing");
+      expect(inboundOnly.readyForColdEmail).toBe(false);
+      expect(inboundOnly.armed).toBe(false);
+      expect(inboundOnly.autoSend).toBe(false);
+      expect(inboundOnly.sends).toBe(0);
+      expect(inboundOnly.fixes).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          severity: "high",
+          host: "send.nubs.site",
+          issue: expect.stringContaining("inbound forwarding only"),
+        }),
+      ]));
+
+      const cfWithResend = await checkDomainDeliverability("ntwrk.party", {
+        resolver: makeResolver(
+          {
+            "ntwrk.party": [{ exchange: "route1.mx.cloudflare.net", priority: 10 }],
+            "send.ntwrk.party": [{ exchange: "feedback-smtp.us-east-1.amazonses.com", priority: 10 }],
+          },
+          {
+            "ntwrk.party": [["v=spf1 include:_spf.mx.cloudflare.net ~all"]],
+            "send.ntwrk.party": [["v=spf1 include:amazonses.com ~all"]],
+            "_dmarc.ntwrk.party": [["v=DMARC1; p=reject; pct=100"]],
+            "resend._domainkey.ntwrk.party": [[dkimKey]],
+          },
+        ),
+      });
+      expect(cfWithResend.mx.providerHint).toBe("Cloudflare Email Routing + Resend");
+      expect(cfWithResend.readyForColdEmail).toBe(true);
+
+      const googleWorkspace = await checkDomainDeliverability("slop.cash", {
+        resolver: makeResolver(
+          {
+            "slop.cash": [{ exchange: "smtp.google.com", priority: 1 }],
+          },
+          {
+            "slop.cash": [["v=spf1 include:_spf.google.com ~all"]],
+            "_dmarc.slop.cash": [["v=DMARC1; p=reject; pct=100"]],
+            "google._domainkey.slop.cash": [[dkimKey]],
+          },
+        ),
+      });
+      expect(googleWorkspace.mx.providerHint).toBe("Google Workspace");
+      expect(googleWorkspace.readyForColdEmail).toBe(true);
     });
   }
 }

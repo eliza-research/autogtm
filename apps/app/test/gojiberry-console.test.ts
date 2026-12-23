@@ -283,6 +283,7 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(Object.keys(playbooks.projectPlaybooks).sort()).toEqual([
       "alpha-phone",
       "meat-proxy",
+      "nubs-personal",
       "slop-cash",
       "slop-tech",
       "the-network-vip",

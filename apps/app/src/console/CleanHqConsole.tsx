@@ -4,12 +4,14 @@ import {
   type ConsoleBootstrap,
   type ConsoleClient,
   type CreativeAsset,
+  type CrmSummaryResponse,
   type DomainAuditItem,
   type GojiberryApprovalItem,
   type GojiberrySnapshot,
   type HqPlaybooksSnapshot,
   type InboxTriageItem,
   type LiveActivityItem,
+  type LiveActivitySummary,
   type ProductDetail,
   type SyncedFounderMeeting,
   type TriageStatus,
@@ -25,7 +27,6 @@ import { HqPeopleView } from "./HqPeopleView.tsx";
 import { HqTriageView } from "./HqTriageView.tsx";
 import { buildBoardCards } from "./board-helpers.ts";
 import {
-  DEFAULT_HQ_PLAYBOOKS,
   type ChannelKey,
   type HqThemeSetting,
   type NavSelection,
@@ -35,6 +36,7 @@ import {
   nextTwoStateTheme,
   normalizeChannelKey,
   readInitialTheme,
+  resolvePlaybooksForMode,
   resolveRenderedTheme,
   sortProductIds,
 } from "./hq-helpers.ts";
@@ -89,6 +91,8 @@ function CleanHqMainContent({
   simulated,
   messages,
   liveActivity,
+  liveActivitySummary,
+  referenceTime,
   boardActivityItems,
   liveActivityLoading,
   accounts,
@@ -99,6 +103,9 @@ function CleanHqMainContent({
   domainsLoading,
   meetings,
   meetingsLoading,
+  crmSummary,
+  crmLoading,
+  onRefreshCrm,
   triageItems,
   triageLoading,
   triageScope,
@@ -127,6 +134,8 @@ function CleanHqMainContent({
   simulated: boolean;
   messages: ReturnType<typeof buildInboxMessages>;
   liveActivity: LiveActivityItem[];
+  liveActivitySummary: LiveActivitySummary | null;
+  referenceTime: number;
   boardActivityItems: LiveActivityItem[];
   liveActivityLoading: boolean;
   accounts: AccountRosterEntry[];
@@ -137,6 +146,9 @@ function CleanHqMainContent({
   domainsLoading: boolean;
   meetings: SyncedFounderMeeting[] | null;
   meetingsLoading: boolean;
+  crmSummary: CrmSummaryResponse | null;
+  crmLoading: boolean;
+  onRefreshCrm: () => void;
   triageItems: InboxTriageItem[];
   triageLoading: boolean;
   triageScope: "project" | "all";
@@ -170,6 +182,8 @@ function CleanHqMainContent({
         simulated={simulated}
         messages={messages}
         liveActivity={liveActivity}
+        liveActivitySummary={liveActivitySummary}
+        referenceTime={referenceTime}
         liveActivityLoading={liveActivityLoading}
         accounts={accounts}
         variantMetrics={snapshot.variantMetrics}
@@ -261,6 +275,9 @@ function CleanHqMainContent({
       playbooks={resolvedPlaybooks}
       meetings={meetings}
       meetingsLoading={meetingsLoading}
+      crmSummary={crmSummary}
+      crmLoading={crmLoading}
+      onRefreshCrm={onRefreshCrm}
       busyKey={busyKey}
       onExportJson={onExportJson}
       onImportJson={onImportJson}
@@ -287,12 +304,14 @@ function useHqLiveActivity({
 }) {
   const [loading, setLoading] = useState(false);
   const [allItems, setAllItems] = useState<LiveActivityItem[] | null>(null);
+  const [summary, setSummary] = useState<LiveActivitySummary | null>(null);
 
   const refresh = async (targetScope: "project" | "all" = "project", targetProjectId = projectId): Promise<void> => {
     if (!client.loadActivity) return;
     setLoading(true);
     try {
       const res = await client.loadActivity(targetScope === "project" ? { projectId: targetProjectId } : undefined);
+      setSummary(res.summary);
       if (targetScope === "all") {
         setAllItems(res.items);
         onUpdateLiveActivity?.(res.items.filter((item) => item.projectId === targetProjectId));
@@ -351,7 +370,7 @@ function useHqLiveActivity({
     }
   };
 
-  return { loading, itemsForScope, refresh, moveToNeedsReply };
+  return { loading, summary, itemsForScope, refresh, moveToNeedsReply };
 }
 
 function createHqAccountAndSyncActions({
@@ -502,11 +521,19 @@ function useHqTriage({
         onUpdateTriageItems?.(res.items);
       }
       const note =
-        patch.status === "closed_stop" && res.stopFenceHint
-          ? `Marked ${item.senderName} STOP / Closed — fence hint ready for ${res.stopFenceHint.target}`
-          : patch.status
-            ? `Updated ${item.senderName} -> ${patch.status.replaceAll("_", " ")}`
-            : `Saved suggested reply draft for ${item.senderName} (0 live sends)`;
+        patch.status === "closed_stop"
+          ? res.fencedDomain
+            ? `Marked ${item.senderName} STOP / Suppress — suppressed & fenced ${res.fencedDomain}`
+            : res.suppressed
+              ? `Marked ${item.senderName} STOP / Suppress — external sender suppressed`
+              : res.stopFenceHint
+                ? `Marked ${item.senderName} STOP / Suppress — fence hint ready for ${res.stopFenceHint.target}`
+                : `Marked ${item.senderName} STOP / Suppress`
+          : patch.status === "resolved"
+            ? `Marked ${item.senderName} Done / Resolved (0 live sends)`
+            : patch.status
+              ? `Updated ${item.senderName} -> ${patch.status.replaceAll("_", " ")}`
+              : `Saved suggested reply draft for ${item.senderName} (0 live sends)`;
       onSetNotice({ tone: "ok", text: note });
       return true;
     } catch (error) {
@@ -564,6 +591,8 @@ function useHqDomainsAndMeetings({
   const [domainsLoading, setDomainsLoading] = useState(false);
   const [meetings, setMeetings] = useState<SyncedFounderMeeting[] | null>(null);
   const [meetingsLoading, setMeetingsLoading] = useState(false);
+  const [crmByProject, setCrmByProject] = useState<Record<string, CrmSummaryResponse>>({});
+  const [crmLoading, setCrmLoading] = useState(false);
 
   const loadDomains = async (refresh = false): Promise<void> => {
     if (!client.loadDomains) return;
@@ -591,6 +620,19 @@ function useHqDomainsAndMeetings({
     }
   };
 
+  const loadCrm = async (targetProjectId: string): Promise<void> => {
+    if (!client.loadCrmSummary) return;
+    setCrmLoading(true);
+    try {
+      const res = await client.loadCrmSummary(targetProjectId);
+      setCrmByProject((prev) => ({ ...prev, [targetProjectId]: res }));
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load CRM summary" });
+    } finally {
+      setCrmLoading(false);
+    }
+  };
+
   const checkDomain = async (rawDomain: string): Promise<DomainAuditItem | null> => {
     if (!client.checkDomain) {
       onSetNotice({ tone: "error", text: "Domain DNS audit API is unavailable" });
@@ -614,7 +656,18 @@ function useHqDomainsAndMeetings({
     }
   };
 
-  return { domains, domainsLoading, meetings, meetingsLoading, loadDomains, loadMeetings, checkDomain };
+  return {
+    domains,
+    domainsLoading,
+    meetings,
+    meetingsLoading,
+    crmByProject,
+    crmLoading,
+    loadDomains,
+    loadMeetings,
+    loadCrm,
+    checkDomain,
+  };
 }
 
 export function CleanHqConsole({
@@ -640,7 +693,7 @@ export function CleanHqConsole({
   const [theme, setTheme] = useState<HqThemeSetting>(() => readInitialTheme());
 
   const simulated = bootstrap.mode.simulated;
-  const resolvedPlaybooks = playbooks ?? DEFAULT_HQ_PLAYBOOKS;
+  const resolvedPlaybooks = resolvePlaybooksForMode(playbooks, simulated, bootstrap.dbPath);
   const { productId: projectId, gojiberry: snapshot } = detail;
   const isArmed = detail.armed || snapshot.armed;
   const liveSends = snapshot.sends;
@@ -701,8 +754,9 @@ export function CleanHqConsole({
     if (next.kind === "workspace" && next.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
       void aux.loadDomains(false);
     }
-    if (next.kind === "workspace" && next.section === "agent" && aux.meetings === null && !aux.meetingsLoading) {
-      void aux.loadMeetings();
+    if (next.kind === "workspace" && next.section === "agent") {
+      if (aux.meetings === null && !aux.meetingsLoading) void aux.loadMeetings();
+      if (!aux.crmByProject[projectId] && !aux.crmLoading) void aux.loadCrm(projectId);
     }
     if (next.kind === "workspace" && (next.section === "triage" || next.section === "board") && !triage.loading) {
       void triage.load(triage.scope, projectId);
@@ -751,6 +805,9 @@ export function CleanHqConsole({
           if (selection.kind === "workspace" && selection.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
             void aux.loadDomains(false);
           }
+          if (selection.kind === "workspace" && selection.section === "agent" && !aux.crmByProject[pid] && !aux.crmLoading) {
+            void aux.loadCrm(pid);
+          }
         }}
         onSelectNav={handleSelectNav}
         onToggleTheme={handleToggleTheme}
@@ -783,6 +840,8 @@ export function CleanHqConsole({
           simulated={simulated}
           messages={messages}
           liveActivity={projectLiveActivity}
+          liveActivitySummary={liveActivityState.summary}
+          referenceTime={bootstrap.mode.time}
           boardActivityItems={boardActivityItems}
           liveActivityLoading={liveActivityState.loading}
           accounts={accounts}
@@ -793,6 +852,9 @@ export function CleanHqConsole({
           domainsLoading={aux.domainsLoading}
           meetings={aux.meetings}
           meetingsLoading={aux.meetingsLoading}
+          crmSummary={aux.crmByProject[projectId] ?? null}
+          crmLoading={aux.crmLoading}
+          onRefreshCrm={() => void aux.loadCrm(projectId)}
           triageItems={triage.items}
           triageLoading={triage.loading}
           triageScope={triage.scope}

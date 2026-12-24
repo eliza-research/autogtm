@@ -8,7 +8,7 @@ import {
 import { readGojiberrySnapshot } from "./gojiberry-reader.ts";
 import {
   assertNoApiSecrets,
-  loadHqPlaybooksFixture,
+  loadHqPlaybooksForMode,
   readAccountRosterFromDb,
   readVerifiedCuaScreenshot,
 } from "./hq-roster.ts";
@@ -132,14 +132,42 @@ export async function handleGojiberryGetRoute(
     return true;
   }
 
-  if (pathname === "/api/console/playbooks") {
-    ctx.sendJson(res, 200, loadHqPlaybooksFixture());
+  if (routePath === "/api/console/playbooks") {
+    ctx.sendJson(res, 200, loadHqPlaybooksForMode({ simulated: ctx.simulated, dbPath: ctx.dbPath }));
     return true;
   }
 
-  if (pathname === "/api/console/gojiberry/export") {
-    const snapshot = await ctx.runEngine(["projects", JSON.stringify({ op: "export" })]);
+  if (routePath === "/api/console/gojiberry/export") {
+    const params = new URLSearchParams(query);
+    const parseIdList = (raw: string | null, name: string): string[] | undefined => {
+      if (!raw) return undefined;
+      const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
+      if (parts.length === 0) return undefined;
+      return parts.map((part) => decodeId(part, name, ctx));
+    };
+    const productIds = parseIdList(params.get("productIds"), "productIds");
+    const excludeProductIds = parseIdList(params.get("excludeProductIds"), "excludeProductIds");
+    const payload: Record<string, unknown> = { op: "export" };
+    if (productIds) {
+      payload.productIds = productIds;
+    } else if (excludeProductIds) {
+      payload.excludeProductIds = excludeProductIds;
+    } else {
+      payload.excludeProductIds = ["nubs-personal"];
+    }
+    const snapshot = await ctx.runEngine(["projects", JSON.stringify(payload)]);
     ctx.sendJson(res, 200, snapshot);
+    return true;
+  }
+
+  const crmMatch = /^\/api\/console\/products\/([^/]+)\/crm$/u.exec(routePath ?? "");
+  if (crmMatch) {
+    const productId = decodeId(crmMatch[1], "product ID", ctx);
+    if (!ctx.productIds.includes(productId)) {
+      throw ctx.makeError(404, `Unknown product: ${productId}`);
+    }
+    const crm = await ctx.runEngine(["crm-summary", productId, "{}"]);
+    ctx.sendJson(res, 200, crm);
     return true;
   }
 

@@ -29,6 +29,7 @@ import {
 import {
   decodeAccountRosterEntry,
   decodeAccountRosterResponse,
+  decodeCrmSummaryResponse,
   decodeDomainCheckResponse,
   decodeDomainsAuditResponse,
   decodeGojiberrySnapshot,
@@ -643,6 +644,9 @@ export function createHttpConsoleClient(baseUrl = ""): ConsoleClient {
     },
     async loadMeetings() {
       return decodeSyncedMeetingsResponse(await fetchJson(`${baseUrl}/api/console/meetings`));
+    },
+    async loadCrmSummary(productId) {
+      return decodeCrmSummaryResponse(await fetchJson(`${baseUrl}${product(productId)}/crm`));
     },
     async loadTriage(options) {
       const params = new URLSearchParams();

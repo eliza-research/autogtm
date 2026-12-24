@@ -131,6 +131,48 @@ export function loadHqPlaybooksFixture(): HqPlaybooksSnapshot {
   return cachedPlaybooks;
 }
 
+export function loadHqPlaybooksForMode(options?: {
+  simulated?: boolean;
+  dbPath?: string;
+}): HqPlaybooksSnapshot {
+  const base = loadHqPlaybooksFixture();
+  if (options?.simulated !== false) {
+    return base;
+  }
+  const dbPath = options.dbPath?.trim() || "~/.autogtm/live.sqlite";
+  const escapedDbPath = dbPath.replaceAll("'", "'\\''");
+  const liveCommand = `pnpm -s gtm --live --db '${escapedDbPath}' mcp`;
+  return {
+    ...base,
+    agentPrompts: [
+      {
+        id: "skydive",
+        client: "Skydive",
+        command: liveCommand,
+        prompt: `Connect to the live zero-mock AutoGTM MCP server (${liveCommand}) and inspect {{project}} with gtm_next_action, gtm_triage, and gtm_crm_summary. Use only the project's isolated Chrome profile from gtm_accounts. Stop before Send, Post, or Publish and record staged_ready_for_click or paused_* with gtm_record_outcome. Always keep armed: false, autoSend: false, 0 autonomous sends.`,
+      },
+      {
+        id: "codex",
+        client: "Codex",
+        command: liveCommand,
+        prompt: `Connect to the live zero-mock AutoGTM MCP server (${liveCommand}) and inspect gtm_accounts, gtm_signals, gtm_triage, and gtm_crm_summary for {{project}}. Verify isolated Chrome profile bindings before staging any draft. Always stop before Send or Post (armed: false, autoSend: false, 0 autonomous sends).`,
+      },
+      {
+        id: "antigravity",
+        client: "Antigravity",
+        command: liveCommand,
+        prompt: `Connect to the live zero-mock AutoGTM MCP server (${liveCommand}) and review {{project}} using gtm_activity, gtm_triage, gtm_crm_summary, and gtm_next_action. Stage only in the assigned isolated Chrome profile, stop before Send or Post, and persist the observed outcome with gtm_record_outcome (armed: false, autoSend: false, 0 autonomous sends).`,
+      },
+      {
+        id: "claude",
+        client: "Claude",
+        command: liveCommand,
+        prompt: `Connect to the live zero-mock AutoGTM MCP server (${liveCommand}) and review pending items in gtm_approval_queue, gtm_triage, and gtm_crm_summary for {{project}}. Draft copy and triage replies without sending; use only the assigned isolated Chrome profile when staging (armed: false, autoSend: false, 0 autonomous sends).`,
+      },
+    ],
+  };
+}
+
 export function assertNoApiSecrets(value: unknown, makeError: MetaBridgeErrorFactory): void {
   if (typeof value === "string") {
     if (SECRET_VALUE_PATTERN.test(value) || PRIVATE_KEY_HEADER_PATTERN.test(value)) {

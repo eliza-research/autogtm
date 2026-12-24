@@ -128,12 +128,17 @@ export interface GojiberryContentItem {
   channel: string;
   title: string;
   body: string;
+  recipient?: string | null;
+  subject?: string | null;
+  mediaPath?: string | null;
+  firstReply?: string | null;
   aiDisclosed: boolean;
   complianceChecked: boolean;
-  status: "pending_approval" | "approved" | "skipped";
+  status: "pending_approval" | "approved" | "completed_by_human" | "skipped";
   contentFingerprint: string;
   reviewer: string | null;
   reviewedAt: number | null;
+  completedAt?: number | null;
   createdAt: number;
 }
 
@@ -188,6 +193,7 @@ export interface GojiberryCuaAction {
   screenshotUrl?: string | null;
   replyText: string | null;
   notes: string | null;
+  bounced60sReason?: string | null;
   reviewer: string | null;
   issuedAt: number;
   recordedAt: number | null;
@@ -254,6 +260,13 @@ export interface LiveActivityItem {
   updatedAt: number;
 }
 
+export interface StaleActivityChannel {
+  channel: ActivityChannel;
+  latestSyncedAt: number | null;
+  ageMs: number | null;
+  reason: "never_synced" | "stale";
+}
+
 export interface LiveActivitySummary {
   total: number;
   byChannel: Record<ActivityChannel, number>;
@@ -262,6 +275,9 @@ export interface LiveActivitySummary {
   byStatus: Record<ActivityStatus, number>;
   latestOccurredAt: number | null;
   latestSyncedAt: number | null;
+  latestSyncedByChannel: Record<ActivityChannel, number | null>;
+  latestSyncedByAccountType: Record<ActivityAccountType, number | null>;
+  staleChannels: StaleActivityChannel[];
 }
 
 export interface LiveActivityListResponse {
@@ -462,6 +478,7 @@ export type TriageStatus =
   | "waiting_on_them"
   | "hot_update"
   | "seen"
+  | "resolved"
   | "closed_stop";
 
 export type TriagePriority = "urgent" | "high" | "normal" | "low";
@@ -499,6 +516,7 @@ export interface InboxTriageSummary {
   hotUpdate: number;
   waitingOnThem: number;
   seen: number;
+  resolved: number;
   closedStop: number;
   actionable: number;
   byStatus: Record<TriageStatus, number>;
@@ -571,6 +589,8 @@ export interface InboxTriageMutationResponse {
   projectId: string | null;
   item?: InboxTriageItem | null;
   stopFenceHint?: TriageStopFenceHint | null;
+  suppressed?: boolean;
+  fencedDomain?: string | null;
   seededCount?: number;
   summary: InboxTriageSummary;
   items: InboxTriageItem[];
@@ -698,4 +718,130 @@ export interface SyncedMeetingsResponse {
   autoSend: false;
   liveSends: 0;
   meetings: SyncedFounderMeeting[];
+}
+
+export interface CrmSummaryResponse {
+  op: "crm-summary";
+  ok: true;
+  productId: string;
+  productName: string;
+  motion: string;
+  asOf: string;
+  simulated: boolean;
+  paused: boolean;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  contacts: {
+    total: number;
+    suppressed: number;
+    byRole: Record<string, number>;
+    byBasis: Record<string, number>;
+    items: Array<{
+      id: string;
+      name: string;
+      company: string;
+      role: string;
+      basis: string;
+      suppressed: boolean;
+      nextOn: string | null;
+    }>;
+  };
+  opportunities: {
+    total: number;
+    open: number;
+    readyOpen: number;
+    achieved: number;
+    lost: number;
+    items: Array<{
+      id: string;
+      stage: string;
+      motion: string;
+      cents: number;
+      contactId: string | null;
+      campaign: string | null;
+      ready: boolean;
+      updated: number;
+    }>;
+  };
+  pipeline: {
+    motion: string;
+    goal: string;
+    total: number;
+    open: number;
+    readyOpen: number;
+    closed: number;
+    achieved: number;
+    lost: number;
+    incompleteHistory: number;
+    closedWonCents: number | null;
+    committedCents: number | null;
+  };
+  agenda: {
+    total: number;
+    restricted: number;
+    optOutRequests: number;
+    groups: Record<string, number>;
+    blockers: string[];
+    items: Array<{
+      reason: string;
+      group: string;
+      summary: string;
+      blocked: boolean;
+      priority: number;
+      channel: string | null;
+      dueAt: number | null;
+      nextOn: string | null;
+    }>;
+  };
+  outcomes: {
+    delivered: number;
+    responders: number;
+    positiveResponders: number;
+    humanReplies: number;
+    acquisitions: number;
+    salesCents: number;
+    refundCents: number;
+    revenueCents: number;
+    committedCents: number;
+    fundedCents: number;
+  };
+  prospecting: {
+    enabled: boolean;
+    wavesCompatible: boolean;
+    segments: number;
+    companies: number;
+    buyers: number;
+    signals: number;
+    openFollowups: number;
+    totalFollowups: number;
+    note: string;
+  };
+  suppressions: {
+    workspaceTotal: number;
+    productOptOuts: number;
+  };
+  reconciled: {
+    approvalQueue: {
+      total: number;
+      pending: number;
+      approved: number;
+      skipped: number;
+    };
+    triage: {
+      total: number;
+      needsReply: number;
+      actionable: number;
+      resolved: number;
+      closedStop: number;
+    };
+    waves: {
+      total: number;
+      active: number;
+      pausedReplied: number;
+      fencedStopped: number;
+      fencedBounced: number;
+    };
+  };
 }

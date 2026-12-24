@@ -388,8 +388,9 @@ module t {
 
         const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
         expect(list.result.tools.map(tool => tool.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(14);
+        expect(list.result.tools).toHaveLength(15);
         expect(list.result.tools.map(tool => tool.name)).toContain("gtm_activity");
+        expect(list.result.tools.map(tool => tool.name)).toContain("gtm_crm_summary");
 
         const actRes = decodeText(await request("tools/call", {
           name: "gtm_activity",
@@ -526,6 +527,83 @@ module t {
       });
       expect(googleWorkspace.mx.providerHint).toBe("Google Workspace");
       expect(googleWorkspace.readyForColdEmail).toBe(true);
+    });
+
+    test("reports latestSyncedByChannel, latestSyncedByAccountType, and staleChannels for >6h stale and never-synced bound channels", () => {
+      const { w } = makeWorkspace(true);
+      createLiveProduct(w, "alpha-phone");
+      const now = w.now();
+      accountsCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "gmail",
+        label: "Alpha Gmail",
+        handleOrEmail: "nubs@alphaphone.dev",
+        chromeProfile: "Alpha · Gmail",
+        owner: "nubs",
+        loginStatus: "ready",
+        vaultRef: "1Password · Alpha Gmail",
+      });
+      accountsCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "x",
+        label: "Alpha X",
+        handleOrEmail: "@alphaphone",
+        chromeProfile: "Alpha · X",
+        owner: "nubs",
+        loginStatus: "ready",
+        vaultRef: "1Password · Alpha X",
+      });
+      accountsCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "github",
+        label: "Alpha GitHub",
+        handleOrEmail: "@AlphaPhone",
+        chromeProfile: "Alpha · GitHub",
+        owner: "nubs",
+        loginStatus: "ready",
+        vaultRef: "1Password · Alpha GitHub",
+      });
+
+      activityCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        channel: "email",
+        accountLabel: "Alpha Gmail",
+        accountType: "domain_email",
+        direction: "inbound",
+        status: "received",
+        externalKey: "gmail:stale-1",
+        fromAddr: "buyer@example.com",
+        bodyPreview: "Older message",
+        occurredAt: now - 8 * 3_600_000,
+        syncedAt: now - 8 * 3_600_000,
+      });
+      activityCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        channel: "github",
+        accountLabel: "Alpha GitHub",
+        accountType: "social",
+        direction: "inbound",
+        status: "received",
+        externalKey: "gh:fresh-1",
+        fromAddr: "@contributor",
+        bodyPreview: "Fresh PR comment",
+        occurredAt: now - 600_000,
+        syncedAt: now - 600_000,
+      });
+
+      const summary = activityCommand(w, { op: "summary", projectId: "alpha-phone" });
+      if (summary.op !== "summary") throw new Error("Expected summary");
+      expect(summary.summary.latestSyncedByChannel.github).toBe(now - 600_000);
+      expect(summary.summary.latestSyncedByChannel.email).toBe(now - 8 * 3_600_000);
+      expect(summary.summary.latestSyncedByAccountType.domain_email).toBe(now - 8 * 3_600_000);
+      expect(summary.summary.staleChannels.some(c => c.channel === "email" && c.reason === "stale")).toBe(true);
+      expect(summary.summary.staleChannels.some(c => c.channel === "x" && c.reason === "never_synced")).toBe(true);
+      expect(summary.summary.staleChannels.some(c => c.channel === "github")).toBe(false);
     });
   }
 }

@@ -143,7 +143,12 @@ function reviewState({ asset, content, approval, action, ambiguous }: CutSources
   if (asset?.stage === "VideoKilled" || action?.status === "skipped" || approval?.status === "skipped" || content?.status === "skipped") {
     return { status: "skipped", statusLabel: "Skipped" };
   }
-  if (action?.status === "completed_by_human" || asset?.stage === "VideoPublished" || asset?.stage === "VideoMeasured") {
+  if (
+    action?.status === "completed_by_human" ||
+    content?.status === "completed_by_human" ||
+    asset?.stage === "VideoPublished" ||
+    asset?.stage === "VideoMeasured"
+  ) {
     return { status: "completed", statusLabel: "Completed" };
   }
   if (action && action.status !== "staged_ready_for_click") {
@@ -175,7 +180,7 @@ function reviewState({ asset, content, approval, action, ambiguous }: CutSources
 function projectCut(sources: CutSources): PostDeskCut {
   const { id, asset, content, approval, action } = sources;
   const rawBody = content?.body ?? approval?.body ?? action?.exactCopy ?? approval?.preview ?? "";
-  const { mainPost, firstReply } = splitPostAndFirstReply(rawBody, asset?.firstReplyText);
+  const { mainPost, firstReply } = splitPostAndFirstReply(rawBody, content?.firstReply ?? asset?.firstReplyText);
   const title = cleanTitle(content?.title ?? approval?.title ?? asset?.description ?? action?.subject ?? "Video cut");
   const channel = content?.channel ?? approval?.channel ?? action?.platform;
   const review = reviewState(sources);

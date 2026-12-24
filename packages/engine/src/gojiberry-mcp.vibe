@@ -8,6 +8,7 @@ module impl {
   import { wavesCommand } from "./company-waves.vibe";
   import { extendedInitialize } from "./assistant-tools.vibe";
   import { CUA_OUTCOME_STATUSES, nextActionCommand, recordOutcomeCommand } from "./cua-next-action.vibe";
+  import { crmSummaryCommand } from "./crm-summary.vibe";
   import { verifyEmailsCommand } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
   import { signalsCommand } from "./gojiberry-signals.vibe";
@@ -55,6 +56,7 @@ module impl {
     "gtm_research_account",
     "gtm_triage",
     "gtm_activity",
+    "gtm_crm_summary",
   ] as const;
 
   const toolNameSchema = S.Literals(GOJIBERRY_MCP_TOOLS);
@@ -78,6 +80,7 @@ module impl {
           op: { type: "string", enum: ["list", "seed-v2", "export", "import", "wow-update", "content-queue"] },
           productId: { type: "string" },
           productIds: { type: "array", items: { type: "string" } },
+          excludeProductIds: { type: "array", items: { type: "string" } },
           snapshot: { type: "object" },
           currentWeek: { type: "integer" },
           currentUsers: { type: "integer" },
@@ -238,6 +241,8 @@ module impl {
           productId: { type: "string" },
           preferredPlatform: { type: "string", enum: ["x", "instagram", "tiktok", "linkedin", "partiful", "reddit", "gmail", "facebook", "video-upload", "telegram", "imessage", "freefall"] },
           actionType: { type: "string", enum: ["cold_email_draft", "warm_social_touch", "social_post_draft", "video_upload_draft"] },
+          resumePaused: { type: "boolean" },
+          actionId: { type: "string" },
         },
         additionalProperties: false,
       },
@@ -260,6 +265,8 @@ module impl {
           screenshotPath: { type: "string" },
           replyText: { type: "string" },
           notes: { type: "string" },
+          bounced60sReason: { type: "string" },
+          bounced_60s_reason: { type: "string" },
           reviewer: { type: "string" },
         },
         additionalProperties: false,
@@ -334,7 +341,7 @@ module impl {
     },
     {
       name: "gtm_triage",
-      description: "Track cross-platform inbox replies and updates in SQLite (email, x, discord, telegram, imessage, linkedin, reddit, github) with thread deduplication, status transitions, STOP fence hints, and un-sent suggested reply drafts. Rejects secrets and performs 0 live sends.",
+      description: "Track cross-platform inbox replies and updates in SQLite (email, x, discord, telegram, imessage, linkedin, reddit, github) with thread deduplication, safe sync-preserving upserts, separate Done/Archive (resolved) vs genuine STOP/Suppress (closed_stop), and un-sent suggested reply drafts. Rejects secrets and performs 0 live sends.",
       annotations: mutationAnnotations,
       inputSchema: {
         type: "object",
@@ -404,6 +411,20 @@ module impl {
         additionalProperties: false,
       },
     },
+    {
+      name: "gtm_crm_summary",
+      description: "Read-only live snapshot of canonical engine CRM tables (contacts, opportunities, pipeline, agenda, outcomes, prospecting compatibility, suppressions) reconciled alongside approvalQueue, triage, and waves counts (0 writes, 0 live sends).",
+      annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
+      inputSchema: {
+        type: "object",
+        required: ["productId"],
+        properties: {
+          productId: { type: "string" },
+          limit: { type: "integer" },
+        },
+        additionalProperties: false,
+      },
+    },
   ];
 
   // spec/engine/index.md, "Story: Freeze and isolate products"
@@ -438,6 +459,7 @@ module impl {
     if (name === "gtm_waves") return wavesCommand(workspace, productId, rest);
     if (name === "gtm_pixel_events") return pixelEventsCommand(workspace, productId, rest);
     if (name === "gtm_research_account") return researchAccountCommand(workspace, productId, rest);
+    if (name === "gtm_crm_summary") return crmSummaryCommand(workspace, productId, rest);
     return approvalQueueCommand(workspace, productId, rest);
   }
 

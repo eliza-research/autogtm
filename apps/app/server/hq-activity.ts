@@ -12,9 +12,10 @@ import {
   type LiveActivityMetrics,
   type LiveActivityMutationResponse,
   type LiveActivitySummary,
+  type StaleActivityChannel,
 } from "../src/console/gojiberry-types.ts";
 import { type HqBridgeContext } from "./gojiberry-bridge.ts";
-import { assertNoApiSecrets } from "./hq-roster.ts";
+import { assertNoApiSecrets, readAccountRosterFromDb } from "./hq-roster.ts";
 import { ID_PATTERN, isRecord, num, str } from "./ledger-reader.ts";
 
 const ACTIVITY_CHANNELS: readonly ActivityChannel[] = [
@@ -95,7 +96,40 @@ function isSafeHttpPermalink(raw: string): boolean {
   }
 }
 
-export function computeLiveActivitySummary(items: readonly LiveActivityItem[]): LiveActivitySummary {
+const ACTIVITY_STALE_THRESHOLD_MS = 6 * 3_600_000;
+
+function mapAccountPlatformToActivityChannel(platform: string): ActivityChannel | null {
+  const p = platform.trim().toLowerCase();
+  if (p === "email" || p === "gmail" || p === "proton" || p === "protonmail" || p === "proton_mail" || p === "google_workspace") {
+    return "email";
+  }
+  if (p === "x" || p === "twitter") return "x";
+  if (p === "discord") return "discord";
+  if (p === "telegram") return "telegram";
+  if (p === "imessage") return "imessage";
+  if (p === "linkedin") return "linkedin";
+  if (p === "reddit") return "reddit";
+  if (p === "github") return "github";
+  return null;
+}
+
+function expectedChannelsFromDb(dbPath: string, projectId?: string): ActivityChannel[] {
+  const channels = new Set<ActivityChannel>();
+  for (const entry of readAccountRosterFromDb(dbPath, projectId)) {
+    const mapped = mapAccountPlatformToActivityChannel(entry.platform);
+    if (mapped) channels.add(mapped);
+  }
+  return ACTIVITY_CHANNELS.filter((ch) => channels.has(ch));
+}
+
+export function computeLiveActivitySummary(
+  items: readonly LiveActivityItem[],
+  options?: {
+    now?: number;
+    expectedChannels?: readonly ActivityChannel[];
+    staleThresholdMs?: number;
+  },
+): LiveActivitySummary {
   const byChannel: Record<ActivityChannel, number> = {
     email: 0,
     x: 0,
@@ -126,6 +160,23 @@ export function computeLiveActivitySummary(items: readonly LiveActivityItem[]): 
     needs_reply: 0,
     draft: 0,
   };
+  const latestSyncedByChannel: Record<ActivityChannel, number | null> = {
+    email: null,
+    x: null,
+    discord: null,
+    telegram: null,
+    imessage: null,
+    linkedin: null,
+    reddit: null,
+    github: null,
+  };
+  const latestSyncedByAccountType: Record<ActivityAccountType, number | null> = {
+    personal_gmail: null,
+    proton_mail: null,
+    google_workspace: null,
+    domain_email: null,
+    social: null,
+  };
   let latestOccurredAt: number | null = null;
   let latestSyncedAt: number | null = null;
 
@@ -136,6 +187,28 @@ export function computeLiveActivitySummary(items: readonly LiveActivityItem[]): 
     byStatus[item.status] += 1;
     if (latestOccurredAt === null || item.occurredAt > latestOccurredAt) latestOccurredAt = item.occurredAt;
     if (latestSyncedAt === null || item.syncedAt > latestSyncedAt) latestSyncedAt = item.syncedAt;
+    const prevCh = latestSyncedByChannel[item.channel];
+    if (prevCh === null || item.syncedAt > prevCh) latestSyncedByChannel[item.channel] = item.syncedAt;
+    const prevType = latestSyncedByAccountType[item.accountType];
+    if (prevType === null || item.syncedAt > prevType) latestSyncedByAccountType[item.accountType] = item.syncedAt;
+  }
+
+  const now = options?.now ?? Date.now();
+  const thresholdMs = options?.staleThresholdMs ?? ACTIVITY_STALE_THRESHOLD_MS;
+  const expected = new Set<ActivityChannel>(options?.expectedChannels ?? []);
+  const staleChannels: StaleActivityChannel[] = [];
+  for (const ch of ACTIVITY_CHANNELS) {
+    const syncedAt = latestSyncedByChannel[ch];
+    if (syncedAt === null) {
+      if (expected.has(ch)) {
+        staleChannels.push({ channel: ch, latestSyncedAt: null, ageMs: null, reason: "never_synced" });
+      }
+      continue;
+    }
+    const ageMs = Math.max(0, now - syncedAt);
+    if (ageMs > thresholdMs) {
+      staleChannels.push({ channel: ch, latestSyncedAt: syncedAt, ageMs, reason: "stale" });
+    }
   }
 
   return {
@@ -146,6 +219,9 @@ export function computeLiveActivitySummary(items: readonly LiveActivityItem[]): 
     byStatus,
     latestOccurredAt,
     latestSyncedAt,
+    latestSyncedByChannel,
+    latestSyncedByAccountType,
+    staleChannels,
   };
 }
 
@@ -463,6 +539,7 @@ export function handleActivityGetRoute(
   });
   if (limit !== undefined) items = items.slice(0, limit);
 
+  const expectedChannels = expectedChannelsFromDb(ctx.dbPath, projectId);
   const payload: LiveActivityListResponse = {
     ok: true,
     simulated: ctx.simulated,
@@ -472,7 +549,7 @@ export function handleActivityGetRoute(
     sends: 0,
     zeroSecretsVerified: true,
     projectId: projectId ?? null,
-    summary: computeLiveActivitySummary(scoped),
+    summary: computeLiveActivitySummary(scoped, { now: Date.now(), expectedChannels }),
     items,
   };
   ctx.sendJson(res, 200, payload);
@@ -521,6 +598,7 @@ export async function handleActivityPostRoute(
       const doc = isRecord(rawRes) ? rawRes : {};
       const resolvedProjectId = projectId ?? (typeof doc.projectId === "string" ? doc.projectId : null);
       const items = readActivityFromDb(ctx.dbPath, projectId);
+      const expectedChannels = expectedChannelsFromDb(ctx.dbPath, projectId);
       const payload: LiveActivityMutationResponse = {
         ok: true,
         op: "remove",
@@ -532,7 +610,7 @@ export async function handleActivityPostRoute(
         zeroSecretsVerified: true,
         projectId: resolvedProjectId,
         removedId: itemId,
-        summary: computeLiveActivitySummary(items),
+        summary: computeLiveActivitySummary(items, { now: Date.now(), expectedChannels }),
         items,
       };
       return payload;
@@ -567,6 +645,7 @@ export async function handleActivityPostRoute(
       ]);
       const doc = isRecord(rawRes) ? rawRes : {};
       const items = readActivityFromDb(ctx.dbPath, defaultProjectId);
+      const expectedChannels = expectedChannelsFromDb(ctx.dbPath, defaultProjectId);
       const payload: LiveActivityMutationResponse = {
         ok: true,
         op: "upsert-batch",
@@ -580,7 +659,7 @@ export async function handleActivityPostRoute(
         createdCount: num(doc.createdCount),
         updatedCount: num(doc.updatedCount),
         dedupedCount: num(doc.dedupedCount),
-        summary: computeLiveActivitySummary(items),
+        summary: computeLiveActivitySummary(items, { now: Date.now(), expectedChannels }),
         items,
       };
       return payload;
@@ -599,6 +678,7 @@ export async function handleActivityPostRoute(
     const doc = isRecord(rawRes) ? rawRes : {};
     const item = decodeEngineActivityItem(doc.item);
     const items = readActivityFromDb(ctx.dbPath, projectId);
+    const expectedChannels = expectedChannelsFromDb(ctx.dbPath, projectId);
     const payload: LiveActivityMutationResponse = {
       ok: true,
       op: "upsert",
@@ -610,7 +690,7 @@ export async function handleActivityPostRoute(
       zeroSecretsVerified: true,
       projectId,
       item,
-      summary: computeLiveActivitySummary(items),
+      summary: computeLiveActivitySummary(items, { now: Date.now(), expectedChannels }),
       items,
     };
     return payload;

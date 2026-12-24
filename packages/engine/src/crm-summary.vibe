@@ -1,0 +1,210 @@
+// spec/engine/index.md, "Story: Advance an opportunity"
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+module impl {
+  import { Schema as S } from "effect";
+  import { agenda } from "./agenda.vibe";
+  import { companyWaveSchema } from "./company-waves.vibe";
+  import { isSuppressed } from "./contacts.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { computeTriageSummary, listTriageItems } from "./inbox-triage.vibe";
+  import { parse } from "./ledger.vibe";
+  import { listOpportunities } from "./opportunities.vibe";
+  import { outcomes } from "./outcomes.vibe";
+  import { pipeline } from "./pipeline.vibe";
+  import { approvalQueueCommand } from "./project-sync.vibe";
+  import { prospectingEnabled } from "./prospecting-gates.vibe";
+  import { id } from "./records.vibe";
+
+  const opt = S.optionalKey;
+
+  export const crmSummaryRequestSchema = S.Struct({
+    limit: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 100 }))),
+  });
+
+  function readCrmSnapshot(workspace: Workspace, productId: string, limit: number) {
+    const now = workspace.now();
+    const tables = workspace.tables(productId);
+    const product = tables.products.get(productId);
+    const contactsList = tables.contacts.list();
+    const byRole: Record<string, number> = {};
+    const byBasis: Record<string, number> = {};
+    let suppressedContacts = 0;
+
+    const contactItems = contactsList.map(contact => {
+      const suppressed = isSuppressed(tables, contact.profiles);
+      if (suppressed) suppressedContacts += 1;
+      byRole[contact.role] = (byRole[contact.role] ?? 0) + 1;
+      byBasis[contact.basis] = (byBasis[contact.basis] ?? 0) + 1;
+      return {
+        id: contact.id,
+        name: contact.name,
+        company: contact.company,
+        role: contact.role,
+        basis: contact.basis,
+        suppressed,
+        nextOn: contact.nextOn ?? null,
+      };
+    });
+
+    const oppList = listOpportunities(tables, productId, now);
+    const pipe = pipeline(workspace, productId, {});
+    const agendaSnap = agenda(workspace, productId, { limit });
+    const outcomesSnap = outcomes(workspace, productId, {});
+    const outcomeTotals = outcomesSnap.op === "report" ? outcomesSnap.totals : null;
+
+    const segments = tables.prospectSegments.list();
+    const companies = tables.prospectCompanies.list();
+    const buyers = tables.prospectBuyers.list();
+    const signals = tables.prospectSignals.list();
+    const followups = tables.prospectFollowups.list();
+    const prospectActive = prospectingEnabled(tables);
+
+    const approvalQueue = approvalQueueCommand(workspace, productId, { op: "list", status: "all" });
+    const approvalCounts = approvalQueue.op === "list"
+      ? approvalQueue.counts
+      : { total: 0, pending: 0, approved: 0, skipped: 0 };
+    const triageSummary = computeTriageSummary(listTriageItems(workspace, productId));
+    const waves = workspace.store.collection(productId, "gojiberry-company-wave", companyWaveSchema).list();
+
+    return {
+      op: "crm-summary" as const,
+      ok: true as const,
+      productId,
+      productName: product.brief.name,
+      motion: pipe.motion,
+      asOf: new Date(now).toISOString(),
+      simulated: workspace.simulated,
+      paused: product.paused,
+      armed: false as const,
+      autoSend: false as const,
+      liveSends: 0 as const,
+      sends: 0 as const,
+      contacts: {
+        total: contactsList.length,
+        suppressed: suppressedContacts,
+        byRole,
+        byBasis,
+        items: contactItems.slice(0, limit),
+      },
+      opportunities: {
+        total: oppList.length,
+        open: pipe.open,
+        readyOpen: pipe.readyOpen,
+        achieved: pipe.achieved,
+        lost: pipe.lost,
+        items: oppList.slice(0, limit).map(opp => ({
+          id: opp.id,
+          stage: opp.stage,
+          motion: opp.motion,
+          cents: opp.cents,
+          contactId: opp.contactId ?? null,
+          campaign: opp.campaign ?? null,
+          ready: opp.ready,
+          updated: opp.updated,
+        })),
+      },
+      pipeline: {
+        motion: pipe.motion,
+        goal: pipe.goal,
+        total: pipe.total,
+        open: pipe.open,
+        readyOpen: pipe.readyOpen,
+        closed: pipe.closed,
+        achieved: pipe.achieved,
+        lost: pipe.lost,
+        incompleteHistory: pipe.incompleteHistory,
+        closedWonCents: pipe.amounts.closedWonCents,
+        committedCents: pipe.amounts.committedCents,
+      },
+      agenda: {
+        total: agendaSnap.total,
+        restricted: agendaSnap.restricted,
+        optOutRequests: agendaSnap.optOutRequests,
+        groups: agendaSnap.groups,
+        blockers: agendaSnap.blockers,
+        items: agendaSnap.items.map(item => ({
+          reason: item.reason,
+          group: item.group,
+          summary: item.summary,
+          blocked: item.blocked,
+          priority: item.priority,
+          channel: item.channel ?? null,
+          dueAt: item.dueAt ?? null,
+          nextOn: item.nextOn ?? null,
+        })),
+      },
+      outcomes: outcomeTotals
+        ? {
+            delivered: outcomeTotals.delivered,
+            responders: outcomeTotals.responders,
+            positiveResponders: outcomeTotals.positiveResponders,
+            humanReplies: outcomeTotals.humanReplies,
+            acquisitions: outcomeTotals.acquisitions,
+            salesCents: outcomeTotals.salesCents,
+            refundCents: outcomeTotals.refundCents,
+            revenueCents: outcomeTotals.revenueCents,
+            committedCents: outcomeTotals.committedCents,
+            fundedCents: outcomeTotals.fundedCents,
+          }
+        : {
+            delivered: 0,
+            responders: 0,
+            positiveResponders: 0,
+            humanReplies: 0,
+            acquisitions: 0,
+            salesCents: 0,
+            refundCents: 0,
+            revenueCents: 0,
+            committedCents: 0,
+            fundedCents: 0,
+          },
+      prospecting: {
+        enabled: prospectActive,
+        wavesCompatible: !prospectActive,
+        segments: segments.length,
+        companies: companies.length,
+        buyers: buyers.length,
+        signals: signals.length,
+        openFollowups: followups.filter(item => item.status === "open").length,
+        totalFollowups: followups.length,
+        note: prospectActive
+          ? "Reviewed prospecting segments are active; gtm_waves is paused to avoid dual-pipeline overlap."
+          : "Prospecting segments are empty; contacts, opportunities, and gtm_waves remain fully compatible.",
+      },
+      suppressions: {
+        workspaceTotal: tables.suppressed.list().length,
+        productOptOuts: tables.optouts.list().length,
+      },
+      reconciled: {
+        approvalQueue: approvalCounts,
+        triage: {
+          total: triageSummary.total,
+          needsReply: triageSummary.needsReply,
+          actionable: triageSummary.actionable,
+          resolved: triageSummary.resolved,
+          closedStop: triageSummary.closedStop,
+        },
+        waves: {
+          total: waves.length,
+          active: waves.filter(w => w.status === "active").length,
+          pausedReplied: waves.filter(w => w.status === "paused_replied").length,
+          fencedStopped: waves.filter(w => w.status === "fenced_stopped").length,
+          fencedBounced: waves.filter(w => w.status === "fenced_bounced").length,
+        },
+      },
+    };
+  }
+
+  export function crmSummaryCommand(workspace: Workspace, productId: string, value?: unknown) {
+    const pid = parse(id, productId);
+    const input = parse(crmSummaryRequestSchema, value ?? {});
+    const limit = input.limit ?? 20;
+    const read = () => readCrmSnapshot(workspace, pid, limit);
+    return workspace.store.db.isTransaction ? read() : workspace.store.snapshot(read);
+  }
+}
+
+export {
+  crmSummaryCommand,
+  crmSummaryRequestSchema,
+} from impl;

@@ -12,8 +12,10 @@ module t {
   import { join } from "node:path";
   import { Schema as S } from "effect";
   import { expect, onTestFinished, test } from "vitest";
+  import { accountsCommand } from "../src/account-roster.vibe";
   import { wavesCommand } from "../src/company-waves.vibe";
-  import { day } from "../src/contacts.vibe";
+  import { block, day } from "../src/contacts.vibe";
+  import { crmSummaryCommand } from "../src/crm-summary.vibe";
   import { nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
   import { ALL_CUA_PLATFORMS, EXTENDED_CUA_PLATFORMS, loadAllExtendedCuaSkills, loadCuaSkill } from "../src/cua-runner.vibe";
   import { Workspace } from "../src/engine.vibe";
@@ -21,8 +23,9 @@ module t {
   import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
   import { signalsCommand } from "../src/gojiberry-signals.vibe";
   import { fingerprint } from "../src/ledger.vibe";
+  import { executeCli } from "../src/main.vibe";
   import { pixelEventsCommand } from "../src/pixel-intent.vibe";
-  import { approvalQueueCommand, exportSharedState, projectsCommand } from "../src/project-sync.vibe";
+  import { approvalQueueCommand, contentItemSchema, exportSharedState, projectsCommand } from "../src/project-sync.vibe";
   import { runGojiberryE2E } from "../src/simulate-e2e.vibe";
   import { enrichCommand } from "../src/waterfall-enrich.vibe";
 
@@ -438,7 +441,7 @@ module t {
 
         const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
         expect(list.result.tools.map(tool => tool.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(14);
+        expect(list.result.tools).toHaveLength(15);
 
         const e2eReply = await request("tools/call", { name: "gtm_simulate_e2e", arguments: {} });
         const e2eData = JSON.parse(decodeText(e2eReply).result.content[0].text) as Record<string, unknown>;
@@ -507,6 +510,7 @@ module t {
           ["gtm_pixel_events", { productId: "alpha-phone", op: "list" }],
           ["gtm_approval_queue", { productId: "alpha-phone", op: "list" }],
           ["gtm_accounts", { op: "list", projectId: "alpha-phone" }],
+          ["gtm_crm_summary", { productId: "alpha-phone" }],
         ] as const) {
           const callRes = await request("tools/call", { name, arguments: args });
           const parsed = JSON.parse(decodeText(callRes).result.content[0].text) as Record<string, unknown>;
@@ -628,6 +632,236 @@ module t {
       expect(w.store.activity(projectId)).toEqual(after);
       expect(wavesCommand(w, projectId, { op: "next", companyDomain: "turboship.io" }))
         .toMatchObject({ eligibleWarmTouches: [], eligibleEmails: [], fencedCompanies: [{ status: "fenced_stopped" }] });
+    });
+
+    test("excludes personal projects via excludeProductIds while keeping global suppressionDigests intact", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      w.create({
+        brief: {
+          id: "nubs-personal",
+          name: "Nubs Personal",
+          url: "https://nubs.site/",
+          description: "Private personal workspace",
+          audience: "Personal",
+          markets: ["US"],
+          goals: ["Stay excluded from shared exports"],
+          channels: ["email"],
+        },
+      });
+      w.store.transaction(() => {
+        block(w.tables("alpha-phone"), { email: "do-not-email@otis.com" }, w.now(), "opt-out");
+      });
+
+      const filtered = exportSharedState(w, undefined, ["nubs-personal"]);
+      expect(filtered.projects.some(p => p.productId === "nubs-personal")).toBe(false);
+      expect(filtered.projects.some(p => p.productId === "alpha-phone")).toBe(true);
+      expect(filtered.suppressionDigests.length).toBeGreaterThanOrEqual(1);
+
+      const viaCmd = await projectsCommand(w, { op: "export", excludeProductIds: ["nubs-personal"] });
+      if (!("suppressionDigests" in viaCmd)) throw new Error("Expected export snapshot");
+      expect(viaCmd.projects.some(p => p.productId === "nubs-personal")).toBe(false);
+      expect(viaCmd.suppressionDigests).toEqual(filtered.suppressionDigests);
+    });
+
+    test("unblocks all CUA channels without fabricating media, resolves roster profiles, resumes paused actions, and tracks bounced60sReason", () => {
+      const { w } = makeWorkspace();
+      w.create({
+        brief: {
+          id: "alpha-phone",
+          name: "Alpha Phone",
+          url: "https://alphaphone.dev/",
+          description: "Open-source Android agent launcher",
+          audience: "Builders",
+          markets: ["US"],
+          goals: ["Unblock all channels"],
+          channels: ["email", "x"],
+        },
+      });
+      accountsCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "gmail",
+        label: "Alpha Gmail",
+        handleOrEmail: "nubs@alphaphone.dev",
+        chromeProfile: "Alpha Phone · Verified Gmail",
+        owner: "nubs",
+        loginStatus: "ready",
+        vaultRef: "1Password · GTM Vault / Alpha Gmail",
+      });
+
+      const contentItems = [
+        {
+          productId: "alpha-phone",
+          id: "cnt-email-1",
+          persona: "official" as const,
+          channel: "email",
+          title: "Fallback title",
+          subject: "Real Pilot Subject",
+          recipient: "buyer@fieldops.example",
+          body: "Hi there — sharing the MIT APK.",
+          aiDisclosed: true,
+          complianceChecked: true,
+          status: "approved" as const,
+          contentFingerprint: fingerprint({ id: "cnt-email-1" }),
+          reviewer: "nubs",
+          reviewedAt: w.now(),
+          createdAt: w.now(),
+        },
+        {
+          productId: "alpha-phone",
+          id: "cnt-gh-1",
+          persona: "official" as const,
+          channel: "github",
+          title: "GitHub discussion",
+          body: "Sharing release notes on GitHub.",
+          aiDisclosed: true,
+          complianceChecked: true,
+          status: "approved" as const,
+          contentFingerprint: fingerprint({ id: "cnt-gh-1" }),
+          reviewer: "nubs",
+          reviewedAt: w.now(),
+          createdAt: w.now(),
+        },
+        {
+          productId: "alpha-phone",
+          id: "cnt-luma-1",
+          persona: "official" as const,
+          channel: "luma",
+          title: "Luma invite",
+          body: "Join the SF builders dinner.",
+          aiDisclosed: true,
+          complianceChecked: true,
+          status: "approved" as const,
+          contentFingerprint: fingerprint({ id: "cnt-luma-1" }),
+          reviewer: "nubs",
+          reviewedAt: w.now(),
+          createdAt: w.now(),
+        },
+        {
+          productId: "alpha-phone",
+          id: "cnt-yt-nomedia",
+          persona: "astro-video" as const,
+          channel: "youtube",
+          title: "YouTube script without file",
+          body: "No rendered mp4 yet.",
+          aiDisclosed: true,
+          complianceChecked: true,
+          status: "approved" as const,
+          contentFingerprint: fingerprint({ id: "cnt-yt-nomedia" }),
+          reviewer: "nubs",
+          reviewedAt: w.now(),
+          createdAt: w.now(),
+        },
+        {
+          productId: "alpha-phone",
+          id: "cnt-yt-realmedia",
+          persona: "astro-video" as const,
+          channel: "youtube",
+          title: "YouTube real video",
+          body: "Real mp4 ready.",
+          mediaPath: "media/real-demo.mp4",
+          aiDisclosed: true,
+          complianceChecked: true,
+          status: "approved" as const,
+          contentFingerprint: fingerprint({ id: "cnt-yt-realmedia" }),
+          reviewer: "nubs",
+          reviewedAt: w.now(),
+          createdAt: w.now(),
+        },
+      ];
+      const contentCollection = w.store.collection("alpha-phone", "gojiberry-content", contentItemSchema);
+      w.store.transaction(() => {
+        for (const item of contentItems) {
+          contentCollection.put(item.id, item, w.now(), "seed test content");
+        }
+      });
+
+      const queue = approvalQueueCommand(w, "alpha-phone", { op: "list" });
+      if (queue.op !== "list") throw new Error("Expected queue list");
+      const emailQ = queue.items.find(i => i.id === "cnt-email-1");
+      expect(emailQ?.title).toBe("Real Pilot Subject");
+      expect(emailQ?.target).toBe("buyer@fieldops.example");
+
+      const first = nextActionCommand(w, { projectId: "alpha-phone" });
+      expect(first.available).toBe(true);
+      expect(first.packet?.platform).toBe("gmail");
+      expect(first.packet?.target).toBe("buyer@fieldops.example");
+      expect(first.packet?.subject).toBe("Real Pilot Subject");
+      expect(first.packet?.browserProfileId).toBe("Alpha Phone · Verified Gmail");
+
+      const paused = recordOutcomeCommand(w, {
+        actionId: first.packet?.actionId,
+        status: "paused_login",
+        notes: "Needs 2FA",
+      });
+      expect(paused.requiresHumanAction).toBe(true);
+
+      const resumed = nextActionCommand(w, {
+        projectId: "alpha-phone",
+        resumePaused: true,
+        actionId: first.packet?.actionId,
+      });
+      expect(resumed.available).toBe(true);
+      expect(resumed.resumedFrom).toBe("paused_login");
+      expect(resumed.packet?.actionId).toBe(first.packet?.actionId);
+
+      const doneEmail = recordOutcomeCommand(w, {
+        actionId: first.packet?.actionId,
+        status: "completed_by_human",
+        bounced60sReason: "Asked for hardware battery benchmark",
+      });
+      expect(doneEmail.outcome.bounced60sReason).toBe("Asked for hardware battery benchmark");
+
+      const second = nextActionCommand(w, { projectId: "alpha-phone" });
+      expect(second.packet?.platform).toBe("freefall");
+      recordOutcomeCommand(w, { actionId: second.packet?.actionId, status: "completed_by_human" });
+
+      const third = nextActionCommand(w, { projectId: "alpha-phone" });
+      expect(third.packet?.platform).toBe("partiful");
+      recordOutcomeCommand(w, { actionId: third.packet?.actionId, status: "completed_by_human" });
+
+      const fourth = nextActionCommand(w, { projectId: "alpha-phone" });
+      expect(fourth.packet?.platform).toBe("freefall");
+      expect(fourth.packet?.mediaPath).toBeNull();
+      recordOutcomeCommand(w, { actionId: fourth.packet?.actionId, status: "completed_by_human" });
+
+      const fifth = nextActionCommand(w, { projectId: "alpha-phone" });
+      expect(fifth.packet?.platform).toBe("video-upload");
+      expect(fifth.packet?.mediaPath).toBe("media/real-demo.mp4");
+      recordOutcomeCommand(w, { actionId: fifth.packet?.actionId, status: "completed_by_human" });
+
+      const afterAll = nextActionCommand(w, { projectId: "alpha-phone" });
+      expect(afterAll.available).toBe(false);
+    });
+
+    test("returns read-only gtm_crm_summary via engine and CLI without breaking gtm_waves", async () => {
+      const { db, w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+
+      const summary = crmSummaryCommand(w, "alpha-phone");
+      expect(summary.op).toBe("crm-summary");
+      expect(summary.armed).toBe(false);
+      expect(summary.autoSend).toBe(false);
+      expect(summary.liveSends).toBe(0);
+      expect(summary.prospecting.wavesCompatible).toBe(true);
+      expect(summary.reconciled.approvalQueue.total).toBeGreaterThanOrEqual(1);
+
+      const waveAfter = wavesCommand(w, "alpha-phone", { op: "status" });
+      expect(waveAfter.op).toBe("status");
+
+      const cliSummary = await executeCli(["--db", db, "crm-summary", "alpha-phone"]) as {
+        op: string;
+        productId: string;
+        armed: boolean;
+        liveSends: number;
+      };
+      expect(cliSummary).toMatchObject({
+        op: "crm-summary",
+        productId: "alpha-phone",
+        armed: false,
+        liveSends: 0,
+      });
     });
 
     test("executes runGojiberryE2E directly with zero live sends", { timeout: 60_000 }, async () => {

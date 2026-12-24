@@ -98,7 +98,7 @@ const PROJECT_ORDER: readonly string[] = [
 const PROJECT_HANDLES: Readonly<Record<string, string>> = {
   "alpha-phone": "@alphaphone",
   "the-network-vip": "@thenetwork_vip",
-  "meat-proxy": "@meatproxy_app",
+  "meat-proxy": "@MeatProxyHelp",
   "slop-cash": "@slop_cash",
   "slop-tech": "@slop_tech",
 };
@@ -904,6 +904,27 @@ export function buildPipelineRows(snapshot: GojiberrySnapshot): PipelineLeadRow[
   return rows;
 }
 
+export function resolvePlaybooksForMode(
+  playbooks: HqPlaybooksSnapshot | null,
+  simulated: boolean,
+  dbPath: string,
+): HqPlaybooksSnapshot {
+  const base = playbooks ?? DEFAULT_HQ_PLAYBOOKS;
+  if (simulated) return base;
+  const hasSimulationText = base.agentPrompts.some((item) => /simulation ledger|fictional data|local service twin/iu.test(item.prompt));
+  if (!hasSimulationText) return base;
+  const escapedDbPath = (dbPath.trim() || "~/.autogtm/live.sqlite").replaceAll("'", "'\\''");
+  const liveCommand = `pnpm -s gtm --live --db '${escapedDbPath}' mcp`;
+  return {
+    ...base,
+    agentPrompts: base.agentPrompts.map((item) => ({
+      ...item,
+      command: liveCommand,
+      prompt: `Connect to the live zero-mock AutoGTM MCP server (${liveCommand}) and review {{project}} with gtm_accounts, gtm_triage, gtm_activity, gtm_crm_summary, and gtm_next_action. Use only the project's isolated Chrome profile and stop before Send or Post (armed: false, autoSend: false, 0 autonomous sends).`,
+    })),
+  };
+}
+
 export const DEFAULT_HQ_PLAYBOOKS: HqPlaybooksSnapshot = {
   agentPrompts: [
     { id: "skydive", client: "Skydive" },
@@ -927,7 +948,7 @@ export const DEFAULT_HQ_PLAYBOOKS: HqPlaybooksSnapshot = {
       {
         id: "autonomous-dinner-party",
         title: "Autonomous Dinner Party (SF / NYC AI Bouncer FOMO Stunt)",
-        cadence: "40 people · 3 curated intros",
+        cadence: "16 seats · 3 curated intros",
         summary: "Secret high-end dinner party co-promoted with SF AI venues where only your AI agent can apply and RSVP on your behalf.",
       },
       {

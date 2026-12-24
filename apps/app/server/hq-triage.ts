@@ -32,6 +32,7 @@ const TRIAGE_STATUSES: readonly TriageStatus[] = [
   "waiting_on_them",
   "hot_update",
   "seen",
+  "resolved",
   "closed_stop",
 ];
 
@@ -87,6 +88,7 @@ function buildStopFenceHint(
   if (!raw || /\s/u.test(raw)) return null;
   if (raw.includes("@") && !raw.startsWith("@")) {
     const parts = raw.split("@");
+    if (parts[1] === "autogtm.local" || parts[1]?.endsWith(".local")) return null;
     if (parts.length === 2 && parts[0] && parts[1] && EMAIL_LOCAL_RE.test(parts[0]) && DOMAIN_RE.test(parts[1])) {
       const target = `${parts[0]}@${parts[1]}`;
       return {
@@ -94,19 +96,20 @@ function buildStopFenceHint(
         target,
         domain: parts[1],
         action: "suppress_and_fence",
-        note: `Sender ${target} marked closed_stop for ${projectId}; record STOP in gtm_waves (domain ${parts[1]}) or workspace stop to enforce suppression.`,
+        note: `Sender ${target} marked closed_stop for ${projectId}; external contact suppressed and matching company wave (${parts[1]}) fenced.`,
       };
     }
     return null;
   }
   const domain = raw.replace(/\.+$/u, "");
+  if (domain === "autogtm.local" || domain.endsWith(".local")) return null;
   if (!domain.includes("@") && DOMAIN_RE.test(domain)) {
     return {
       kind: "domain",
       target: domain,
       domain,
       action: "suppress_and_fence",
-      note: `Domain ${domain} marked closed_stop for ${projectId}; record STOP in gtm_waves (domain ${domain}) or workspace stop to enforce suppression.`,
+      note: `Domain ${domain} marked closed_stop for ${projectId}; domain suppressed and matching company wave (${domain}) fenced.`,
     };
   }
   return null;
@@ -119,6 +122,7 @@ export function computeInboxTriageSummary(items: readonly InboxTriageItem[]): In
     waiting_on_them: 0,
     hot_update: 0,
     seen: 0,
+    resolved: 0,
     closed_stop: 0,
   };
   const byPlatform: Record<TriagePlatform, number> = {
@@ -151,6 +155,7 @@ export function computeInboxTriageSummary(items: readonly InboxTriageItem[]): In
     hotUpdate: byStatus.hot_update,
     waitingOnThem: byStatus.waiting_on_them,
     seen: byStatus.seen,
+    resolved: byStatus.resolved,
     closedStop: byStatus.closed_stop,
     actionable: byStatus.needs_reply + byStatus.open + byStatus.hot_update,
     byStatus,
@@ -233,7 +238,7 @@ function validatePlatform(value: unknown, ctx: SimulationContext): TriagePlatfor
 
 function validateStatus(value: unknown, ctx: SimulationContext): TriageStatus {
   if (typeof value === "string" && STATUS_SET.has(value)) return value as TriageStatus;
-  throw ctx.makeError(400, "status must be needs_reply, open, waiting_on_them, hot_update, seen, or closed_stop");
+  throw ctx.makeError(400, "status must be needs_reply, open, waiting_on_them, hot_update, seen, resolved, or closed_stop");
 }
 
 function validatePriority(value: unknown, ctx: SimulationContext): TriagePriority {
@@ -544,6 +549,8 @@ export async function handleTriagePostRoute(
       projectId: resolvedProjectId,
       item,
       stopFenceHint: item?.stopFenceHint ?? null,
+      ...(typeof doc.suppressed === "boolean" ? { suppressed: doc.suppressed } : {}),
+      ...(doc.fencedDomain !== undefined ? { fencedDomain: typeof doc.fencedDomain === "string" ? doc.fencedDomain : null } : {}),
       summary: computeInboxTriageSummary(items),
       items,
     };

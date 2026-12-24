@@ -5,10 +5,12 @@ import {
   type GojiberryApprovalItem,
   type GojiberryVariantMetric,
   type LiveActivityItem,
+  type LiveActivitySummary,
 } from "./gojiberry-types.ts";
 import { Input } from "@autogtm/design-system";
 import {
   LiveFeedFilterBar,
+  LiveFeedFreshnessStrip,
   LiveFeedList,
   LiveFeedReadingPane,
 } from "./HqLiveFeedPane.tsx";
@@ -29,6 +31,8 @@ export interface HqInboxViewProps {
   simulated: boolean;
   messages: UnifiedInboxMessage[];
   liveActivity: LiveActivityItem[];
+  liveActivitySummary?: LiveActivitySummary | null;
+  referenceTime?: number;
   liveActivityLoading?: boolean;
   accounts: AccountRosterEntry[];
   variantMetrics: GojiberryVariantMetric[];
@@ -436,11 +440,52 @@ function stepSelection<T extends { id: string }>(
   return next?.id ?? null;
 }
 
+interface InboxListHeaderProps {
+  readonly channelLabel: string;
+  readonly copySummary: string;
+  readonly showRefresh: boolean;
+  readonly liveActivityLoading: boolean;
+  readonly busyKey: string | null;
+  readonly onRefreshLiveActivity?: () => void;
+}
+
+function InboxListHeader({
+  channelLabel,
+  copySummary,
+  showRefresh,
+  liveActivityLoading,
+  busyKey,
+  onRefreshLiveActivity,
+}: InboxListHeaderProps) {
+  return (
+    <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <h2 className="font-medium text-foreground">{channelLabel}</h2>
+      <div className="flex items-center gap-2">
+        {copySummary ? (
+          <span className="text-xs tabular-nums text-muted-foreground">{copySummary}</span>
+        ) : null}
+        {showRefresh && onRefreshLiveActivity ? (
+          <button
+            type="button"
+            disabled={liveActivityLoading || busyKey !== null}
+            onClick={onRefreshLiveActivity}
+            className="rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-45"
+          >
+            {liveActivityLoading ? "Syncing..." : "Refresh"}
+          </button>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
 export function HqInboxView({
   channel,
   simulated,
   messages,
   liveActivity,
+  liveActivitySummary = null,
+  referenceTime = 0,
   liveActivityLoading = false,
   accounts,
   variantMetrics,
@@ -583,24 +628,14 @@ export function HqInboxView({
             : "flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-[420px] lg:border-r lg:border-b-0"
         }
       >
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-          <h2 className="font-medium text-foreground">{channelLabel}</h2>
-          <div className="flex items-center gap-2">
-            {copySummary ? (
-              <span className="text-xs tabular-nums text-muted-foreground">{copySummary}</span>
-            ) : null}
-            {bucket === "live" && onRefreshLiveActivity ? (
-              <button
-                type="button"
-                disabled={liveActivityLoading || busyKey !== null}
-                onClick={onRefreshLiveActivity}
-                className="rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-45"
-              >
-                {liveActivityLoading ? "Syncing..." : "Refresh"}
-              </button>
-            ) : null}
-          </div>
-        </header>
+        <InboxListHeader
+          channelLabel={channelLabel}
+          copySummary={copySummary}
+          showRefresh={bucket === "live"}
+          liveActivityLoading={liveActivityLoading}
+          busyKey={busyKey}
+          onRefreshLiveActivity={onRefreshLiveActivity}
+        />
 
         <InboxTabBar
           tabs={tabs}
@@ -621,18 +656,27 @@ export function HqInboxView({
         ) : null}
 
         {bucket === "live" ? (
-          <LiveFeedFilterBar
-            directionFilter={directionFilter}
-            accountTypeFilter={accountTypeFilter}
-            onChangeDirection={(next) => {
-              setDirectionFilter(next);
-              setSelectedId(null);
-            }}
-            onChangeAccountType={(next) => {
-              setAccountTypeFilter(next);
-              setSelectedId(null);
-            }}
-          />
+          <>
+            <LiveFeedFreshnessStrip
+              channel={channel}
+              items={liveActivity}
+              accounts={accounts}
+              summary={liveActivitySummary}
+              referenceTime={referenceTime}
+            />
+            <LiveFeedFilterBar
+              directionFilter={directionFilter}
+              accountTypeFilter={accountTypeFilter}
+              onChangeDirection={(next) => {
+                setDirectionFilter(next);
+                setSelectedId(null);
+              }}
+              onChangeAccountType={(next) => {
+                setAccountTypeFilter(next);
+                setSelectedId(null);
+              }}
+            />
+          </>
         ) : null}
 
         <div className="shrink-0 border-b border-border px-3 py-2">

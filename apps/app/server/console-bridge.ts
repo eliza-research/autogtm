@@ -775,6 +775,19 @@ function handleStaticGetRoute(
     getConnectionsOnly: () => Promise<ConnectionsReport>;
   },
 ): Promise<boolean> {
+  if (pathname === "/api/console/health") {
+    const meta = readWorkspaceMeta(dbPath);
+    sendJson(res, 200, {
+      ok: true,
+      mode: meta.mode.simulated ? "simulation" : "live",
+      simulated: meta.mode.simulated,
+      dbPath,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+    });
+    return Promise.resolve(true);
+  }
   if (pathname === "/api/console/bootstrap") {
     return deps.getBootstrap().then((data) => {
       sendJson(res, 200, data);

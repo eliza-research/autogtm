@@ -71,7 +71,7 @@ function firstPreviewLine(raw: string): string {
 }
 
 function triageColumn(status: InboxTriageItem["status"]): BoardColumnKey {
-  if (status === "closed_stop") return "done";
+  if (status === "resolved" || status === "closed_stop") return "done";
   if (status === "needs_reply" || status === "hot_update" || status === "waiting_on_them") return "doing";
   return "backlog";
 }
@@ -79,7 +79,7 @@ function triageColumn(status: InboxTriageItem["status"]): BoardColumnKey {
 function triageTone(item: InboxTriageItem): BoardCard["statusTone"] {
   if (item.status === "closed_stop") return "danger";
   if (item.status === "needs_reply" || item.status === "hot_update") return "warn";
-  if (item.status === "seen") return "ok";
+  if (item.status === "seen" || item.status === "resolved") return "ok";
   return "neutral";
 }
 
@@ -87,7 +87,8 @@ function triageStatusLabel(status: InboxTriageItem["status"]): string {
   if (status === "needs_reply") return "Needs Reply";
   if (status === "hot_update") return "Hot Update";
   if (status === "waiting_on_them") return "Waiting";
-  if (status === "closed_stop") return "Closed / STOP";
+  if (status === "resolved") return "Resolved";
+  if (status === "closed_stop") return "STOP";
   if (status === "seen") return "Seen";
   return "Open";
 }
@@ -210,6 +211,7 @@ export function buildBoardCards({
 
   for (const item of snapshot.approvalQueue) {
     if (item.status !== "pending" && item.status !== "approved") continue;
+    if (item.rawStatus === "completed_by_human") continue;
     if (cutApprovalIds.has(`${item.kind}:${item.id}`)) continue;
     cards.push({
       id: `board:approval:${item.kind}:${item.id}`,

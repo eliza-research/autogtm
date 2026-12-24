@@ -161,10 +161,10 @@ function BoardCardItem({
           </button>
           <button
             type="button"
-            disabled={busy || triage.status === "closed_stop"}
+            disabled={busy || triage.status === "resolved" || triage.status === "closed_stop"}
             onClick={(event) => {
               event.stopPropagation();
-              onMoveTriage(triage, "closed_stop", "Done");
+              onMoveTriage(triage, "resolved", "Done");
             }}
             className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
           >

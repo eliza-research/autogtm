@@ -2,6 +2,7 @@
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 module impl {
   import { Schema as S } from "effect";
+  import { listAccountRoster } from "./account-roster.vibe";
   import { active } from "./authority.vibe";
   import { classifyReply } from "./inbound.vibe";
   import {
@@ -81,6 +82,7 @@ module impl {
     screenshotPath: S.NullOr(label),
     replyText: S.NullOr(text),
     notes: S.NullOr(text),
+    bounced60sReason: opt(S.NullOr(text)),
     reviewer: S.NullOr(label),
     issuedAt: amount,
     recordedAt: S.NullOr(amount),
@@ -93,6 +95,8 @@ module impl {
     productId: opt(id),
     preferredPlatform: opt(S.Literals([...ALL_CUA_PLATFORMS])),
     actionType: opt(S.Literals(CUA_ACTION_TYPES)),
+    resumePaused: opt(S.Boolean),
+    actionId: opt(id),
   });
 
   const recordOutcomeRequestSchema = S.Struct({
@@ -103,6 +107,8 @@ module impl {
     screenshotPath: opt(label),
     replyText: opt(text),
     notes: opt(text),
+    bounced60sReason: opt(text),
+    bounced_60s_reason: opt(text),
     reviewer: opt(label),
   });
 
@@ -122,6 +128,55 @@ module impl {
   function deterministicProfileId(productId: string, platform: AnyCuaPlatform): string {
     const slug = productId.toLowerCase().replace(/[^a-z0-9-]+/gu, "-").slice(0, 28) || "product";
     return `cua-${slug}-${platform}-${fingerprint([productId, platform]).slice(0, 12)}`;
+  }
+
+  function rosterPlatformMatches(rosterPlatform: string, platform: AnyCuaPlatform, channel?: string): boolean {
+    const p = rosterPlatform.trim().toLowerCase();
+    const ch = (channel ?? "").trim().toLowerCase();
+    if (ch && p === ch) return true;
+    if (platform === "gmail") return p === "gmail" || p === "email" || p === "proton" || p === "protonmail" || p === "proton_mail";
+    if (platform === "x") return p === "x" || p === "twitter";
+    if (platform === "partiful") return p === "partiful" || p === "luma" || p === "events";
+    if (platform === "freefall") return p === "freefall" || (Boolean(ch) && p === ch);
+    if (platform === "video-upload") return p === "video-upload" || (Boolean(ch) && p === ch) || p === "youtube" || p === "tiktok" || p === "instagram";
+    return p === platform;
+  }
+
+  function resolveRosterProfileId(
+    workspace: Workspace,
+    productId: string,
+    platform: AnyCuaPlatform,
+    channel?: string,
+    persona?: string,
+  ): string {
+    const roster = listAccountRoster(workspace, productId).filter(entry =>
+      rosterPlatformMatches(entry.platform, platform, channel),
+    );
+    if (roster.length === 0) return deterministicProfileId(productId, platform);
+    const wantsCami = persona === "cami-ai";
+    const personaPool = roster.filter(entry => {
+      const hay = `${entry.id} ${entry.label} ${entry.handleOrEmail}`.toLowerCase();
+      return wantsCami ? hay.includes("cami") : !hay.includes("cami");
+    });
+    const pool = personaPool.length > 0 ? personaPool : roster;
+    const rank = (status: string) => (status === "ready" ? 0 : status === "warm" ? 1 : 2);
+    const chosen = [...pool].sort((a, b) => rank(a.loginStatus) - rank(b.loginStatus) || a.id.localeCompare(b.id))[0];
+    return chosen?.chromeProfile ?? deterministicProfileId(productId, platform);
+  }
+
+  function resolveRealMediaPath(
+    workspace: Workspace,
+    productId: string,
+    item: typeof contentItemSchema.Type,
+  ): string | null {
+    if (item.mediaPath && item.mediaPath.trim().length > 0) {
+      return item.mediaPath.trim();
+    }
+    const assets = workspace.tables(productId).media.list();
+    const matched = assets.find(asset => asset.id === item.id);
+    if (!matched) return null;
+    const ext = matched.format.split("/")[1]?.replace(/[^a-z0-9]/giu, "").toLowerCase() || "mp4";
+    return `media/${matched.id}.${ext}`;
   }
 
   function isFinal(status: CuaStoredStatus): boolean {
@@ -159,14 +214,34 @@ module impl {
     };
   }
 
-  function mapChannelToCuaPlatform(channel: string, persona: string): AnyCuaPlatform | null {
-    if (persona === "astro-video") return "video-upload";
+  function mapChannelToCuaPlatform(channel: string, persona: string, hasRealMedia = false): AnyCuaPlatform | null {
     const lower = channel.trim().toLowerCase();
-    if (lower === "x" || lower === "linkedin" || lower === "facebook" || lower === "reddit" || lower === "instagram" || lower === "tiktok") {
-      return lower;
+    if (lower === "email" || lower === "gmail") return "gmail";
+    if (lower === "x" || lower === "twitter") return persona === "astro-video" && hasRealMedia ? "video-upload" : "x";
+    if (lower === "linkedin") return "linkedin";
+    if (lower === "reddit") return "reddit";
+    if (lower === "facebook") return "facebook";
+    if (lower === "imessage") return "imessage";
+    if (lower === "telegram") return "telegram";
+    if (lower === "luma" || lower === "partiful" || lower === "events") return "partiful";
+    if (lower === "github" || lower === "discord") return "freefall";
+    if (lower === "youtube" || lower === "tiktok" || lower === "instagram") {
+      return hasRealMedia ? "video-upload" : "freefall";
     }
-    if (lower === "youtube") return "video-upload";
+    if (persona === "astro-video" && hasRealMedia) return "video-upload";
     return null;
+  }
+
+  function stopButtonForPlatform(platform: AnyCuaPlatform): string {
+    if (platform === "gmail" || platform === "imessage" || platform === "telegram") return "Send";
+    if (platform === "video-upload" || platform === "partiful") return "Publish";
+    return "Post";
+  }
+
+  function actionTypeForPlatform(platform: AnyCuaPlatform): CuaActionType {
+    if (platform === "gmail") return "cold_email_draft";
+    if (platform === "video-upload") return "video_upload_draft";
+    return "social_post_draft";
   }
 
   function collectProjectCandidates(
@@ -215,7 +290,7 @@ module impl {
         exactCopy,
         copySha256: fingerprint(`${subject}\n${exactCopy}`),
         mediaPath: null,
-        browserProfileId: deterministicProfileId(productId, "gmail"),
+        browserProfileId: resolveRosterProfileId(workspace, productId, "gmail", "email"),
         skillPath: ".agents/skills/cua/gmail.md",
         skillSha256: skill.sha256,
         stopBeforeButton: "Send",
@@ -249,7 +324,7 @@ module impl {
         exactCopy,
         copySha256: fingerprint(exactCopy),
         mediaPath: null,
-        browserProfileId: deterministicProfileId(productId, warm.platform),
+        browserProfileId: resolveRosterProfileId(workspace, productId, warm.platform, warm.platform),
         skillPath: `.agents/skills/cua/${warm.platform}.md`,
         skillSha256: skill.sha256,
         stopBeforeButton: "Follow",
@@ -267,30 +342,32 @@ module impl {
     const contents = workspace.store.collection(productId, "gojiberry-content", contentItemSchema).list();
     for (const item of contents) {
       if (item.productId !== productId || item.status !== "approved" || !item.complianceChecked) continue;
-      const platform = mapChannelToCuaPlatform(item.channel, item.persona);
+      const realMediaPath = resolveRealMediaPath(workspace, productId, item);
+      const platform = mapChannelToCuaPlatform(item.channel, item.persona, realMediaPath !== null);
       if (!platform) continue;
       const actionId = `cua-cnt-${fingerprint([productId, item.id, platform]).slice(0, 14)}`;
       const skill = loadCuaSkill(platform);
-      const isVideo = platform === "video-upload";
+      const resolvedSubject = item.subject ?? item.title;
+      const resolvedTarget = item.recipient ?? `${platform}:${item.persona}`;
       candidates.push({
         actionId,
         projectId: productId,
         platform,
-        actionType: isVideo ? "video_upload_draft" : "social_post_draft",
-        target: `${platform}:${item.persona}`,
+        actionType: actionTypeForPlatform(platform),
+        target: resolvedTarget,
         companyDomain: null,
         waveNumber: null,
         slotId: null,
         contentItemId: item.id,
         copyVariant: null,
-        subject: item.title,
+        subject: resolvedSubject,
         exactCopy: item.body,
-        copySha256: fingerprint(`${item.title}\n${item.body}`),
-        mediaPath: isVideo ? `media/${item.id}.mp4` : null,
-        browserProfileId: deterministicProfileId(productId, platform),
+        copySha256: fingerprint(`${resolvedSubject}\n${item.body}`),
+        mediaPath: realMediaPath,
+        browserProfileId: resolveRosterProfileId(workspace, productId, platform, item.channel, item.persona),
         skillPath: `.agents/skills/cua/${platform}.md`,
         skillSha256: skill.sha256,
-        stopBeforeButton: isVideo ? "Publish" : "Post",
+        stopBeforeButton: stopButtonForPlatform(platform),
         safetyGates: DEFAULT_SAFETY_GATES,
         status: "issued",
         screenshotPath: null,
@@ -318,12 +395,41 @@ module impl {
       const now = workspace.now();
       const targetProducts = requestedProduct ? [requestedProduct] :
         workspace.store.collection("workspace", "product", productRecord).list().map(p => p.brief.id).sort();
+      const allowResumePaused = Boolean(input.resumePaused || input.actionId);
       let selected: CuaNextActionRecord | undefined;
+      let resumedFrom: CuaStoredStatus | null = null;
+      const pausedActionIds: string[] = [];
       for (const pid of targetProducts) {
         const actions = actionCollection(workspace, pid);
-        selected = collectProjectCandidates(workspace, pid, now).find(candidate =>
+        const candidates = collectProjectCandidates(workspace, pid, now).filter(candidate =>
           (!input.preferredPlatform || candidate.platform === input.preferredPlatform) &&
-          (!input.actionType || candidate.actionType === input.actionType) && !actions.find(candidate.actionId));
+          (!input.actionType || candidate.actionType === input.actionType) &&
+          (!input.actionId || candidate.actionId === input.actionId),
+        );
+        for (const candidate of candidates) {
+          const prior = actions.find(candidate.actionId);
+          if (!prior) {
+            selected = candidate;
+            break;
+          }
+          if (prior.status.startsWith("paused_")) {
+            pausedActionIds.push(prior.actionId);
+            if (allowResumePaused && !selected) {
+              selected = {
+                ...candidate,
+                screenshotPath: prior.screenshotPath,
+                replyText: prior.replyText,
+                notes: prior.notes,
+                ...(prior.bounced60sReason !== undefined ? { bounced60sReason: prior.bounced60sReason } : {}),
+                reviewer: prior.reviewer,
+                issuedAt: now,
+                recordedAt: prior.recordedAt,
+              };
+              resumedFrom = prior.status;
+              break;
+            }
+          }
+        }
         if (selected) break;
       }
 
@@ -335,18 +441,28 @@ module impl {
           armed: false as const,
           autoSend: false as const,
           sends: 0 as const,
-          reason: "No ready unfenced CUA actions available",
+          pausedCount: pausedActionIds.length,
+          pausedActionIds,
+          reason: pausedActionIds.length > 0
+            ? "Only paused CUA actions remain (pass resumePaused: true after clearing login/captcha/dialog/payment)"
+            : "No ready unfenced CUA actions available",
           packet: null,
         };
       }
 
       const stored = actionCollection(workspace, selected.projectId)
-        .put(selected.actionId, selected, now, "cua next action issued");
+        .put(
+          selected.actionId,
+          selected,
+          now,
+          resumedFrom ? `cua next action resumed from ${resumedFrom}` : "cua next action issued",
+        );
 
       return {
         op: "next-action" as const,
         ok: true as const,
         available: true as const,
+        resumedFrom,
         armed: false as const,
         autoSend: false as const,
         sends: 0 as const,
@@ -423,10 +539,21 @@ module impl {
       });
       return { waveUpdated: true, fenceTriggered: null };
     }
-    if (action.contentItemId && status === "skipped") {
+    if (action.contentItemId && (status === "skipped" || status === "completed_by_human")) {
       const content = workspace.store.collection(projectId, "gojiberry-content", contentItemSchema);
       const item = content.get(action.contentItemId);
-      content.put(item.id, { ...item, status, reviewer, reviewedAt: now }, now, "cua content skipped");
+      content.put(
+        item.id,
+        {
+          ...item,
+          status,
+          reviewer,
+          reviewedAt: now,
+          ...(status === "completed_by_human" ? { completedAt: now } : {}),
+        },
+        now,
+        status === "completed_by_human" ? "cua content completed_by_human" : "cua content skipped",
+      );
     }
     return { waveUpdated: false, fenceTriggered: null };
   }
@@ -434,16 +561,19 @@ module impl {
   export function recordOutcomeCommand(workspace: Workspace, value: unknown) {
     const input = parse(recordOutcomeRequestSchema, value);
     const requestedProduct = selectedProject(input);
+    const bounced60sReasonInput = input.bounced60sReason ?? input.bounced_60s_reason;
     return workspace.store.transaction(() => {
       const existing = findStoredAction(workspace, input.actionId, requestedProduct);
       const status = effectiveStatus(existing, input);
       const now = workspace.now();
-      const updated = {
+      const nextBounced60sReason = bounced60sReasonInput ?? existing.bounced60sReason;
+      const updated: CuaNextActionRecord = {
         ...existing,
         status,
         screenshotPath: input.screenshotPath ?? existing.screenshotPath,
         replyText: input.replyText ?? existing.replyText,
         notes: input.notes ?? existing.notes,
+        ...(nextBounced60sReason !== undefined ? { bounced60sReason: nextBounced60sReason } : {}),
         reviewer: input.reviewer ?? existing.reviewer ?? "cua-operator",
         recordedAt: existing.status === status ? existing.recordedAt : now,
       };

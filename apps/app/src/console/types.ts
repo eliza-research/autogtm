@@ -6,6 +6,7 @@ import {
   type ActivityChannel,
   type ActivityDirection,
   type ActivityStatus,
+  type CrmSummaryResponse,
   type DomainCheckResponse,
   type DomainsAuditResponse,
   type GojiberryApprovalKind,
@@ -682,6 +683,7 @@ export interface ConsoleClient {
   loadDomains?(options?: { refresh?: boolean }): Promise<DomainsAuditResponse>;
   checkDomain?(domain: string): Promise<DomainCheckResponse>;
   loadMeetings?(): Promise<SyncedMeetingsResponse>;
+  loadCrmSummary?(productId: string): Promise<CrmSummaryResponse>;
   loadTriage?(options?: {
     projectId?: string;
     platform?: TriagePlatform;

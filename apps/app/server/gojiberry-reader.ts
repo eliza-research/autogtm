@@ -164,12 +164,24 @@ function parseContentQueue(docs: readonly Record<string, unknown>[]): GojiberryC
       channel: str(doc.channel),
       title: str(doc.title),
       body: str(doc.body),
+      ...(doc.recipient !== undefined ? { recipient: optStr(doc.recipient) } : {}),
+      ...(doc.subject !== undefined ? { subject: optStr(doc.subject) } : {}),
+      ...(doc.mediaPath !== undefined ? { mediaPath: optStr(doc.mediaPath) } : {}),
+      ...(doc.firstReply !== undefined ? { firstReply: optStr(doc.firstReply) } : {}),
       aiDisclosed: bool(doc.aiDisclosed),
       complianceChecked: bool(doc.complianceChecked),
-      status: doc.status === "approved" ? "approved" : doc.status === "skipped" ? "skipped" : "pending_approval",
+      status:
+        doc.status === "approved"
+          ? "approved"
+          : doc.status === "completed_by_human"
+            ? "completed_by_human"
+            : doc.status === "skipped"
+              ? "skipped"
+              : "pending_approval",
       contentFingerprint: str(doc.contentFingerprint),
       reviewer: optStr(doc.reviewer),
       reviewedAt: optNum(doc.reviewedAt),
+      ...(doc.completedAt !== undefined ? { completedAt: optNum(doc.completedAt) } : {}),
       createdAt: num(doc.createdAt),
     }))
     .sort((a, b) => Number(a.status !== "pending_approval") - Number(b.status !== "pending_approval") || a.id.localeCompare(b.id));
@@ -403,12 +415,12 @@ function buildApprovalQueue(
     items.push({
       id: content.id,
       kind: "content_item",
-      title: content.title,
+      title: content.subject ?? content.title,
       channel: content.channel,
-      target: content.persona,
+      target: content.recipient ?? content.persona,
       preview: trimPreview(content.body),
       body: content.body,
-      status: content.status === "pending_approval" ? "pending" : content.status === "approved" ? "approved" : "skipped",
+      status: content.status === "pending_approval" ? "pending" : content.status === "skipped" ? "skipped" : "approved",
       rawStatus: content.status,
       fingerprint: content.contentFingerprint,
       createdAt: content.createdAt,
@@ -453,6 +465,7 @@ function parseCuaActions(
           : null,
         replyText: optStr(doc.replyText),
         notes: optStr(doc.notes),
+        ...(doc.bounced60sReason !== undefined ? { bounced60sReason: optStr(doc.bounced60sReason) } : {}),
         reviewer: optStr(doc.reviewer),
         issuedAt: num(doc.issuedAt),
         recordedAt: optNum(doc.recordedAt),

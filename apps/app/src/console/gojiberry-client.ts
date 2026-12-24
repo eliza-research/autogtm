@@ -8,6 +8,7 @@ import {
   type ActivityDirection,
   type ActivitySource,
   type ActivityStatus,
+  type CrmSummaryResponse,
   type DomainAuditItem,
   type DomainCheckResponse,
   type DomainDeliverabilityFix,
@@ -39,6 +40,7 @@ import {
   type LiveActivitySummary,
   type ProviderDnsRecordBlueprint,
   type ProviderSetupBlueprint,
+  type StaleActivityChannel,
   type SyncedFounderMeeting,
   type SyncedMeetingsResponse,
   type TriagePlatform,
@@ -105,7 +107,7 @@ function decodeContentPersona(value: unknown): GojiberryContentItem["persona"] {
 }
 
 function decodeContentStatus(value: unknown): GojiberryContentItem["status"] {
-  if (value === "approved" || value === "skipped") return value;
+  if (value === "approved" || value === "completed_by_human" || value === "skipped") return value;
   return "pending_approval";
 }
 
@@ -257,12 +259,17 @@ function decodeContentQueue(raw: unknown): GojiberryContentItem[] {
     channel: str(item.channel),
     title: str(item.title),
     body: str(item.body),
+    ...(item.recipient !== undefined ? { recipient: optStr(item.recipient) } : {}),
+    ...(item.subject !== undefined ? { subject: optStr(item.subject) } : {}),
+    ...(item.mediaPath !== undefined ? { mediaPath: optStr(item.mediaPath) } : {}),
+    ...(item.firstReply !== undefined ? { firstReply: optStr(item.firstReply) } : {}),
     aiDisclosed: bool(item.aiDisclosed),
     complianceChecked: bool(item.complianceChecked),
     status: decodeContentStatus(item.status),
     contentFingerprint: str(item.contentFingerprint),
     reviewer: optStr(item.reviewer),
     reviewedAt: optNum(item.reviewedAt),
+    ...(item.completedAt !== undefined ? { completedAt: optNum(item.completedAt) } : {}),
     createdAt: num(item.createdAt),
   }));
 }
@@ -331,6 +338,7 @@ function decodeCuaActions(raw: unknown): GojiberryCuaAction[] {
     screenshotUrl: optStr(item.screenshotUrl),
     replyText: optStr(item.replyText),
     notes: optStr(item.notes),
+    ...(item.bounced60sReason !== undefined ? { bounced60sReason: optStr(item.bounced60sReason) } : {}),
     reviewer: optStr(item.reviewer),
     issuedAt: num(item.issuedAt),
     recordedAt: optNum(item.recordedAt),
@@ -706,6 +714,7 @@ function decodeTriageStatus(value: unknown): TriageStatus {
     value === "waiting_on_them" ||
     value === "hot_update" ||
     value === "seen" ||
+    value === "resolved" ||
     value === "closed_stop"
   ) {
     return value;
@@ -769,6 +778,7 @@ export function computeClientTriageSummary(items: readonly InboxTriageItem[]): I
     waiting_on_them: 0,
     hot_update: 0,
     seen: 0,
+    resolved: 0,
     closed_stop: 0,
   };
   const byPlatform: Record<TriagePlatform, number> = {
@@ -799,6 +809,7 @@ export function computeClientTriageSummary(items: readonly InboxTriageItem[]): I
     hotUpdate: byStatus.hot_update,
     waitingOnThem: byStatus.waiting_on_them,
     seen: byStatus.seen,
+    resolved: byStatus.resolved,
     closedStop: byStatus.closed_stop,
     actionable: byStatus.needs_reply + byStatus.open + byStatus.hot_update,
     byStatus,
@@ -819,6 +830,7 @@ function decodeTriageSummary(raw: unknown, fallbackItems: readonly InboxTriageIt
     waiting_on_them: num(rawStatus.waiting_on_them, fallback.byStatus.waiting_on_them),
     hot_update: num(rawStatus.hot_update, fallback.byStatus.hot_update),
     seen: num(rawStatus.seen, fallback.byStatus.seen),
+    resolved: num(rawStatus.resolved, fallback.byStatus.resolved),
     closed_stop: num(rawStatus.closed_stop, fallback.byStatus.closed_stop),
   };
   return {
@@ -828,6 +840,7 @@ function decodeTriageSummary(raw: unknown, fallbackItems: readonly InboxTriageIt
     hotUpdate: num(raw.hotUpdate, byStatus.hot_update),
     waitingOnThem: num(raw.waitingOnThem, byStatus.waiting_on_them),
     seen: num(raw.seen, byStatus.seen),
+    resolved: num(raw.resolved, byStatus.resolved),
     closedStop: num(raw.closedStop, byStatus.closed_stop),
     actionable: num(raw.actionable, byStatus.needs_reply + byStatus.open + byStatus.hot_update),
     byStatus,
@@ -881,6 +894,8 @@ export function decodeInboxTriageMutationResponse(raw: unknown): InboxTriageMuta
     projectId: optStr(doc.projectId),
     item: decodeInboxTriageItem(doc.item),
     stopFenceHint: decodeTriageStopFenceHint(doc.stopFenceHint),
+    ...(typeof doc.suppressed === "boolean" ? { suppressed: doc.suppressed } : {}),
+    ...(doc.fencedDomain !== undefined ? { fencedDomain: optStr(doc.fencedDomain) } : {}),
     ...(typeof doc.seededCount === "number" ? { seededCount: doc.seededCount } : {}),
     summary: decodeTriageSummary(doc.summary, items),
     items,
@@ -1000,6 +1015,23 @@ export function computeClientActivitySummary(items: readonly LiveActivityItem[])
     needs_reply: 0,
     draft: 0,
   };
+  const latestSyncedByChannel: Record<ActivityChannel, number | null> = {
+    email: null,
+    x: null,
+    discord: null,
+    telegram: null,
+    imessage: null,
+    linkedin: null,
+    reddit: null,
+    github: null,
+  };
+  const latestSyncedByAccountType: Record<ActivityAccountType, number | null> = {
+    personal_gmail: null,
+    proton_mail: null,
+    google_workspace: null,
+    domain_email: null,
+    social: null,
+  };
   let latestOccurredAt: number | null = null;
   let latestSyncedAt: number | null = null;
   for (const item of items) {
@@ -1009,6 +1041,10 @@ export function computeClientActivitySummary(items: readonly LiveActivityItem[])
     byStatus[item.status] += 1;
     if (latestOccurredAt === null || item.occurredAt > latestOccurredAt) latestOccurredAt = item.occurredAt;
     if (latestSyncedAt === null || item.syncedAt > latestSyncedAt) latestSyncedAt = item.syncedAt;
+    const prevCh = latestSyncedByChannel[item.channel];
+    if (prevCh === null || item.syncedAt > prevCh) latestSyncedByChannel[item.channel] = item.syncedAt;
+    const prevType = latestSyncedByAccountType[item.accountType];
+    if (prevType === null || item.syncedAt > prevType) latestSyncedByAccountType[item.accountType] = item.syncedAt;
   }
   return {
     total: items.length,
@@ -1018,7 +1054,20 @@ export function computeClientActivitySummary(items: readonly LiveActivityItem[])
     byStatus,
     latestOccurredAt,
     latestSyncedAt,
+    latestSyncedByChannel,
+    latestSyncedByAccountType,
+    staleChannels: [],
   };
+}
+
+function decodeStaleChannels(raw: unknown): StaleActivityChannel[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRec).map((entry) => ({
+    channel: decodeActivityChannel(entry.channel),
+    latestSyncedAt: optNum(entry.latestSyncedAt),
+    ageMs: optNum(entry.ageMs),
+    reason: entry.reason === "never_synced" ? "never_synced" : "stale",
+  }));
 }
 
 function decodeActivitySummary(raw: unknown, fallbackItems: readonly LiveActivityItem[]): LiveActivitySummary {
@@ -1028,6 +1077,8 @@ function decodeActivitySummary(raw: unknown, fallbackItems: readonly LiveActivit
   const rawAccountType = isRec(raw.byAccountType) ? raw.byAccountType : {};
   const rawDirection = isRec(raw.byDirection) ? raw.byDirection : {};
   const rawStatus = isRec(raw.byStatus) ? raw.byStatus : {};
+  const rawLatestCh = isRec(raw.latestSyncedByChannel) ? raw.latestSyncedByChannel : {};
+  const rawLatestType = isRec(raw.latestSyncedByAccountType) ? raw.latestSyncedByAccountType : {};
   return {
     total: num(raw.total, fallback.total),
     byChannel: {
@@ -1062,6 +1113,180 @@ function decodeActivitySummary(raw: unknown, fallbackItems: readonly LiveActivit
     },
     latestOccurredAt: optNum(raw.latestOccurredAt) ?? fallback.latestOccurredAt,
     latestSyncedAt: optNum(raw.latestSyncedAt) ?? fallback.latestSyncedAt,
+    latestSyncedByChannel: {
+      email: optNum(rawLatestCh.email) ?? fallback.latestSyncedByChannel.email,
+      x: optNum(rawLatestCh.x) ?? fallback.latestSyncedByChannel.x,
+      discord: optNum(rawLatestCh.discord) ?? fallback.latestSyncedByChannel.discord,
+      telegram: optNum(rawLatestCh.telegram) ?? fallback.latestSyncedByChannel.telegram,
+      imessage: optNum(rawLatestCh.imessage) ?? fallback.latestSyncedByChannel.imessage,
+      linkedin: optNum(rawLatestCh.linkedin) ?? fallback.latestSyncedByChannel.linkedin,
+      reddit: optNum(rawLatestCh.reddit) ?? fallback.latestSyncedByChannel.reddit,
+      github: optNum(rawLatestCh.github) ?? fallback.latestSyncedByChannel.github,
+    },
+    latestSyncedByAccountType: {
+      personal_gmail: optNum(rawLatestType.personal_gmail) ?? fallback.latestSyncedByAccountType.personal_gmail,
+      proton_mail: optNum(rawLatestType.proton_mail) ?? fallback.latestSyncedByAccountType.proton_mail,
+      google_workspace: optNum(rawLatestType.google_workspace) ?? fallback.latestSyncedByAccountType.google_workspace,
+      domain_email: optNum(rawLatestType.domain_email) ?? fallback.latestSyncedByAccountType.domain_email,
+      social: optNum(rawLatestType.social) ?? fallback.latestSyncedByAccountType.social,
+    },
+    staleChannels: decodeStaleChannels(raw.staleChannels),
+  };
+}
+
+function decodeNumRecord(raw: unknown): Record<string, number> {
+  if (!isRec(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+  }
+  return out;
+}
+
+export function decodeCrmSummaryResponse(raw: unknown): CrmSummaryResponse {
+  const doc = isRec(raw) ? raw : {};
+  const contacts = isRec(doc.contacts) ? doc.contacts : {};
+  const opportunities = isRec(doc.opportunities) ? doc.opportunities : {};
+  const pipe = isRec(doc.pipeline) ? doc.pipeline : {};
+  const ag = isRec(doc.agenda) ? doc.agenda : {};
+  const outc = isRec(doc.outcomes) ? doc.outcomes : {};
+  const prosp = isRec(doc.prospecting) ? doc.prospecting : {};
+  const supp = isRec(doc.suppressions) ? doc.suppressions : {};
+  const rec = isRec(doc.reconciled) ? doc.reconciled : {};
+  const recAppr = isRec(rec.approvalQueue) ? rec.approvalQueue : {};
+  const recTri = isRec(rec.triage) ? rec.triage : {};
+  const recWaves = isRec(rec.waves) ? rec.waves : {};
+
+  return {
+    op: "crm-summary",
+    ok: true,
+    productId: str(doc.productId),
+    productName: str(doc.productName),
+    motion: str(doc.motion, "product"),
+    asOf: str(doc.asOf),
+    simulated: bool(doc.simulated),
+    paused: bool(doc.paused),
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    contacts: {
+      total: num(contacts.total),
+      suppressed: num(contacts.suppressed),
+      byRole: decodeNumRecord(contacts.byRole),
+      byBasis: decodeNumRecord(contacts.byBasis),
+      items: Array.isArray(contacts.items)
+        ? contacts.items.filter(isRec).map((item) => ({
+            id: str(item.id),
+            name: str(item.name),
+            company: str(item.company),
+            role: str(item.role),
+            basis: str(item.basis),
+            suppressed: bool(item.suppressed),
+            nextOn: optStr(item.nextOn),
+          }))
+        : [],
+    },
+    opportunities: {
+      total: num(opportunities.total),
+      open: num(opportunities.open),
+      readyOpen: num(opportunities.readyOpen),
+      achieved: num(opportunities.achieved),
+      lost: num(opportunities.lost),
+      items: Array.isArray(opportunities.items)
+        ? opportunities.items.filter(isRec).map((item) => ({
+            id: str(item.id),
+            stage: str(item.stage),
+            motion: str(item.motion),
+            cents: num(item.cents),
+            contactId: optStr(item.contactId),
+            campaign: optStr(item.campaign),
+            ready: bool(item.ready),
+            updated: num(item.updated),
+          }))
+        : [],
+    },
+    pipeline: {
+      motion: str(pipe.motion, "product"),
+      goal: str(pipe.goal, "won"),
+      total: num(pipe.total),
+      open: num(pipe.open),
+      readyOpen: num(pipe.readyOpen),
+      closed: num(pipe.closed),
+      achieved: num(pipe.achieved),
+      lost: num(pipe.lost),
+      incompleteHistory: num(pipe.incompleteHistory),
+      closedWonCents: optNum(pipe.closedWonCents),
+      committedCents: optNum(pipe.committedCents),
+    },
+    agenda: {
+      total: num(ag.total),
+      restricted: num(ag.restricted),
+      optOutRequests: num(ag.optOutRequests),
+      groups: decodeNumRecord(ag.groups),
+      blockers: strList(ag.blockers),
+      items: Array.isArray(ag.items)
+        ? ag.items.filter(isRec).map((item) => ({
+            reason: str(item.reason),
+            group: str(item.group),
+            summary: str(item.summary),
+            blocked: bool(item.blocked),
+            priority: num(item.priority),
+            channel: optStr(item.channel),
+            dueAt: optNum(item.dueAt),
+            nextOn: optStr(item.nextOn),
+          }))
+        : [],
+    },
+    outcomes: {
+      delivered: num(outc.delivered),
+      responders: num(outc.responders),
+      positiveResponders: num(outc.positiveResponders),
+      humanReplies: num(outc.humanReplies),
+      acquisitions: num(outc.acquisitions),
+      salesCents: num(outc.salesCents),
+      refundCents: num(outc.refundCents),
+      revenueCents: num(outc.revenueCents),
+      committedCents: num(outc.committedCents),
+      fundedCents: num(outc.fundedCents),
+    },
+    prospecting: {
+      enabled: bool(prosp.enabled),
+      wavesCompatible: bool(prosp.wavesCompatible, true),
+      segments: num(prosp.segments),
+      companies: num(prosp.companies),
+      buyers: num(prosp.buyers),
+      signals: num(prosp.signals),
+      openFollowups: num(prosp.openFollowups),
+      totalFollowups: num(prosp.totalFollowups),
+      note: str(prosp.note),
+    },
+    suppressions: {
+      workspaceTotal: num(supp.workspaceTotal),
+      productOptOuts: num(supp.productOptOuts),
+    },
+    reconciled: {
+      approvalQueue: {
+        total: num(recAppr.total),
+        pending: num(recAppr.pending),
+        approved: num(recAppr.approved),
+        skipped: num(recAppr.skipped),
+      },
+      triage: {
+        total: num(recTri.total),
+        needsReply: num(recTri.needsReply),
+        actionable: num(recTri.actionable),
+        resolved: num(recTri.resolved),
+        closedStop: num(recTri.closedStop),
+      },
+      waves: {
+        total: num(recWaves.total),
+        active: num(recWaves.active),
+        pausedReplied: num(recWaves.pausedReplied),
+        fencedStopped: num(recWaves.fencedStopped),
+        fencedBounced: num(recWaves.fencedBounced),
+      },
+    },
   };
 }
 

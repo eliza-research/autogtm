@@ -81,7 +81,7 @@ module impl {
     "            funnel  coverage  agent-usage  dashboard",
     "  Agents    tools  tools-http  assistant-offer  assistant-offers  assistant-withdraw",
     "  HQ        signals  enrich  waves  pixel-events  approval-queue  next-action  record-outcome",
-    "            accounts  research-account  triage  activity",
+    "            accounts  research-account  triage  activity  crm-summary",
     "  Safety    stop  forget  lockdown  unlock  pause  resume  limits  lease  account  account-release",
     "            challenge  resolve  advance  audit  status",
     "",
@@ -236,6 +236,7 @@ module impl {
     "next-action": "gtm_next_action", "record-outcome": "gtm_record_outcome",
     signals: "gtm_signals", enrich: "gtm_enrich", waves: "gtm_waves", "pixel-events": "gtm_pixel_events",
     "approval-queue": "gtm_approval_queue", "research-account": "gtm_research_account",
+    "crm-summary": "gtm_crm_summary",
   } as const;
 
   async function rehearsalCommand(command: keyof typeof rehearsalTools | "mcp", first: string | undefined,

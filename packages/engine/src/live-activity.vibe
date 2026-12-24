@@ -2,6 +2,7 @@
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 module impl {
   import { Schema as S } from "effect";
+  import { listAccountRoster } from "./account-roster.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { amount, id, label, product as productRecord, text } from "./records.vibe";
@@ -288,6 +289,15 @@ module impl {
     );
   }
 
+  export const ACTIVITY_STALE_THRESHOLD_MS = 6 * 3_600_000;
+
+  export interface StaleActivityChannel {
+    channel: ActivityChannel;
+    latestSyncedAt: number | null;
+    ageMs: number | null;
+    reason: "never_synced" | "stale";
+  }
+
   export interface LiveActivitySummary {
     total: number;
     byChannel: Record<ActivityChannel, number>;
@@ -297,9 +307,43 @@ module impl {
     byProject: Record<string, { total: number; email: number; x: number; needsReply: number }>;
     latestOccurredAt: number | null;
     latestSyncedAt: number | null;
+    latestSyncedByChannel: Record<ActivityChannel, number | null>;
+    latestSyncedByAccountType: Record<ActivityAccountType, number | null>;
+    staleChannels: StaleActivityChannel[];
   }
 
-  export function computeActivitySummary(items: readonly LiveActivityItem[]): LiveActivitySummary {
+  export function mapAccountPlatformToActivityChannel(platform: string): ActivityChannel | null {
+    const p = platform.trim().toLowerCase();
+    if (p === "email" || p === "gmail" || p === "proton" || p === "protonmail" || p === "proton_mail" || p === "google_workspace") {
+      return "email";
+    }
+    if (p === "x" || p === "twitter") return "x";
+    if (p === "discord") return "discord";
+    if (p === "telegram") return "telegram";
+    if (p === "imessage") return "imessage";
+    if (p === "linkedin") return "linkedin";
+    if (p === "reddit") return "reddit";
+    if (p === "github") return "github";
+    return null;
+  }
+
+  function expectedChannelsFromRoster(workspace: Workspace, projectId?: string): ActivityChannel[] {
+    const channels = new Set<ActivityChannel>();
+    for (const entry of listAccountRoster(workspace, projectId)) {
+      const mapped = mapAccountPlatformToActivityChannel(entry.platform);
+      if (mapped) channels.add(mapped);
+    }
+    return ACTIVITY_CHANNELS.filter(ch => channels.has(ch));
+  }
+
+  export function computeActivitySummary(
+    items: readonly LiveActivityItem[],
+    options?: {
+      now?: number;
+      expectedChannels?: readonly ActivityChannel[];
+      staleThresholdMs?: number;
+    },
+  ): LiveActivitySummary {
     const byChannel: Record<ActivityChannel, number> = {
       email: 0,
       x: 0,
@@ -330,6 +374,23 @@ module impl {
       needs_reply: 0,
       draft: 0,
     };
+    const latestSyncedByChannel: Record<ActivityChannel, number | null> = {
+      email: null,
+      x: null,
+      discord: null,
+      telegram: null,
+      imessage: null,
+      linkedin: null,
+      reddit: null,
+      github: null,
+    };
+    const latestSyncedByAccountType: Record<ActivityAccountType, number | null> = {
+      personal_gmail: null,
+      proton_mail: null,
+      google_workspace: null,
+      domain_email: null,
+      social: null,
+    };
     const byProject: Record<string, { total: number; email: number; x: number; needsReply: number }> = {};
 
     let latestOccurredAt: number | null = null;
@@ -342,12 +403,35 @@ module impl {
       byStatus[item.status] += 1;
       if (latestOccurredAt === null || item.occurredAt > latestOccurredAt) latestOccurredAt = item.occurredAt;
       if (latestSyncedAt === null || item.syncedAt > latestSyncedAt) latestSyncedAt = item.syncedAt;
+      const prevCh = latestSyncedByChannel[item.channel];
+      if (prevCh === null || item.syncedAt > prevCh) latestSyncedByChannel[item.channel] = item.syncedAt;
+      const prevType = latestSyncedByAccountType[item.accountType];
+      if (prevType === null || item.syncedAt > prevType) latestSyncedByAccountType[item.accountType] = item.syncedAt;
       const bucket = byProject[item.projectId] ?? { total: 0, email: 0, x: 0, needsReply: 0 };
       bucket.total += 1;
       if (item.channel === "email") bucket.email += 1;
       if (item.channel === "x") bucket.x += 1;
       if (item.status === "needs_reply") bucket.needsReply += 1;
       byProject[item.projectId] = bucket;
+    }
+
+    const now = options?.now ?? Date.now();
+    const thresholdMs = options?.staleThresholdMs ?? ACTIVITY_STALE_THRESHOLD_MS;
+    const expected = new Set<ActivityChannel>(options?.expectedChannels ?? []);
+    const staleChannels: StaleActivityChannel[] = [];
+
+    for (const ch of ACTIVITY_CHANNELS) {
+      const syncedAt = latestSyncedByChannel[ch];
+      if (syncedAt === null) {
+        if (expected.has(ch)) {
+          staleChannels.push({ channel: ch, latestSyncedAt: null, ageMs: null, reason: "never_synced" });
+        }
+        continue;
+      }
+      const ageMs = Math.max(0, now - syncedAt);
+      if (ageMs > thresholdMs) {
+        staleChannels.push({ channel: ch, latestSyncedAt: syncedAt, ageMs, reason: "stale" });
+      }
     }
 
     return {
@@ -359,6 +443,9 @@ module impl {
       byProject,
       latestOccurredAt,
       latestSyncedAt,
+      latestSyncedByChannel,
+      latestSyncedByAccountType,
+      staleChannels,
     };
   }
 
@@ -518,6 +605,7 @@ module impl {
         return { saved, createdCount, updatedCount, dedupedCount };
       });
       const allScoped = listLiveActivityItems(workspace, input.projectId);
+      const expectedChannels = expectedChannelsFromRoster(workspace, input.projectId);
       return {
         op: "upsert-batch" as const,
         ok: true as const,
@@ -532,7 +620,7 @@ module impl {
         liveSends: 0 as const,
         sends: 0 as const,
         zeroSecretsVerified: true as const,
-        summary: computeActivitySummary(allScoped),
+        summary: computeActivitySummary(allScoped, { now: workspace.now(), expectedChannels }),
         items: sortActivityItems(outcome.saved),
       };
     }
@@ -560,6 +648,7 @@ module impl {
 
     if (input.op === "summary") {
       const items = listLiveActivityItems(workspace, input.projectId);
+      const expectedChannels = expectedChannelsFromRoster(workspace, input.projectId);
       return {
         op: "summary" as const,
         ok: true as const,
@@ -570,11 +659,12 @@ module impl {
         liveSends: 0 as const,
         sends: 0 as const,
         zeroSecretsVerified: true as const,
-        summary: computeActivitySummary(items),
+        summary: computeActivitySummary(items, { now: workspace.now(), expectedChannels }),
       };
     }
 
     const allScoped = listLiveActivityItems(workspace, input.projectId);
+    const expectedChannels = expectedChannelsFromRoster(workspace, input.projectId);
     const search = (input.query ?? input.q ?? "").trim().toLowerCase();
     let filtered = allScoped.filter(item => {
       if (input.channel && item.channel !== input.channel) return false;
@@ -603,7 +693,7 @@ module impl {
       sends: 0 as const,
       zeroSecretsVerified: true as const,
       count: filtered.length,
-      summary: computeActivitySummary(allScoped),
+      summary: computeActivitySummary(allScoped, { now: workspace.now(), expectedChannels }),
       items: filtered,
     };
   }
@@ -614,6 +704,7 @@ export {
   ACTIVITY_CHANNELS,
   ACTIVITY_DIRECTIONS,
   ACTIVITY_SOURCES,
+  ACTIVITY_STALE_THRESHOLD_MS,
   ACTIVITY_STATUSES,
   activityCommand,
   activityCommandSchema,
@@ -622,6 +713,7 @@ export {
   computeActivitySummary,
   listLiveActivityItems,
   liveActivityItemSchema,
+  mapAccountPlatformToActivityChannel,
   rejectSensitive,
   type ActivityAccountType,
   type ActivityChannel,
@@ -631,4 +723,5 @@ export {
   type ActivityStatus,
   type LiveActivityItem,
   type LiveActivitySummary,
+  type StaleActivityChannel,
 } from impl;

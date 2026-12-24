@@ -32,7 +32,7 @@ export const DEFAULT_HQ_DOMAINS: readonly DefaultHqDomainMeta[] = [
   { domain: "meatproxy.help", projectId: "meat-proxy", projectLabel: "Meat Proxy", owner: "nubs" },
   { domain: "slop.cash", projectId: "slop-cash", projectLabel: "Slop.cash", owner: "shaw" },
   { domain: "slop.tech", projectId: "slop-tech", projectLabel: "Slop.tech", owner: "shaw" },
-  { domain: "nubs.site", projectId: null, projectLabel: "Personal", owner: "nubs" },
+  { domain: "nubs.site", projectId: "nubs-personal", projectLabel: "Nubs Personal", owner: "nubs" },
 ];
 
 const DEFAULT_DOMAIN_BY_HOST = new Map(DEFAULT_HQ_DOMAINS.map((item) => [item.domain, item]));
@@ -445,28 +445,122 @@ function cleanMarkdownText(raw: string): string {
     .trim();
 }
 
+const MEETING_TITLE_ACRONYMS = new Set([
+  "ai",
+  "api",
+  "crm",
+  "cua",
+  "dns",
+  "gtm",
+  "hq",
+  "irl",
+  "lp",
+  "mdm",
+  "oss",
+  "pmf",
+  "pr",
+  "sf",
+  "vc",
+  "vip",
+]);
+
+function isGenericMeetingHeading(raw: string): boolean {
+  return /^Meeting(?:\s*[—–-]\s*.+)?$/iu.test(raw.trim());
+}
+
+function humanizeMeetingSlug(slug: string): string {
+  const withoutDate = slug.replace(/^\d{4}-\d{2}-\d{2}[-_]+/u, "");
+  const tokens = (withoutDate || slug).split(/[-_]+/u).filter(Boolean);
+  if (tokens.length === 0) return slug;
+  return tokens
+    .map((token) => {
+      const lower = token.toLowerCase();
+      if (MEETING_TITLE_ACRONYMS.has(lower)) return lower.toUpperCase();
+      return (token[0]?.toUpperCase() ?? "") + token.slice(1);
+    })
+    .join(" ");
+}
+
+function parseClockToSeconds(raw: string): number | null {
+  const parts = raw.trim().split(":").map((part) => Number(part));
+  if (parts.some((n) => !Number.isInteger(n) || n < 0)) return null;
+  if (parts.length === 2) {
+    const [mins, secs] = parts;
+    if (mins === undefined || secs === undefined || secs >= 60) return null;
+    return mins * 60 + secs;
+  }
+  if (parts.length === 3) {
+    const [hours, mins, secs] = parts;
+    if (hours === undefined || mins === undefined || secs === undefined || mins >= 60 || secs >= 60) return null;
+    return hours * 3600 + mins * 60 + secs;
+  }
+  return null;
+}
+
+function findLastTranscriptSeconds(content: string): number | null {
+  let maxSeconds: number | null = null;
+  const regex = /^\*\*[^*\n]+\*\*\s*[·•-]\s*(\d{1,4}:\d{2}(?::\d{2})?)\b/gmu;
+  let match: RegExpExecArray | null = regex.exec(content);
+  while (match !== null) {
+    const parsed = match[1] ? parseClockToSeconds(match[1]) : null;
+    if (parsed !== null && (maxSeconds === null || parsed > maxSeconds)) {
+      maxSeconds = parsed;
+    }
+    match = regex.exec(content);
+  }
+  return maxSeconds;
+}
+
+function formatMeetingDuration(rawDuration: string | null, content: string): string | null {
+  const lastSpoken = findLastTranscriptSeconds(content);
+  const declared = rawDuration ? parseClockToSeconds(rawDuration) : null;
+  let effectiveSeconds: number | null = declared;
+  const staleRecorder =
+    declared !== null &&
+    lastSpoken !== null &&
+    declared > lastSpoken + 1800 &&
+    ((lastSpoken >= 300 && declared > lastSpoken * 2) || (lastSpoken >= 60 && declared >= 4 * 3600));
+  if (staleRecorder) {
+    effectiveSeconds = lastSpoken;
+  } else if (declared === null && lastSpoken !== null && lastSpoken > 0) {
+    effectiveSeconds = lastSpoken;
+  }
+  if (effectiveSeconds === null) return rawDuration;
+  if (effectiveSeconds < 3600) {
+    const mins = Math.floor(effectiveSeconds / 60);
+    const secs = effectiveSeconds % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+  const hours = Math.floor(effectiveSeconds / 3600);
+  const mins = Math.floor((effectiveSeconds % 3600) / 60);
+  return `${hours}h ${String(mins).padStart(2, "0")}m`;
+}
+
 function parseMeetingMarkdown(slug: string, content: string, source: MeetingsSourceKind): SyncedFounderMeeting {
   const transcriptIdx = content.indexOf("\n## Transcript");
   const preamble = transcriptIdx >= 0 ? content.slice(0, transcriptIdx) : content.slice(0, 4000);
   const lines = preamble.split(/\r?\n/u);
 
-  let title = slug;
+  let rawHeading: string | null = null;
   let started: string | null = null;
-  let duration: string | null = null;
+  let rawDuration: string | null = null;
   let hexId: string | null = null;
 
   for (const line of lines.slice(0, 30)) {
     const trimmed = line.trim();
-    if (trimmed.startsWith("# ") && title === slug) {
-      title = trimmed.slice(2).trim() || slug;
+    if (trimmed.startsWith("# ") && rawHeading === null) {
+      rawHeading = trimmed.slice(2).trim() || null;
     } else if (trimmed.startsWith("- Started:")) {
       started = trimmed.slice("- Started:".length).trim() || null;
     } else if (trimmed.startsWith("- Duration:")) {
-      duration = trimmed.slice("- Duration:".length).trim() || null;
+      rawDuration = trimmed.slice("- Duration:".length).trim() || null;
     } else if (trimmed.startsWith("- Meeting:")) {
       hexId = trimmed.slice("- Meeting:".length).trim() || null;
     }
   }
+
+  const title = rawHeading && !isGenericMeetingHeading(rawHeading) ? rawHeading : humanizeMeetingSlug(slug);
+  const duration = formatMeetingDuration(rawDuration, content);
 
   let inSummary = false;
   const summaryParts: string[] = [];
@@ -488,8 +582,12 @@ function parseMeetingMarkdown(slug: string, content: string, source: MeetingsSou
   const rawSummary = summaryParts
     .join(" · ")
     .replace(/:\s*·\s*/gu, " — ");
+  const fallbackSummary =
+    transcriptIdx >= 0
+      ? `Local transcript ready${duration ? ` (${duration})` : ""} — copy prompt to search or summarize.`
+      : "Synced founder meeting notes.";
   const summary =
-    rawSummary.length > 360 ? `${rawSummary.slice(0, 357).trimEnd()}...` : rawSummary || "Synced founder meeting notes.";
+    rawSummary.length > 360 ? `${rawSummary.slice(0, 357).trimEnd()}...` : rawSummary || fallbackSummary;
 
   const meetingsScript =
     source === "local-meetings" ? "~/.autogtm/local-meetings/meetings.sh" : "~/.autogtm/private-hq/meetings.sh";

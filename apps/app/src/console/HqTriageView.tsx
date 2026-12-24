@@ -41,6 +41,7 @@ type TriageFilterTab =
   | "hot_update"
   | "waiting_on_them"
   | "seen"
+  | "resolved"
   | "closed_stop"
   | "all";
 
@@ -68,7 +69,8 @@ const STATUS_LABELS: Readonly<Record<TriageStatus, string>> = {
   waiting_on_them: "Waiting on Them",
   hot_update: "Hot Update",
   seen: "Seen",
-  closed_stop: "STOP / Closed",
+  resolved: "Resolved",
+  closed_stop: "STOP / Suppress",
 };
 
 const PRIORITY_LABELS: Readonly<Record<InboxTriageItem["priority"], string>> = {
@@ -86,14 +88,14 @@ function statusDotClass(status: TriageStatus, priority: InboxTriageItem["priorit
       : "size-1.5 shrink-0 rounded-full bg-warn";
   }
   if (status === "hot_update") return "size-1.5 shrink-0 rounded-full bg-warn";
-  if (status === "seen") return "size-1.5 shrink-0 rounded-full bg-ok";
+  if (status === "seen" || status === "resolved") return "size-1.5 shrink-0 rounded-full bg-ok";
   return "size-1.5 shrink-0 rounded-full bg-muted-foreground/50";
 }
 
 function statusTextClass(status: TriageStatus): string {
   if (status === "closed_stop") return "text-destructive";
   if (status === "needs_reply" || status === "hot_update") return "text-warn";
-  if (status === "seen") return "text-ok";
+  if (status === "seen" || status === "resolved") return "text-ok";
   return "text-muted-foreground";
 }
 
@@ -285,7 +287,9 @@ function TriageReadingPane({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-6 py-3 sm:px-8">
         {confirmStop ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-medium text-destructive">Mark closed / STOP?</span>
+            <span className="font-medium text-destructive">
+              Permanently suppresses external sender &amp; fences company wave.
+            </span>
             <button
               type="button"
               disabled={busy}
@@ -295,7 +299,7 @@ function TriageReadingPane({
               }}
               className="rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
             >
-              Confirm STOP / Close
+              Confirm STOP / Suppress
             </button>
             <button
               type="button"
@@ -310,9 +314,17 @@ function TriageReadingPane({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              disabled={busy || item.status === "resolved"}
+              onClick={() => onUpdateStatus(item, "resolved")}
+              className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
+            >
+              Done / Archive
+            </button>
+            <button
+              type="button"
               disabled={busy || item.status === "seen"}
               onClick={() => onUpdateStatus(item, "seen")}
-              className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
+              className="rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-45"
             >
               Mark Seen
             </button>
@@ -338,7 +350,7 @@ function TriageReadingPane({
               onClick={() => setConfirmStop(true)}
               className="rounded-md border border-destructive/40 bg-destructive-wash px-2.5 py-1.5 text-xs font-medium text-destructive transition-opacity hover:opacity-90 disabled:opacity-45"
             >
-              STOP / Close
+              STOP / Suppress
             </button>
             {externalUrl ? (
               <a
@@ -593,6 +605,7 @@ export function HqTriageView({
   const hotUpdateList = platformPool.filter((item) => item.status === "hot_update");
   const waitingList = platformPool.filter((item) => item.status === "waiting_on_them");
   const seenList = platformPool.filter((item) => item.status === "seen");
+  const resolvedList = platformPool.filter((item) => item.status === "resolved");
   const closedList = platformPool.filter((item) => item.status === "closed_stop");
 
   const tabPool =
@@ -606,9 +619,11 @@ export function HqTriageView({
             ? waitingList
             : activeTab === "seen"
               ? seenList
-              : activeTab === "closed_stop"
-                ? closedList
-                : platformPool;
+              : activeTab === "resolved"
+                ? resolvedList
+                : activeTab === "closed_stop"
+                  ? closedList
+                  : platformPool;
 
   const q = query.trim().toLowerCase();
   const visible = q
@@ -627,7 +642,8 @@ export function HqTriageView({
     { key: "hot_update", label: "Hot Updates", count: hotUpdateList.length },
     { key: "waiting_on_them", label: "Waiting", count: waitingList.length },
     { key: "seen", label: "Seen", count: seenList.length },
-    { key: "closed_stop", label: "Closed", count: closedList.length },
+    { key: "resolved", label: "Resolved", count: resolvedList.length },
+    { key: "closed_stop", label: "STOP", count: closedList.length },
     { key: "all", label: "All", count: platformPool.length },
   ];
 

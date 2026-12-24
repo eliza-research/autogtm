@@ -1,6 +1,10 @@
 import { CopyLinkButton } from "./CopyLinkButton.tsx";
 import { type ChangeEvent, useState } from "react";
-import { type HqPlaybooksSnapshot, type SyncedFounderMeeting } from "./gojiberry-types.ts";
+import {
+  type CrmSummaryResponse,
+  type HqPlaybooksSnapshot,
+  type SyncedFounderMeeting,
+} from "./gojiberry-types.ts";
 import { Input, Textarea } from "@autogtm/design-system";
 
 export interface HqAgentSyncViewProps {
@@ -10,6 +14,9 @@ export interface HqAgentSyncViewProps {
   playbooks: HqPlaybooksSnapshot;
   meetings: SyncedFounderMeeting[] | null;
   meetingsLoading: boolean;
+  crmSummary?: CrmSummaryResponse | null;
+  crmLoading?: boolean;
+  onRefreshCrm?: () => void;
   busyKey: string | null;
   onExportJson: () => Promise<string | null>;
   onImportJson: (rawJson: string) => Promise<boolean>;
@@ -36,6 +43,103 @@ function formatMeetingMeta(started: string | null, duration: string | null): str
   return parts.join(" · ");
 }
 
+function formatUsdCents(cents: number): string {
+  const dollars = cents / 100;
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: cents % 100 === 0 ? 0 : 2,
+  }).format(dollars);
+}
+
+interface CanonicalCrmSummarySectionProps {
+  readonly crmSummary: CrmSummaryResponse | null;
+  readonly crmLoading: boolean;
+  readonly busyKey: string | null;
+  readonly onRefreshCrm?: () => void;
+}
+
+function CanonicalCrmSummarySection({
+  crmSummary,
+  crmLoading,
+  busyKey,
+  onRefreshCrm,
+}: CanonicalCrmSummarySectionProps) {
+  return (
+    <section aria-label="Canonical CRM and pipeline summary" className="space-y-3 border-b border-border pb-6">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+          Canonical CRM · Pipeline · Agenda · Outcomes
+        </h2>
+        {onRefreshCrm ? (
+          <button
+            type="button"
+            disabled={crmLoading || busyKey !== null}
+            onClick={onRefreshCrm}
+            className="rounded-md border border-border bg-card px-2 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-45"
+          >
+            {crmLoading ? "Loading..." : "Refresh"}
+          </button>
+        ) : null}
+      </div>
+
+      {crmSummary ? (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <div className="rounded-md border border-border bg-card px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Contacts</div>
+              <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                {crmSummary.contacts.total}
+                {crmSummary.contacts.suppressed > 0 ? ` (${crmSummary.contacts.suppressed} STOP)` : ""}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-card px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Pipeline Deals</div>
+              <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                {crmSummary.pipeline.open} open · {crmSummary.pipeline.achieved} won
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-card px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Agenda Next Steps</div>
+              <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                {crmSummary.agenda.total}
+                {crmSummary.agenda.blockers.length > 0 ? ` · ${crmSummary.agenda.blockers.length} blocked` : ""}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-card px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Outcomes</div>
+              <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                {crmSummary.outcomes.humanReplies} replies · {formatUsdCents(crmSummary.outcomes.revenueCents)}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-card px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Approval Queue</div>
+              <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                {crmSummary.reconciled.approvalQueue.pending} pending / {crmSummary.reconciled.approvalQueue.total}
+              </div>
+            </div>
+            <div className="rounded-md border border-border bg-card px-3 py-2">
+              <div className="text-[11px] text-muted-foreground">Suppressions</div>
+              <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-foreground">
+                {crmSummary.suppressions.workspaceTotal} global · {crmSummary.reconciled.waves.fencedStopped} fenced
+              </div>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {crmSummary.prospecting.note}
+          </p>
+        </div>
+      ) : (
+        <p className="py-1 text-xs text-muted-foreground">
+          {crmLoading
+            ? "Reading canonical CRM, pipeline, agenda, and outcomes tables..."
+            : "Read-only bridge to canonical engine contacts, opportunities, pipeline, agenda, and outcomes (gtm_crm_summary)."}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function HqAgentSyncView({
   projectId,
   dbPath,
@@ -43,6 +147,9 @@ export function HqAgentSyncView({
   playbooks,
   meetings,
   meetingsLoading,
+  crmSummary = null,
+  crmLoading = false,
+  onRefreshCrm,
   busyKey,
   onExportJson,
   onImportJson,
@@ -117,6 +224,13 @@ export function HqAgentSyncView({
           </div>
         </div>
 
+        <CanonicalCrmSummarySection
+          crmSummary={crmSummary}
+          crmLoading={crmLoading}
+          busyKey={busyKey}
+          onRefreshCrm={onRefreshCrm}
+        />
+
         <section aria-label="Synced Founder Calls" className="space-y-2 border-b border-border pb-6">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -133,7 +247,7 @@ export function HqAgentSyncView({
             <p className="py-1 text-xs text-muted-foreground">
               {meetingsLoading
                 ? "Reading local founder call notes..."
-                : "No local synced founder calls found. Run ~/.autogtm/private-hq/sync.sh to sync shared call transcripts."}
+                : "No local founder calls found in ~/.autogtm/local-meetings/. Call transcripts stay strictly local on this machine (never pushed via sync.sh)."}
             </p>
           ) : (
             <div className="divide-y divide-border">
@@ -197,7 +311,7 @@ export function HqAgentSyncView({
             <div>
               <div className="text-xs font-medium text-foreground">Export JSON</div>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Includes all projects, signals, waves and vault references. Review the file before sharing.
+                Excludes nubs-personal by default; includes shared projects, signals, waves, suppressions, and vault references. Review the file before sharing.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -223,7 +337,9 @@ export function HqAgentSyncView({
             <div>
               <div className="text-xs font-medium text-foreground">Import JSON</div>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Select or paste a simulation snapshot to check it against this ledger. Import changes into a fresh simulation using the CLI.
+                {simulated
+                  ? "Select or paste a simulation snapshot to check it against this ledger. Import changes into a fresh simulation using the CLI."
+                  : "Select or paste a live snapshot to check it against this ledger. Import changes into a fresh live ledger using the CLI."}
               </p>
             </div>
             <Input

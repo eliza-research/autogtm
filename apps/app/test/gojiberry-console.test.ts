@@ -13,10 +13,12 @@ import {
   type ConsoleHttpServer,
 } from "../server/console-bridge.ts";
 import { readSyncedFounderMeetings } from "../server/hq-domains-meetings.ts";
+import { loadHqPlaybooksForMode } from "../server/hq-roster.ts";
 import { buildPostDeskCuts, splitPostAndFirstReply } from "../src/console/post-desk-helpers.ts";
 import {
   type ConsoleBootstrap,
   type ConsoleMutationResponse,
+  type CrmSummaryResponse,
   type DomainCheckResponse,
   type DomainsAuditResponse,
   type InboxTriageListResponse,
@@ -191,6 +193,34 @@ describe("Gojiberry v2 operator console bridge", () => {
 
   it("loads all five seeded projects and exposes Gojiberry pipeline telemetry with 0 live sends", async () => {
     if (!server) throw new Error("Bridge server not started");
+    const healthRes = await fetch(`${server.origin}/api/console/health`);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as {
+      ok: boolean;
+      mode: string;
+      dbPath: string;
+      armed: boolean;
+      liveSends: number;
+    };
+    expect(health).toMatchObject({
+      ok: true,
+      mode: "simulation",
+      dbPath,
+      armed: false,
+      liveSends: 0,
+    });
+
+    const crmRes = await fetch(`${server.origin}/api/console/products/alpha-phone/crm`);
+    expect(crmRes.status).toBe(200);
+    const crm = (await crmRes.json()) as CrmSummaryResponse;
+    expect(crm.op).toBe("crm-summary");
+    expect(crm.productId).toBe("alpha-phone");
+    expect(crm.armed).toBe(false);
+    expect(crm.autoSend).toBe(false);
+    expect(crm.liveSends).toBe(0);
+    expect(crm.prospecting.wavesCompatible).toBe(true);
+    expect(crm.reconciled.approvalQueue.total).toBeGreaterThanOrEqual(1);
+
     const bootRes = await fetch(`${server.origin}/api/console/bootstrap`);
     expect(bootRes.status).toBe(200);
     const bootstrap = (await bootRes.json()) as ConsoleBootstrap;
@@ -268,18 +298,28 @@ describe("Gojiberry v2 operator console bridge", () => {
 
     const exportRes = await fetch(`${server.origin}/api/console/gojiberry/export`);
     expect(exportRes.status).toBe(200);
-    const exported = (await exportRes.json()) as { schemaVersion: string; zeroSecretsVerified: boolean };
+    const exported = (await exportRes.json()) as {
+      schemaVersion: string;
+      zeroSecretsVerified: boolean;
+      projects: Array<{ id: string }>;
+      suppressionDigests: string[];
+    };
     expect(exported.schemaVersion).toBe("autogtm-shared-state/v2");
     expect(exported.zeroSecretsVerified).toBe(true);
+    expect(exported.projects.some((p) => p.id === "nubs-personal")).toBe(false);
 
     const playbooksRes = await fetch(`${server.origin}/api/console/playbooks`);
     expect(playbooksRes.status).toBe(200);
     const playbooks = (await playbooksRes.json()) as {
-      networkGuerrilla: { venues: Array<{ name: string }>; plays: Array<{ id: string }> };
-      projectPlaybooks: Record<string, { campaigns: Array<{ name: string }> }>;
+      networkGuerrilla: { venues: Array<{ name: string }>; plays: Array<{ id: string; cadence: string }> };
+      projectPlaybooks: Record<string, { campaigns: Array<{ name: string; summary?: string }> }>;
+      agentPrompts: Array<{ prompt: string }>;
     };
     expect(playbooks.networkGuerrilla.venues.map((v) => v.name)).toContain("Corgi Cafe");
     expect(playbooks.networkGuerrilla.plays).toHaveLength(5);
+    expect(
+      playbooks.networkGuerrilla.plays.find((p) => p.id === "autonomous-dinner-party")?.cadence,
+    ).toContain("16 seats");
     expect(Object.keys(playbooks.projectPlaybooks).sort()).toEqual([
       "alpha-phone",
       "meat-proxy",
@@ -288,6 +328,16 @@ describe("Gojiberry v2 operator console bridge", () => {
       "slop-tech",
       "the-network-vip",
     ]);
+
+    const livePlaybooks = loadHqPlaybooksForMode({
+      simulated: false,
+      dbPath: "/Users/nubs/.autogtm/live.sqlite",
+    });
+    expect(livePlaybooks.agentPrompts.length).toBeGreaterThanOrEqual(1);
+    for (const item of livePlaybooks.agentPrompts) {
+      expect(item.prompt).toContain("--live");
+      expect(item.prompt).not.toMatch(/simulation ledger|fictional/iu);
+    }
   }, 120_000);
 
   it("manages Accounts & Chrome Profiles Roster over GET/POST /api/console/accounts while rejecting raw passwords", async () => {
@@ -444,6 +494,8 @@ describe("Gojiberry v2 operator console bridge", () => {
       "nubs.site",
     ]);
     const nubsDomain = first.domains.find((d) => d.domain === "nubs.site");
+    expect(nubsDomain?.projectId).toBe("nubs-personal");
+    expect(nubsDomain?.projectLabel).toBe("Nubs Personal");
     expect(nubsDomain?.mx.providerHint).toBe("Cloudflare Email Routing + Resend");
     expect(nubsDomain?.providerBlueprints.map((bp) => bp.id)).toEqual([
       "cloudflare-resend",
@@ -525,11 +577,31 @@ describe("Gojiberry v2 operator console bridge", () => {
       ].join("\n"),
       { mode: 0o600 },
     );
+    writeFileSync(
+      join(localMeetingsDir, "2026-12-23-steve-call.md"),
+      [
+        "# Meeting — 9:49 PM",
+        "",
+        "- Started: 2026-12-23T21:49:00-08:00",
+        "- Duration: 604:13",
+        "",
+        "## Transcript",
+        "",
+        "**You** · 00:04",
+        "Opening note",
+        "**Steve** · 90:39",
+        "Wrapping up after 90 minutes",
+      ].join("\n"),
+      { mode: 0o600 },
+    );
     const fromLocal = readSyncedFounderMeetings(join(dir, "does-not-exist-private-hq"), localMeetingsDir);
     expect(fromLocal.ok).toBe(true);
-    expect(fromLocal.meetings).toHaveLength(1);
-    expect(fromLocal.meetings[0]?.slug).toBe("2026-12-23-local-founder-sync");
-    expect(fromLocal.meetings[0]?.copyPrompt).toContain(
+    expect(fromLocal.meetings).toHaveLength(2);
+    const steveCall = fromLocal.meetings.find((m) => m.slug === "2026-12-23-steve-call");
+    expect(steveCall?.title).toBe("Steve Call");
+    expect(steveCall?.duration).toBe("1h 30m");
+    const localSync = fromLocal.meetings.find((m) => m.slug === "2026-12-23-local-founder-sync");
+    expect(localSync?.copyPrompt).toContain(
       "~/.autogtm/local-meetings/meetings.sh show 2026-12-23-local-founder-sync",
     );
 
@@ -773,6 +845,23 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(deduped.item?.id).toBe(createdId);
     expect(deduped.item?.status).toBe("hot_update");
 
+    const resolvedRes = await fetch(`${server.origin}/api/console/triage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        op: "update",
+        id: createdId,
+        projectId: "alpha-phone",
+        status: "resolved",
+      }),
+    });
+    expect(resolvedRes.status).toBe(200);
+    const resolved = (await resolvedRes.json()) as InboxTriageMutationResponse;
+    expect(resolved.item?.status).toBe("resolved");
+    expect(resolved.stopFenceHint).toBeNull();
+    expect(resolved.suppressed).toBe(false);
+    expect(resolved.summary.resolved).toBeGreaterThanOrEqual(1);
+
     const stopRes = await fetch(`${server.origin}/api/console/triage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -786,6 +875,7 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(stopRes.status).toBe(200);
     const stopped = (await stopRes.json()) as InboxTriageMutationResponse;
     expect(stopped.item?.status).toBe("closed_stop");
+    expect(stopped.suppressed).toBe(true);
     expect(stopped.stopFenceHint).toMatchObject({
       kind: "email",
       target: "dana.brooks@fieldops.example",
@@ -982,6 +1072,9 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(protonListed.items).toHaveLength(1);
     expect(protonListed.items[0]?.fromAddr).toBe("audit@security.example");
     expect(protonListed.liveSends).toBe(0);
+    expect(typeof protonListed.summary.latestSyncedByChannel.email).toBe("number");
+    expect(typeof protonListed.summary.latestSyncedByAccountType.proton_mail).toBe("number");
+    expect(Array.isArray(protonListed.summary.staleChannels)).toBe(true);
 
     const detail = (await (await fetch(`${server.origin}/api/console/products/alpha-phone`)).json()) as ProductDetail;
     expect(detail.gojiberry?.liveActivity?.length).toBeGreaterThanOrEqual(5);

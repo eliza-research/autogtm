@@ -5,6 +5,8 @@ description: Resume an AutoGTM project, run daily or weekly reviews, or work on 
 
 # AutoGTM operator
 
+> **Live HQ & 15-Tool MCP Operator Pointer:** For live multi-project operations, connect via `pnpm -s gtm --live --db ~/.autogtm/live.sqlite mcp` (15 MCP tools; `armed: false`, `autoSend: false`, `0` autonomous sends), use `autogtm-hq` for local HQ/CLI operations, and see `~/.agents/skills/autogtm/SKILL.md` for your local personal/workspace operating contract.
+
 ## Choose the task
 
 For a daily or weekly review, go directly to **Resume a project**. A routine review has no outbound authority. For a separate pipeline assignment, use the same project checks and select the smallest relevant stage. For a new product start with `resume`. For an isolated rehearsal start with `rehearsal`.

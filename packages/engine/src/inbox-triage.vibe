@@ -2,7 +2,9 @@
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 module impl {
   import { Schema as S } from "effect";
-  import { employerDomain } from "./contacts.vibe";
+  import { listAccountRoster } from "./account-roster.vibe";
+  import { companyWaveSchema, recordWaveEvent } from "./company-waves.vibe";
+  import { block, employerDomain } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { amount, id, label, product as productRecord, text } from "./records.vibe";
@@ -26,6 +28,7 @@ module impl {
     "waiting_on_them",
     "hot_update",
     "seen",
+    "resolved",
     "closed_stop",
   ] as const;
 
@@ -213,6 +216,88 @@ module impl {
     return trimmed;
   }
 
+  const MANUAL_PRESERVED_STATUSES: ReadonlySet<TriageStatus> = new Set([
+    "seen",
+    "waiting_on_them",
+    "resolved",
+  ]);
+
+  function normalizeHandleToken(raw: string): string {
+    return raw.trim().toLowerCase().replace(/^@+/u, "");
+  }
+
+  function isOwnerOrInternalSender(workspace: Workspace, senderHandle: string): boolean {
+    const raw = senderHandle.trim().toLowerCase();
+    if (!raw) return true;
+    if (raw === "autogtm.local" || raw.endsWith("@autogtm.local") || raw.endsWith(".autogtm.local")) {
+      return true;
+    }
+    const bare = normalizeHandleToken(raw);
+    const roster = listAccountRoster(workspace);
+    for (const entry of roster) {
+      const candidate = entry.handleOrEmail.trim().toLowerCase();
+      if (candidate === raw || (bare.length > 0 && normalizeHandleToken(candidate) === bare)) {
+        return true;
+      }
+    }
+    const products = workspace.store.collection("workspace", "product", productRecord).list();
+    for (const prod of products) {
+      for (const account of workspace.tables(prod.brief.id).accounts.list()) {
+        const sender = account.sender.trim().toLowerCase();
+        if (sender === raw || (bare.length > 0 && normalizeHandleToken(sender) === bare)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function enforceClosedStopSuppression(
+    workspace: Workspace,
+    projectId: string,
+    platform: TriagePlatform,
+    senderHandle: string,
+    now: number,
+  ): { suppressed: boolean; fencedDomain: string | null } {
+    if (isOwnerOrInternalSender(workspace, senderHandle)) {
+      return { suppressed: false, fencedDomain: null };
+    }
+    const raw = senderHandle.trim().toLowerCase();
+    const tables = workspace.tables(projectId);
+    const hint = buildStopFenceHint("closed_stop", senderHandle, projectId);
+    let suppressed = false;
+    let fencedDomain: string | null = null;
+
+    if (hint?.kind === "email") {
+      block(tables, { email: hint.target }, now, "inbox triage STOP");
+      suppressed = true;
+    } else if (hint?.kind === "domain") {
+      block(tables, { website: `https://${hint.domain}` }, now, "inbox triage STOP");
+      suppressed = true;
+    } else if (raw && !/\s/u.test(raw)) {
+      block(tables, { [platform]: senderHandle.trim() }, now, "inbox triage STOP");
+      suppressed = true;
+    }
+
+    if (hint?.domain) {
+      const wavesCol = workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema);
+      const wave = wavesCol.find(hint.domain);
+      if (wave) {
+        if (wave.status !== "fenced_stopped" && wave.slots.length > 0) {
+          recordWaveEvent(workspace, projectId, {
+            op: "record-event",
+            companyDomain: hint.domain,
+            event: "stop",
+            reason: `Inbox triage closed_stop (${hint.target})`,
+          });
+        }
+        fencedDomain = hint.domain;
+      }
+    }
+
+    return { suppressed, fencedDomain };
+  }
+
   export function buildStopFenceHint(
     status: TriageStatus,
     senderHandle: string,
@@ -225,6 +310,7 @@ module impl {
     const emailMatch = raw.includes("@") && !raw.startsWith("@") ? raw.split("@") : null;
     if (emailMatch && emailMatch.length === 2) {
       const [localPart, domainPart] = emailMatch;
+      if (domainPart === "autogtm.local" || domainPart.endsWith(".local")) return null;
       if (localPart && domainPart && EMAIL_LOCAL_RE.test(localPart) && employerDomain.test(domainPart)) {
         const target = `${localPart}@${domainPart}`;
         return {
@@ -232,20 +318,21 @@ module impl {
           target,
           domain: domainPart,
           action: "suppress_and_fence",
-          note: `Sender ${target} marked closed_stop for ${projectId}; record STOP in gtm_waves (domain ${domainPart}) or workspace stop to enforce suppression.`,
+          note: `Sender ${target} marked closed_stop for ${projectId}; external contact suppressed and matching company wave (${domainPart}) fenced.`,
         };
       }
       return null;
     }
 
     const cleanDomain = raw.replace(/\.+$/u, "");
+    if (cleanDomain === "autogtm.local" || cleanDomain.endsWith(".local")) return null;
     if (!cleanDomain.includes("@") && employerDomain.test(cleanDomain)) {
       return {
         kind: "domain",
         target: cleanDomain,
         domain: cleanDomain,
         action: "suppress_and_fence",
-        note: `Domain ${cleanDomain} marked closed_stop for ${projectId}; record STOP in gtm_waves (domain ${cleanDomain}) or workspace stop to enforce suppression.`,
+        note: `Domain ${cleanDomain} marked closed_stop for ${projectId}; domain suppressed and matching company wave (${cleanDomain}) fenced.`,
       };
     }
 
@@ -281,6 +368,7 @@ module impl {
     hotUpdate: number;
     waitingOnThem: number;
     seen: number;
+    resolved: number;
     closedStop: number;
     actionable: number;
     byStatus: Record<TriageStatus, number>;
@@ -296,6 +384,7 @@ module impl {
       waiting_on_them: 0,
       hot_update: 0,
       seen: 0,
+      resolved: 0,
       closed_stop: 0,
     };
     const byPlatform: Record<TriagePlatform, number> = {
@@ -335,6 +424,7 @@ module impl {
       hotUpdate: byStatus.hot_update,
       waitingOnThem: byStatus.waiting_on_them,
       seen: byStatus.seen,
+      resolved: byStatus.resolved,
       closedStop: byStatus.closed_stop,
       actionable: byStatus.needs_reply + byStatus.open + byStatus.hot_update,
       byStatus,
@@ -536,13 +626,38 @@ module impl {
     const itemId = existing?.id
       ?? input.id
       ?? `trg-${input.platform}-${fingerprint([input.projectId, input.platform, normalizedKey]).slice(0, 12)}`;
-    const status: TriageStatus = input.status ?? existing?.status ?? "needs_reply";
-    const priority: TriagePriority = input.priority ?? existing?.priority ?? "normal";
-    const lastMessageAt = input.lastMessageAt ?? existing?.lastMessageAt ?? now;
+    const hasNewerActivity =
+      existing !== undefined &&
+      input.lastMessageAt !== undefined &&
+      input.lastMessageAt > existing.lastMessageAt;
+    const preserveClosedStop = existing?.status === "closed_stop";
+    const preserveManualTriage =
+      existing !== undefined &&
+      MANUAL_PRESERVED_STATUSES.has(existing.status) &&
+      !hasNewerActivity;
+
+    const status: TriageStatus = preserveClosedStop
+      ? "closed_stop"
+      : preserveManualTriage
+        ? existing.status
+        : (input.status ?? existing?.status ?? "needs_reply");
+    const priority: TriagePriority =
+      preserveClosedStop || preserveManualTriage
+        ? existing.priority
+        : (input.priority ?? existing?.priority ?? "normal");
+    const lastMessageAt = existing
+      ? Math.max(existing.lastMessageAt, input.lastMessageAt ?? existing.lastMessageAt)
+      : (input.lastMessageAt ?? now);
     const cleanedReply = cleanOptionalText(input.suggestedReply);
     const cleanedNotes = cleanOptionalText(input.notes);
-    const suggestedReply = cleanedReply !== undefined ? cleanedReply : (existing?.suggestedReply ?? null);
-    const notes = cleanedNotes !== undefined ? cleanedNotes : (existing?.notes ?? null);
+    const suggestedReply =
+      cleanedReply !== undefined && cleanedReply !== null
+        ? cleanedReply
+        : (existing?.suggestedReply ?? null);
+    const notes =
+      cleanedNotes !== undefined && cleanedNotes !== null
+        ? cleanedNotes
+        : (existing?.notes ?? null);
     const stopFenceHint = buildStopFenceHint(status, senderHandle, input.projectId);
 
     const record: TriageItem = {
@@ -757,8 +872,13 @@ module impl {
           now,
           `inbox triage updated (${nextStatus})`,
         );
+        const stopEffect = nextStatus === "closed_stop"
+          ? enforceClosedStopSuppression(workspace, existing.projectId, existing.platform, senderHandle, now)
+          : { suppressed: false, fencedDomain: null };
         return {
           previousStatus: existing.status,
+          suppressed: stopEffect.suppressed,
+          fencedDomain: stopEffect.fencedDomain,
           item: normalizeTriageItem(saved),
         };
       });
@@ -770,6 +890,8 @@ module impl {
         previousStatus: updated.previousStatus,
         status: updated.item.status,
         transitionedToStop: updated.previousStatus !== "closed_stop" && updated.item.status === "closed_stop",
+        suppressed: updated.suppressed,
+        fencedDomain: updated.fencedDomain,
         stopFenceHint: updated.item.stopFenceHint ?? null,
         armed: false as const,
         autoSend: false as const,

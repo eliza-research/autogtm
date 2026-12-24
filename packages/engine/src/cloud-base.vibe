@@ -7,38 +7,55 @@ module impl {
 
   const rows = S.Array(row);
   const held = S.Struct({ packed: S.NonEmptyString, mark: S.NonEmptyString, seen: S.Int });
-  const names = ["copy", "pending"] as const;
-  type Name = typeof names[number];
+  const inFlight = 8;
   export interface Base { rows: readonly Row[]; mark: string; seen: number }
 
   const bases = (store: Ledger, scope: string) => store.collection(scope, "cloud-base", held);
+  const uploads = (store: Ledger, scope: string) => store.collection(scope, "cloud-upload", held);
   const compared = ([place, collection, key, value]: Row): Row[] => {
     const kind = kindOf(place, collection);
     return kind === "kept" || kind === "unknown" ? [] : [[place, collection, key, kind === "working" || kind === "product" ? value : null]];
   };
 
-  export function baseOf(store: Ledger, scope: string, name: Name): Base | undefined {
-    const found = bases(store, scope).find(name);
-    return found && { rows: parse(rows, unpack(Buffer.from(found.packed, "base64"))), mark: found.mark, seen: found.seen };
+  const opened = ({ packed, mark, seen }: typeof held.Type): Base => ({ rows: parse(rows, unpack(Buffer.from(packed, "base64"))), mark, seen });
+  const closed = (value: Base) => ({ packed: pack(value.rows.flatMap(compared)), mark: value.mark, seen: value.seen });
+
+  export function baseOf(store: Ledger, scope: string): Base | undefined {
+    const found = bases(store, scope).find("copy");
+    return found && opened(found);
   }
 
-  export function setBase(store: Ledger, scope: string, name: Name, value: Base, at: number) {
-    bases(store, scope).put(name, { packed: pack(value.rows.flatMap(compared)), mark: value.mark, seen: value.seen }, at, "synced copy");
+  export function setBase(store: Ledger, scope: string, value: Base, at: number) {
+    bases(store, scope).put("copy", closed(value), at, "synced copy");
   }
 
-  export function dropBase(store: Ledger, scope: string, at: number, which: readonly Name[] = names) {
-    for (const name of which) if (bases(store, scope).find(name)) bases(store, scope).erase(name, at);
+  export function landedUpload(store: Ledger, scope: string, marks: readonly string[], since: number): Base | undefined {
+    const landed = uploads(store, scope).list().filter(item => marks.includes(item.mark) && item.seen > since).sort((a, b) => b.seen - a.seen);
+    return landed.length ? opened(landed[0]) : undefined;
+  }
+
+  export function expectUpload(store: Ledger, scope: string, value: Base, at: number) {
+    uploads(store, scope).put(value.mark, closed(value), at, "upload started");
+    for (const item of uploads(store, scope).list().slice(0, -inFlight)) uploads(store, scope).erase(item.mark, at);
+  }
+
+  export function settleUploads(store: Ledger, scope: string, sequence: number, at: number) {
+    for (const item of uploads(store, scope).list()) if (item.seen <= sequence) uploads(store, scope).erase(item.mark, at);
+  }
+
+  export function dropBase(store: Ledger, scope: string, at: number) {
+    if (bases(store, scope).find("copy")) bases(store, scope).erase("copy", at);
+    settleUploads(store, scope, Infinity, at);
   }
 
   const about = S.Struct({ contactId: S.String });
   // spec/engine/sync.md, "Changes made on both sides are merged"
   export function forgetInBase(store: Ledger, scope: string, contactId: string, at: number) {
-    for (const name of names) {
-      const base = baseOf(store, scope, name);
-      if (!base) continue;
-      setBase(store, scope, name, { ...base, rows: base.rows.map(([place, collection, key, value]): Row =>
-        [place, collection, key, key === contactId || S.is(about)(value) && value.contactId === contactId ? null : value]) }, at);
-    }
+    const without = (base: Base): Base => ({ ...base, rows: base.rows.map(([place, collection, key, value]): Row =>
+      [place, collection, key, key === contactId || S.is(about)(value) && value.contactId === contactId ? null : value]) });
+    const copy = baseOf(store, scope);
+    if (copy) setBase(store, scope, without(copy), at);
+    for (const item of uploads(store, scope).list()) uploads(store, scope).put(item.mark, closed(without(opened(item))), at, "synced copy");
   }
 }
-export { baseOf, dropBase, forgetInBase, setBase, type Base } from impl;
+export { baseOf, dropBase, expectUpload, forgetInBase, landedUpload, setBase, settleUploads, type Base } from impl;

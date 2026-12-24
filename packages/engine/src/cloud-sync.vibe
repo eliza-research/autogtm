@@ -2,7 +2,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { agreementHolds, mayJoin, maySendShared, ownerChange, removalHeld, shownKey } from "../gen/engine__sync.ts";
-  import { baseOf, dropBase, setBase } from "./cloud-base.vibe";
+  import { baseOf, dropBase, expectUpload, landedUpload, setBase, settleUploads } from "./cloud-base.vibe";
   import { cloudId, defaultServer, digest, dropAccess, hasAccess, newId, newKey, newOwner, open, proof, readAccess, saveAccess, seal,
     secretKey, serverOrigin, type Access } from "./cloud-code.vibe";
   import { cloudLink, cloudLinks, type CloudLink } from "./cloud-link.vibe";
@@ -45,7 +45,7 @@ module impl {
   };
   const gone = "The server has no shared project for this ID and key. It may have been deleted, or its key replaced. Your own records are unchanged";
   const answers: Readonly<Record<number, string>> = {
-    400: "The upload did not arrive whole. Sync again", 404: gone, 413: "This project is over the 16 MiB a shared copy can hold",
+    400: "The upload did not arrive whole. Sync again", 404: gone, 409: "Other uploads of this project are still arriving. Try again in two minutes", 413: "This project is over the 16 MiB a shared copy can hold",
     429: "This project synced too often today. Try again tomorrow or use your own server",
     507: "The server is not taking more right now. Try tomorrow or use your own server",
   };
@@ -118,7 +118,8 @@ module impl {
   const upload = (cloud: string, access: Access, copy: Snapshot, headers: Record<string, string>, key = access.key) => {
     const sealed = seal(key, cloud, copy);
     requireThat(sealed.byteLength <= copyLimit, "This project is over the 16 MiB a shared copy can hold");
-    return call(access.server, cloud, access.key, "PUT", headers, sealed);
+    const owner: Record<string, string> = access.owner && !headers["if-none-match"] ? { "autogtm-owner": proof(access.owner, access.server, cloud) } : {};
+    return call(access.server, cloud, access.key, "PUT", { ...owner, ...headers }, sealed);
   };
 
   // spec/engine/sync.md, "The records of a project are shared and private machine state is not"
@@ -148,9 +149,9 @@ module impl {
 
   // spec/engine/sync.md, "Changes made on both sides are merged"
   function agreement(w: Workspace, productId: string, link: CloudLink, there: Snapshot, here: readonly Row[]): Agreement {
-    const pending = baseOf(w.store, productId, "pending");
-    const landed = pending && there.marks.includes(pending.mark) ? pending : undefined;
-    const base = landed ?? baseOf(w.store, productId, "copy");
+    const copy = baseOf(w.store, productId);
+    const landed = landedUpload(w.store, productId, there.marks, copy && there.marks.includes(copy.mark) ? copy.seen : -1);
+    const base = landed ?? copy;
     const trusted = !!base && agreementHolds(there.marks.includes(base.mark), base.seen, there.sequence);
     if (trusted) return { trusted, rows: base.rows, stamp: landed ? landed.mark : link.stamp };
     const present = new Set(here.map(address));
@@ -166,37 +167,42 @@ module impl {
     S.is(S.Struct({ contactId: S.String }))(value) ? value.contactId : undefined;
 
   // spec/engine/sync.md, "Changes made on both sides are merged"
-  function withoutForgotten(w: Workspace, productId: string, agreed: readonly Row[], here: readonly Row[], there: readonly Row[]) {
-    const { suppressed } = w.tables(productId);
+  function withoutForgotten(w: Workspace, productId: string, sender: boolean, agreed: readonly Row[], here: readonly Row[], there: readonly Row[]) {
+    const { forgotten, suppressed } = w.tables(productId);
     const known = new Set(agreed.map(address));
     const people = (rows: readonly Row[]) => rows.filter(item => item[0] === "project" && item[1] === "contact" && !known.has(address(item)));
     const [mine, theirs] = [people(here), people(there)];
     const both = new Set(mine.map(address).filter(key => theirs.some(item => address(item) === key)));
-    const lost = new Set([...mine, ...theirs].filter(item => !both.has(address(item)) && S.is(person)(item[3]) &&
+    const reused = sender ? theirs.filter(item => !both.has(address(item)) && forgotten(item[2])).map(item => item[2]) : [];
+    const lost = new Set([...reused, ...[...mine, ...sender ? theirs : []].filter(item => !both.has(address(item)) && S.is(person)(item[3]) &&
       knownRoutes(item[3].profiles).some(key => {
         const stop = suppressed.find(key);
         return stop?.reason === "erased" || !!stop?.erased;
-      })).map(item => item[2]));
+      })).map(item => item[2])]);
     const keep = (item: Row) => item[0] !== "project" || !lost.has(item[1] === "contact" ? item[2] : contactOf(item) ?? "");
-    return lost.size ? { here: here.filter(keep), there: there.filter(keep) } : { here, there };
+    return { here: here.filter(keep), there: there.filter(keep), reused, lost: mine.map(item => item[2]).filter(key => lost.has(key)) };
   }
 
   function planFor(w: Workspace, productId: string, link: CloudLink, there: Snapshot, { choice, recover }: Turn) {
     const held = localRows(w, productId, there.rows);
     const agreed = agreement(w, productId, link, there, held);
-    const { here, there: offered } = withoutForgotten(w, productId, agreed.rows, held, there.rows);
-    const present = new Set(here.map(address));
     const sender = link.role === "sender" || recover;
+    const { here, there: offered, reused, lost: forgotten } = withoutForgotten(w, productId, sender, agreed.rows, held, there.rows);
+    const present = new Set(here.map(address));
     const erased = w.store.db.prepare("SELECT 1 FROM events WHERE scope=? AND collection=? AND key=? LIMIT 1");
     const merge = (base: readonly Row[]) => mergeCopies(sender, base, here, offered,
       recover ? { ahead: agreed.trusted, known: at => present.has(address(at)) || !erased.get(productId, at[1], at[2]) } : undefined);
     let plan = merge(agreed.rows);
     if (choice === "keep" && plan.removals.length) {
       const tables = w.tables(productId);
-      const lost = new Set(plan.removals.filter(item => item[1] !== "contact" || !isSuppressed(tables, tables.contacts.get(item[2]).profiles)).map(address));
+      const stopped = new Set(plan.removals.filter(item => item[1] === "contact" && isSuppressed(tables, tables.contacts.get(item[2]).profiles)).map(item => item[2]));
+      const lost = new Set(plan.removals.filter(item => kindOf(item[0], item[1]) === "working" &&
+        !stopped.has(item[1] === "contact" ? item[2] : contactOf(item) ?? "")).map(address));
       plan = merge(agreed.rows.filter(item => !lost.has(address(item))));
     }
-    return { plan, trusted: agreed.trusted, stamp: agreed.stamp, total: held.length };
+    plan.conflicts.push(...reused.map(key => "contact " + key));
+    const waited = new Set(agreed.rows.filter(item => item[1] === "contact" && item[3] === null).map(item => item[2]));
+    return { plan, trusted: agreed.trusted, stamp: agreed.stamp, total: held.length, waited, forgotten: recover ? forgotten : [] };
   }
 
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
@@ -252,21 +258,22 @@ module impl {
   }
 
   // spec/engine/sync.md, "Changes made on both sides are merged"
-  function forgetRemoved(w: Workspace, productId: string, plan: Plan) {
+  function forgetRemoved(w: Workspace, productId: string, people: readonly string[]) {
     const tables = w.tables(productId);
     const waiting: Row[] = [];
-    for (const item of plan.removals.filter(removal => removal[1] === "contact")) {
-      if (relatedActions(tables, productId, item[2], tables.contacts.get(item[2]).profiles).some(reserved)) waiting.push([item[0], item[1], item[2], null]);
-      else w.run(productId, "forget", { id: item[2] });
+    for (const id of people) {
+      if (relatedActions(tables, productId, id, tables.contacts.get(id).profiles).some(reserved)) waiting.push(["project", "contact", id, null]);
+      else w.run(productId, "forget", { id });
     }
     return waiting;
   }
 
-  function affected(rows: readonly Row[], plan: Plan) {
-    const people = new Set(plan.removals.filter(item => item[1] === "contact").map(item => item[2]));
-    const removed = new Set(plan.removals.map(address));
+  function affected(rows: readonly Row[], plan: Plan, waited: ReadonlySet<string>) {
+    const removals = plan.removals.filter(item => !waited.has(item[1] === "contact" ? item[2] : contactOf(item) ?? ""));
+    const people = new Set(removals.filter(item => item[1] === "contact").map(item => item[2]));
+    const removed = new Set(removals.map(address));
     const about = S.Struct({ contactId: S.String });
-    return plan.removals.length + rows.filter(item => !removed.has(address(item)) && item[0] === "project" &&
+    return removals.length + rows.filter(item => !removed.has(address(item)) && item[0] === "project" &&
       (people.has(item[2]) || S.is(about)(item[3]) && people.has(item[3].contactId))).length;
   }
 
@@ -311,12 +318,13 @@ module impl {
       const first = planFor(w, productId, link, copy, turn);
       // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
       requireThat(!sender || turn.recover || first.trusted && first.stamp === copy.stamp, older);
-      const count = affected(localRows(w, productId, copy.rows), first.plan);
+      const count = affected(localRows(w, productId, copy.rows), first.plan, first.waited);
       requireThat(!removalHeld(count, link.removed, first.total, turn.choice === "keep" ? 0 : turn.choice), "This sync would remove " +
         String(count) + " of " + String(first.total) + " records here, after " + String(link.removed) + " since you last confirmed. " +
         "New opt-outs were kept and nothing else changed. To go on, " + (turn.recover ? "use send-here" : "sync") + " with removals set to " +
         String(count) + ", or to keep to put them back");
-      const waiting = sender ? forgetRemoved(w, productId, first.plan) : [];
+      const waiting = sender ? forgetRemoved(w, productId,
+        [...first.plan.removals.filter(item => item[1] === "contact").map(item => item[2]), ...first.forgotten]) : [];
       const waits = new Set(waiting.map(address));
       const { plan } = planFor(w, productId, link, copy, turn);
       const failed = apply(w, productId, { ...plan, removals: plan.removals.filter(item => !waits.has(address(item))) }, at);
@@ -328,32 +336,33 @@ module impl {
       const refused = sender ? failed : copy.refused.filter(item => rows.some(entry => entry[1] === "action" && entry[2] === item.id));
       const received = plan.writes.length + plan.drafts.length - failed.length;
       const removed = count > 0 && turn.choice === count || turn.choice === "keep" ? 0 : link.removed + count;
+      const changed = turn.recover || turn.stamp && sender || !rowsMatch(rows, copy.rows) || sender && fingerprint(refused) !== fingerprint(copy.refused);
       if (!turn.recover) {
-        setBase(w.store, productId, "copy", { rows: [...copy.rows, ...waiting], mark: copy.marks[0], seen: copy.sequence }, at);
-        dropBase(w.store, productId, at, ["pending"]);
-        saveLink(w, productId, { version, seen: copy.sequence, mark: copy.marks[0], stamp: copy.stamp, syncedAt: at, removed }, at);
+        setBase(w.store, productId, { rows: [...copy.rows, ...waiting], mark: copy.marks[0], seen: copy.sequence }, at);
+        settleUploads(w.store, productId, copy.sequence, at);
+        saveLink(w, productId, { version, seen: copy.sequence, mark: copy.marks[0], stamp: copy.stamp, removed, ...(changed ? {} : { syncedAt: at }) }, at);
       }
       const mark = newId();
-      const changed = turn.recover || turn.stamp && sender || !rowsMatch(rows, copy.rows) || sender && fingerprint(refused) !== fingerprint(copy.refused);
       const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: copy.sequence + 1,
         marks: [mark, ...copy.marks].slice(0, markLimit), stamp: sender ? mark : copy.stamp, refused, rows };
-      if (changed) setBase(w.store, productId, "pending", { rows: [...rows, ...waiting], mark, seen: body.sequence }, at);
-      return { changed, body, waiting, cloud: link.cloud, result: { received, removed: count, refused, conflicts: plan.conflicts,
+      if (changed) expectUpload(w.store, productId, { rows: [...rows, ...waiting], mark, seen: body.sequence }, at);
+      return { changed, body, waiting, cloud: link.cloud, base: turn.recover ? start.version : version, result: { received, removed: count, refused, conflicts: plan.conflicts,
         waiting: waiting.map(item => item[2]) } };
     });
     if (!merged) return;
-    const { body, cloud, waiting, result } = merged;
+    const { base, body, cloud, waiting, result } = merged;
     if (!merged.changed) return { ...result, sent: false };
     const response = await upload(cloud, access, body, { "if-match": '"' + version + '"' });
     if (response.status === 412) return void await response.body?.cancel();
     if (!response.ok) return refusal(response);
     const stored = versionOf(response);
     w.store.transaction(() => {
+      if (linkOf(w, productId)?.version !== base) return;
       const at = w.now();
-      setBase(w.store, productId, "copy", { rows: [...body.rows, ...waiting], mark: body.marks[0], seen: body.sequence }, at);
-      dropBase(w.store, productId, at, ["pending"]);
-      saveLink(w, productId, { version: stored, seen: body.sequence, mark: body.marks[0], stamp: body.stamp,
-        ...(turn.recover ? { role: "sender" as const, binding: dispatchBinding(w.store, productId), syncedAt: at, removed: 0 } : {}) }, at);
+      setBase(w.store, productId, { rows: [...body.rows, ...waiting], mark: body.marks[0], seen: body.sequence }, at);
+      settleUploads(w.store, productId, turn.recover ? Infinity : body.sequence, at);
+      saveLink(w, productId, { version: stored, seen: body.sequence, mark: body.marks[0], stamp: body.stamp, syncedAt: at,
+        ...(turn.recover ? { role: "sender" as const, binding: dispatchBinding(w.store, productId), removed: 0 } : {}) }, at);
     });
     return { ...result, sent: true };
   }
@@ -419,7 +428,7 @@ module impl {
       await response?.body?.cancel();
       const cleared = await call(access.server, cloud, owner, "DELETE").catch(() => undefined);
       await cleared?.body?.cancel();
-      requireThat(cleared && (cleared.ok || cleared.status === 404),
+      requireThat(cleared && (cleared.ok || response && cleared.status === 404),
         "The server did not answer. An encrypted copy that nobody else can open may be on it. Share the project again");
       dropAccess(cloud);
       throw new Error("The server could not take the project. Nothing is shared. Try again in a moment");
@@ -432,7 +441,7 @@ module impl {
     w.store.transaction(() => {
       const at = w.now();
       requireThat(!linkOf(w, productId), "This project was shared twice at once. Ask for its key instead");
-      setBase(w.store, productId, "copy", { rows, mark, seen: 1 }, at);
+      setBase(w.store, productId, { rows, mark, seen: 1 }, at);
       cloudLinks(w.store, productId).put("link", { cloud, server: access.server, role: "sender", binding: dispatchBinding(w.store, productId),
         version, seen: 1, mark, stamp: mark, syncedAt: at, removed: 0 }, at, "project shared");
     });
@@ -468,7 +477,7 @@ module impl {
         return false;
       }
       apply(w, productId, { ...mergeCopies(false, [], stopRows(w), copy.rows), removals: [] }, at);
-      setBase(w.store, productId, "copy", { rows: copy.rows, mark: copy.marks[0], seen: copy.sequence }, at);
+      setBase(w.store, productId, { rows: copy.rows, mark: copy.marks[0], seen: copy.sequence }, at);
       cloudLinks(w.store, productId).put("link", { cloud: input.id, server: access.server, role: "member", binding: dispatchBinding(w.store, productId),
         version, seen: copy.sequence, mark: copy.marks[0], stamp: copy.stamp, syncedAt: at, removed: 0 }, at, "project joined");
       return true;
@@ -504,7 +513,7 @@ module impl {
       const mark = newId();
       const link = cloudLinks(w.store, productId).get("link");
       requireThat(!copy || copy.stamp === link.stamp, older);
-      const agreed = baseOf(w.store, productId, "copy")?.rows ?? [];
+      const agreed = baseOf(w.store, productId)?.rows ?? [];
       const waiting = agreed.filter(item => item[1] === "contact" && item[3] === null);
       const waits = new Set(waiting.map(item => item[2]));
       const rows = copy?.rows ?? w.store.snapshot(() => localRows(w, productId)).filter(item =>
@@ -512,11 +521,11 @@ module impl {
       const base = { rows: copy ? agreed : [...rows, ...waiting], mark, seen: (copy?.sequence ?? link.seen) + 1 };
       const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: (copy?.sequence ?? link.seen) + 1,
         marks: [mark, ...(copy?.marks ?? [link.mark])].slice(0, markLimit), stamp: mark, refused: copy?.refused ?? [], rows };
-      const next = newKey();
+      const next = access.next ?? newKey();
       saveAccess(held.cloud, { ...access, next });
-      w.store.transaction(() => { setBase(w.store, productId, "pending", base, w.now()); });
+      w.store.transaction(() => { expectUpload(w.store, productId, base, w.now()); });
       const response = await upload(held.cloud, access, body, { "if-match": '"' + version + '"',
-        "autogtm-owner": proof(access.owner, access.server, held.cloud), "autogtm-access": digest(proof(next, access.server, held.cloud)) }, next);
+        "autogtm-access": digest(proof(next, access.server, held.cloud)) }, next);
       if (response.status === 412) {
         await response.body?.cancel();
         continue;
@@ -525,9 +534,10 @@ module impl {
       const stored = versionOf(response);
       saveAccess(held.cloud, { server: access.server, owner: access.owner, key: next });
       w.store.transaction(() => {
+        if (linkOf(w, productId)?.version !== link.version) return;
         const at = w.now();
-        setBase(w.store, productId, "copy", base, at);
-        dropBase(w.store, productId, at, ["pending"]);
+        setBase(w.store, productId, base, at);
+        settleUploads(w.store, productId, body.sequence, at);
         saveLink(w, productId, { version: stored, stamp: mark, seen: body.sequence, mark }, at);
       });
       return invitation(w, productId);
@@ -592,5 +602,17 @@ module impl {
   export async function syncAfterSending(w: Workspace, productId: string) {
     if (activeLink(w, productId)?.role === "sender") await syncProject(w, productId).catch(() => undefined);
   }
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export async function whileSending<T>(w: Workspace, productId: string, work: () => T | Promise<T>) {
+    await syncBeforeSending(w, productId);
+    try { return await work(); }
+    finally { await syncAfterSending(w, productId); }
+  }
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export async function syncSenders(w: Workspace, fresh: number) {
+    for (const productId of products(w)) await syncBeforeSending(w, productId, fresh).catch(() => undefined);
+  }
 }
-export { joinProject, syncAfterSending, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus, syncStatusAll } from impl;
+export { joinProject, syncAfterSending, syncAll, syncBeforeSending, syncCommand, syncProject, syncSenders, syncStatus, syncStatusAll, whileSending } from impl;

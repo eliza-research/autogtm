@@ -312,13 +312,17 @@ module impl {
       workspace.tables(key);
       if (tools) return await (await import("./prospecting-tools.vibe")).serveProspecting(workspace, key);
       if (command === "prospect-sync") return (await import("./prospect-sync.vibe")).prospectSync(workspace, key, value);
-      if (command === "prospect-social" && S.is(S.Struct({ op: S.Literal("review") }))(value) ||
-        command === "apollo-companies" && S.is(S.Struct({ reviewer: S.String }))(value)) {
-        await (await import("./cloud-sync.vibe")).syncBeforeSending(workspace, key);
+      const run = async (sends: boolean, work: () => unknown) =>
+        sends ? await (await import("./cloud-sync.vibe")).whileSending(workspace, key, work) : await work();
+      if (command === "prospect-social") {
+        const { prospectSocial } = await import("./prospect-social.vibe");
+        return await run(S.is(S.Struct({ op: S.Literal("review") }))(value), () => prospectSocial(workspace, key, value));
       }
-      if (command === "prospect-social") return await (await import("./prospect-social.vibe")).prospectSocial(workspace, key, value);
       if (command === "instantly") return await (await import("./instantly.vibe")).instantly(workspace, key, value);
-      if (command === "apollo-companies") return await (await import("./apollo-companies.vibe")).apolloCompanies(workspace, key, value);
+      if (command === "apollo-companies") {
+        const { apolloCompanies } = await import("./apollo-companies.vibe");
+        return await run(S.is(S.Struct({ reviewer: S.String }))(value), () => apolloCompanies(workspace, key, value));
+      }
       return (await import("./prospecting.vibe")).prospecting(workspace, key, value);
     } finally { workspace.close(); }
   }
@@ -350,12 +354,9 @@ module impl {
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
   async function closeAfter(w: Workspace, command: string, first: string | undefined, second: string | undefined) {
     try {
-      if (sending(command, second) || command === "apply" && second !== undefined && second !== "-" && applies(json(second))) {
-        await (await import("./cloud-sync.vibe")).syncAfterSending(w, productOf(command, first));
-      }
+      if (sending(command, second)) await (await import("./cloud-sync.vibe")).syncAfterSending(w, productOf(command, first));
     } finally { w.close(); }
   }
-  const applies = S.is(S.Struct({ op: S.Literals(["run", "tick"]) }));
   const sendsNothing = S.is(S.Union([S.Struct({ op: S.Literals(["record", "scan", "metrics"]) }), S.Struct({ previewOnly: S.Literal(true) }),
     S.Struct({ intent: S.Literal("recover") })]));
   const sending = (command: string, input?: string) =>
@@ -1012,14 +1013,14 @@ module impl {
     const w = new Workspace(file, simulated, undefined, snapshot ? "snapshot" : undefined);
     try {
       // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
-      if (S.is(S.Struct({ dryRun: S.Literal(false) }))(value)) await (await import("./cloud-sync.vibe")).syncBeforeSending(w, key);
       const run = runner ? (await import("./cua-runner.vibe")).cuaRunnerCommand
         : (await import("./meta-network.vibe")).metaNetworkCommand;
-      return privateResult(out, publish => {
+      const work = () => privateResult(out, publish => {
         const result = run(w, key, value, { publish });
         if (snapshot) publish?.(result);
         return result;
       });
+      return S.is(S.Struct({ dryRun: S.Literal(false) }))(value) ? await (await import("./cloud-sync.vibe")).whileSending(w, key, work) : work();
     } finally {
       w.close();
     }

@@ -298,6 +298,103 @@ module t {
     await expect(syncCommand(office.w, brief.id, { op: "leave" })).rejects.toThrow("delete the shared copy");
   });
 
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  test("the sending copy knows its own marks when uploads overlap, arrive late or never arrive", async () => {
+    const { office } = await sharedSetting();
+    const real = globalThis.fetch;
+    const late: (() => Promise<Response>)[] = [];
+    const held = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (init?.method !== "PUT") return real(input, init);
+      late.push(() => real(input, init));
+      return Promise.reject(new TypeError("timed out"));
+    });
+    await office.on(w => syncBeforeSending(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    office.w.run(brief.id, "advance", { milliseconds: 600_001 });
+    for (let count = 0; count < 2; count++) await expect(office.on(w => syncBeforeSending(w, brief.id))).rejects.toThrow("may have received");
+    held.mockRestore();
+    expect((await late[0]()).status).toBe(200);
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ synced: true });
+    let nested = false;
+    const slow = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const answer = await real(input, init);
+      if (init?.method === "PUT" && !nested) {
+        nested = true;
+        await syncBeforeSending(office.w, brief.id);
+      }
+      return answer;
+    });
+    await office.on(w => syncBeforeSending(w, brief.id));
+    slow.mockRestore();
+    expect(nested).toBe(true);
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ synced: true, sent: false });
+  });
+
+  // spec/app/sync.md, "The free server has limits"
+  // spec/engine/sync.md, "Only the owner can change the key or delete the shared copy"
+  test("a member who uses up the uploads stops neither the owner's syncs nor a new key, and an interrupted new key is not lost", async () => {
+    const { server, office, laptop, code } = await sharedSetting();
+    laptop.w.run(brief.id, "contact", person("linus", "linus@employer.example"));
+    const slot = server.db.prepare("INSERT INTO uploads(id, project, owner, bytes, started) VALUES(?, ?, '', 1, ?)");
+    for (let count = 0; count < 4; count++) slot.run("slow" + String(count), code.id, Date.now());
+    await expect(laptop.on(w => syncProject(w, brief.id))).rejects.toThrow("two minutes");
+    server.db.exec("DELETE FROM uploads");
+    server.db.prepare("INSERT OR REPLACE INTO starts(day, source, total) VALUES(?, ?, 2000)").run(Math.floor(Date.now() / 86_400_000), code.id);
+    await expect(laptop.on(w => syncProject(w, brief.id))).rejects.toThrow("too often today");
+    office.w.run(brief.id, "contact", person("grace", "grace@employer.example"));
+    const real = globalThis.fetch;
+    let first: (() => Promise<Response>) | undefined;
+    await office.on(w => syncProject(w, brief.id));
+    const lossy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (init?.method !== "PUT") return real(input, init);
+      if (!first) {
+        first = () => real(input, init);
+        throw new TypeError("connection reset");
+      }
+      await first();
+      return real(input, init);
+    });
+    await expect(office.on(w => syncCommand(w, brief.id, { op: "new-key" }))).rejects.toThrow("may have received");
+    await expect(office.on(w => syncCommand(w, brief.id, { op: "new-key" }))).rejects.toThrow("no shared project");
+    lossy.mockRestore();
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ synced: true });
+    await expect(laptop.on(w => syncProject(w, brief.id))).rejects.toThrow("no shared project");
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("someone forgotten in another project keeps their history here, and a forgotten person's ID and records do not return", async () => {
+    const { server, office, laptop } = await sharedSetting();
+    laptop.w.create({ brief: { ...brief, id: "other-lab" } });
+    laptop.w.run("other-lab", "contact", person("grace", "grace@employer.example"));
+    office.w.run(brief.id, "contact", person("grace", "grace@employer.example"));
+    await office.on(w => syncProject(w, brief.id));
+    laptop.w.run("other-lab", "forget", { id: "grace" });
+    await laptop.on(w => syncProject(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    for (const { w } of [office, laptop]) {
+      expect(w.tables(brief.id).contacts.find("grace")).toBeDefined();
+      expect(isSuppressed(w.tables(brief.id), { email: "grace@employer.example" })).toBe(true);
+    }
+    approved(office, "invite");
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    office.w.run(brief.id, "forget", { id: "ada" });
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncCommand(w, brief.id, { removals: "keep" }));
+    expect(laptop.w.store.db.prepare("SELECT collection FROM documents WHERE scope=? AND data LIKE '%ada%'").all(brief.id)).toEqual([]);
+    const { home } = laptop;
+    const later = new Workspace(join(home, "later.sqlite"));
+    onTestFinished(() => { later.close(); });
+    later.startClock(start);
+    const status = office.on(w => syncStatus(w, brief.id, true));
+    if (!status.shared) throw new Error("Expected a shared project");
+    await laptop.on(() => joinProject(later, { id: status.id, key: status.key, server: server.origin }));
+    later.run(brief.id, "contact", person("ada", "other@employer.example"));
+    await laptop.on(() => syncProject(later, brief.id));
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ keptTheSendingCopy: ["contact ada"] });
+    expect(office.w.tables(brief.id).contacts.find("ada")).toBeUndefined();
+  });
+
   // spec/engine/sync.md, "Changes made on both sides are merged"
   test("an upload whose answer was lost is recognised, and someone forgotten before the next sync stays forgotten", async () => {
     const { office, laptop } = await sharedSetting();
@@ -354,6 +451,7 @@ module t {
     expect(isSuppressed(tables, { email: "ada@employer.example" })).toBe(true);
     expect(tables.contacts.find("ada")).toBeDefined();
     expect(await laptop.on(w => syncProject(w, brief.id))).toMatchObject({ refusedDrafts: [{ id: "later" }] });
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ removed: 0, reconcileBeforeForgetting: ["ada"] });
     expect(laptop.w.tables(brief.id).actions.get("later").state.phase).toBe("Draft");
     expect(laptop.w.tables(brief.id).contacts.find("ada")).toBeUndefined();
     office.w.store.transaction(() => settle(tables, { id: "invite", outcome: "confirmed", evidence: "In Sent", reviewer: "sam" }, office.w.now()));
@@ -413,6 +511,10 @@ module t {
     const opening = (stage: string): Row => at("opening", "job", { id: "job", state: { stage, claimed: stage === "Submitting" } });
     const credit = (status: string): Row => at("credit", "c", { status });
     const known = () => true;
+    const met = at("acquisition-contact", "met", { name: "Someone" });
+    const sent = (erased: boolean) => at("action", "a", { state: { phase: "Confirmed" }, ...(erased ? { erased } : {}) });
+    expect(mergeCopies(true, [at("acquisition-contact", "met", null)], [met, sent(false)], [sent(true)], { ahead: true, known }))
+      .toMatchObject({ removals: [met], upload: [sent(true)] });
     const restored = mergeCopies(true, [], [opening("Ready"), credit("reserved")], [opening("Submitting"), credit("charged")], { ahead: true, known });
     expect(restored.upload).toEqual([at("opening", "job", { id: "job", state: { stage: "Uncertain", claimed: false } }), credit("charged")]);
     expect(mergeCopies(true, [], [opening("Submitted")], [opening("Ready")], { ahead: true, known }).upload).toEqual([opening("Submitted")]);

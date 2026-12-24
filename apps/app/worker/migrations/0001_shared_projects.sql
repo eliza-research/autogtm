@@ -18,6 +18,7 @@ CREATE TABLE chunks (
 CREATE TABLE uploads (
   id TEXT PRIMARY KEY,
   project TEXT NOT NULL,
+  owner TEXT NOT NULL,
   bytes INTEGER NOT NULL,
   started INTEGER NOT NULL
 ) STRICT;

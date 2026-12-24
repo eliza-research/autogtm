@@ -43,9 +43,11 @@ Check lawAnUnprovenUploadIsRefused(known of boolean, latest of boolean) when upl
 ### The free server has limits
 
 A copy can hold 16 MiB. One network address can start ten projects a day, and one project can be uploaded two
-thousand times a day, with a separate allowance for its owner so nobody else can use it up. Uploads still arriving
-count towards what the database holds. When it holds 8 GB, new projects are refused and a project may grow by at
-most 1 MiB in one upload. At 9 GB no project may grow. A project that does not grow always syncs.
+thousand times a day, with a separate allowance for its owner so nobody else can use it up. Uploads still
+arriving count towards what the database holds. When it holds 8 GB, new projects are refused and a project may
+grow by at most 1 MiB in one upload. From 9 GB a project may grow by at most 4 KiB in one upload, enough to mark
+a send. At 9.5 GB no project may grow. A project that does not grow always syncs. An upload that has not
+finished after two minutes is dropped.
 
 ```rules
 Check copyFits(bytes of integer) when bytes is greater than 0 and bytes is at most 16777216.
@@ -55,12 +57,16 @@ Check mayStart(startedToday of integer, held of integer) when startedToday is le
 Check mayUpload(uploadedToday of integer) when uploadedToday is less than 2000.
 
 Check mayGrow(before of integer, after of integer, held of integer) when after is at most before or held is less than 8000000000 or
-  (after is at most before plus 1048576 and held is less than 9000000000).
+  (after is at most before plus 1048576 and held is less than 9000000000) or
+  (after is at most before plus 4096 and held is less than 9500000000).
 
 Check lawAFullServerKeepsSyncing(before of integer, held of integer) when mayGrow(before, before, held).
 
-Check lawAFullServerStopsGrowing(before of integer, held of integer) when held is at least 9000000000 implies
+Check lawAFullServerStopsGrowing(before of integer, held of integer) when held is at least 9500000000 implies
   not(mayGrow(before, before plus 1, held)).
+
+Check lawAFullServerStillMarksASend(before of integer, held of integer) when held is less than 9500000000 implies
+  mayGrow(before, before plus 4096, held).
 ```
 
 ### Only the owner code deletes a copy or replaces its key

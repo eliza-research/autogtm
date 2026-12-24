@@ -15,7 +15,7 @@ interface Project { access: string; owner: string; version: string; bytes: numbe
 
 const PART = 1024 * 1024;
 const DAY = 86_400_000;
-const HOUR = 3_600_000;
+const UPLOAD = 120_000;
 const digestPattern = /^[a-f0-9]{64}$/u;
 const headers = {
   "autogtm-sync": "1",
@@ -54,8 +54,8 @@ function source(request: Request) {
 
 async function sweep(db: Database, now: number) {
   await db.batch([
-    db.prepare("DELETE FROM chunks WHERE upload IN (SELECT id FROM uploads WHERE started<?)").bind(now - HOUR),
-    db.prepare("DELETE FROM uploads WHERE started<?").bind(now - HOUR),
+    db.prepare("DELETE FROM chunks WHERE upload IN (SELECT id FROM uploads WHERE started<?)").bind(now - UPLOAD),
+    db.prepare("DELETE FROM uploads WHERE started<?").bind(now - UPLOAD),
     db.prepare("DELETE FROM starts WHERE day<?").bind(Math.floor(now / DAY)),
   ]);
 }
@@ -134,11 +134,12 @@ async function put(db: Database, id: string, proof: string, request: Request) {
   if (project ? !mayGrow(project.bytes, bytes, bytes > project.bytes ? await held(db) : 0) : !await begin(db, request, now)) {
     return reply(507, "This server is not taking more right now. Try tomorrow or use your own server");
   }
-  const byOwner = !!replacement;
+  const byOwner = project ? project.owner === await sha256(owner) : true;
   if (project && !await counted(db, Math.floor(now / DAY), byOwner ? id + " owner" : id, mayUpload)) return reply(429, "This project synced too often today");
   const version = crypto.randomUUID();
-  const { meta } = await db.prepare("INSERT INTO uploads(id, project, bytes, started) SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM uploads WHERE project=?)<?")
-    .bind(version, id, bytes, now, id, byOwner ? 8 : 4).run();
+  const { meta } = await db.prepare("INSERT INTO uploads(id, project, owner, bytes, started) SELECT ?, ?, ?, ?, ? " +
+    "WHERE (SELECT count(*) FROM uploads WHERE project=? AND (owner<>'')=?)<4")
+    .bind(version, id, byOwner ? project?.owner ?? owner : "", bytes, now, id, byOwner ? 1 : 0).run();
   if (!meta.changes) return reply(409, "Other uploads of this project are still arriving");
   try {
     if (!await receive(db, request.body, version, bytes)) {
@@ -194,12 +195,15 @@ async function get(db: Database, id: string, proof: string) {
 // spec/app/sync.md, "Only the owner code deletes a copy or replaces its key"
 async function remove(db: Database, id: string, proof: string) {
   const project = await find(db, id);
-  if (!project || !ownerOnly(true, project.owner === proof)) return missing();
-  await db.batch([
-    db.prepare("DELETE FROM chunks WHERE upload=(SELECT version FROM projects WHERE id=?)").bind(id),
+  if (project && !ownerOnly(true, project.owner === proof)) return missing();
+  const removed = await db.batch([
+    db.prepare("DELETE FROM chunks WHERE upload IN (SELECT id FROM uploads WHERE project=? AND owner=?)").bind(id, proof),
+    db.prepare("DELETE FROM uploads WHERE project=? AND owner=?").bind(id, proof),
+    db.prepare("DELETE FROM chunks WHERE upload=(SELECT version FROM projects WHERE id=? AND owner=?)").bind(id, proof),
     db.prepare("INSERT INTO removed(id) SELECT id FROM projects WHERE id=? AND owner=?").bind(id, proof),
     db.prepare("DELETE FROM projects WHERE id=? AND owner=?").bind(id, proof),
   ]);
+  if (!removed.some(({ meta }) => meta.changes)) return missing();
   return Response.json({ deleted: true }, { headers });
 }
 

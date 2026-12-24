@@ -400,6 +400,7 @@ module impl {
       let selected: CuaNextActionRecord | undefined;
       let resumedFrom: CuaStoredStatus | null = null;
       const pausedActionIds: string[] = [];
+      const skipped: { projectId: string; reason: string }[] = [];
       for (const pid of targetProducts) {
         const actions = actionCollection(workspace, pid);
         const candidates = collectProjectCandidates(workspace, pid, now).filter(candidate =>
@@ -412,6 +413,7 @@ module impl {
           try { requireSendingCopy(workspace.tables(pid), now); }
           catch (error) {
             if (requestedProduct) throw error;
+            skipped.push({ projectId: pid, reason: error instanceof Error ? error.message : "Not ready" });
             continue;
           }
         }
@@ -454,7 +456,9 @@ module impl {
           pausedActionIds,
           reason: pausedActionIds.length > 0
             ? "Only paused CUA actions remain (pass resumePaused: true after clearing login/captcha/dialog/payment)"
-            : "No ready unfenced CUA actions available",
+            : skipped.length > 0 ? "No action was issued. " + skipped.map(item => item.projectId + ": " + item.reason).join(". ")
+              : "No ready unfenced CUA actions available",
+          ...(skipped.length ? { skippedProjects: skipped } : {}),
           packet: null,
         };
       }

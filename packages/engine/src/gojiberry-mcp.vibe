@@ -5,7 +5,7 @@ module impl {
   import { Schema as S } from "effect";
   import { researchAccountCommand } from "./account-research.vibe";
   import { ACCOUNT_ROSTER_TYPES, accountsCommand } from "./account-roster.vibe";
-  import { syncBeforeSending } from "./cloud-sync.vibe";
+  import { syncBeforeSending, syncSenders } from "./cloud-sync.vibe";
   import { wavesCommand } from "./company-waves.vibe";
   import { extendedInitialize } from "./assistant-tools.vibe";
   import { CUA_OUTCOME_STATUSES, nextActionCommand, recordOutcomeCommand } from "./cua-next-action.vibe";
@@ -539,7 +539,7 @@ module impl {
       if (name === "gtm_triage") return triageCommand(workspace, request);
       if (name === "gtm_activity") return activityCommand(workspace, request);
       // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
-      if (name === "gtm_next_action" && scope !== undefined) await syncBeforeSending(workspace, parse(id, scope), 300_000);
+      if (name === "gtm_next_action") await (scope === undefined ? syncSenders(workspace, 300_000) : syncBeforeSending(workspace, parse(id, scope), 300_000));
       return name === "gtm_next_action" ? nextActionCommand(workspace, request) : recordOutcomeCommand(workspace, request);
     }
     if (name === "gtm_projects") {

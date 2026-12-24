@@ -3,7 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { assertNoRosterSecrets } from "./account-roster.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import { companyWaveSchema } from "./company-waves.vibe";
   import type { Workspace } from "./engine.vibe";
   import { decode, parse, requireThat } from "./ledger.vibe";
@@ -789,6 +789,8 @@ module impl {
     if (input.op === "record") {
       return workspace.store.transaction(() => {
         requireThat(active(tables, productId), "Select an active project");
+        // spec/engine/sync.md, "Changes made on both sides are merged"
+        requireOwnWork(tables, "records its variant results");
         const now = workspace.now();
         const col = gepaVariantCollection(workspace, productId);
         const key = input.variant.trim();

@@ -16,7 +16,7 @@ module impl {
   } from "../gen/engine__applications.store.ts";
   import { planner, turnAway } from "./answers.vibe";
   import { active, requireOwnWork, requireSendingCopy } from "./authority.vibe";
-  import { syncBeforeSending } from "./cloud-sync.vibe";
+  import { syncBeforeSending, whileSending } from "./cloud-sync.vibe";
   import type { Workspace } from "./engine.vibe";
   import {
     AccountBrowserUnavailable, noApplicationForm, siteKind, type AccountBrowser, type FormPage, type FormSite, type Plan, type Planner, type Prepared, type Shown,
@@ -74,7 +74,7 @@ module impl {
     S.Struct({ op: S.Literal("status") }),
   ]);
   type AddInput = typeof addInput.Type;
-  type Store = ReturnType<typeof openingStore> & { operational(): boolean; fresh(within?: number): Promise<void>; sends(at: number): void };
+  type Store = ReturnType<typeof openingStore> & { operational(): boolean; fresh(within?: number): Promise<void>; sending<T>(work: () => Promise<T>): Promise<T>; sends(at: number): void };
   type Change = Partial<Pick<OpeningRow, "url" | "account" | "sentAt" | "sentBy" | "outcome" | "payCents" | "failures" | "evidence">> & { reason?: string | null };
   type Elsewhere = { id?: string; url?: string; employer?: string; role?: string; appliedAt?: number; kind?: "job" | "gig"; by?: string };
   export type Deps = { site?: FormSite; planner?: Planner; terminal?: boolean };
@@ -91,7 +91,7 @@ module impl {
   function storeOf(w: Workspace, productId: string): Store {
     w.tables(productId);
     return { ...openingStore(w.store, productId), operational: () => active(w.tables(productId), productId),
-      fresh: within => syncBeforeSending(w, productId, within), sends: at => { requireSendingCopy(w.tables(productId), at); } };
+      fresh: within => syncBeforeSending(w, productId, within), sending: work => whileSending(w, productId, work), sends: at => { requireSendingCopy(w.tables(productId), at); } };
   }
 
   // spec/engine/applications.md, "A site's human check goes to the owner and the click does not count for the day"
@@ -1255,7 +1255,7 @@ module impl {
       case "report": return write(at => {
         return { op: "report" as const, ...record(store, at, input, input.by === "browser" ? "a browser session" : "by the owner") };
       });
-      case "run": own(); await store.fresh(); return run(w, store, input.limit ?? 25, deps);
+      case "run": own(); return store.sending(() => run(w, store, input.limit ?? 25, deps));
       // spec/engine/applications.md, "Story: Run on the owner's schedule"
       case "schedule": return write(at => {
         const timeZone = input.timeZone ?? "UTC";
@@ -1270,7 +1270,7 @@ module impl {
         requireThat(next.fromHour < next.toHour, "Start the hours before they end");
         return { op: "schedule" as const, schedule: store.setSchedule(next, at, "schedule") };
       });
-      case "tick": own(); await store.fresh(); return tick(w, productId, store, input.limit ?? 25, deps);
+      case "tick": own(); return store.sending(() => tick(w, productId, store, input.limit ?? 25, deps));
       case "export": return { op: "export" as const, ...tracker(store) };
       case "settle": return write(at => {
         const row = move(store, input.id, { type: input.went ? "ownerSaysItWentThrough" : "ownerSaysItDidNot" }, at,

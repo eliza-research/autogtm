@@ -55,14 +55,15 @@ Check lawAnUnknownRecordStaysHere(privateState of boolean) when not(recordShared
 
 ### Changes made on both sides are merged
 
-Records are compared with the copy both sides last agreed on. A record changed on one side is taken from
-that side; a record changed on both is merged field by field, and where the same field differs the sending
-copy wins. An opportunity is taken whole from one side, so its stage, amount and history stay together. Two
-different people saved under the same ID are not mixed: the sending copy's is kept and the other is reported. A
-record removed on either side is removed on both, together with the follow-ups and opportunities of a removed
-person, so a forgotten person does not come back, and their ID is not used again in the project. A person with an unresolved delivery is forgotten once the
-delivery is reconciled. What both sides last agreed on is trusted only when the shared copy still descends from
-it. Otherwise a joined copy removes nothing, and the sending copy stops and asks.
+Records are compared with the copy both sides last agreed on. A record changed on one side is taken from that
+side; a record changed on both is merged field by field, and where the same field differs the sending copy
+wins. An opportunity, a site audit or a demand check is taken whole from one side, so its parts stay together.
+Two different people saved under the same ID are not mixed: the sending copy's is kept and the other is
+reported. A record removed on either side is removed on both, together with the follow-ups and opportunities
+of a removed person, so a forgotten person does not come back, and their ID is not used again in the project.
+Someone forgotten only in another project stays in this one, opted out. A person with an unresolved delivery
+is forgotten once the delivery is reconciled. What both sides last agreed on is trusted only when the shared
+copy still descends from it. Otherwise a joined copy removes nothing, and the sending copy stops and asks.
 
 ```rules
 Compute mergedRecord(agreed of boolean, here of boolean, there of boolean) returning string using
@@ -100,13 +101,13 @@ Check lawAnotherCopyCannotLiftAStop(otherCopy of boolean, agreed of boolean) whe
 
 ### Only the copy that shared a project sends its messages
 
-The computer that shared a project is its sending copy. A joined copy may change contacts, prospects and
-sales records, add new evidence and suggest drafts. It cannot approve or send, record permission to contact
-someone, prepare a campaign, submit an application, spend credits, connect an account, or change the brief or
-the limits. Leaving does not change that. The sending copy accepts only those records and drafts from the others,
-checks every suggested draft as if it were written there, and never accepts an approval or a change to the
-permission it recorded. A draft it refuses stays with the copy that suggested it, with the reason. Before a shared
-project sends, it must have received the latest opt-outs within ten minutes.
+The computer that shared a project is its sending copy. A joined copy may change contacts, prospects and sales
+records, add new evidence and suggest drafts. It cannot approve or send, record permission to contact someone,
+prepare a campaign, submit an application, spend credits, record copy results, connect an account, or change
+the brief or the limits. Leaving does not change that. The sending copy accepts only those records and drafts
+from the others, checks every suggested draft as if it were written there, and never accepts an approval or a
+change to the permission it recorded. A draft it refuses stays with the copy that suggested it, with the
+reason. Before a shared project sends, it must have received the latest opt-outs within ten minutes.
 
 Sending belongs to one database file. The shared copy is marked before each send and updated after it. A copied,
 moved or restored file therefore stops at its next sync and changes nothing. The computer with the owner code can

@@ -23,7 +23,8 @@ import { HqBoardView } from "./HqBoardView.tsx";
 import { HqCampaignsView } from "./HqCampaignsView.tsx";
 import { HqInboxView } from "./HqInboxView.tsx";
 import { HqNavRail } from "./HqNavRail.tsx";
-import { HqPeopleView } from "./HqPeopleView.tsx";
+import { HqPeopleView, type PeopleViewMode } from "./HqPeopleView.tsx";
+import { HqTodayView } from "./HqTodayView.tsx";
 import { HqTriageView } from "./HqTriageView.tsx";
 import { buildBoardCards } from "./board-helpers.ts";
 import {
@@ -97,6 +98,7 @@ function computeChannelCounts(
 function CleanHqMainContent({
   selection,
   projectId,
+  projectName,
   dbPath,
   simulated,
   messages,
@@ -107,6 +109,9 @@ function CleanHqMainContent({
   liveActivityLoading,
   accounts,
   assets,
+  totals,
+  portfolioPipeline,
+  peopleInitialMode,
   snapshot,
   resolvedPlaybooks,
   domains,
@@ -116,7 +121,10 @@ function CleanHqMainContent({
   crmSummary,
   crmLoading,
   onRefreshCrm,
+  onRefreshToday,
+  onOpenDeals,
   triageItems,
+  todayTriageItems,
   triageLoading,
   triageScope,
   busyKey,
@@ -140,6 +148,7 @@ function CleanHqMainContent({
 }: {
   selection: NavSelection;
   projectId: string;
+  projectName: string;
   dbPath: string;
   simulated: boolean;
   messages: ReturnType<typeof buildInboxMessages>;
@@ -150,6 +159,9 @@ function CleanHqMainContent({
   liveActivityLoading: boolean;
   accounts: AccountRosterEntry[];
   assets: readonly CreativeAsset[];
+  totals: { sent: number; delivered: number; replies: number };
+  portfolioPipeline: { open: number; achieved: number } | null;
+  peopleInitialMode: PeopleViewMode;
   snapshot: GojiberrySnapshot;
   resolvedPlaybooks: HqPlaybooksSnapshot;
   domains: DomainAuditItem[] | null;
@@ -159,7 +171,10 @@ function CleanHqMainContent({
   crmSummary: CrmSummaryResponse | null;
   crmLoading: boolean;
   onRefreshCrm: () => void;
+  onRefreshToday: () => void;
+  onOpenDeals: () => void;
   triageItems: InboxTriageItem[];
+  todayTriageItems: InboxTriageItem[];
   triageLoading: boolean;
   triageScope: "project" | "all";
   busyKey: string | null;
@@ -206,6 +221,30 @@ function CleanHqMainContent({
       />
     );
   }
+  if (selection.section === "today") {
+    return (
+      <HqTodayView
+        key={projectId}
+        projectId={projectId}
+        projectName={projectName}
+        simulated={simulated}
+        snapshot={snapshot}
+        crmSummary={crmSummary}
+        crmLoading={crmLoading}
+        messages={messages}
+        triageItems={todayTriageItems}
+        liveActivity={liveActivity}
+        totals={totals}
+        portfolioPipeline={portfolioPipeline}
+        busyKey={busyKey}
+        onApproveItem={onApproveGojiberryItem}
+        onSkipItem={onSkipGojiberryItem}
+        onNavigate={onNavigate}
+        onOpenDeals={onOpenDeals}
+        onRefresh={onRefreshToday}
+      />
+    );
+  }
   if (selection.section === "triage") {
     return (
       <HqTriageView
@@ -224,7 +263,16 @@ function CleanHqMainContent({
     );
   }
   if (selection.section === "people") {
-    return <HqPeopleView key={projectId} snapshot={snapshot} />;
+    return (
+      <HqPeopleView
+        key={`${projectId}:${peopleInitialMode}`}
+        snapshot={snapshot}
+        crmSummary={crmSummary}
+        crmLoading={crmLoading}
+        initialMode={peopleInitialMode}
+        onRefreshCrm={onRefreshCrm}
+      />
+    );
   }
   if (selection.section === "board") {
     return (
@@ -702,6 +750,7 @@ export function CleanHqConsole({
   onOpenClassic,
 }: CleanHqConsoleProps) {
   const [selection, setSelection] = useState<NavSelection>({ kind: "channel", channel: "all" });
+  const [peopleInitialMode, setPeopleInitialMode] = useState<PeopleViewMode>("contacts");
   const [theme, setTheme] = useState<HqThemeSetting>(() => readInitialTheme());
 
   const simulated = bootstrap.mode.simulated;
@@ -741,7 +790,10 @@ export function CleanHqConsole({
   });
   const triageNeedsReplyCount = projectTriageItems.filter((item) => item.status === "needs_reply").length;
   const messages = buildInboxMessages(snapshot, resolvedPlaybooks, simulated);
+  const pendingApprovalCount = messages.filter((msg) => msg.approvalItem?.status === "pending").length;
+  const todayCount = pendingApprovalCount + triageNeedsReplyCount;
   const peopleCount = buildPipelineRows(snapshot).length;
+  const portfolioRow = bootstrap.portfolio.rows.find((row) => row.product === projectId) ?? null;
   const boardActivityItems = liveActivityState.itemsForScope(triage.scope);
   const boardCount = buildBoardCards({
     projectId,
@@ -763,20 +815,41 @@ export function CleanHqConsole({
   };
 
   const handleSelectNav = (next: NavSelection) => {
+    if (next.kind === "workspace" && next.section === "people") {
+      setPeopleInitialMode("contacts");
+    }
     setSelection(next);
     if (next.kind === "workspace" && next.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
       void aux.loadDomains(false);
     }
-    if (next.kind === "workspace" && next.section === "agent") {
-      if (aux.meetings === null && !aux.meetingsLoading) void aux.loadMeetings();
+    if (next.kind === "workspace" && (next.section === "today" || next.section === "people" || next.section === "agent")) {
+      if (next.section === "agent" && aux.meetings === null && !aux.meetingsLoading) void aux.loadMeetings();
       if (!aux.crmByProject[projectId] && !aux.crmLoading) void aux.loadCrm(projectId);
     }
-    if (next.kind === "workspace" && (next.section === "triage" || next.section === "board") && !triage.loading) {
-      void triage.load(triage.scope, projectId);
+    if (
+      next.kind === "workspace" &&
+      (next.section === "today" || next.section === "triage" || next.section === "board") &&
+      !triage.loading
+    ) {
+      void triage.load(next.section === "today" ? "project" : triage.scope, projectId);
     }
-    if (next.kind === "workspace" && next.section === "board" && !liveActivityState.loading) {
-      void liveActivityState.refresh(triage.scope, projectId);
+    if (next.kind === "workspace" && (next.section === "today" || next.section === "board") && !liveActivityState.loading) {
+      void liveActivityState.refresh(next.section === "today" ? "project" : triage.scope, projectId);
     }
+  };
+
+  const handleOpenDeals = () => {
+    setPeopleInitialMode("deals");
+    setSelection({ kind: "workspace", section: "people" });
+    if (!aux.crmByProject[projectId] && !aux.crmLoading) {
+      void aux.loadCrm(projectId);
+    }
+  };
+
+  const handleRefreshToday = () => {
+    void aux.loadCrm(projectId);
+    void triage.load("project", projectId);
+    void liveActivityState.refresh("project", projectId);
   };
 
   const handleChangeBoardScope = (nextScope: "project" | "all") => {
@@ -803,6 +876,7 @@ export function CleanHqConsole({
         selectedProjectName={detail.name}
         selection={selection}
         channelCounts={channelCounts}
+        todayCount={todayCount}
         triageNeedsReplyCount={triageNeedsReplyCount}
         peopleCount={peopleCount}
         boardCount={boardCount}
@@ -819,8 +893,17 @@ export function CleanHqConsole({
           if (selection.kind === "workspace" && selection.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
             void aux.loadDomains(false);
           }
-          if (selection.kind === "workspace" && selection.section === "agent" && !aux.crmByProject[pid] && !aux.crmLoading) {
+          if (
+            selection.kind === "workspace" &&
+            (selection.section === "today" || selection.section === "people" || selection.section === "agent") &&
+            !aux.crmByProject[pid] &&
+            !aux.crmLoading
+          ) {
             void aux.loadCrm(pid);
+          }
+          if (selection.kind === "workspace" && selection.section === "today") {
+            if (!triage.loading) void triage.load("project", pid);
+            if (!liveActivityState.loading) void liveActivityState.refresh("project", pid);
           }
         }}
         onSelectNav={handleSelectNav}
@@ -850,6 +933,7 @@ export function CleanHqConsole({
         <CleanHqMainContent
           selection={selection}
           projectId={projectId}
+          projectName={detail.name}
           dbPath={bootstrap.dbPath}
           simulated={simulated}
           messages={messages}
@@ -860,6 +944,9 @@ export function CleanHqConsole({
           liveActivityLoading={liveActivityState.loading}
           accounts={accounts}
           assets={detail.assets}
+          totals={detail.totals}
+          portfolioPipeline={portfolioRow ? portfolioRow.pipeline : null}
+          peopleInitialMode={peopleInitialMode}
           snapshot={snapshot}
           resolvedPlaybooks={resolvedPlaybooks}
           domains={aux.domains}
@@ -869,7 +956,10 @@ export function CleanHqConsole({
           crmSummary={aux.crmByProject[projectId] ?? null}
           crmLoading={aux.crmLoading}
           onRefreshCrm={() => void aux.loadCrm(projectId)}
+          onRefreshToday={handleRefreshToday}
+          onOpenDeals={handleOpenDeals}
           triageItems={triage.items}
+          todayTriageItems={projectTriageItems}
           triageLoading={triage.loading}
           triageScope={triage.scope}
           busyKey={busyKey}

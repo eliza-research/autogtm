@@ -3,10 +3,12 @@ import {
   type ActivityAccountType,
   type ActivityDirection,
   type ActivityStatus,
+  type CrmSummaryResponse,
   type GojiberryApprovalItem,
   type GojiberryCuaAction,
   type GojiberrySnapshot,
   type HqPlaybooksSnapshot,
+  type InboxTriageItem,
   type LiveActivityItem,
   type LiveActivityMetrics,
 } from "./gojiberry-types.ts";
@@ -15,7 +17,7 @@ import { livePlaybooks } from "./live-playbooks.ts";
 export type HqThemeSetting = "system" | "light" | "dark";
 export type IrBadgeKind = "clear" | "review" | null;
 export type ChannelKey = "all" | "email" | "x" | "linkedin" | "messaging" | "social" | "reddit" | "luma" | "github";
-export type WorkspaceSection = "triage" | "people" | "board" | "accounts" | "campaigns" | "agent";
+export type WorkspaceSection = "today" | "triage" | "people" | "board" | "accounts" | "campaigns" | "agent";
 export type NavSelection =
   | { kind: "channel"; channel: ChannelKey }
   | { kind: "workspace"; section: WorkspaceSection };
@@ -936,6 +938,220 @@ export function buildPipelineRows(snapshot: GojiberrySnapshot): PipelineLeadRow[
     });
   }
   return rows;
+}
+
+export type DealStageGroupKey = "research" | "contacted_qualified" | "meeting_proposal" | "won_lost";
+
+export interface DealStageLane {
+  key: DealStageGroupKey;
+  label: string;
+}
+
+export const DEAL_STAGE_LANES: readonly DealStageLane[] = [
+  { key: "research", label: "Research" },
+  { key: "contacted_qualified", label: "Contacted / Qualified" },
+  { key: "meeting_proposal", label: "Meeting / Proposal" },
+  { key: "won_lost", label: "Won / Lost" },
+];
+
+export interface DealCardItem {
+  id: string;
+  stage: string;
+  stageLabel: string;
+  stageGroup: DealStageGroupKey;
+  stageTone: "ok" | "warn" | "danger" | "neutral";
+  motion: string;
+  cents: number;
+  contactId: string | null;
+  contactName: string;
+  company: string | null;
+  campaign: string | null;
+  ready: boolean;
+  nextOn: string | null;
+  updated: number;
+}
+
+export function classifyDealStageGroup(rawStage: string): DealStageGroupKey {
+  const stage = rawStage.trim().toLowerCase();
+  if (stage === "research") return "research";
+  if (stage === "won" || stage === "lost" || stage === "accepted" || stage === "committed") return "won_lost";
+  if (
+    stage === "meeting" ||
+    stage === "proposal" ||
+    stage === "diligence" ||
+    stage === "soft" ||
+    stage === "interview" ||
+    stage === "offer"
+  ) {
+    return "meeting_proposal";
+  }
+  return "contacted_qualified";
+}
+
+export function formatDealStageLabel(rawStage: string): string {
+  const stage = rawStage.trim().toLowerCase();
+  const labels: Readonly<Record<string, string>> = {
+    research: "Research",
+    intro: "Intro",
+    introduced: "Introduced",
+    contacted: "Contacted",
+    qualified: "Qualified",
+    applied: "Applied",
+    meeting: "Meeting",
+    proposal: "Proposal",
+    diligence: "Diligence",
+    soft: "Soft Commit",
+    interview: "Interview",
+    offer: "Offer",
+    won: "Won",
+    accepted: "Accepted",
+    committed: "Committed",
+    lost: "Lost",
+  };
+  return labels[stage] ?? rawStage.replaceAll(/[-_]+/gu, " ").replace(/\b\w/gu, (char) => char.toUpperCase());
+}
+
+function dealStageTone(rawStage: string, ready: boolean): DealCardItem["stageTone"] {
+  const stage = rawStage.trim().toLowerCase();
+  if (stage === "won" || stage === "accepted" || stage === "committed") return "ok";
+  if (stage === "lost") return "danger";
+  if (stage === "meeting" || stage === "proposal" || stage === "diligence" || stage === "soft" || stage === "offer" || ready) {
+    return "warn";
+  }
+  return "neutral";
+}
+
+export function buildDealCards(
+  crmSummary: CrmSummaryResponse | null,
+  snapshot: GojiberrySnapshot,
+): DealCardItem[] {
+  if (!crmSummary) return [];
+  const contactById = new Map<string, { name: string; company: string; nextOn: string | null }>();
+  for (const contact of crmSummary.contacts.items) {
+    contactById.set(contact.id, {
+      name: contact.name,
+      company: contact.company,
+      nextOn: contact.nextOn,
+    });
+  }
+  const directoryById = new Map<string, { name: string; company: string }>();
+  for (const person of snapshot.crmPeople ?? []) {
+    directoryById.set(person.id, { name: person.name, company: person.company });
+  }
+  const agendaNextDates = crmSummary.agenda.items
+    .filter((item) => Boolean(item.nextOn))
+    .map((item) => ({ summary: item.summary.toLowerCase(), nextOn: item.nextOn }));
+
+  return crmSummary.opportunities.items
+    .map((opp): DealCardItem => {
+      const matchedContact = opp.contactId ? contactById.get(opp.contactId) : undefined;
+      const matchedDir = opp.contactId ? directoryById.get(opp.contactId) : undefined;
+      const contactName = matchedContact?.name ?? matchedDir?.name ?? (opp.contactId ?? "Unassigned contact");
+      const company = matchedContact?.company ?? matchedDir?.company ?? null;
+      const agendaMatch = !matchedContact?.nextOn
+        ? agendaNextDates.find(
+            (entry) =>
+              entry.summary.includes(opp.id.toLowerCase()) ||
+              (contactName !== "Unassigned contact" && entry.summary.includes(contactName.toLowerCase())),
+          )
+        : undefined;
+      return {
+        id: opp.id,
+        stage: opp.stage,
+        stageLabel: formatDealStageLabel(opp.stage),
+        stageGroup: classifyDealStageGroup(opp.stage),
+        stageTone: dealStageTone(opp.stage, opp.ready),
+        motion: opp.motion,
+        cents: opp.cents,
+        contactId: opp.contactId,
+        contactName,
+        company,
+        campaign: opp.campaign,
+        ready: opp.ready,
+        nextOn: matchedContact?.nextOn ?? agendaMatch?.nextOn ?? null,
+        updated: opp.updated,
+      };
+    })
+    .sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id));
+}
+
+export interface TodayFunnelNumbers {
+  signals: number;
+  contacts: number;
+  draftsPending: number;
+  sent: number;
+  replied: number;
+  openDeals: number;
+  won: number;
+}
+
+export function computeTodayFunnel({
+  snapshot,
+  crmSummary,
+  messages,
+  triageItems,
+  liveActivity,
+  totals,
+  portfolioPipeline,
+  simulated,
+}: {
+  snapshot: GojiberrySnapshot;
+  crmSummary: CrmSummaryResponse | null;
+  messages: readonly UnifiedInboxMessage[];
+  triageItems: readonly InboxTriageItem[];
+  liveActivity: readonly LiveActivityItem[];
+  totals: { sent: number; delivered: number; replies: number };
+  portfolioPipeline?: { open: number; achieved: number } | null;
+  simulated: boolean;
+}): TodayFunnelNumbers {
+  const signals = snapshot.signals.length + (crmSummary?.prospecting.signals ?? 0);
+  const directoryContacts = buildPipelineRows(snapshot).length;
+  const contacts = crmSummary ? Math.max(crmSummary.contacts.total, directoryContacts) : directoryContacts;
+  const draftsPending = messages.filter((m) => m.approvalItem?.status === "pending").length;
+  const outboundActivity = liveActivity.filter(
+    (item) => item.direction === "outbound" || item.status === "sent",
+  ).length;
+  const variantSent = simulated ? snapshot.variantMetrics.reduce((sum, item) => sum + item.sent, 0) : 0;
+  const sent = Math.max(totals.sent, totals.delivered, crmSummary?.outcomes.delivered ?? 0, outboundActivity, variantSent);
+  const inboundActivity = liveActivity.filter(
+    (item) =>
+      item.direction === "inbound" ||
+      item.status === "received" ||
+      item.status === "replied" ||
+      item.status === "needs_reply",
+  ).length;
+  const activeTriageReplies = triageItems.filter((item) => item.status !== "closed_stop").length;
+  const waveReplies = snapshot.waves.filter((wave) => wave.status === "paused_replied").length;
+  const variantReplies = simulated ? snapshot.variantMetrics.reduce((sum, item) => sum + item.replies, 0) : 0;
+  const replied = Math.max(
+    totals.replies,
+    crmSummary?.outcomes.humanReplies ?? 0,
+    activeTriageReplies,
+    inboundActivity,
+    waveReplies,
+    variantReplies,
+  );
+  const openDeals = crmSummary ? crmSummary.opportunities.open : (portfolioPipeline?.open ?? 0);
+  const won = crmSummary ? crmSummary.opportunities.achieved : (portfolioPipeline?.achieved ?? 0);
+  return { signals, contacts, draftsPending, sent, replied, openDeals, won };
+}
+
+export function formatTodayHeadline({
+  draftsPending,
+  hotReplies,
+  openDeals,
+  signals,
+}: {
+  draftsPending: number;
+  hotReplies: number;
+  openDeals: number;
+  signals: number;
+}): string {
+  const draftPart = `${draftsPending} ${draftsPending === 1 ? "draft waits" : "drafts wait"} for your OK`;
+  const replyPart = `${hotReplies} hot ${hotReplies === 1 ? "reply needs" : "replies need"} you`;
+  const dealPart = `${openDeals} open ${openDeals === 1 ? "deal" : "deals"}`;
+  const signalPart = `${signals} intent ${signals === 1 ? "signal" : "signals"}`;
+  return `${draftPart} · ${replyPart} · ${dealPart} · ${signalPart}`;
 }
 
 export function resolvePlaybooksForMode(

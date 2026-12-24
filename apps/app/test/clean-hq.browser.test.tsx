@@ -1500,8 +1500,9 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
   const navButtons = Array.from(container.querySelectorAll('nav[aria-label="Workspace"] button')).map(
     (btn) => btn.textContent?.trim() ?? "",
   );
-  expect(navButtons[0]).toMatch(/^Replies & Triage\s+2$/u);
-  expect(navButtons[1]).toMatch(/^People\b/u);
+  expect(navButtons[0]).toMatch(/^Today\b/u);
+  expect(navButtons[1]).toMatch(/^Replies & Triage\s+2$/u);
+  expect(navButtons[2]).toMatch(/^People\b/u);
 
   await workspaceNav.getByRole("button", { name: /^Replies & Triage\b/u }).click();
   await expect.element(page.getByRole("heading", { name: "Re: Alpha Phone on-device agent pilot" })).toBeVisible();
@@ -2231,4 +2232,392 @@ it("renders accurate per-channel sync ages in --live mode when bootstrap.mode.ti
   await expect.element(freshness.getByText("9h ago")).toBeVisible();
   await expect.element(freshness.getByText("Email · X stale")).toBeVisible();
   expect(freshness.element().textContent).not.toContain("just now");
+});
+
+// spec/app/index.md, "Story: Browse the workspace"
+it("renders non-dev Today view with live funnel, Needs Your OK cards, jump cards, and Deals Pipeline tab inside People", async () => {
+  const clipboard = captureClipboard();
+  const fixtures = makeCleanHqFixtures();
+  const alphaBase = fixtures.details["alpha-phone"];
+  const networkBase = fixtures.details["the-network-vip"];
+  if (!alphaBase?.gojiberry || !networkBase?.gojiberry) throw new Error("Missing project fixtures");
+
+  const calls: string[] = [];
+  const triageItems: InboxTriageItem[] = [
+    {
+      id: "trg-today-1",
+      projectId: "alpha-phone",
+      platform: "email",
+      threadKey: "gmail:today-1",
+      senderName: "Devon Brooks",
+      senderHandle: "dbrooks@wrenchgroup.com",
+      subject: "Re: Field fleet Android pilot",
+      snippet: "Can we walk through the signed APK rollout with our IT lead?",
+      status: "needs_reply",
+      priority: "urgent",
+      lastMessageAt: 1798782990000,
+      suggestedReply: "Yes — happy to walk through the signed APK rollout this week.",
+      notes: null,
+      stopFenceHint: null,
+      updatedAt: 1798782990000,
+    },
+  ];
+
+  const liveActivity: LiveActivityItem[] = [
+    {
+      id: "act-today-sent-1",
+      projectId: "alpha-phone",
+      channel: "email",
+      accountLabel: "Workspace · enterprise@alphaphone.example",
+      accountType: "google_workspace",
+      direction: "outbound",
+      status: "sent",
+      externalKey: "gws:sent-today-1",
+      fromAddr: "enterprise@alphaphone.example",
+      toAddr: "dbrooks@wrenchgroup.com",
+      subject: "Alpha Phone on-device pilot",
+      bodyPreview: "Sharing the signed MIT APK and offline walkthrough.",
+      permalink: null,
+      metrics: null,
+      occurredAt: 1798782500000,
+      syncedAt: 1798782600000,
+      source: "cli",
+      updatedAt: 1798782600000,
+    },
+  ];
+
+  let alphaDetail: ProductDetail = {
+    ...alphaBase,
+    gojiberry: {
+      ...alphaBase.gojiberry,
+      crmPeople: [
+        {
+          id: "c-devon",
+          name: "Devon Brooks",
+          company: "Wrench Group",
+          title: "Head of Service Digital",
+          email: "dbrooks@wrenchgroup.com",
+          linkedin: null,
+          holds: ["identity review"],
+        },
+      ],
+      triageItems,
+      liveActivity,
+    },
+  };
+
+  const crmByProject = {
+    "alpha-phone": {
+      op: "crm-summary" as const,
+      ok: true as const,
+      productId: "alpha-phone",
+      productName: "Alpha Phone Enterprise",
+      motion: "product",
+      asOf: "2026-12-24T06:00:00.000Z",
+      simulated: true,
+      paused: false,
+      armed: false as const,
+      autoSend: false as const,
+      liveSends: 0 as const,
+      sends: 0 as const,
+      contacts: {
+        total: 4,
+        suppressed: 0,
+        byRole: { buyer: 4 },
+        byBasis: { warm: 4 },
+        items: [
+          { id: "c-devon", name: "Devon Brooks", company: "Wrench Group", role: "buyer", basis: "warm", suppressed: false, nextOn: "2026-12-28" },
+          { id: "c-maya", name: "Maya Lin", company: "Gridline Ops", role: "buyer", basis: "warm", suppressed: false, nextOn: "2026-12-29" },
+          { id: "c-owen", name: "Owen Clark", company: "FieldCore", role: "buyer", basis: "warm", suppressed: false, nextOn: "2026-12-30" },
+          { id: "c-nina", name: "Nina Patel", company: "Helios Fleet", role: "buyer", basis: "warm", suppressed: false, nextOn: null },
+        ],
+      },
+      opportunities: {
+        total: 4,
+        open: 3,
+        readyOpen: 2,
+        achieved: 1,
+        lost: 0,
+        items: [
+          { id: "opp-research-1", stage: "research", motion: "product", cents: 0, contactId: "c-maya", campaign: "field-pilot", ready: false, updated: 1798782100000 },
+          { id: "opp-contacted-1", stage: "contacted", motion: "product", cents: 0, contactId: "c-owen", campaign: "field-pilot", ready: true, updated: 1798782200000 },
+          { id: "opp-proposal-1", stage: "proposal", motion: "product", cents: 480000, contactId: "c-devon", campaign: "enterprise-mdm", ready: true, updated: 1798782900000 },
+          { id: "opp-won-1", stage: "won", motion: "product", cents: 250000, contactId: "c-nina", campaign: "enterprise-mdm", ready: true, updated: 1798782800000 },
+        ],
+      },
+      pipeline: {
+        motion: "product",
+        goal: "won",
+        total: 4,
+        open: 3,
+        readyOpen: 2,
+        closed: 1,
+        achieved: 1,
+        lost: 0,
+        incompleteHistory: 0,
+        closedWonCents: 250000,
+        committedCents: null,
+      },
+      agenda: { total: 1, restricted: 0, optOutRequests: 0, groups: {}, blockers: [], items: [] },
+      outcomes: {
+        delivered: 20,
+        responders: 4,
+        positiveResponders: 2,
+        humanReplies: 4,
+        acquisitions: 1,
+        salesCents: 250000,
+        refundCents: 0,
+        revenueCents: 250000,
+        committedCents: 0,
+        fundedCents: 0,
+      },
+      prospecting: {
+        enabled: false,
+        wavesCompatible: true,
+        segments: 0,
+        companies: 0,
+        buyers: 0,
+        signals: 0,
+        openFollowups: 0,
+        totalFollowups: 0,
+        note: "Canonical CRM active.",
+      },
+      suppressions: { workspaceTotal: 0, productOptOuts: 0 },
+      reconciled: {
+        approvalQueue: { total: 3, pending: 3, approved: 0, skipped: 0 },
+        triage: { total: 1, needsReply: 1, actionable: 1, resolved: 0, closedStop: 0 },
+        waves: { total: 2, active: 0, pausedReplied: 1, fencedStopped: 1, fencedBounced: 0 },
+      },
+    },
+    "the-network-vip": {
+      op: "crm-summary" as const,
+      ok: true as const,
+      productId: "the-network-vip",
+      productName: "The Network VIP",
+      motion: "product",
+      asOf: "2026-12-24T06:00:00.000Z",
+      simulated: true,
+      paused: false,
+      armed: false as const,
+      autoSend: false as const,
+      liveSends: 0 as const,
+      sends: 0 as const,
+      contacts: { total: 0, suppressed: 0, byRole: {}, byBasis: {}, items: [] },
+      opportunities: { total: 0, open: 0, readyOpen: 0, achieved: 0, lost: 0, items: [] },
+      pipeline: {
+        motion: "product",
+        goal: "won",
+        total: 0,
+        open: 0,
+        readyOpen: 0,
+        closed: 0,
+        achieved: 0,
+        lost: 0,
+        incompleteHistory: 0,
+        closedWonCents: 0,
+        committedCents: null,
+      },
+      agenda: { total: 0, restricted: 0, optOutRequests: 0, groups: {}, blockers: [], items: [] },
+      outcomes: {
+        delivered: 0,
+        responders: 0,
+        positiveResponders: 0,
+        humanReplies: 0,
+        acquisitions: 0,
+        salesCents: 0,
+        refundCents: 0,
+        revenueCents: 0,
+        committedCents: 0,
+        fundedCents: 0,
+      },
+      prospecting: {
+        enabled: false,
+        wavesCompatible: true,
+        segments: 0,
+        companies: 0,
+        buyers: 0,
+        signals: 0,
+        openFollowups: 0,
+        totalFollowups: 0,
+        note: "No deals yet.",
+      },
+      suppressions: { workspaceTotal: 0, productOptOuts: 0 },
+      reconciled: {
+        approvalQueue: { total: 0, pending: 0, approved: 0, skipped: 0 },
+        triage: { total: 0, needsReply: 0, actionable: 0, resolved: 0, closedStop: 0 },
+        waves: { total: 0, active: 0, pausedReplied: 0, fencedStopped: 0, fencedBounced: 0 },
+      },
+    },
+  };
+
+  const noopMutation = (productId: string): Promise<ConsoleMutationResponse> =>
+    Promise.resolve({
+      ok: true,
+      action: "noop",
+      productId,
+      detail: alphaDetail,
+      portfolio: fixtures.bootstrap.portfolio,
+      lockdown: null,
+    });
+
+  const client: ConsoleClient = {
+    loadBootstrap: () => Promise.resolve(fixtures.bootstrap),
+    loadProduct: (pid) => Promise.resolve(pid === "the-network-vip" ? networkBase : alphaDetail),
+    loadConnections: () => Promise.resolve({ connections: fixtures.bootstrap.connections, suppressions: [] }),
+    approveDraft: (p) => noopMutation(p),
+    rejectDraft: (p) => noopMutation(p),
+    pauseProduct: (p) => noopMutation(p),
+    resumeProduct: (p) => noopMutation(p),
+    lockdownWorkspace: () => noopMutation("alpha-phone"),
+    unlockWorkspace: () => noopMutation("alpha-phone"),
+    approveMetaTriage: () => Promise.reject(new Error("unused")),
+    dismissMetaTriage: () => Promise.reject(new Error("unused")),
+    generateMetaHandoffLink: () => Promise.reject(new Error("unused")),
+    loadCrmSummary: (pid) => Promise.resolve(pid === "the-network-vip" ? crmByProject["the-network-vip"] : crmByProject["alpha-phone"]),
+    loadTriage: () =>
+      Promise.resolve({
+        ok: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: computeClientTriageSummary(triageItems),
+        items: triageItems,
+      }),
+    loadActivity: () =>
+      Promise.resolve({
+        ok: true,
+        simulated: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: computeClientActivitySummary(liveActivity),
+        items: liveActivity,
+      }),
+    approveGojiberryItem: (productId, kind, itemId, fingerprint) => {
+      calls.push(`approve:${productId}:${kind}:${itemId}:${fingerprint}`);
+      if (!alphaDetail.gojiberry) throw new Error("Missing gojiberry");
+      alphaDetail = {
+        ...alphaDetail,
+        gojiberry: {
+          ...alphaDetail.gojiberry,
+          approvalQueue: alphaDetail.gojiberry.approvalQueue.map((item) =>
+            item.id === itemId ? { ...item, status: "approved" } : item,
+          ),
+        },
+      };
+      return Promise.resolve({
+        ok: true,
+        action: "gojiberry-approve",
+        productId,
+        detail: alphaDetail,
+        portfolio: fixtures.bootstrap.portfolio,
+        lockdown: null,
+      });
+    },
+    skipGojiberryItem: (productId, kind, itemId, fingerprint) => {
+      calls.push(`skip:${productId}:${kind}:${itemId}:${fingerprint}`);
+      if (!alphaDetail.gojiberry) throw new Error("Missing gojiberry");
+      alphaDetail = {
+        ...alphaDetail,
+        gojiberry: {
+          ...alphaDetail.gojiberry,
+          approvalQueue: alphaDetail.gojiberry.approvalQueue.map((item) =>
+            item.id === itemId ? { ...item, status: "skipped" } : item,
+          ),
+        },
+      };
+      return Promise.resolve({
+        ok: true,
+        action: "gojiberry-skip",
+        productId,
+        detail: alphaDetail,
+        portfolio: fixtures.bootstrap.portfolio,
+        lockdown: null,
+      });
+    },
+  };
+
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  mounted.push({ container, root });
+  root.render(
+    <OperatorConsole
+      initialBootstrap={fixtures.bootstrap}
+      initialProduct={alphaDetail}
+      defaultView="hq"
+      client={client}
+    />,
+  );
+
+  const workspaceNav = page.getByRole("navigation", { name: "Workspace" });
+  await expect.element(workspaceNav.getByRole("button", { name: /^Today\s+4$/u })).toBeVisible();
+  const navButtons = Array.from(container.querySelectorAll('nav[aria-label="Workspace"] button')).map(
+    (btn) => btn.textContent?.trim() ?? "",
+  );
+  expect(navButtons[0]).toMatch(/^Today\s+4$/u);
+  expect(navButtons[1]).toMatch(/^Replies & Triage\s+1$/u);
+
+  await workspaceNav.getByRole("button", { name: /^Today\b/u }).click();
+  const todayRegion = page.getByRole("region", { name: "Today overview" });
+  await expect.element(todayRegion).toBeVisible();
+  await expect
+    .element(todayRegion.getByText("3 drafts wait for your OK · 1 hot reply needs you · 3 open deals · 6 intent signals"))
+    .toBeVisible();
+
+  const funnel = todayRegion.getByRole("region", { name: "Sales funnel numbers" });
+  await expect.element(funnel.getByRole("button", { name: /Signals.*6/u })).toBeVisible();
+  await expect.element(funnel.getByRole("button", { name: /Drafts Pending.*3/u })).toBeVisible();
+  await expect.element(funnel.getByRole("button", { name: /Open Deals.*3/u })).toBeVisible();
+  await expect.element(funnel.getByRole("button", { name: /Won.*1/u })).toBeVisible();
+
+  const okSection = todayRegion.getByRole("region", { name: "Needs Your OK" });
+  await expect.element(okSection.getByText("Devon Brooks")).toBeVisible();
+  await expect.element(okSection.getByText("MIT Android launcher APK for existing field fleets")).toBeVisible();
+  await okSection.getByRole("button", { name: "Copy", exact: true }).first().click();
+  await expect.element(okSection.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(clipboard.mock.lastCall?.[0]).toContain("MIT-licensed Alpha Enterprise launcher APK");
+
+  await okSection.getByRole("button", { name: "Approve", exact: true }).first().click();
+  await expect
+    .element(todayRegion.getByText("2 drafts wait for your OK · 1 hot reply needs you · 3 open deals · 6 intent signals"))
+    .toBeVisible();
+  expect(calls.some((entry) => entry.startsWith("approve:alpha-phone:content_item:ap-official-launch:"))).toBe(true);
+  await okSection.getByRole("button", { name: "Skip", exact: true }).first().click();
+  await expect
+    .element(todayRegion.getByText("1 draft waits for your OK · 1 hot reply needs you · 3 open deals · 6 intent signals"))
+    .toBeVisible();
+  expect(calls.some((entry) => entry.startsWith("skip:alpha-phone:content_item:ap-telegram-oss-checkin:"))).toBe(true);
+
+  const hotReplies = todayRegion.getByRole("region", { name: "Hot Replies" });
+  await hotReplies.getByText("Re: Field fleet Android pilot").click();
+  await expect.element(page.getByRole("heading", { name: "Re: Field fleet Android pilot" })).toBeVisible();
+
+  await workspaceNav.getByRole("button", { name: /^Today\b/u }).click();
+  const followUps = page.getByRole("region", { name: "Follow-Ups Due & Open Deals" });
+  await expect.element(followUps.getByText("Due 2026-12-28")).toBeVisible();
+  await followUps.getByText("Devon Brooks").click();
+
+  const dealsBoard = page.getByRole("region", { name: "Deals pipeline" });
+  await expect.element(dealsBoard).toBeVisible();
+  await expect.element(dealsBoard.getByRole("region", { name: "Research deals" }).getByText("Maya Lin")).toBeVisible();
+  await expect.element(dealsBoard.getByRole("region", { name: "Contacted / Qualified deals" }).getByText("Owen Clark")).toBeVisible();
+  await expect.element(dealsBoard.getByRole("region", { name: "Meeting / Proposal deals" }).getByText("Devon Brooks")).toBeVisible();
+  await expect.element(dealsBoard.getByRole("region", { name: "Meeting / Proposal deals" }).getByText("Next: 2026-12-28")).toBeVisible();
+  await expect.element(dealsBoard.getByRole("region", { name: "Won / Lost deals" }).getByText("Nina Patel")).toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+
+  await page.getByRole("tab", { name: /^Contacts\b/u }).click();
+  await expect.element(page.getByText(/CRM contacts \(1\) are for research only/u)).toBeVisible();
+
+  await page.getByRole("button", { name: "Switch project" }).click();
+  await page.getByRole("option", { name: "The Network" }).click();
+  await page.getByRole("tab", { name: /^Deals Pipeline\b/u }).click();
+  await expect.element(page.getByText(/No deals recorded for this project yet/u)).toBeVisible();
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 });

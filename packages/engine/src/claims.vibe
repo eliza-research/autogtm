@@ -23,7 +23,7 @@ module impl {
   const money = "(?:[$€£]\\s?\\d[\\d,.]*k?|\\d[\\d,.]*k?\\s?(?:usd|eur|gbp|€|£))";
   const priced = "(?:(?:at\\s+)?" + money + "\\s+for\\s|" + few + term + "\\s+(?:of\\s+" + money + "|from\\sthe\\sstart" + termEnd + ")|" +
     "(?:\\p{L}+ly\\s+(?:package|retainer|plan)s?|package|retainer)\\s+for\\s)";
-  const adverb = "(?:(?:\\p{L}+ly|also|already|just|even|then|myself|ourselves)\\s){0,2}";
+  const adverb = "(?:(?:\\p{L}+ly|also|already|just|even|then|myself|ourselves|often|always|once|twice|since|and)\\s){0,4}";
   const doer = "(?<=(?<!\\p{L}|(?:once|until)\\s)(?:i|we|he|she|they|who|team|studio)(?:'(?:ve|d)|\\s(?:have|has|had))?\\s" + adverb + ")" +
     "(?<!\\s(?:have|has)\\s(?=\\p{L}+[\\s-]+" + few + "(?:" + price + "|" + term + ")" + termEnd + "))";
   const described = "(?<!(?<!\\p{L})(?:an?|the|your|our|my|their|its|no|any|every|each|(?:is|are|was|were)(?:n't)?|be|being|been|gets?|stays?|remains?|comes?|" +
@@ -32,9 +32,12 @@ module impl {
   const object = "(?=\\s+(?:and\\s+\\p{L}+\\s+)?(?:the(?!\\s+(?:same|next|first|following|right|way|day|moment)(?!\\p{L}))\\s|" +
     "an?(?!\\s+(?:" + time + "|second|bit|little|few)(?!\\p{L}))\\s|(?:our|their|his|her|my|several|many|multiple|dozens|hundreds|(?:two|three|four|five|" +
     "six|seven|eight|nine|ten|twelve)(?!\\s+" + time + "(?!\\p{L})))\\s|(?:(?:over|about|nearly|almost|more\\sthan)\\s)?" + amount + "|\\p{L}+'s\\s))";
-  const opening = "(?<=^(?:[-•*]\\s|\\d+[.)]\\s)?(?:(?:also|then|and|even|just|have|\\p{L}+ly)\\s)?)";
-  const bare = "(?=\\s+(?!(?:by|in|on|within|and|or|to|from|for|at|with|without|as|before|after|once|twice|per|every|each|your|you|if|when|using|until|" +
+  const opening = "(?<=^(?:[-•*]\\s|\\d+[.)]\\s)?(?:(?:hi|hello|hey|dear)(?:\\s\\p{L}+){0,2},\\s)?(?:(?:also|then|and|even|just|have|often|once|\\p{L}+ly)\\s){0,3})";
+  const bare = "(?=(?:\\s+and\\s+\\p{L}+ed)?\\s+(?!(?:by|in|on|within|and|or|to|from|for|at|with|without|as|before|after|once|twice|per|every|each|your|you|if|when|using|until|" +
     "under|only|via|into|online|the)(?!\\p{L}))\\p{L}(?![^.!?]*\\s(?:is|are|comes?|included|includes?|available)(?!\\p{L})))";
+  const crew = "(?<=(?<!\\p{L})(?:our|my)\\s(?:\\p{L}+\\s){1,2}(?:(?:have|has|had)\\s)?" + adverb + ")(?<!\\s(?:is|are|was|were|be|been|being|get|gets|the|an?|your)\\s" + adverb + ")";
+  const others = "(?=(?:\\s+and\\s+\\p{L}+)?(?!\\s+" + few + term + "(?!\\p{L}))(?:\\s+(?!(?:on|in|by|to|with|for|from|and|or|can|is|are)(?!\\p{L}))[\\p{L}\\p{N}'-]+){1,4}\\s+(?:for|across)\\s+" +
+    "(?!(?:you|your|every|each|any|all|the|an?|free|use|print|web|when|if)(?!\\p{L}))\\p{L})";
   const passive = "(?<=(?<!\\p{L})(?:(?:was|were)(?:n't)?|(?:had|needed)\\sto\\sbe)\\s" + adverb + ")(?=[^?]*$)";
   const request = "(?:posts?|postings?|listings?|descriptions?|briefs?|requests?|requirements?|messages?|notes|files?|documents?|attachments?|ad|" +
     "specs?|specifications?|scope|details|references?|scripts?|articles?|manuscripts?|pdf|wireframes?|mock-?ups?|screenshots?)";
@@ -62,7 +65,7 @@ module impl {
     "streamlined", "studied", "supported", "surveyed", "taught", "tested", "took", "trained", "transcribed", "transformed", "translated", "tripled",
     "turned", "used", "won", "worked", "wrote", "written"];
   const stated = [
-    doer + "(?:" + states + "|shot(?!\\s+lists?(?!\\p{L})))", described + states + object, "(?:drew|redrew|rewrote)", opening + trades + bare,
+    doer + "(?:" + states + "|shot(?!\\s+lists?(?!\\p{L})))", described + states + object, crew + "(?:" + trades + "|" + looks + ")" + bare, opening + looks + others, "(?:drew|redrew|rewrote)", opening + trades + bare,
     opening + looks + "(?=\\s+(?!in\\s|on\\s|for\\s|across\\s)[^.,;:!?]*\\s(?:for|across)\\s+" + amount + ")",
     opening + "fixed(?!\\s+" + few + price + "(?![\\p{L}\\p{N}]|\\s+(?:" + defect + "|limit\\p{L}*)))(?:(?!\\s+" + priced + ")" +
       "(?=\\s[^.,;:!?]*\\s(?:(?:in|on|for|across)\\s+" + amount + "|from\\sthe\\s|(?:in|on)\\s\\p{L}+'s\\s))|" +

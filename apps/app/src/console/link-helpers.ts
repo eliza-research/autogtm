@@ -112,9 +112,6 @@ export function resolveAccountLinkUrl(
       return { href: `https://x.com/${user}`, external: true };
     }
   }
-  if (accountType === "proton_mail" || h.toLowerCase().endsWith("@proton.me")) {
-    return { href: "https://mail.proton.me/u/4/inbox", external: true };
-  }
   if (accountType === "personal_gmail" || accountType === "google_workspace" || p === "gmail") {
     return { href: "https://mail.google.com/", external: true };
   }
@@ -130,10 +127,11 @@ export function resolveAccountLabelUrl(accountLabel: string, channel?: string, a
   const atMatch = /@([A-Za-z0-9_.-]{1,39})/u.exec(accountLabel);
   if (ch === "github" && atMatch) return `https://github.com/${atMatch[1]}`;
   if ((ch === "x" || ch === "twitter") && atMatch) return `https://x.com/${atMatch[1]}`;
-  if (accountType === "proton_mail" || /proton/iu.test(accountLabel)) return "https://mail.proton.me/u/4/inbox";
   if (accountType === "personal_gmail" || accountType === "google_workspace" || /gmail/iu.test(accountLabel)) {
     return "https://mail.google.com/";
   }
+  const emailMatch = /([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/u.exec(accountLabel);
+  if (emailMatch) return `mailto:${emailMatch[1]}`;
   return null;
 }
 

@@ -1,0 +1,156 @@
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+module t {
+  import { expect, onTestFinished, test } from "vitest";
+  import { isSuppressed } from "../src/contacts.vibe";
+  import { inferEmailPattern, verifyEmailsCommand, type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { activityCommand } from "../src/live-activity.vibe";
+  import { brief, firm, liveLedger, outreach, product as projectId, reviewer } from "./outreach-fixture.vibe";
+
+  const still = { armed: false, autoSend: false, liveSends: 0, sends: 0, zeroSecretsVerified: true };
+  const thread = { op: "upsert", projectId, platform: "email", threadKey: "Mail:Thread-9001", senderName: "Elena Vance", senderHandle: "elena.vance@lift.example",
+    subject: "Re: field pilot", snippet: "Can we test 10 units next Tuesday?" };
+
+  function desk() {
+    const kit = outreach();
+    onTestFinished(() => { kit.w.close(); });
+    return { ...kit, triage: (input: object) => triageCommand(kit.w, input), save: (input: object) => {
+      const result = triageCommand(kit.w, { ...thread, ...input });
+      if (result.op !== "upsert") throw new Error("Expected a saved thread");
+      return result;
+    }, person: (id: string) => kit.view().people.find(row => row.contactId === id), messages: (id: string) => kit.view().messages.filter(row => row.contactId === id) };
+  }
+
+  test("threads from eight platforms are saved once each, keep their notes, and refuse secrets", () => {
+    const { w, triage, save } = desk();
+    const seeded = triage({ op: "seed-demo", projectId });
+    expect(seeded).toMatchObject({ op: "seed-demo", ...still, seededCount: 4, count: 4 });
+    expect(triage({ op: "seed-demo", projectId })).toMatchObject({ seededCount: 0, count: 4 });
+    const first = save({ status: "needs_reply", priority: "urgent", suggestedReply: "Tuesday works. Shall we confirm the devices?", notes: "Field buyer" });
+    expect(first).toMatchObject({ ...still, created: true, deduped: false, stopFenceHint: null, item: { status: "needs_reply", priority: "urgent", contactId: null } });
+    expect(save({ threadKey: "mail:thread-9001", snippet: "Our IT lead wants to join.", status: "hot_update" })).toMatchObject({ created: false, deduped: true,
+      item: { id: first.item.id, status: "hot_update", priority: "urgent", suggestedReply: expect.stringContaining("Tuesday"), notes: "Field buyer" } });
+    for (const platform of ["x", "discord", "telegram", "imessage", "linkedin", "reddit", "github"]) {
+      expect(save({ platform, threadKey: "mail:thread-9001", senderHandle: "@elena_field" }), platform).toMatchObject({ created: true });
+    }
+    expect(triage({ op: "list", projectId, platform: "email", query: "it lead" })).toMatchObject({ count: 1, items: [{ id: first.item.id }] });
+    expect(triage({ op: "list", projectId, limit: 2 })).toMatchObject({ count: 2, summary: { total: 12 } });
+    expect(triage({ op: "summary", projectId })).toMatchObject({ ...still, summary: { total: 12, closedStop: 1, hotUpdate: 2, byPlatform: { discord: 1, email: 3 } } });
+    const before = w.store.verify();
+    for (const bad of [{ password: "plain" }, { snippet: "Here is my key sk-proj1234567890abcdef" }, { suggestedReply: "Use token ghp_1234567890abcdef123456" },
+      { notes: "Authorization: Bearer abcdef1234567890abcdef" }]) {
+      expect(() => triage({ ...thread, threadKey: "bad", ...bad })).toThrow(/secret|password/iu);
+    }
+    expect(() => triage({ op: "update", id: first.item.id })).toThrow(/at least one field/u);
+    expect(w.store.verify()).toEqual(before);
+  });
+
+  test("a thread marked STOP asks for a named confirmation, then stops the sender for good", () => {
+    const { w, view, save, triage } = desk();
+    const stops = () => w.tables(projectId).suppressed.list().length;
+    const asked = save({ status: "closed_stop" });
+    expect(asked).toMatchObject({ stopRecorded: false, stopFenceHint: { kind: "email", target: thread.senderHandle, domain: "lift.example", action: "suppress_and_fence" } });
+    expect(stops()).toBe(0);
+    expect(view()).toMatchObject({ inbox: { triage: { stopsToConfirm: 1 } }, next: expect.stringContaining("Confirm each thread marked STOP") });
+    const { id } = asked.item;
+    expect(() => triage({ op: "update", id, status: "closed_stop", confirmStop: true })).toThrow(/reviewer alias/u);
+    expect(() => triage({ op: "update", id, status: "seen", confirmStop: true, reviewer })).toThrow(/closed_stop/u);
+    expect(triage({ op: "update", id, status: "closed_stop", confirmStop: true, reviewer }))
+      .toMatchObject({ stopRecorded: true, stopFenceHint: null, transitionedToStop: false, item: { suppressed: true, stop: { reviewer } } });
+    expect(isSuppressed(w.tables(projectId), { email: thread.senderHandle })).toBe(true);
+    const count = stops();
+    expect(triage({ op: "update", id, status: "needs_reply" })).toMatchObject({ previousStatus: "closed_stop", item: { suppressed: true }, next: expect.stringContaining("does not lift") });
+    expect(stops()).toBe(count);
+    expect(view().inbox).toMatchObject({ unanswered: 0, triage: { stopsToConfirm: 0, unknown: 0 } });
+    const site = save({ platform: "linkedin", threadKey: "li:optout", senderHandle: "north-arcade.example", status: "closed_stop" });
+    expect(site.stopFenceHint).toMatchObject({ kind: "domain", target: "north-arcade.example" });
+    expect(save({ platform: "linkedin", threadKey: "li:optout", senderHandle: "north-arcade.example", status: "closed_stop", confirmStop: true, reviewer }))
+      .toMatchObject({ item: { suppressed: true } });
+    expect(save({ platform: "discord", threadKey: "d:1", senderHandle: "someone in chat", status: "closed_stop", confirmStop: true, reviewer }))
+      .toMatchObject({ stopRecorded: false, item: { suppressed: false }, next: expect.stringContaining("no address") });
+  });
+
+  // spec/engine/index.md, "Give every person and company a stage"
+  test("a thread from a known person joins their conversation, holds the company and is forgotten with them", () => {
+    const { w, run, open, add, change, view, save, triage, person, messages, draft } = desk();
+    open();
+    for (const domain of ["canal.example", "north.example"]) change({ op: "company", ...firm(domain) });
+    add({ id: "robin", domain: "canal.example", authority: "buyer", more: { x: "https://x.com/robin_canal" } });
+    add({ id: "noa", domain: "canal.example", authority: "champion" });
+    add({ id: "sam", domain: "north.example", authority: "buyer" });
+    const { item } = save({ platform: "x", senderHandle: "@Robin_Canal", senderName: "Robin", suggestedReply: "Yes, Tuesday works." });
+    expect(item.contactId).toBe("robin");
+    expect(messages("robin")).toMatchObject([{ id: item.id, actionId: null, channel: "x", text: thread.snippet, answered: false, next: expect.stringContaining("Tuesday") }]);
+    expect(view()).toMatchObject({ inbox: { unanswered: 1, triage: { total: 1, known: 1, unknown: 0 } }, next: expect.stringContaining("unanswered") });
+    expect(person("robin")).toMatchObject({ stage: "Replied" });
+    expect([draft("robin"), draft("noa")]).toEqual([undefined, undefined]);
+    expect(view().wave.find(row => row.contactId === "noa")?.reason).toContain("existing conversation");
+    triage({ op: "update", id: item.id, status: "waiting_on_them" });
+    expect(view().inbox.unanswered).toBe(0);
+    expect(messages("robin")).toMatchObject([{ answered: true }]);
+    triage({ op: "update", id: item.id, status: "closed_stop", confirmStop: true, reviewer });
+    expect(person("robin")).toMatchObject({ stage: "Do not contact" });
+    triage({ op: "update", id: item.id, status: "open" });
+    expect(person("robin")).toMatchObject({ stage: "Do not contact" });
+
+    w.create({ brief: { ...brief, id: "second", name: "Second", url: "https://second.example/" } });
+    save({ projectId: "second", threadKey: "other", senderHandle: "sam@north.example", senderName: "S" });
+    activityCommand(w, { op: "upsert", projectId: "second", channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound", status: "sent",
+      externalKey: "m1", fromAddr: "desk@second.example", toAddr: "sam@north.example", bodyPreview: "Hello" });
+    run("forget", { id: "sam" });
+    expect([w.tables("second").triage.list(), w.tables("second").activity.list()]).toEqual([[], []]);
+    expect(() => save({ projectId: "second", threadKey: "again", senderHandle: "sam@north.example" })).toThrow(/erased/u);
+    expect(activityCommand(w, { op: "upsert-batch", projectId: "second", items: [{ channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound",
+      status: "sent", externalKey: "m2", fromAddr: "desk@second.example", toAddr: "sam@north.example", bodyPreview: "Hello" }] })).toMatchObject({ count: 0, leftOutErased: 1 });
+  });
+
+  test("a live ledger refuses practice threads and starts empty", () => {
+    const w = liveLedger();
+    expect(() => triageCommand(w, { op: "seed-demo" })).toThrow(/simulation/u);
+    expect(triageCommand(w)).toMatchObject({ op: "list", ...still, count: 0 });
+  });
+
+  // spec/engine/index.md, "Find an address and never write to a guess"
+  test("address patterns come from known addresses, and every inferred address stays a guess", async () => {
+    const calls: string[] = [];
+    const mx: Record<string, DnsMxRecord[]> = {
+      "lift.example": [{ exchange: "aspmx.l.google.com", priority: 1 }], "wrench.example": [{ exchange: "wrench.mail.protection.outlook.com", priority: 0 }],
+      "nullmx.example": [{ exchange: "", priority: 0 }],
+    };
+    const resolver: DnsResolver = { resolveMx: async domain => { calls.push(domain); return mx[domain] ?? []; }, resolveTxt: async () => [], resolveAddress: async () => [] };
+    const target = { targetFirstName: "Devon", targetLastName: "Brooks" };
+    const infer = (domain: string, knownEmails: string[], more: object = { checkMx: false }) => inferEmailPattern({ domain, knownEmails, ...target, ...more }, { resolver });
+    const dotted = await infer("lift.example", ["elena.vance@lift.example", "marcus.sterling@lift.example", "info@lift.example", "wrong@other.example"], {});
+    expect(dotted).toMatchObject({ op: "infer-pattern", dominantPattern: "first.last", confidence: 0.9, confidenceLabel: "high", sampleCount: 2, agreed: true,
+      ignoredEmails: ["info@lift.example", "wrong@other.example"], mx: { checked: true, valid: true, providerHint: "Google Workspace" }, armed: false, sends: 0,
+      next: expect.stringContaining("guess") });
+    expect(dotted.candidates).toHaveLength(6);
+    expect(dotted.candidates[0]).toMatchObject({ email: "devon.brooks@lift.example", rank: 1, matchesDominantPattern: true, mxValid: true, status: "guess" });
+    expect(calls).toEqual(["lift.example"]);
+    const first = await infer("startup.example", ["alex@startup.example", "robin@startup.example", "noa@startup.example"]);
+    expect(first).toMatchObject({ dominantPattern: "first", confidence: 0.95, mx: { checked: false, valid: false }, candidates: [{ email: "devon@startup.example" }, {}, {}, {}, {}, {}] });
+    expect(calls).toHaveLength(1);
+    const flast = await infer("wrench.example", ["dbrooks@wrench.example", "msterling@wrench.example", "evance@wrench.example"], { targetFirstName: "Jordan", targetLastName: "Smith" });
+    expect(flast).toMatchObject({ dominantPattern: "flast", confidence: 0.95, mx: { providerHint: "Microsoft 365" } });
+    expect(flast.candidates[0]).toMatchObject({ email: "jsmith@wrench.example" });
+    const accents = await infer("corp.example", ["elena_vance@corp.example"], { targetFirstName: "José", targetLastName: "García", checkMx: false });
+    expect([accents.dominantPattern, accents.candidates[0].email]).toEqual(["first_last", "jose_garcia@corp.example"]);
+    const initial = await infer("build.example", ["m.sterling@build.example", "e.vance@build.example"]);
+    expect([initial.dominantPattern, initial.candidates[0].email]).toEqual(["f.last", "d.brooks@build.example"]);
+    const last = await infer("firm.example", ["Elena Vance <vance@firm.example>", "Marcus Sterling <sterling@firm.example>"]);
+    expect([last.dominantPattern, last.confidence, last.candidates[0].email]).toEqual(["last", 0.9, "brooks@firm.example"]);
+    const nothing = await infer("nullmx.example", [], {});
+    expect(nothing).toMatchObject({ basis: "default_b2b_heuristic", dominantPattern: "first.last", confidenceLabel: "low", agreed: false, mx: { nullMx: true } });
+    for (const { candidates } of [dotted, first, flast, accents, initial, last, nothing]) expect(candidates.every(row => !row.safeToSend && row.status === "guess")).toBe(true);
+    for (const input of [{ op: "infer-pattern", domain: "lift.example", ...target }, { op: "verify-email", email: "elena.vance@lift.example", checkMx: false },
+      { op: "check-domain", domain: "lift.example" }]) {
+      expect(await verifyEmailsCommand(input, { resolver })).toMatchObject({ op: input.op });
+    }
+  });
+
+  export const loaded = true;
+}
+
+import { loaded } from t;
+void loaded;

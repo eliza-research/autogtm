@@ -54,6 +54,20 @@ Check lawForgottenLiveLedgerStops(live of boolean) when ledgerOpens(false, live,
 Check lawNamedLedgerOpens(live of boolean, liveLeftInCheckout of boolean) when ledgerOpens(true, live, liveLeftInCheckout).
 ```
 
+### Move a project between ledgers without its people
+
+An export holds a project's brief, its account names and its contact history as digests. It leaves out people,
+threads, activity and limits, and counts the first three. It carries stops as digests only when it covers every project in the ledger, and says so otherwise. An import
+needs the exact, unchanged file and a ledger in the same mode. It adds the project paused, with every account
+signed out and nothing allowed to send. It never replaces a project that is already there, and importing the same
+file twice changes nothing.
+
+```rules
+Check projectMoveReady(sameMode of boolean, exact of boolean, unlocked of boolean, absent of boolean) when sameMode and exact and unlocked and absent.
+Check lawPracticeNeverEntersLive(exact of boolean, unlocked of boolean, absent of boolean) when not(projectMoveReady(false, exact, unlocked, absent)).
+Check lawImportNeverReplaces(sameMode of boolean, exact of boolean, unlocked of boolean) when not(projectMoveReady(sameMode, exact, unlocked, false)).
+```
+
 ### A launch kit proposes one unarmed pilot campaign
 
 A launch kit proposes one pilot campaign. Research and email suit every motion; sales suits `product` and
@@ -1755,6 +1769,30 @@ Check lawNoAmbiguousOptOut(kind of string, secondary of boolean, matched of bool
   (held or not(matched)) implies not(replyOptOut(kind, secondary, matched, held)).
 ```
 
+### Keep copied threads and activity in one inbox
+
+A person or their agent can copy threads from email and social accounts into the project's inbox, with a status,
+a priority and a suggested reply. The suggestion is only a draft: nothing here sends. The same thread is saved
+once. A thread from a known person appears in that person's conversation, and any thread or message from someone
+holds a first email to them. A copied message that was already sent to someone counts as contact with them, once.
+
+Marking a thread STOP records the opt-out only when a named person confirms it and the sender has an address, a
+handle or a company site to stop. Until then the thread asks for that confirmation and outreach stays on hold.
+Changing the thread later never lifts a recorded stop. Passwords, tokens and cookies are refused before anything
+is saved, and forgetting a person erases their threads and activity in every project.
+
+```rules
+Check threadWaits(status of string) when status is "needs_reply" or status is "open" or status is "hot_update".
+Check threadStop(status of string, confirmed of boolean, reachable of boolean) when status is "closed_stop" and confirmed and reachable.
+Check stopStays(stopped of boolean, recorded of boolean) when stopped or recorded.
+Check copiedContact(outgoing of boolean, draft of boolean, recorded of boolean) when outgoing and not(draft) and not(recorded).
+Check lawStopNeedsConfirmation(status of string, reachable of boolean) when not(threadStop(status, false, reachable)).
+Check lawReopeningKeepsTheStop(status of string, reachable of boolean) when stopStays(true, threadStop(status, false, reachable)).
+Check lawStoppedThreadNeverWaits(status of string, confirmed of boolean, reachable of boolean) when
+  threadStop(status, confirmed, reachable) implies not(threadWaits(status)).
+Check lawCopiedMessageCountsOnce(outgoing of boolean, draft of boolean) when not(copiedContact(outgoing, draft, true)).
+```
+
 ### Honor prior opt-outs before importing contacts
 
 Before a list comes into a workspace, an owner can map existing refusals to individual email addresses,
@@ -3053,9 +3091,12 @@ Check lawBuyerQueueNoRepeatPilot(unresolved of boolean, held of boolean, conflic
 A lookup that times out or fails is not an empty answer. A domain gets a grade only when its mail, SPF and
 DMARC records were all read, and one failed read means no grade and no advice. An SPF record that redirects
 takes its ending from the other domain's record, and nothing is added after a redirect. A subdomain without
-its own DMARC record inherits its parent's. A domain that accepts mail does not prove that a mailbox exists.
+its own DMARC record inherits its parent's. A domain that accepts mail does not prove that a mailbox exists. A domain that only forwards incoming mail is
+not ready to send, even when each of its records is valid.
 
 ```rules
+Check domainReadyToSend(graded of boolean, valid of boolean, forwardsOnly of boolean) when graded and valid and not(forwardsOnly).
+Check lawForwardingIsNotSending(graded of boolean, valid of boolean) when not(domainReadyToSend(graded, valid, true)).
 Check domainGraded(mailRead of boolean, spfRead of boolean, dmarcRead of boolean) when mailRead and spfRead and dmarcRead.
 Check spfAdvice(read of boolean, redirected of boolean, open of boolean) when read and not(redirected) and open.
 Check mailboxProven(domainAccepts of boolean, confirmed of boolean) when domainAccepts and confirmed.
@@ -3115,9 +3156,10 @@ Value maxCapOverrideValues equals Set(-1, 0, 3, 10, 50, 80).
 
 ### Keep account profiles without their secrets
 
-For each project, record which browser profile, sender and channel an account uses, who looks after it and
-whether it is signed in. A login is named only by its password manager item. Refuse any field that looks like a
-password, a key, a code or a recovery phrase, and never repeat it.
+For each project, record which browser profile, sender and channel an account uses, its type, who looks after it
+in the owner's own words, and whether it is signed in. Accounts saved by an earlier version appear in the same
+list. A login is named only by its password manager item. Refuse any field that looks like a password, a key, a
+code or a recovery phrase, and never repeat it.
 
 ```rules
 Check accountProfileKept(reference of boolean, secret of boolean) when reference and not(secret).
@@ -7146,6 +7188,25 @@ Check lookupReady(connected of boolean, paid of boolean, reviewed of boolean, ro
 Check lawOneAddressShowsNoPattern(checked of integer) when not(emailConvention(1, checked)).
 Check lawGuessIsNeverSent(status of string) when status is "guess" implies not(routeSendable(status)).
 Check lawPaidLookupIsReviewed(connected of boolean, room of boolean) when not(lookupReady(connected, true, false, room)).
+```
+
+`infer-pattern` shows the likely address forms at a domain from known addresses there. It uses the same reading
+of names and addresses, and every address it writes is a guess.
+
+### Count contact an earlier version recorded
+
+A ledger may hold company waves, leads and signals saved by an earlier version. They stay readable, and a person
+an earlier wave wrote to counts as contacted here. They get no second first email and no automatic follow-up. An
+earlier reply, stop or bounce holds that company the same way.
+
+```rules
+Check earlierContact(dated of boolean, status of string) when
+  dated or status is "sent" or status is "replied" or status is "stopped" or status is "bounced".
+Check earlierAnswered(slot of string, wave of string) when
+  slot is "replied" or slot is "stopped" or wave is "paused_replied" or wave is "fenced_stopped".
+Check followupOpen(email of boolean, copied of boolean) when email and not(copied).
+Check lawEarlierSendIsContact(dated of boolean) when earlierContact(dated, "sent").
+Check lawEarlierContactGetsNoFollowup(email of boolean) when not(followupOpen(email, true)).
 ```
 
 ### Rank titles by who can decide

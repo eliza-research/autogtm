@@ -45,9 +45,20 @@ module t {
       expect(message, secret).toMatch(/password manager/u);
       expect(message).not.toContain(secret);
     }
-    expect(() => accountProfiles(w, product, { ...row, notes: "Ask Robin" })).toThrow(/Never send a password/u);
-    expect(() => accountProfiles(w, product, { ...row, owner: "Robin Vale" })).toThrow();
+    for (const field of [{ owner: "password: hunter" }, { notes: "The token: abcd" }, { label: "ghp_" + "a1".repeat(12) }]) {
+      expect(() => accountProfiles(w, product, { ...row, ...field })).toThrow(/password manager/u);
+    }
+    expect(() => accountProfiles(w, product, { ...row, password: "hunter" })).toThrow(/Never send a password/u);
+    expect(() => accountProfiles(w, product, { ...row, accountType: "fax" })).toThrow();
     expect(w.store.verify()).toEqual(before);
+  });
+
+  test("an account names its owner in plain words and keeps its type, label and notes until they are changed", () => {
+    const w = workspace(false);
+    const more = { owner: "Robin Vale, weekends", accountType: "social", label: "Field X", notes: "Ask Robin before changing the bio" };
+    expect(accountProfiles(w, product, { ...row, ...more })).toMatchObject({ accounts: [{ ...row, ...more }] });
+    expect(accountProfiles(w, product, { ...row, login: "warming" })).toMatchObject({ accounts: [{ ...row, login: "warming", accountType: "social", notes: more.notes }] });
+    expect(accountProfiles(w, product, { ...row, notes: null }).accounts[0]).not.toHaveProperty("notes");
   });
 
   export const loaded = true;

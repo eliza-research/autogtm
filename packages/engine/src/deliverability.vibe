@@ -3,7 +3,8 @@
 module impl {
   import { Resolver as NodeDnsResolver } from "node:dns/promises";
   import { Schema as S } from "effect";
-  import { domainGraded, mailboxProven, spfAdvice } from "../gen/engine.ts";
+  import { domainGraded, domainReadyToSend, mailboxProven, routeSendable, spfAdvice } from "../gen/engine.ts";
+  import { addressPatterns, nameToken, usualForms, writeAddress, type AddressForm } from "./address-pattern.vibe";
   import { employerDomain } from "./contacts.vibe";
   import { parse, requireThat } from "./ledger.vibe";
   import { label } from "./records.vibe";
@@ -24,6 +25,20 @@ module impl {
 
   export type EmailVerdict = (typeof EMAIL_VERDICTS)[number];
   export type DomainGrade = (typeof DOMAIN_GRADES)[number];
+
+  export interface EmailPatternCandidate {
+    email: string;
+    pattern: AddressForm;
+    rank: number;
+    confidence: number;
+    matchesDominantPattern: boolean;
+    syntaxValid: boolean;
+    roleAddress: boolean;
+    mxChecked: boolean;
+    mxValid: boolean;
+    status: "guess";
+    safeToSend: boolean;
+  }
   type SpfEnding = "-all" | "~all" | "?all" | "+all" | "missing" | "unknown";
 
   export interface DnsMxRecord {
@@ -303,6 +318,15 @@ module impl {
     domain: label,
     dkimSelector: opt(label),
     dkimSelectors: opt(S.Array(label).check(S.isBetweenLength(1, 16))),
+  });
+
+  const inferPatternInputSchema = S.Struct({
+    op: opt(S.Literal("infer-pattern")),
+    domain: label,
+    knownEmails: opt(S.Array(S.NonEmptyString.check(S.isMaxLength(320))).check(S.isMaxLength(100))),
+    targetFirstName: opt(S.String.check(S.isMaxLength(120))),
+    targetLastName: opt(S.String.check(S.isMaxLength(120))),
+    checkMx: opt(S.Boolean),
   });
 
   const boundedDns = new NodeDnsResolver({ timeout: 2500, tries: 1 });
@@ -716,6 +740,10 @@ module impl {
     return baseProvider;
   }
 
+  const OUTBOUND_SPF_SENDER_RE = /(?:_spf\.google\.com|amazonses\.com|protection\.outlook\.com|sendgrid\.net|mailgun\.org|mtasv\.net|protonmail\.ch|messagingengine\.com|zoho\.com|\bip4:|\bip6:)/iu;
+  const CLOUDFLARE_INBOUND_DKIM_SELECTORS = new Set(["cf2024-1", "cf2024-2", "cloudflare"]);
+
+  // spec/engine/index.md, "Say only what a domain check read"
   export async function checkDomainDeliverability(
     rawDomain: string,
     options?: { dkimSelectors?: readonly string[]; resolver?: DnsResolver },
@@ -777,6 +805,8 @@ module impl {
       verifiedSelectors,
     );
     const providerBlueprints = buildProviderBlueprints(domain);
+    const forwardsOnly = providerHint === "Cloudflare Email Routing" && !OUTBOUND_SPF_SENDER_RE.test(spf.record ?? "") &&
+      verifiedSelectors.every(selector => CLOUDFLARE_INBOUND_DKIM_SELECTORS.has(selector));
 
     let score = 0;
     if (mxValid) score += 25;
@@ -869,12 +899,22 @@ module impl {
       });
     }
 
+    if (graded && forwardsOnly && rawSendMx !== unread && rawSendTxt !== unread) {
+      fixes.push({
+        recordType: "SPF",
+        severity: "high",
+        host: `send.${domain}`,
+        issue: `Cloudflare Email Routing is inbound forwarding only — connect Resend (send.${domain} + resend._domainkey.${domain}) or Google Workspace before sending outbound email (otherwise DMARC will reject it).`,
+        suggestedRecord: `send.${domain}. 3600 IN TXT "v=spf1 include:amazonses.com ~all"`,
+      });
+    }
+
     return {
       op: "check-domain",
       domain,
       score: graded ? score : null,
       grade: graded ? gradeFromScore(score) : null,
-      readyForColdEmail: graded && mxValid && spf.valid && dmarc.valid && dkimValid,
+      readyForColdEmail: domainReadyToSend(graded, mxValid && spf.valid && dmarc.valid && dkimValid, forwardsOnly),
       unread: missed,
       next: graded ? null : "The " + missed.join(" and ") + " lookup failed. Check the network and run this again before changing DNS",
       mx: {
@@ -899,8 +939,68 @@ module impl {
     };
   }
 
+  function knownAddress(raw: string) {
+    const [, name, inner] = /^\s*"?([^"<]*)"?\s*<([^<>]+)>\s*$/u.exec(raw) ?? [];
+    return { name: name?.trim(), parsed: parseEmailAddress(inner ?? raw) };
+  }
+
+  function patternConfidence(count: number, total: number, named: boolean) {
+    if (!total) return 0.35;
+    if (count === total) return total > 2 ? 0.95 : total === 2 ? 0.9 : named ? 0.78 : 0.68;
+    return Number(Math.max(0.4, Math.min(0.85, count / total * (0.65 + Math.min(total, 4) * 0.06))).toFixed(2));
+  }
+
+  // spec/engine/index.md, "Find an address and never write to a guess"
+  export async function inferEmailPattern(input: typeof inferPatternInputSchema.Type, options?: { resolver?: DnsResolver }) {
+    const domain = normalizeTargetDomain(input.domain);
+    requireThat(domain, `Invalid company domain: ${input.domain}`);
+    const checkMx = input.checkMx ?? true;
+    const disposable = isDisposableDomain(domain);
+    const rows = (input.knownEmails ?? []).map(raw => ({ raw, ...knownAddress(raw) }));
+    const usable = rows.flatMap(({ raw, name, parsed }) => parsed.valid && parsed.localPart && parsed.domain === domain && !isRoleAddress(parsed.localPart)
+      ? [{ raw, local: parsed.localPart.split("+")[0].toLowerCase(), ...(name ? { name } : {}) }] : []);
+    const { read: understood } = addressPatterns(usable);
+    const samples = usable.filter((_, index) => understood[index]);
+    const { ranked } = addressPatterns(samples);
+    const top = ranked.at(0);
+    const dominantPattern: AddressForm = top?.form ?? "first.last";
+    const confidence = patternConfidence(top?.count ?? 0, samples.length, samples.some(row => !!row.name || /[._-]/u.test(row.local)));
+    const answer = checkMx && !disposable ? await read((options?.resolver ?? defaultDnsResolver).resolveMx(domain)) : [];
+    const mx = cleanMxRecords(answer === unread ? [] : answer);
+    const mxValid = mx.validRecords.length > 0;
+    const first = nameToken(input.targetFirstName ?? ""), last = nameToken(input.targetLastName ?? "");
+    const seen = new Set<string>();
+    const candidates = [...new Set([...ranked.map(row => row.form), ...usualForms])].flatMap(pattern => {
+      const local = writeAddress(pattern, first, last);
+      if (!local || seen.has(local)) return [];
+      seen.add(local);
+      const email = local + "@" + domain, observed = ranked.find(row => row.form === pattern);
+      const syntaxValid = parseEmailAddress(email).valid, roleAddress = isRoleAddress(local);
+      const guess = pattern === dominantPattern ? confidence : observed ? Math.min(confidence, observed.count / samples.length * 0.7) : 0.2 / seen.size;
+      const row: EmailPatternCandidate = { email, pattern, rank: seen.size, confidence: Number(guess.toFixed(2)), matchesDominantPattern: pattern === dominantPattern,
+        syntaxValid, roleAddress, mxChecked: checkMx, mxValid, status: "guess", safeToSend: routeSendable("guess") };
+      return [row];
+    });
+    return {
+      op: "infer-pattern" as const, domain, disposable, dominantPattern, confidence,
+      confidenceLabel: confidence >= 0.85 ? "high" as const : confidence >= 0.6 ? "medium" as const : "low" as const,
+      basis: samples.length ? "observed_contacts" as const : "default_b2b_heuristic" as const, agreed: !!top?.agreed, sampleCount: samples.length,
+      ignoredEmails: rows.filter(({ raw }) => !samples.some(row => row.raw === raw)).map(row => row.raw),
+      patternBreakdown: ranked.map(({ form, count }) => ({ pattern: form, count, share: Number((count / samples.length).toFixed(2)) })),
+      mx: { checked: checkMx, unread: answer === unread, valid: mxValid, nullMx: mx.nullMx, providerHint: inferMailProvider(mx.validRecords), records: mx.validRecords },
+      target: { firstName: input.targetFirstName?.trim() || null, lastName: input.targetLastName?.trim() || null },
+      candidates, next: "Every address here is a guess. Run enrich for this person, or confirm one from a public page, before anyone writes to it.",
+      armed: false as const, autoSend: false as const, liveSends: 0 as const, sends: 0 as const,
+    };
+  }
+
+  export function inferEmailPatternCommand(value: unknown, options?: { resolver?: DnsResolver }) {
+    return inferEmailPattern(parse(inferPatternInputSchema, value), options);
+  }
+
   export async function verifyEmailsCommand(value: unknown, options?: { resolver?: DnsResolver }) {
     const rawObj = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+    if (rawObj.op === "infer-pattern") return await inferEmailPatternCommand(rawObj, options);
     if (rawObj.op === "check-domain" || (typeof rawObj.domain === "string" && rawObj.email === undefined && rawObj.emails === undefined)) {
       const parsed = parse(checkDomainInputSchema, rawObj);
       const selectors = parsed.dkimSelectors ?? (parsed.dkimSelector ? [parsed.dkimSelector] : undefined);
@@ -945,6 +1045,8 @@ export {
   checkDomainCommand,
   checkDomainDeliverability,
   defaultDnsResolver,
+  inferEmailPattern,
+  inferEmailPatternCommand,
   isDisposableDomain,
   isRoleAddress,
   normalizeTargetDomain,
@@ -956,6 +1058,7 @@ export {
   type DnsResolver,
   type DomainDeliverabilityReport,
   type DomainGrade,
+  type EmailPatternCandidate,
   type EmailVerdict,
   type EmailVerifyResult,
   type ProviderDnsRecordBlueprint,

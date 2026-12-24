@@ -37,7 +37,8 @@ module impl {
     "  Start     demo  demo-launch  demo-job  demo-motions  demo-video  twins  launch-kit  launch-run",
     "            create",
     "  Setup     agent-skill  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
-    "            policy  policy-examples  portfolio  verify-email  check-domain",
+    "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
+    "            projects (list, export and import)  triage  activity",
     "  Targets   plays  qualify  target-test  examples  board  jobs  social-examples",
     "  Creative  creative  video-create  video-edit  video-render  video-mix  video-montage",
     "            video-transcode  video-versions",
@@ -45,6 +46,7 @@ module impl {
     "With PRODUCT",
     "  Owner     setup  answers",
     "  Prospects prospecting [--tools]  enrich  roster  apollo-companies  prospect-social  instantly  prospect-sync",
+    "            triage  activity  earlier",
     "  Plan      record-plan  audiences  plan  replan  cycle  agenda  outcomes  experiment  allocation",
     "            paid-close  economics  growth",
     "  Research  research  research-history  research-review  discovery  market-map  market-run",
@@ -233,7 +235,7 @@ module impl {
 
   // spec/engine/index.md, "Story: Qualify contacts"
   async function deliverabilityCliCommand(
-    command: "verify-email" | "check-domain",
+    command: "verify-email" | "check-domain" | "infer-pattern",
     first: string | undefined,
     second: string | undefined,
     out: string | undefined,
@@ -247,9 +249,8 @@ module impl {
         ? { email: rawArg }
         : { domain: rawArg };
     const { verifyEmailsCommand, checkDomainCommand } = await import("./deliverability.vibe");
-    const result = command === "verify-email"
-      ? await verifyEmailsCommand(payload)
-      : await checkDomainCommand(payload);
+    const result = command === "check-domain" ? await checkDomainCommand(payload) :
+      await verifyEmailsCommand(command === "infer-pattern" && payload && typeof payload === "object" ? { ...payload, op: command } : payload);
     return out ? save(output(out, ".json"), JSON.stringify(result, null, 2)) : result;
   }
 
@@ -267,6 +268,7 @@ module impl {
     const workspace = new Workspace(file, !live, undefined, "review");
     try {
       workspace.tables(key);
+      if (command === "earlier") return (await import("./earlier-records.vibe")).earlierRecords(workspace, key, value);
       if (command === "enrich") return await (await import("./enrich.vibe")).enrich(workspace, key, value);
       if (command === "prospect-sync") return (await import("./prospect-sync.vibe")).prospectSync(workspace, key, value);
       if (command === "prospect-social") return await (await import("./prospect-social.vibe")).prospectSocial(workspace, key, value);
@@ -274,6 +276,49 @@ module impl {
       if (command === "apollo-companies") return await (await import("./apollo-companies.vibe")).apolloCompanies(workspace, key, value);
       return (await import("./prospecting.vibe")).prospectingCommand(workspace, key, value);
     } finally { workspace.close(); }
+  }
+
+  const sharedCommands: Readonly<Record<string, (w: Workspace, value: unknown) => Promise<unknown>>> = {
+    triage: async (w, value) => (await import("./inbox-triage.vibe")).triageCommand(w, value),
+    activity: async (w, value) => (await import("./live-activity.vibe")).activityCommand(w, value),
+  };
+
+  // spec/engine/index.md, "Keep copied threads and activity in one inbox"
+  async function inboxCommand(command: string, first: string | undefined, second: string | undefined, db: string | undefined, out: string | undefined, live = false) {
+    const structured = first !== undefined && /^[{@-]/u.test(first);
+    requireThat(out === undefined && (!structured || second === undefined), "Use " + command + " [PRODUCT] [JSON | @file | -] without --out");
+    const project = structured || first === undefined ? undefined : productOf(command, first);
+    const raw = structured ? first : second;
+    const value = raw === undefined ? {} : json(raw);
+    requireThat(value && typeof value === "object" && !Array.isArray(value), "Provide one JSON object");
+    const request: { op?: unknown; projectId?: unknown } = value;
+    requireThat(!live || typeof request.op !== "string" || !request.op.startsWith("seed"), command + " " + String(request.op) + " runs only in simulation mode (never --live)");
+    requireThat(!project || request.projectId === undefined || request.projectId === project, "Conflicting project. Name one project");
+    const file = ledgerFile(db, live);
+    requireThat(existsSync(file), "No ledger at " + resolve(file) + ". Check --db, --live and the folder, or start one with create");
+    const w = new Workspace(file, !live, undefined, "review");
+    try {
+      if (project) w.tables(project);
+      return await sharedCommands[command](w, { ...request, ...(project ? { projectId: project } : {}) });
+    } finally { w.close(); }
+  }
+
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  async function projectsCommand(first: string | undefined, second: string | undefined, db: string | undefined, out: string | undefined, live = false) {
+    requireThat(second === undefined && (first === undefined || /^[{@-]/u.test(first)), "Use projects [JSON | @file | -]");
+    const value: unknown = first === undefined ? {} : json(first);
+    const { op, snapshot }: { op?: unknown; snapshot?: unknown } = value && typeof value === "object" ? value : {};
+    requireThat(!live || typeof op !== "string" || !op.startsWith("seed"), "projects " + String(op) + " runs only in simulation mode (never --live)");
+    requireThat(out === undefined || op === "export", "Use --out only with a projects export");
+    const { checkSnapshot, projects } = await import("./project-share.vibe");
+    if (op === "import") checkSnapshot(snapshot, !live);
+    const file = ledgerFile(db, live);
+    requireThat(existsSync(file) || op === "import", "No ledger at " + resolve(file) + ". Check --db, --live and the folder, or start one with create");
+    const w = new Workspace(file, !live, undefined, op === "import" ? undefined : "review");
+    try {
+      const result = projects(w, value);
+      return out ? save(output(out, ".json"), JSON.stringify(result, null, 2)) : result;
+    } finally { w.close(); }
   }
 
   export async function executeCli(args: string[]) {
@@ -298,10 +343,13 @@ module impl {
     requireThat(out === undefined || !["plays", "examples", "target-test", "qualify", "jobs", "policy-examples", "policy", "social-examples"].includes(command),
       "Use " + command + " without --out");
     switch (command) {
-      case "verify-email": case "check-domain":
+      case "verify-email": case "check-domain": case "infer-pattern":
         return deliverabilityCliCommand(command, first, second, out);
+      case "triage": case "activity": return inboxCommand(command, first, second, db, out, live);
+      // spec/engine/index.md, "Move a project between ledgers without its people"
+      case "projects": return projectsCommand(first, second, db, out, live);
       // spec/engine/index.md, "Story: Run a local prospecting pipeline"
-      case "prospecting": case "enrich": case "apollo-companies":
+      case "earlier": case "prospecting": case "enrich": case "apollo-companies":
       case "prospect-social": case "instantly": case "prospect-sync": {
         return prospectCommand(command, first, second, db, out, live);
       }

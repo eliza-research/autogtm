@@ -7,13 +7,31 @@ module impl {
   import type { Contact } from "./records.vibe";
 
   const retired = ["gojiberry-enrichment", "gojiberry-company-wave", "gojiberry-warm-touch", "gojiberry-cua-action", "gojiberry-signal",
-    "gojiberry-content", "gojiberry-wow", "gojiberry-account-roster", "account-dossier", "hq-import-receipt"] as const;
+    "gojiberry-content", "gojiberry-wow", "gojiberry-account-roster", "account-dossier", "hq-import-receipt", "gojiberry-inbox-triage",
+    "gojiberry-live-activity"] as const;
   const stored = S.decodeUnknownSync(S.Array(S.Struct({ scope: S.String, collection: S.String, key: S.String, data: S.String })));
   const plain = (value: string) => value.normalize("NFKC").toLowerCase().trim();
 
   function strings(value: unknown): string[] {
     if (typeof value === "string") return [value];
     return value !== null && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+  }
+
+  // spec/engine/index.md, "Count contact an earlier version recorded"
+  const waveRow = S.decodeUnknownOption(S.StructWithRest(S.Struct({ slots: S.Array(S.Unknown) }), [S.Record(S.String, S.Unknown)]));
+  const slotRow = S.decodeUnknownOption(S.Struct({ status: S.optionalKey(S.Unknown), lastContactedAt: S.optionalKey(S.Unknown) }));
+
+  function withoutPerson(raw: unknown, names: (value: string) => boolean) {
+    const found = waveRow(raw);
+    if (found._tag === "None") return;
+    const { slots, ...wave } = found.value;
+    const kept = slots.map((slot, index) => {
+      if (!strings(slot).some(names)) return slot;
+      const row = slotRow(slot);
+      return { ...(row._tag === "Some" ? row.value : {}), id: "erased-" + String(index) };
+    });
+    const top = Object.fromEntries(Object.entries(wave).map(([key, value]) => [key, strings(value).some(names) ? null : value]));
+    return top.companyDomain === null ? undefined : { ...top, slots: kept };
   }
 
   export function forgetRetired(store: Ledger, contact: Pick<Contact, "id"|"name"|"profiles">, at: number) {
@@ -31,7 +49,10 @@ module impl {
       found = false;
       for (const row of open.splice(0)) {
         if (!row.values.some(names)) { open.push(row); continue; }
-        store.collection(row.scope, row.collection, S.Unknown).erase(row.key, at);
+        const rest = row.collection === "gojiberry-company-wave" ? withoutPerson(JSON.parse(row.data), names) : undefined;
+        const saved = store.collection(row.scope, row.collection, S.Unknown);
+        if (rest) saved.put(row.key, rest, at, "erased person");
+        else saved.erase(row.key, at);
         if (row.collection === "gojiberry-enrichment") {
           known.add(row.key);
           found = true;

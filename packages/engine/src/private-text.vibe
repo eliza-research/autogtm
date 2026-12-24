@@ -1,0 +1,19 @@
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+module impl {
+  import { requireThat } from "./ledger.vibe";
+
+  const fields = new Set(["password", "passwd", "passphrase", "pwd", "secret", "secretkey", "clientsecret", "apikey", "token", "accesstoken", "refreshtoken",
+    "sessiontoken", "authtoken", "csrftoken", "cookie", "cookies", "setcookie", "authorization", "credentials", "credential", "privatekey", "bearer"]);
+  const values = /\b(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]{12,}|github_pat_\w{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{10,}|Bearer\s+[a-z0-9._-]{16,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}|(?:password|passwd|passphrase|secret|api[_-]?key|(?:access|refresh|session|auth)[_-]?token|ct0|cookie|set-cookie|authorization)\s*[:=]\s*\S+)|-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/iu;
+
+  export function refuseSecrets(value: unknown): void {
+    if (typeof value === "string") requireThat(!values.test(value), "Refused a secret token, cookie, API key or password. Nothing was saved");
+    if (!value || typeof value !== "object") return;
+    for (const [key, nested] of Object.entries(value)) {
+      requireThat(!fields.has(key.toLowerCase().replace(/[^a-z0-9]/gu, "")), "Refused a forbidden secret, cookie or password field. Nothing was saved");
+      refuseSecrets(nested);
+    }
+  }
+}
+export { refuseSecrets } from impl;

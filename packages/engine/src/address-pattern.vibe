@@ -1,0 +1,76 @@
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
+// spec/engine/index.md, "Find an address and never write to a guess"
+module impl {
+  import { emailConvention } from "../gen/engine.ts";
+
+  const forms = {
+    "first.last": (first: string, last: string) => first + "." + last, "first": (first: string) => first,
+    "flast": (first: string, last: string) => first[0] + last, "f.last": (first: string, last: string) => first[0] + "." + last,
+    "first_last": (first: string, last: string) => first + "_" + last, "last": (_: string, last: string) => last,
+    "first-last": (first: string, last: string) => first + "-" + last, "firstlast": (first: string, last: string) => first + last,
+    "firstl": (first: string, last: string) => first + last[0], "last.first": (first: string, last: string) => last + "." + first,
+    "lastf": (first: string, last: string) => last + first[0],
+  } as const;
+  export type AddressForm = keyof typeof forms;
+  type Known = { local: string; name?: string };
+  export const addressForms: readonly AddressForm[] = ["first.last", "first", "flast", "f.last", "first_last", "last", "first-last", "firstlast",
+    "firstl", "last.first", "lastf"];
+  export const usualForms = addressForms.slice(0, 6);
+
+  export const nameToken = (raw: string) => raw.normalize("NFKD").replaceAll(/\p{M}/gu, "").toLowerCase().replaceAll(/[^a-z]/gu, "");
+
+  export function nameParts(name: string) {
+    const words = name.normalize("NFKD").replaceAll(/\p{M}/gu, "").toLowerCase().replaceAll(/['’.]/gu, "").split(/[^a-z]+/u).filter(Boolean);
+    const [first, last] = [words.at(0), words.at(-1)];
+    return words.length > 1 && first && last && last.length > 1 ? { first, last } : undefined;
+  }
+
+  export function writeAddress(form: AddressForm, first: string, last: string) {
+    return (first || form === "last") && (last || form === "first") ? forms[form](first, last) : undefined;
+  }
+
+  const onsets = new Set("bl br ch cl cr dr dw fl fr gh gl gr kh kn ph pl pr qu rh sc sh sk sl sm sn sp st sw th tr tw wh wr".split(" "));
+  const surnames = new Set(("adams anderson bailey baker barnes bennett brooks brown bryant butler campbell chen clark coleman collins cook cooper cox davis " +
+    "diaz doe edwards evans flores foster garcia gomez gonzales gonzalez gray green griffin hall harris hayes henderson hernandez hill howard hughes " +
+    "jackson jenkins johnson jones kim king lee lewis lin long lopez martinez miller mitchell moore morales morris murphy nelson nguyen ortiz patel " +
+    "patterson perez peterson phillips powell price ramirez reed reyes richardson rivera roberts robinson rodriguez rogers ross russell sanchez sanders " +
+    "simmons singh smith sterling stewart torres turner vance walker wang ward washington watson white williams wilson wood wright wu young zhang").split(" "));
+  const familyEnding = /(?:son|sen|berg|stein|witz|owski|escu|iguez|ez)$/u;
+
+  function shape(local: string): AddressForm | undefined {
+    const [, one, mark, two] = /^([a-z]+)([._-])([a-z]{2,})$/u.exec(local) ?? [];
+    if (one && two) return mark === "." ? one.length > 1 ? "first.last" : "f.last" : one.length < 2 ? undefined : mark === "_" ? "first_last" : "first-last";
+    if (!/^[a-z]{2,32}$/u.test(local)) return;
+    const tail = local.slice(1);
+    if (surnames.has(local)) return "last";
+    if (tail.length > 2 && surnames.has(tail)) return "flast";
+    if (local.length > 3 && !/[aeiouy]/u.test(local.slice(0, 2)) && !onsets.has(local.slice(0, 2))) return "flast";
+    if (local.length > 5 && familyEnding.test(local)) return "last";
+    return "first";
+  }
+
+  function fits({ local, name }: Known): AddressForm[] {
+    if (name === undefined) return [shape(local) ?? []].flat();
+    const parts = nameParts(name);
+    return parts ? addressForms.filter(form => forms[form](parts.first, parts.last) === local) : [];
+  }
+
+  export function addressPatterns(known: readonly Known[]) {
+    const counts = new Map<AddressForm, number>();
+    const read = known.map(row => fits(row));
+    for (const form of read.flat()) counts.set(form, (counts.get(form) ?? 0) + 1);
+    const ranked = [...counts].sort((a, b) => b[1] - a[1] || addressForms.indexOf(a[0]) - addressForms.indexOf(b[0]))
+      .map(([form, count]) => ({ form, count, agreed: emailConvention(count, known.length) }));
+    return { ranked, read: read.map(row => row.length > 0) };
+  }
+
+  export function guessAddress(checked: readonly Required<Known>[], name: string, domain: string) {
+    const person = nameParts(name);
+    if (!person) return;
+    const agreed = addressPatterns(checked).ranked.filter(row => row.agreed);
+    const guesses = new Set(agreed.map(({ form }) => forms[form](person.first, person.last)));
+    const [local] = guesses;
+    return guesses.size === 1 ? { email: local + "@" + domain, pattern: agreed[0].form, from: checked.length } : undefined;
+  }
+}
+export { addressForms, addressPatterns, guessAddress, nameToken, usualForms, writeAddress, type AddressForm } from impl;

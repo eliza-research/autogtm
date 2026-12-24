@@ -258,7 +258,7 @@ module impl {
     }
 
     // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
-    async function serveProtocol(handle: ReturnType<typeof assistantProtocol>,
+    async function serveProtocol(handle: ReturnType<typeof assistantProtocol> | ((value: unknown) => Promise<unknown>),
       input: Readable = process.stdin, output: Writable = process.stdout): Promise<void> {
       const frame = Buffer.alloc(65536);
       const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -271,7 +271,7 @@ module impl {
           value = undefined;
         }
         length = 0;
-        const response = handle(value);
+        const response = await handle(value);
         if (response && !output.write(JSON.stringify(response) + "\n")) await once(output, "drain");
       }
       const chunks: AsyncIterable<unknown> = input;

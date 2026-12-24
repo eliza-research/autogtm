@@ -6,13 +6,21 @@ module impl {
   import { accountProfiles } from "./account-profiles.vibe";
   import { assistantProtocol, extendedInitialize, serveProtocol } from "./assistant-tools.vibe";
   import { active } from "./authority.vibe";
+  import { inferEmailPatternCommand, verifyEmailsCommand } from "./deliverability.vibe";
+  import { earlierRecords } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { triageCommand } from "./inbox-triage.vibe";
   import { parse, requireThat } from "./ledger.vibe";
+  import { activityCommand } from "./live-activity.vibe";
   import { practise } from "./practice.vibe";
+  import { projects as transfer } from "./project-share.vibe";
   import { prospectEmails } from "./prospect-message.vibe";
   import { socialDone, socialQueue } from "./prospect-social.vibe";
   import { prospecting } from "./prospecting.vibe";
-  import { buyerFields, companyFields, followupFields, id as productKey, label, personAlias, product, segmentDecision, signalFields } from "./records.vibe";
+  import {
+    accountType, activityItem, buyerFields, companyFields, followupFields, id as productKey, label, personAlias, product, segmentDecision, signalFields,
+    threadPriority, threadStatus, triageThread,
+  } from "./records.vibe";
 
   const object = S.Record(S.String, S.Unknown);
   const call = S.Struct({ name: S.String, arguments: S.optionalKey(object), _meta: S.optionalKey(object) });
@@ -56,7 +64,7 @@ module impl {
   type Args = Record<string, unknown>;
   type Tool = {
     name: string; purpose: string; fields: object; required: readonly string[]; read: boolean; review: boolean; acts: boolean;
-    practice?: boolean; global?: boolean; run: (w: Workspace, project: string, args: Args) => unknown;
+    practice?: boolean; global?: boolean; online?: boolean; run: (w: Workspace, project: string, args: Args) => unknown;
   };
 
   const projects = (w: Workspace) => w.store.collection("workspace", "product", product).list();
@@ -100,6 +108,21 @@ module impl {
     return prospecting(w, project, { ...args, reviewer: agent });
   }
 
+  const words = { type: "string", minLength: 1, maxLength: 20000 }, link = { type: "string", maxLength: 2048 }, time = { type: "integer", minimum: 0 };
+  const many = (items: object, maxItems: number) => ({ type: "array", items, minItems: 1, maxItems });
+  const picked = { limit: { type: "integer", minimum: 1, maximum: 500 }, query: line };
+  const post = {
+    channel: choice(activityItem.fields.channel.literals), accountLabel: line, accountType: choice(accountType.literals),
+    direction: choice(activityItem.fields.direction.literals), status: choice(activityItem.fields.status.literals), externalKey: line, fromAddr: line,
+    toAddr: line, subject: line, bodyPreview: words, permalink: link, occurredAt: time, syncedAt: time, source: choice(activityItem.fields.source.literals),
+    metrics: { type: "object", properties: { views: time, likes: time, reposts: time, replies: time, bookmarks: time }, additionalProperties: false },
+  };
+
+  // spec/engine/index.md, "Keep copied threads and activity in one inbox"
+  function triage(w: Workspace, project: string, { by, ...args }: Args) {
+    return triageCommand(w, { ...args, projectId: project, ...(by === undefined ? {} : { reviewer: by }) });
+  }
+
   const done = S.Struct({ key: S.String, digest: S.String, by: personAlias, profile: label, target: label, evidence: label });
   const read = { required: [], read: true, review: false, acts: false };
   const write = { read: false, review: true, acts: false };
@@ -120,6 +143,33 @@ module impl {
       fields: { key: digest, digest, by: alias, profile: line, target: line, evidence: line },
       purpose: "Record that a person did a reviewed action on a site. Copy key, digest, profile and target from gtm_next. by is the person who reviewed it. evidence says what the page shows now. An action already on record returns its stored status.",
       run: (w, project, args) => ({ productId: project, ...socialDone(w, project, parse(done, args)) }) },
+    { ...write, name: "gtm_triage", required: ["op"], fields: {
+      op: choice(["list", "summary", "upsert", "update", "seed-demo"]), id, platform: choice(triageThread.fields.platform.literals), threadKey: line,
+      senderName: line, senderHandle: line, subject: line, snippet: words, status: choice(threadStatus.literals), priority: choice(threadPriority.literals),
+      lastMessageAt: time, suggestedReply: words, notes: words, confirmStop: { type: "boolean", enum: [true] }, by: alias, ...picked },
+      purpose: "List or save threads copied from email and social accounts. A suggested reply stays a draft. To record an opt-out, set status closed_stop with confirmStop true and by, the person who confirmed it.",
+      run: triage },
+    { ...write, name: "gtm_activity", required: ["op"], fields: { op: choice(["list", "summary", "upsert", "upsert-batch", "remove"]), id, ...post, ...picked,
+      items: many({ type: "object", properties: { id, ...post }, required: ["channel", "accountLabel", "accountType", "direction", "status", "externalKey", "fromAddr", "bodyPreview"],
+        additionalProperties: false }, 200) },
+      purpose: "List or save emails and posts already sent, received or published on the project's own accounts.",
+      run: (w, project, args) => activityCommand(w, { ...args, projectId: project }) },
+    { ...write, name: "gtm_accounts", required: ["op"], fields: { op: choice(["list", "save", "remove"]), id, channel: id, sender: line, profile: line, owner: line,
+      vaultItem: line, login: choice(["ready", "needs-login", "warming", "unknown"]), accountType: choice(accountType.literals), label: line, notes: words },
+      purpose: "List or save which browser profile, sender and owner each account uses. Name the password manager item only.",
+      run: (w, project, args) => accountProfiles(w, project, args) },
+    { ...read, name: "gtm_earlier", fields: {}, purpose: "Read company waves, leads and signals saved by an earlier version, and who was already contacted.",
+      run: (w, project) => earlierRecords(w, project) },
+    { ...read, name: "gtm_verify_email", global: true, online: true, required: ["op"], fields: { op: choice(["verify-email", "check-domain", "infer-pattern"]),
+      email: line, emails: many(line, 50), domain: line, knownEmails: many(line, 100), targetFirstName: line, targetLastName: line, checkMx: { type: "boolean" } },
+      purpose: "Check an address, a sending domain or the likely address form at a company through public DNS. An inferred address is a guess until it is verified.",
+      run: (_w, _project, args) => args.op === "infer-pattern" ? inferEmailPatternCommand(args) : verifyEmailsCommand(args) },
+    { ...write, name: "gtm_transfer", global: true, required: ["op"], fields: { op: choice(["export", "import"]), productIds: many(id, 100), snapshot: { type: "object" } },
+      purpose: "Export projects without their people, or add projects from an unchanged export of the same mode. Added projects are paused. Use the projects command for a file over 60 KB.",
+      run: (w, pinned, args) => {
+        requireThat(!pinned || args.op === "export", "This session is pinned to one project");
+        return transfer(w, args, pinned || undefined);
+      } },
     { ...write, name: "gtm_simulate", practice: true, required: ["scenario"], fields: { scenario: { type: "object",
       description: "Any of account, segment, decision, company, contact, buyer, review, signal, followup and advanceDays, run in that order." } },
       purpose: "Run a scenario with invented people on this practice ledger.",
@@ -133,9 +183,11 @@ module impl {
     return {
       name: tool.name, description: tool.purpose + " " + scope,
       inputSchema: { type: "object", properties, required: [...(tool.global || pinned ? [] : ["project"]), ...tool.required], additionalProperties: false },
-      annotations: { readOnlyHint: tool.read, openWorldHint: false, destructiveHint: !tool.read, idempotentHint: tool.read || tool.name === "gtm_report_done" },
+      annotations: { readOnlyHint: tool.read, openWorldHint: !!tool.online, destructiveHint: !tool.read, idempotentHint: tool.read || tool.name === "gtm_report_done" },
     };
   }
+
+  const why = (error: unknown) => error instanceof Error ? error.message.slice(0, 600) : "Refused";
 
   function agentSession(w: Workspace, pinned?: string) {
     if (pinned !== undefined) w.tables(pinned).products.get(pinned);
@@ -155,25 +207,29 @@ module impl {
       return () => {
         try {
           if (!selected.tool.global) requireThat(projects(w).some(row => row.brief.id === key), "No project with this ID. Call gtm_projects");
-          return selected.tool.run(w, key, input);
+          const result = selected.tool.run(w, key, input);
+          if (result instanceof Promise) later = result;
+          return result;
         } catch (error) {
-          refusal = error instanceof Error ? error.message.slice(0, 600) : "Refused";
+          refusal = why(error);
           throw error;
         }
       };
     }
+    let later: Promise<unknown> | undefined;
     const handle = assistantProtocol(() => tools.map(row => row.shown), prepare, "Refused",
       params => parse(extendedInitialize, params).protocolVersion);
     const named = S.decodeUnknownOption(S.StructWithRest(S.Struct({ id: S.NonEmptyString.check(S.isMaxLength(256)) }), [object]));
-    return (value: unknown) => {
+    return async (value: unknown) => {
       const text = named(value);
       const response = text._tag === "Some" ? handle({ ...text.value, id: 0 }) : handle(value);
       if (!response) return;
       const rpcId = text._tag === "Some" ? text.value.id : response.id;
-      const reason = refusal;
-      refusal = undefined;
-      return reason === undefined ? { ...response, id: rpcId }
-        : { jsonrpc: "2.0", id: rpcId, result: { isError: true, content: [{ type: "text", text: reason }] } };
+      const reason = refusal, answer = later;
+      refusal = later = undefined;
+      const said = (words: string, isError?: true) => ({ jsonrpc: "2.0", id: rpcId, result: { ...(isError ? { isError } : {}), content: [{ type: "text", text: words }] } });
+      if (answer) return answer.then(found => said(JSON.stringify(found)), (error: unknown) => said(why(error), true));
+      return reason === undefined ? { ...response, id: rpcId } : said(reason, true);
     };
   }
 

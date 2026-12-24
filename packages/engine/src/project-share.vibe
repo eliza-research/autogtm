@@ -1,0 +1,144 @@
+// spec/engine/index.md, "Story: Plan a launch"
+// spec/engine/index.md, "Move a project between ledgers without its people"
+module impl {
+  import { Schema as S } from "effect";
+  import { projectMoveReady } from "../gen/engine.ts";
+  import { accountProfiles, saveProfile, type AccountProfile } from "./account-profiles.vibe";
+  import { active } from "./authority.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
+  import { refuseSecrets } from "./private-text.vibe";
+  import { prospectHistory } from "./prospect-wave.vibe";
+  import { accountType, amount, brief, collections, id, label, movedHistory, product, text } from "./records.vibe";
+
+  const opt = S.optionalKey;
+  const row = S.Record(S.String, S.Unknown), old = S.Array(row);
+  const account = S.Struct({ id, channel: id, sender: label, profile: S.NullOr(label), owner: S.NullOr(label), vaultItem: S.NullOr(label),
+    accountType: opt(accountType), label: opt(label), notes: opt(text) });
+  const common = { exportedAt: amount, simulated: S.Boolean, armed: S.Literal(false), autoSend: S.Literal(false), zeroSecretsVerified: S.Literal(true),
+    suppressionDigests: S.Array(sha256Hex), snapshotDigest: sha256Hex };
+  const current = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v3"), ...common, stopsLeftOut: amount, projects: S.NonEmptyArray(S.Struct({
+    productId: id, brief, accounts: S.Array(account), history: movedHistory, leftOut: S.Struct({ contacts: amount, threads: amount, activity: amount }) })) });
+  const earlier = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v2"), ...common, projects: S.NonEmptyArray(S.Struct({
+    productId: id, brief, limits: S.Unknown, signals: old, enrichments: old, waves: old, warmTouches: old, contentQueue: old, accountRoster: opt(old),
+    wow: S.NullOr(row), pixelSummary: S.Unknown })) });
+  const snapshot = S.Union([current, earlier]);
+  type Snapshot = typeof snapshot.Type;
+  const request = S.Union([
+    S.Struct({ op: opt(S.Literal("list")) }),
+    S.Struct({ op: S.Literal("export"), productIds: opt(S.NonEmptyArray(id)) }),
+    S.Struct({ op: S.Literal("import"), snapshot: S.Unknown }),
+  ]);
+
+  const still = { armed: false, autoSend: false, sends: 0 } as const;
+  const held = { turns: 0, sends: 0, perTask: 0, daily: 0, monthly: 0, armed: false };
+  const products = (w: Workspace) => w.store.collection("workspace", "product", product).list().sort((a, b) => a.brief.id.localeCompare(b.brief.id));
+
+  function list(w: Workspace, pinned?: string) {
+    const projects = products(w).filter(item => !pinned || item.brief.id === pinned).map(({ brief: { id: productId, name, url }, limits }) => {
+      const tables = w.tables(productId);
+      return { productId, name, url, paused: !active(tables, productId), armed: limits.armed, sends: limits.sends, companies: tables.prospectCompanies.list().length,
+        contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length };
+    });
+    return { op: "list" as const, simulated: w.simulated, armed: projects.some(item => item.armed), autoSend: false as const, count: projects.length, projects };
+  }
+
+  function history(w: Workspace, productId: string) {
+    const tables = w.tables(productId);
+    const prior = prospectHistory(tables, new Map(tables.contacts.list().map(person => [person.id, person])), w.now());
+    const people = new Map<string, { id: string; keys: string[]; at: number; email: boolean }>();
+    for (const [key, touches] of prior.touched) for (const [action, { at, email }] of touches) {
+      const saved = fingerprint([productId, action]), found = people.get(saved);
+      if (found) found.keys.push(key);
+      else people.set(saved, { id: saved, keys: [key], at, email });
+    }
+    return { people: [...people.values()].map(item => ({ ...item, keys: item.keys.sort() })).sort((a, b) => a.id.localeCompare(b.id)),
+      companies: [...prior.last].map(([key, at]) => ({ key, at })).sort((a, b) => a.key.localeCompare(b.key)),
+      held: [...new Set([...prior.answered, ...prior.bounced, ...prior.pending])].sort() };
+  }
+
+  function exportProjects(w: Workspace, wanted?: readonly string[]) {
+    const all = products(w), chosen = all.filter(item => !wanted || wanted.includes(item.brief.id));
+    requireThat(chosen.length && (!wanted || chosen.length === wanted.length), "Select distinct, existing projects");
+    const stops = w.store.db.prepare("SELECT key FROM documents WHERE scope='workspace' AND collection='suppression' AND version=1 ORDER BY key").all()
+      .flatMap(({ key }) => typeof key === "string" && S.is(sha256Hex)(key) ? [key] : []);
+    const whole = chosen.length === all.length;
+    const base = {
+      schemaVersion: "autogtm-shared-state/v3" as const, exportedAt: w.now(), simulated: w.simulated, armed: false as const, autoSend: false as const,
+      zeroSecretsVerified: true as const, suppressionDigests: whole ? stops : [], stopsLeftOut: whole ? 0 : stops.length,
+      projects: chosen.map(({ brief: info }) => {
+        const tables = w.tables(info.id);
+        return { productId: info.id, brief: info,
+          accounts: accountProfiles(w, info.id).accounts.map(({ health: _health, login: _login, ...kept }) => kept), history: history(w, info.id),
+          leftOut: { contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length } };
+      }),
+    };
+    refuseSecrets(base);
+    return { ...base, snapshotDigest: fingerprint(base) };
+  }
+
+  export function checkSnapshot(value: unknown, simulated: boolean): Snapshot {
+    refuseSecrets(value);
+    const read = parse(snapshot, value);
+    const { snapshotDigest, ...rest } = parse(row, value);
+    requireThat(projectMoveReady(read.simulated === simulated, fingerprint(rest) === snapshotDigest, true, true),
+      read.simulated === simulated ? "This export was changed after it was made. Export it again" : "A practice export stays in practice and a live export stays live");
+    return read;
+  }
+
+  const stores = { signals: "gojiberry-signal", enrichments: "gojiberry-enrichment", waves: "gojiberry-company-wave", warmTouches: "gojiberry-warm-touch",
+    contentQueue: "gojiberry-content", accountRoster: "gojiberry-account-roster" } as const;
+
+  function importEarlier(w: Workspace, project: (typeof earlier.Type)["projects"][number], at: number) {
+    for (const part of ["signals", "enrichments", "waves", "warmTouches", "contentQueue", "accountRoster"] as const) {
+      const saved = w.store.collection(project.productId, stores[part], S.Unknown);
+      for (const item of project[part] ?? []) {
+        const key = item[part === "waves" ? "companyDomain" : "id"], owner = item[part === "accountRoster" ? "projectId" : "productId"];
+        requireThat(typeof key === "string" && owner === project.productId && !saved.find(key), "This export repeats a row or names another project");
+        saved.put(key, part === "accountRoster" ? { ...item, loginStatus: "needs_login" } : item, at, "imported earlier record");
+      }
+    }
+    if (project.wow) w.store.collection(project.productId, "gojiberry-wow", S.Unknown).put("tracker", project.wow, at, "imported earlier record");
+  }
+
+  function importProjects(w: Workspace, value: unknown) {
+    const read = checkSnapshot(value, w.simulated);
+    const at = w.now(), { control, suppressed } = collections(w.store, "workspace");
+    const receipts = w.store.collection("workspace", "hq-import-receipt", sha256Hex);
+    const left = "stopsLeftOut" in read ? read.stopsLeftOut : 0;
+    const result = { op: "import" as const, schemaVersion: read.schemaVersion, snapshotDigest: read.snapshotDigest, ...still, projectsTotal: read.projects.length,
+      next: "Only one ledger may send for a project. Stop the other one, sign in to each account here, set the limits, then resume." +
+        (left ? " This file left out " + String(left) + " stops from its ledger. Export every project to bring them." : "") };
+    if (receipts.find(read.snapshotDigest)) return { ...result, projectsCreated: 0, suppressionsImported: 0 };
+    const present = new Set(products(w).map(item => item.brief.id));
+    const taken = read.projects.filter(item => present.has(item.productId)).map(item => item.productId);
+    requireThat(projectMoveReady(true, true, !control.find("lockdown")?.locked, !taken.length),
+      taken.length ? "Already here: " + taken.join(", ") + ". An import never replaces a project" : "Unlock this ledger before an import");
+    for (const project of read.projects) {
+      const { productId, brief: info } = project;
+      requireThat(info.id === productId, "This export names another project");
+      const { product: made } = w.create({ brief: info, limits: held });
+      collections(w.store, productId).products.put(productId, { ...made, paused: true }, at, "imported paused project");
+      if ("history" in project) {
+        w.tables(productId).movedHistory.put(read.snapshotDigest, project.history, at, "imported contact history");
+        for (const kept of project.accounts) saveProfile(w, productId, { ...kept, login: "needs-login" } satisfies AccountProfile, at);
+      } else importEarlier(w, project, at);
+    }
+    const fresh = read.suppressionDigests.filter(digest => !suppressed.find(digest));
+    for (const digest of fresh) suppressed.put(digest, { at, reason: "shared-state-import" }, at, "imported stop");
+    receipts.put(read.snapshotDigest, read.snapshotDigest, at, "recorded paused import");
+    if (fresh.length) w.purge(at);
+    return { ...result, projectsCreated: read.projects.length, suppressionsImported: fresh.length };
+  }
+
+  export function projects(w: Workspace, value: unknown = {}, pinned?: string) {
+    const input = parse(request, value);
+    if (input.op === "export") {
+      requireThat(!pinned || !input.productIds || input.productIds.every(key => key === pinned), "This session is pinned to another project");
+      return w.store.transaction(() => exportProjects(w, pinned ? [pinned] : input.productIds));
+    }
+    if (input.op !== "import") return list(w, pinned);
+    return w.store.transaction(() => importProjects(w, input.snapshot));
+  }
+}
+export { checkSnapshot, projects } from impl;

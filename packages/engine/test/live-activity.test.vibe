@@ -1,0 +1,101 @@
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+module t {
+  import { expect, onTestFinished, test } from "vitest";
+  import { checkDomainDeliverability, type DnsMxRecord } from "../src/deliverability.vibe";
+  import { activityCommand, cleanPermalink } from "../src/live-activity.vibe";
+  import { refuseSecrets } from "../src/private-text.vibe";
+  import { brief, firm, liveLedger, outreach, product as projectId } from "./outreach-fixture.vibe";
+
+  const still = { armed: false, autoSend: false, liveSends: 0, sends: 0, zeroSecretsVerified: true };
+  const mail = { channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound", status: "sent", fromAddr: "desk@field.example" };
+  const post = { channel: "x", accountLabel: "X @field_guide", accountType: "social", direction: "published", status: "published", externalKey: "x:status:189",
+    fromAddr: "@field_guide", toAddr: null, subject: null, bodyPreview: "The visitor calendar is open.", permalink: "https://x.com/field_guide/status/189" };
+
+  test("real mail and posts are copied once, searched, counted and removed on a live ledger", () => {
+    const w = liveLedger();
+    w.create({ brief });
+    const activity = (input: object) => activityCommand(w, { projectId, ...input });
+    const items = [
+      { ...mail, accountType: "personal_gmail", externalKey: "g:1", toAddr: "founder@ops.example", bodyPreview: "Release notes attached.", occurredAt: 1_798_000_100_000 },
+      { ...mail, accountType: "proton_mail", direction: "inbound", status: "needs_reply", externalKey: "p:2", fromAddr: "audit@review.example", bodyPreview: "Can we talk Thursday?" },
+      { ...mail, externalKey: "d:3", toAddr: "press@news.example", bodyPreview: "Sharing the airplane-mode clip.", source: "cli" },
+      { ...mail, accountType: "google_workspace", direction: "inbound", status: "received", externalKey: "w:4", fromAddr: "peer@protocol.example", bodyPreview: "Next week works." },
+      { ...post, metrics: { views: 4200, likes: 128 }, source: "chrome-live-sync" },
+    ];
+    const batch = activity({ op: "upsert-batch", items });
+    expect(batch).toMatchObject({ op: "upsert-batch", ...still, simulated: false, createdCount: 5, updatedCount: 0, leftOutErased: 0, summary: { total: 5,
+      byAccountType: { personal_gmail: 1, proton_mail: 1, google_workspace: 1, domain_email: 1, social: 1 }, byChannel: { email: 4, x: 1 } } });
+    const again = activity({ op: "upsert", ...post, externalKey: "X:STATUS:189", metrics: { views: 5100 } });
+    if (again.op !== "upsert") throw new Error("Expected a saved post");
+    expect(again).toMatchObject({ created: false, deduped: true, item: { metrics: { views: 5100 }, source: "chrome-live-sync" } });
+    expect(activity({ op: "list", accountType: "proton_mail" })).toMatchObject({ count: 1, items: [{ fromAddr: "audit@review.example" }] });
+    expect(activity({ op: "list", q: "airplane-mode" })).toMatchObject({ count: 1, items: [{ accountType: "domain_email" }] });
+    expect(activity({ op: "list", limit: 2 })).toMatchObject({ count: 2, summary: { total: 5 } });
+    expect(activity({ op: "remove", id: again.item.id })).toMatchObject({ ...still, removedId: again.item.id });
+    expect(activity({ op: "summary" })).toMatchObject({ summary: { total: 4 } });
+    const before = w.store.verify();
+    expect(() => activity({ op: "upsert-batch", items: [{ ...mail, externalKey: "ok", bodyPreview: "Fine" }, { ...mail, projectId: "other", externalKey: "no", bodyPreview: "Wrong" }] }))
+      .toThrow(/projectId/u);
+    for (const bad of ["javascript:alert(1)", "data:text/html,hello", "file:///etc/hosts", "https://user:pass@x.com/1"]) {
+      expect(() => cleanPermalink(bad), bad).toThrow(/http/u);
+      expect(() => activity({ op: "upsert", ...post, externalKey: "bad", permalink: bad })).toThrow(/http/u);
+    }
+    expect(w.store.verify()).toEqual(before);
+    for (const bad of [{ password: "raw" }, { cookie: "a=b" }, { bodyPreview: "Authorization: Bearer abcdef1234567890abcdef" }, { bodyPreview: "api_key=sk-livekey1234567890abcd" },
+      { bodyPreview: "ct0=deadbeef1234567890" }, { nested: [{ bodyPreview: "-----BEGIN PRIVATE KEY-----\nabc" }] }]) {
+      expect(() => refuseSecrets(bad)).toThrow(/secret|cookie|password/iu);
+    }
+  });
+
+  // spec/engine/index.md, "Rank each company once and preserve the first pass"
+  test("mail a person already sent from their own account counts as contact once, and an answer holds the first email", () => {
+    const { w, open, add, change, view, draft, send, advance } = outreach();
+    onTestFinished(() => { w.close(); });
+    open();
+    for (const id of ["canal", "north", "west"]) {
+      change({ op: "company", ...firm(id + ".example") });
+      add({ id, domain: id + ".example", authority: "buyer" });
+    }
+    const copy = (externalKey: string, fields: object) => activityCommand(w, { op: "upsert", projectId, ...mail, externalKey, bodyPreview: "Hello", occurredAt: w.now(), ...fields });
+    const row = (id: string) => view().wave.find(item => item.contactId === id);
+    copy("draft", { status: "draft", toAddr: "canal@canal.example" });
+    expect(row("canal")?.ready).toBe(true);
+    copy("one", { toAddr: "Guide <canal@canal.example>, other@else.example" });
+    expect(row("canal")).toMatchObject({ ready: false, reason: "Already contacted in this project" });
+    expect(view().people.find(item => item.contactId === "canal")).toMatchObject({ stage: "Emailed" });
+    expect(draft("canal")).toBeUndefined();
+    copy("two", { direction: "inbound", status: "received", fromAddr: "north@north.example" });
+    expect(row("north")).toMatchObject({ ready: false, reason: expect.stringContaining("existing conversation") });
+    expect(send("west")).toBe(true);
+    const sent = view();
+    copy("three", { toAddr: "west@west.example" });
+    expect(view().wave).toEqual(sent.wave);
+    advance(30);
+    expect([draft("canal"), draft("north")]).toEqual([undefined, undefined]);
+    expect(row("canal")?.ready).toBe(false);
+  });
+
+  // spec/engine/index.md, "Say only what a domain check read"
+  test("a domain that only forwards incoming mail is not ready to send, and one with a sending service is", async () => {
+    const key = "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtestkey123456";
+    const check = (domain: string, mx: Record<string, DnsMxRecord[]>, txt: Record<string, string[][]>) => checkDomainDeliverability(domain, { resolver: {
+      resolveMx: async host => mx[host] ?? [], resolveTxt: async host => txt[host] ?? [], resolveAddress: async () => [] } });
+    const routed = [{ exchange: "route1.mx.cloudflare.net", priority: 10 }], forward = [["v=spf1 include:_spf.mx.cloudflare.net ~all"]], policy = [["v=DMARC1; p=reject; pct=100"]];
+    const inbound = await check("canal.example", { "canal.example": routed },
+      { "canal.example": forward, "_dmarc.canal.example": policy, "cf2024-1._domainkey.canal.example": [[key]] });
+    expect(inbound).toMatchObject({ mx: { providerHint: "Cloudflare Email Routing" }, readyForColdEmail: false, armed: false, sends: 0,
+      fixes: expect.arrayContaining([expect.objectContaining({ severity: "high", host: "send.canal.example", issue: expect.stringContaining("inbound forwarding only") })]) });
+    expect(await check("north.example", { "north.example": routed, "send.north.example": [{ exchange: "feedback-smtp.us-east-1.amazonses.com", priority: 10 }] },
+      { "north.example": forward, "send.north.example": [["v=spf1 include:amazonses.com ~all"]], "_dmarc.north.example": policy, "resend._domainkey.north.example": [[key]] }))
+      .toMatchObject({ mx: { providerHint: "Cloudflare Email Routing + Resend" }, readyForColdEmail: true });
+    expect(await check("west.example", { "west.example": [{ exchange: "smtp.google.com", priority: 1 }] },
+      { "west.example": [["v=spf1 include:_spf.google.com ~all"]], "_dmarc.west.example": policy, "google._domainkey.west.example": [[key]] }))
+      .toMatchObject({ mx: { providerHint: "Google Workspace" }, readyForColdEmail: true });
+  });
+
+  export const loaded = true;
+}
+
+import { loaded } from t;
+void loaded;

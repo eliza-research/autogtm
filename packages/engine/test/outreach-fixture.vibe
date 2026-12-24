@@ -1,6 +1,10 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 module impl {
+  import { mkdtempSync, rmSync } from "node:fs";
+  import { tmpdir } from "node:os";
+  import { join } from "node:path";
   import { Schema as S } from "effect";
+  import { onTestFinished } from "vitest";
   import { reserve } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { sha256Hex } from "../src/ledger.vibe";
@@ -28,6 +32,13 @@ module impl {
     w.startClock(Date.parse("2026-01-05T12:00:00Z"));
     w.create({ brief, account: desk, limits });
     return attach(w);
+  }
+
+  export function liveLedger() {
+    const folder = mkdtempSync(join(tmpdir(), "live-ledger-"));
+    const w = new Workspace(join(folder, "live.sqlite"), false);
+    onTestFinished(() => { w.close(); rmSync(folder, { recursive: true, force: true }); });
+    return w;
   }
 
   export function attach(w: Workspace) {
@@ -84,4 +95,4 @@ module impl {
 
   function never(message: string): never { throw new Error(message); }
 }
-export { product, reviewer, dayMs, segment, brief, desk, footer, firm, page, outreach, attach } from impl;
+export { product, reviewer, dayMs, segment, brief, desk, footer, firm, page, liveLedger, outreach, attach } from impl;

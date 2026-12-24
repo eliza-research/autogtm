@@ -23,7 +23,7 @@ const publication = new Map([
 const operatorCommands = new Map([
   ["events", ["event-watch"]],
   ["research", ["company-scout", "event-watch", "market-map", "signal-watch", "apollo-companies", "apollo-search", "apollo-match"]],
-  ["crm", ["prospect-import", "contact-review", "inbox-import", "agenda", "prospecting", "enrich", "roster", "mcp", "prospect-social", "prospect-sync"]],
+  ["crm", ["prospect-import", "contact-review", "inbox-import", "agenda", "prospecting", "triage", "activity", "enrich", "roster", "mcp", "prospect-social", "prospect-sync"]],
   ["instagram", ["continue-reel"]],
   ["chatgpt", ["assistant-offer", "assistant-offers", "assistant-withdraw"]],
 ]);
@@ -76,7 +76,7 @@ export function interfaces(channel?: string) {
       { route:"Agent work", commands:["work", "cycle"], sharing:"An authorized CLI worker can share its assignment and evidence externally. Confirm the selected provider and budget first." },
       { route:"Assistant", commands:["tools", "tools-http", "chat-review", "assistant-offer", "assistant-offers", "assistant-withdraw"], sharing:"A connected client can receive approved material. Reviews return advice. A local offer permits private drafts only. Approval and release stay with the operator." },
       // spec/engine/index.md, "Story: Run a local prospecting pipeline"
-      { route:"Prospecting", commands:["prospecting", "enrich", "roster", "mcp", "prospect-social", "prospect-sync"], sharing:"A local agent reads and reviews over stdio and cannot send. An address lookup shares a name and a company domain with the provider. Export reviewed progress to a read-only observer." },
+      { route:"Prospecting", commands:["prospecting", "triage", "activity", "earlier", "enrich", "roster", "mcp", "prospect-social", "prospect-sync"], sharing:"A local agent reads and reviews over stdio and cannot send. An address lookup shares a name and a company domain with the provider. Export reviewed progress to a read-only observer." },
       { route:"Apollo", commands:["apollo-companies", "apollo-search", "apollo-match"], sharing:"A live search shares filters. Approved company pages and enrichment can consume credits. A match grants no outreach authority." },
       { route:"Instantly", commands:["instantly"], sharing:"Read replies for one organization, sender and campaign. Review message headers and withdrawals locally. No sending or enrollment." },
       { route:"Gmail", commands:["mail-verify", "mail-draft", "mail-send", "mail-poll"], sharing:"Local MIME stays on disk. Provider drafts upload content. Only a separate release can send. Sent verification cannot establish inbox delivery." },

@@ -28,7 +28,9 @@ module t {
   const names = (input: unknown) => listed(input).result.tools.map(tool => tool.name);
   const refused = (text: string) => ({ result: { isError: true, content: [{ text: expect.stringContaining(text) }] } });
 
-  const shared = ["gtm_projects", "gtm_status", "gtm_next", "gtm_review", "gtm_preview_email", "gtm_inbox", "gtm_report_done"];
+  const shared = ["gtm_projects", "gtm_status", "gtm_next", "gtm_review", "gtm_preview_email", "gtm_inbox", "gtm_report_done",
+    "gtm_triage", "gtm_activity", "gtm_accounts", "gtm_earlier", "gtm_verify_email", "gtm_transfer"];
+  const global = ["gtm_projects", "gtm_verify_email", "gtm_transfer"];
   const day = 86_400_000, reviewer = "robin";
   const segment = { id: "venues", name: "Venues", problem: "Duplicated bookings", roles: ["Director"],
     pitch: "Plan a shared calendar.", ask: "Review a demo.", evidence: "Venue interviews" };
@@ -110,7 +112,7 @@ module t {
         expect(names(client.list)).toEqual(simulated ? [...shared, "gtm_simulate"] : shared);
         for (const { name, inputSchema: { properties, required } } of listed(client.list).result.tools) {
           expect(name).not.toMatch(/send|deliver|approve|enrich|spend|buy|pause|resume|unlock|release|permission|credential|password|limit/u);
-          expect(required.includes("project")).toBe(name !== "gtm_projects");
+          expect(required.includes("project")).toBe(!global.includes(name));
           expect(Object.keys(properties).join(" ")).not.toMatch(/preview\b|permission|adultConfirmed|limits|armed|password|reviewer/u);
         }
         expect(data(await client.call("gtm_projects"))).toMatchObject({ simulated, projects: [{ project: "field", paused: false }, { project: "sibling" }] });
@@ -191,6 +193,36 @@ module t {
     expect(recorded(db)).toMatchObject({ actions: [], permissions: [], basis: "research" });
     expect(recorded(db, "sibling").segments).toEqual([]);
   }, 120000);
+
+  // spec/engine/index.md, "Keep copied threads and activity in one inbox"
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  test("a live session saves threads and activity, records a confirmed stop, infers a pattern and exports only its project", async () => {
+    const client = await connect(ledger(false), ["mcp", "--project", "field"]);
+    try {
+      const thread = { op: "upsert", platform: "x", threadKey: "dm:1", senderName: "One", senderHandle: "@orbit_one", subject: "Demo", snippet: "Is it open?" };
+      const saved = data(await client.call("gtm_triage", { ...thread, suggestedReply: "Yes." }));
+      expect(saved).toMatchObject({ created: true, armed: false, liveSends: 0, item: { contactId, projectId: "field" } });
+      expect(data(await client.call("gtm_inbox"))).toMatchObject({ inbox: { unanswered: 1 }, messages: [{ contactId, channel: "x", answered: false }] });
+      expect(await client.call("gtm_triage", { ...thread, notes: "password: hunter" })).toMatchObject(refused("Refused a secret"));
+      expect(await client.call("gtm_triage", { op: "seed-demo" })).toMatchObject(refused("simulation mode"));
+      expect(data(await client.call("gtm_triage", { ...thread, status: "closed_stop" }))).toMatchObject({ stopRecorded: false });
+      expect(await client.call("gtm_triage", { ...thread, status: "closed_stop", confirmStop: true })).toMatchObject(refused("reviewer alias"));
+      expect(data(await client.call("gtm_triage", { ...thread, status: "closed_stop", confirmStop: true, by: reviewer }))).toMatchObject({ stopRecorded: true });
+      expect(data(await client.call("gtm_status"))).toMatchObject({ people: [{ contactId, stage: "Do not contact" }] });
+      expect(data(await client.call("gtm_activity", { op: "upsert-batch", items: [{ channel: "x", accountLabel: "X", accountType: "social", direction: "published",
+        status: "published", externalKey: "x:1", fromAddr: "@field", bodyPreview: "Open now", metrics: { views: 880 } }] }))).toMatchObject({ simulated: false, count: 1, sends: 0 });
+      expect(data(await client.call("gtm_accounts", { op: "save", id: "field-x", channel: "x", sender: "@field", owner: "Robin Vale", accountType: "social" })))
+        .toMatchObject({ accounts: [{ owner: "Robin Vale", accountType: "social" }] });
+      expect(data(await client.call("gtm_earlier"))).toMatchObject({ companies: [], unread: 0 });
+      const infer = { op: "infer-pattern", domain, knownEmails: ["robin.vale@" + domain], targetFirstName: "Noa", targetLastName: "Finch", checkMx: false };
+      expect(data(await client.call("gtm_verify_email", infer))).toMatchObject({ dominantPattern: "first.last", sends: 0 });
+      expect(await client.call("gtm_verify_email", { ...infer, domain: "not a domain" })).toMatchObject(refused("Invalid company domain"));
+      expect(data(await client.call("gtm_transfer", { op: "export" }))).toMatchObject({ simulated: false, projects: [{ productId: "field" }] });
+      for (const input of [{ op: "export", productIds: ["sibling"] }, { op: "import", snapshot: {} }]) {
+        expect(await client.call("gtm_transfer", input)).toMatchObject(refused("pinned"));
+      }
+    } finally { await client.close(); }
+  }, 90000);
 
   // spec/engine/index.md, "Keep paid discovery and social review separate from delivery"
   test("the next site action shows its page and account, and a person's report is recorded once", async () => {

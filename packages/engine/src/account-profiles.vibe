@@ -6,29 +6,66 @@ module impl {
   import { canonical, personalMail, senderKeys } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { requireThat } from "./ledger.vibe";
-  import { id, label, personAlias, product } from "./records.vibe";
+  import { accountType, id, label, product, text, type Tables } from "./records.vibe";
 
   const login = S.Literals(["ready", "needs-login", "warming", "unknown"]);
   const profile = S.Struct({
-    id, channel: id, sender: label, profile: S.NullOr(label), owner: S.NullOr(personAlias), vaultItem: S.NullOr(label), login,
+    id, channel: id, sender: label, profile: S.NullOr(label), owner: S.NullOr(label), vaultItem: S.NullOr(label), login,
+    accountType: S.optionalKey(accountType), label: S.optionalKey(label), notes: S.optionalKey(text),
   });
+  export type AccountProfile = typeof profile.Type;
   const blank = <T>(schema: S.Codec<T>) => S.optionalKey(S.NullOr(schema));
   const read = S.decodeUnknownOption(S.Union([
     S.Struct({ op: S.optionalKey(S.Literal("list")) }),
     S.Struct({ op: S.Literal("remove"), id }),
-    S.Struct({ op: S.optionalKey(S.Literal("save")), id, channel: id, sender: label, profile: blank(label), owner: blank(personAlias),
-      vaultItem: blank(label), login: S.optionalKey(login) }),
+    S.Struct({ op: S.optionalKey(S.Literal("save")), id, channel: id, sender: label, profile: blank(label), owner: blank(label),
+      vaultItem: blank(label), login: S.optionalKey(login), accountType: blank(accountType), label: blank(label), notes: blank(text) }),
   ]), { onExcessProperty: "error" });
 
   const issued = /(?:^|\b)(?:sk[-_]|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|xox[baprs]-|eyJ[\w-]{8}|bearer\s)|-----BEGIN|\b(?:pass(?:word|wd|code|phrase)?|pwd|pin|secret|token|api[ _-]?key|recovery|otp|2fa|totp)\b\s*[:=]/iu;
   const mixed = /(?=\S*\d)(?=\S*[a-z])(?=\S*[A-Z])\S{10,}|(?=\S*[^\w\s.@/-])(?=\S*\d)(?=\S*[a-z])\S{8,}|^\d{4,}$|^(?:[a-z]{3,8} ){11,}[a-z]{3,8}$/iu;
   const reference = (value: string) => value.startsWith("op://") ? /^op:\/\/[^\s/]+(?:\/[^\s/]+){1,3}$/u.test(value) : value.length <= 100 && !/[=<>]|:\/\//u.test(value);
 
-  const rows = (w: Workspace, productId: string) => w.store.collection(productId, "account-profile", profile);
+  const saved = (w: Workspace, productId: string) => w.store.collection(productId, "account-profile", profile);
+
+  // spec/engine/index.md, "Count contact an earlier version recorded"
+  const earlier = S.decodeUnknownOption(S.Struct({ id, platform: id, handleOrEmail: label, label: S.optionalKey(label), accountType: S.optionalKey(accountType),
+    chromeProfile: label, owner: label, loginStatus: S.Literals(["ready", "needs_login", "warm"]), vaultRef: label, notes: S.optionalKey(S.NullOr(text)) }));
+  const logins = { ready: "ready", needs_login: "needs-login", warm: "warming" } as const;
+
+  function rows(w: Workspace, productId: string) {
+    const kept = saved(w, productId).list(), ids = new Set(kept.map(row => row.id));
+    const read = w.tables(productId).earlier("gojiberry-account-roster").list().map(row => earlier(row));
+    const older = read.flatMap((found): AccountProfile[] => {
+      if (found._tag === "None" || ids.has(found.value.id)) return [];
+      const { id: key, platform, handleOrEmail, chromeProfile, owner, loginStatus, vaultRef, notes, ...rest } = found.value;
+      return [{ ...rest, id: key, channel: platform, sender: handleOrEmail, profile: chromeProfile, owner, vaultItem: vaultRef, login: logins[loginStatus],
+        ...(notes ? { notes } : {}) }];
+    });
+    return { list: [...kept, ...older], unread: read.filter(found => found._tag === "None").length };
+  }
+
+  function drop(w: Workspace, tables: Tables, productId: string, key: string, at: number) {
+    const old = tables.earlier("gojiberry-account-roster"), now = saved(w, productId);
+    if (old.find(key)) old.erase(key, at);
+    if (now.find(key)) now.erase(key, at);
+  }
+
+  // spec/engine/index.md, "One canonical sender belongs to a single account and product"
+  export function saveProfile(w: Workspace, productId: string, row: AccountProfile, at: number) {
+    const others = w.store.collection("workspace", "product", product).list().map(item => item.brief.id).filter(other => other !== productId);
+    for (const other of others) for (const used of rows(w, other).list) {
+      requireThat(!row.profile || used.profile !== row.profile, "Another project uses this browser profile. Give each project its own");
+      requireThat(!senderKeys(row.channel, row.sender).includes(canonical(used.channel, used.sender)), "Another project uses this account");
+    }
+    drop(w, w.tables(productId), productId, row.id, at);
+    saved(w, productId).put(row.id, row, at, "account profile");
+  }
 
   function list(w: Workspace, productId: string) {
     const tables = w.tables(productId);
-    const accounts = rows(w, productId).list().map(row => {
+    const { list: known, unread } = rows(w, productId);
+    const accounts = known.map(row => {
       const enrolled = tables.accounts.find(row.id);
       const health = !enrolled ? "not enrolled" : enrolled.takeover || enrolled.suspended ? "paused" : "healthy";
       return { ...row, health };
@@ -38,7 +75,7 @@ module impl {
     const domains = [...new Set([site, ...senders].map(name => name.toLowerCase()).filter(Boolean))]
       .map(domain => ({ domain, freeMailbox: personalMail.test(domain) }));
     const signIn = accounts.find(row => row.login !== "ready");
-    return { productId, simulated: w.simulated, accounts, domains, next: !accounts.length ? "Save the browser profile, sender and channel of each account."
+    return { productId, simulated: w.simulated, accounts, unread, domains, next: !accounts.length ? "Save the browser profile, sender and channel of each account."
       : signIn ? "Open the profile for " + signIn.id + " yourself and sign in, then save its login as ready." : "Every saved account is signed in." };
   }
 
@@ -48,28 +85,26 @@ module impl {
     const input = parsed.value;
     if (!("id" in input)) return list(w, productId);
     return w.store.transaction(() => {
-      const saved = rows(w, productId);
       const at = w.now();
       if (input.op === "remove") {
-        saved.get(input.id);
-        saved.erase(input.id, at);
+        requireThat(rows(w, productId).list.some(row => row.id === input.id), "No saved account with this ID");
+        drop(w, w.tables(productId), productId, input.id, at);
         return list(w, productId);
       }
       w.tables(productId);
-      const row = { id: input.id, channel: input.channel, sender: input.sender, profile: input.profile ?? null, owner: input.owner ?? null,
-        vaultItem: input.vaultItem ?? null, login: input.login ?? "unknown" as const };
-      const secret = [row.id, row.sender, row.profile, row.vaultItem].some(field => !!field && issued.test(field)) ||
-        [row.profile, row.vaultItem].some(field => !!field && !field.startsWith("op://") && mixed.test(field));
+      const prior = rows(w, productId).list.find(item => item.id === input.id);
+      const [kind, name, notes] = [input.accountType === undefined ? prior?.accountType : input.accountType,
+        input.label === undefined ? prior?.label : input.label, input.notes === undefined ? prior?.notes : input.notes] as const;
+      const row: AccountProfile = { id: input.id, channel: input.channel, sender: input.sender, profile: input.profile ?? null, owner: input.owner ?? null,
+        vaultItem: input.vaultItem ?? null, login: input.login ?? "unknown",
+        ...(kind ? { accountType: kind } : {}), ...(name ? { label: name } : {}), ...(notes ? { notes } : {}) };
+      const secret = [row.id, row.sender, row.profile, row.vaultItem, row.owner, name, notes].some(field => !!field && issued.test(field)) ||
+        [row.profile, row.vaultItem, row.owner, name].some(field => !!field && !field.startsWith("op://") && mixed.test(field));
       requireThat(accountProfileKept(row.vaultItem === null || reference(row.vaultItem), secret),
         "One of these fields looks like a password, key or code. Nothing was saved. Give only the item's name in your password manager");
-      const others = w.store.collection("workspace", "product", product).list().map(item => item.brief.id).filter(other => other !== productId);
-      for (const other of others) for (const used of rows(w, other).list()) {
-        requireThat(!row.profile || used.profile !== row.profile, "Another project uses this browser profile. Give each project its own");
-        requireThat(!senderKeys(row.channel, row.sender).includes(canonical(used.channel, used.sender)), "Another project uses this account");
-      }
-      saved.put(row.id, row, at, "account profile");
+      saveProfile(w, productId, row, at);
       return list(w, productId);
     });
   }
 }
-export { accountProfiles } from impl;
+export { accountProfiles, saveProfile, type AccountProfile } from impl;

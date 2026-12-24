@@ -3,7 +3,8 @@
 // spec/engine/index.md, "Rank titles by who can decide"
 module impl {
   import { Schema as S } from "effect";
-  import { emailConvention, freshObservation, lookupReady, matchAllowed } from "../gen/engine.ts";
+  import { freshObservation, lookupReady, matchAllowed } from "../gen/engine.ts";
+  import { guessAddress } from "./address-pattern.vibe";
   import { active } from "./authority.vibe";
   import { address, day, employerSiteStopped, excluded, isSuppressed, matchingContact } from "./contacts.vibe";
   import { isRoleAddress } from "./deliverability.vibe";
@@ -33,34 +34,6 @@ module impl {
   type Person = { contact?: Contact; name: string; domain: string; company: string };
   const reason = (error: unknown) => error instanceof Error ? error.message : "The lookup failed";
   const apolloConnected = (w: Workspace) => w.simulated || !!process.env.APOLLO_API_KEY?.trim();
-
-  function nameParts(name: string) {
-    const words = name.normalize("NFKD").replaceAll(/\p{M}/gu, "").toLowerCase().replaceAll(/['’.]/gu, "").split(/[^a-z]+/u).filter(Boolean);
-    const [first, last] = [words.at(0), words.at(-1)];
-    return words.length > 1 && first && last && last.length > 1 ? { first, last } : undefined;
-  }
-
-  const patterns: Readonly<Record<string, (first: string, last: string) => string>> = {
-    "first.last": (first, last) => first + "." + last, "first_last": (first, last) => first + "_" + last,
-    "first-last": (first, last) => first + "-" + last, "firstlast": (first, last) => first + last,
-    "flast": (first, last) => first[0] + last, "f.last": (first, last) => first[0] + "." + last,
-    "firstl": (first, last) => first + last[0], "first": first => first, "last": (_, last) => last,
-    "last.first": (first, last) => last + "." + first, "lastf": (first, last) => last + first[0],
-  };
-
-  function guessAddress(checked: readonly { name: string; email: string }[], name: string, domain: string) {
-    const person = nameParts(name);
-    const known = checked.flatMap(row => {
-      const local = row.email.toLowerCase().split("@")[0];
-      return isRoleAddress(local) ? [] : [{ local, parts: nameParts(row.name) }];
-    });
-    if (!person) return;
-    const fits = Object.entries(patterns).filter(([, write]) => emailConvention(
-      known.filter(({ local, parts }) => parts && write(parts.first, parts.last) === local).length, known.length));
-    const guesses = new Set(fits.map(([, write]) => write(person.first, person.last)));
-    const [local] = guesses;
-    return guesses.size === 1 ? { email: local + "@" + domain, pattern: fits[0][0], from: known.length } : undefined;
-  }
 
   function openCompany(tables: Tables, productId: string, domain: string) {
     requireThat(active(tables, productId), "Resolve the project hold first");
@@ -186,7 +159,8 @@ module impl {
     }
     if (!found) {
       const checked = checkedAddresses(tables, domain);
-      const guess = guessAddress(checked, name, domain);
+      const known = checked.map(row => ({ name: row.name, local: row.email.toLowerCase().split("@")[0] })).filter(row => !isRoleAddress(row.local));
+      const guess = guessAddress(known, name, domain);
       const usable = !!guess && take(guess.email, "guess", guess.pattern + "@ on " + guess.from + " checked addresses");
       steps.push({ provider: "Address pattern", status: usable ? "found" : "empty",
         note: usable ? "A guess from " + guess.from + " checked addresses" : checked.length < 2 ? "Needs two checked addresses at " + domain : "No single pattern fits the checked addresses" });

@@ -1,0 +1,184 @@
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+module impl {
+  import { Schema as S } from "effect";
+  import { stopStays, threadStop, threadWaits } from "../gen/engine.ts";
+  import { block, sameRecipient, stopContact } from "./contacts.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { fingerprint, parse, requireThat } from "./ledger.vibe";
+  import { refuseSecrets } from "./private-text.vibe";
+  import { prospectKeys } from "./prospect-wave.vibe";
+  import { amount, id, personAlias, product, threadPriority, threadStatus, triageThread, type Tables, type TriageThread } from "./records.vibe";
+  import { contactOwners, senderErased, senderReachable, senderStopped, threadSender } from "./thread-sender.vibe";
+
+  const opt = S.optionalKey;
+  const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
+  const words = S.Trim.check(S.isBetweenLength(1, 20000));
+  const maybe = opt(S.NullOr(S.Trim.check(S.isMaxLength(20000))));
+  const platform = triageThread.fields.platform;
+  const choice = {
+    status: opt(threadStatus), priority: opt(threadPriority), lastMessageAt: opt(amount), suggestedReply: maybe, notes: maybe,
+    confirmStop: opt(S.Literal(true)), reviewer: opt(personAlias),
+  };
+  const request = S.Union([
+    S.Struct({ op: opt(S.Literal("list")), projectId: opt(id), platform: opt(platform), status: opt(threadStatus), priority: opt(threadPriority),
+      query: opt(S.String.check(S.isMaxLength(320))), limit: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 500 }))) }),
+    S.Struct({ op: S.Literal("summary"), projectId: opt(id) }),
+    S.Struct({ op: S.Literal("seed-demo"), projectId: opt(id) }),
+    S.Struct({ op: S.Literal("upsert"), id: opt(id), projectId: id, platform, threadKey: line, senderName: line, senderHandle: line,
+      subject: line, snippet: words, ...choice }),
+    S.Struct({ op: S.Literal("update"), id, projectId: opt(id), senderName: opt(line), senderHandle: opt(line), subject: opt(line), snippet: opt(words), ...choice }),
+  ]);
+  type Input = typeof request.Type;
+  type Change = Partial<Omit<TriageThread, "id"|"projectId"|"platform"|"threadKey">> & { confirmStop?: true; reviewer?: string };
+
+  const still = { ok: true, armed: false, autoSend: false, liveSends: 0, sends: 0, zeroSecretsVerified: true } as const;
+  const rank = Object.fromEntries(threadPriority.literals.map((name, index) => [name, index]));
+  type Listed = Omit<TriageThread, "stopFenceHint">;
+  const order = (a: Listed, b: Listed) => b.lastMessageAt - a.lastMessageAt || rank[a.priority] - rank[b.priority] ||
+    b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
+
+  function describe(tables: Tables) {
+    const owner = contactOwners(tables, tables.contacts.list(), person => prospectKeys(tables, person));
+    return ({ stopFenceHint: _old, ...row }: TriageThread) => {
+      const sender = threadSender(row.platform, row.senderHandle);
+      const suppressed = senderStopped(tables, sender);
+      const { site, person: { email } } = sender;
+      const target = email ?? (site ? site.slice(8) : row.senderHandle);
+      const hint = row.status === "closed_stop" && !suppressed && senderReachable(sender) ? {
+        kind: email ? "email" as const : site ? "domain" as const : "handle" as const, target, domain: email?.split("@")[1] ?? site?.slice(8) ?? null,
+        action: "suppress_and_fence" as const, note: "Not on the stop list yet. Confirm with confirmStop true and your reviewer alias",
+      } : null;
+      return { ...row, contactId: owner(sender)?.id ?? null, suppressed, stopFenceHint: hint };
+    };
+  }
+
+  const projects = (w: Workspace, projectId?: string) => projectId ? [projectId] :
+    w.store.collection("workspace", "product", product).list().map(row => row.brief.id);
+
+  export function triageThreads(w: Workspace, projectId?: string) {
+    return projects(w, projectId).flatMap(key => {
+      const tables = w.tables(key);
+      const rows = tables.triage.list();
+      return rows.length ? rows.map(describe(tables)) : [];
+    }).sort(order);
+  }
+
+  function count<K extends string>(names: readonly K[], values: readonly K[]) {
+    const totals: Record<string, number> = Object.fromEntries(names.map(name => [name, 0]));
+    for (const value of values) totals[value]++;
+    return totals;
+  }
+
+  export function triageSummary(items: readonly Listed[]) {
+    const byStatus = count(threadStatus.literals, items.map(row => row.status));
+    const byProject = Object.fromEntries([...new Set(items.map(row => row.projectId))].map(projectId => {
+      const own = items.filter(row => row.projectId === projectId);
+      const of = (status: string) => own.filter(row => row.status === status).length;
+      return [projectId, { total: own.length, needsReply: of("needs_reply"), hotUpdate: of("hot_update"), open: of("open") }];
+    }));
+    return {
+      total: items.length, needsReply: byStatus.needs_reply, open: byStatus.open, hotUpdate: byStatus.hot_update, waitingOnThem: byStatus.waiting_on_them,
+      seen: byStatus.seen, closedStop: byStatus.closed_stop, actionable: items.filter(row => threadWaits(row.status)).length, byStatus,
+      byPlatform: count(platform.literals, items.map(row => row.platform)), byPriority: count(threadPriority.literals, items.map(row => row.priority)), byProject,
+    };
+  }
+
+  function recordStop(tables: Tables, sender: ReturnType<typeof threadSender>, at: number) {
+    const known = sameRecipient(tables, sender.person);
+    for (const { id: contactId } of known) stopContact(tables, { contactId, reason: "stop" }, at);
+    if (!known.length && Object.keys(sender.person).length) block(tables, sender.person, at, "stop");
+    if (sender.site) block(tables, { website: sender.site }, at, "stop");
+  }
+
+  function save(w: Workspace, base: TriageThread, change: Change, reason: string) {
+    const at = w.now(), tables = w.tables(base.projectId);
+    const { confirmStop, reviewer, ...fields } = change;
+    const { stopFenceHint: _old, ...prior } = base;
+    const row: TriageThread = { ...prior, ...fields, updatedAt: at };
+    const sender = threadSender(row.platform, row.senderHandle);
+    requireThat(!senderErased(tables, sender), "This person was erased. Nothing was saved");
+    requireThat(!confirmStop || reviewer && row.status === "closed_stop", "Confirm a stop with status closed_stop, confirmStop true and your reviewer alias");
+    const before = senderStopped(tables, sender);
+    const recorded = threadStop(row.status, !!confirmStop, senderReachable(sender));
+    if (recorded) recordStop(tables, sender, at);
+    const saved = tables.triage.put(row.id, recorded && reviewer ? { ...row, stop: { reviewer, at } } : row, at, reason);
+    if (recorded) w.purge(at);
+    const item = describe(tables)(saved);
+    requireThat(item.suppressed || !stopStays(before, recorded), "The stop was not recorded");
+    return { item, stopRecorded: recorded, next: nextStep(item, before) };
+  }
+
+  function nextStep(item: ReturnType<ReturnType<typeof describe>>, before: boolean) {
+    if (item.stopFenceHint) return item.stopFenceHint.note;
+    if (item.status === "closed_stop") return item.suppressed ? "On the stop list. Do not write to them again" :
+      "This sender has no address, handle or domain to stop. Find who wrote, then record the stop";
+    return before ? "The stop on this sender stays. Changing the thread does not lift it" :
+      threadWaits(item.status) ? "A person answers in the same conversation, then marks the thread" : "Nothing is waiting on this thread";
+  }
+
+  const cleared = (value: string | null | undefined) => value === undefined ? undefined : value || null;
+  const given = <T extends object>(fields: T) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
+
+  function upsert(w: Workspace, input: Extract<Input, { op: "upsert" }>, reason = "inbox thread saved") {
+    const { op: _op, id: wanted, projectId, platform: channel, threadKey, suggestedReply, notes, ...fields } = input;
+    const rows = w.tables(projectId).triage;
+    const same = threadKey.toLowerCase();
+    const matched = rows.list().find(row => row.platform === channel && row.threadKey.toLowerCase() === same);
+    const existing = matched ?? (wanted ? rows.find(wanted) : undefined);
+    const base: TriageThread = existing ?? { id: wanted ?? "trg-" + channel + "-" + fingerprint([projectId, channel, same]).slice(0, 12), projectId, platform: channel,
+      threadKey, senderName: fields.senderName, senderHandle: fields.senderHandle, subject: fields.subject, snippet: fields.snippet,
+      status: "needs_reply", priority: "normal", lastMessageAt: w.now(), suggestedReply: null, notes: null, updatedAt: w.now() };
+    const saved = save(w, { ...base, platform: channel, threadKey }, given({ ...fields, suggestedReply: cleared(suggestedReply), notes: cleared(notes) }), reason);
+    return { op: "upsert" as const, ...still, projectId, created: !existing, deduped: !!matched, stopFenceHint: saved.item.stopFenceHint, ...saved };
+  }
+
+  function update(w: Workspace, { op: _op, id: key, projectId, suggestedReply, notes, ...fields }: Extract<Input, { op: "update" }>) {
+    const change = given({ ...fields, suggestedReply: cleared(suggestedReply), notes: cleared(notes) });
+    requireThat(Object.keys(change).length, "Provide at least one field to update on the triage thread");
+    const existing = projects(w, projectId).flatMap(project => w.tables(project).triage.find(key) ?? []).at(0);
+    requireThat(existing, "No thread with this ID. List the inbox again");
+    const saved = save(w, existing, change, "inbox thread updated");
+    return { op: "update" as const, ...still, projectId: existing.projectId, previousStatus: existing.status, status: saved.item.status,
+      transitionedToStop: existing.status !== "closed_stop" && saved.item.status === "closed_stop", stopFenceHint: saved.item.stopFenceHint, ...saved };
+  }
+
+  const demo = [
+    { platform: "email", threadKey: "email:open-day-question", senderName: "Robin Vale", senderHandle: "robin@canal-hall.example", subject: "Question about the trial",
+      snippet: "Can we see a sample before the next open day?", status: "needs_reply", priority: "urgent", suggestedReply: "Yes. Shall I send the sample today?" },
+    { platform: "github", threadKey: "gh:guide-notes-7", senderName: "Noa Finch", senderHandle: "@noa-finch", subject: "Setup notes review",
+      snippet: "The setup works. I left two questions on storage.", status: "hot_update", priority: "high", suggestedReply: null },
+    { platform: "linkedin", threadKey: "li:canal-hall-plan", senderName: "Sam Reed", senderHandle: "sam-reed-guide", subject: "Planning question",
+      snippet: "Do you support two halls on one calendar?", status: "open", priority: "normal", suggestedReply: "Yes, each hall has its own view." },
+    { platform: "email", threadKey: "email:no-thanks", senderName: "Lee North", senderHandle: "lee@north-arcade.example", subject: "Re: a calendar for guides",
+      snippet: "Please take us off your list.", status: "closed_stop", priority: "low", suggestedReply: null },
+  ] as const;
+
+  function seed(w: Workspace, projectId?: string) {
+    requireThat(w.simulated, "triage seed-demo runs only in simulation mode (never --live)");
+    const before = triageThreads(w, projectId).length;
+    for (const key of projects(w, projectId)) {
+      const known = new Set(w.tables(key).triage.list().map(row => row.threadKey));
+      for (const row of demo) if (!known.has(row.threadKey)) upsert(w, { op: "upsert", projectId: key, ...row }, "practice thread");
+    }
+    const items = triageThreads(w, projectId);
+    return { op: "seed-demo" as const, ...still, projectId: projectId ?? null, seededCount: items.length - before, count: items.length, summary: triageSummary(items), items };
+  }
+
+  export function triageCommand(w: Workspace, value: unknown = {}) {
+    refuseSecrets(value);
+    const input = parse(request, value);
+    if (input.op === "upsert") return w.store.transaction(() => upsert(w, input));
+    if (input.op === "update") return w.store.transaction(() => update(w, input));
+    if (input.op === "seed-demo") return w.store.transaction(() => seed(w, input.projectId));
+    const all = triageThreads(w, input.projectId);
+    const shared = { ...still, projectId: input.projectId ?? null, summary: triageSummary(all) };
+    if (input.op === "summary") return { op: "summary" as const, ...shared };
+    const search = input.query?.trim().toLowerCase() ?? "";
+    const items = all.filter(row => (!input.platform || row.platform === input.platform) && (!input.status || row.status === input.status) &&
+      (!input.priority || row.priority === input.priority) &&
+      [row.senderName, row.senderHandle, row.subject, row.snippet, row.notes ?? ""].join(" ").toLowerCase().includes(search)).slice(0, input.limit);
+    return { op: "list" as const, ...shared, count: items.length, items };
+  }
+}
+export { triageCommand, triageSummary, triageThreads } from impl;

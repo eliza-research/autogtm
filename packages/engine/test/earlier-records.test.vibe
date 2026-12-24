@@ -1,0 +1,183 @@
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
+// spec/engine/index.md, "Count contact an earlier version recorded"
+module t {
+  import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+  import { tmpdir } from "node:os";
+  import { join } from "node:path";
+  import { Schema as S } from "effect";
+  import { expect, onTestFinished, test } from "vitest";
+  import { accountProfiles } from "../src/account-profiles.vibe";
+  import { earlierRecords } from "../src/earlier-records.vibe";
+  import { Workspace } from "../src/engine.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { activityCommand } from "../src/live-activity.vibe";
+  import { fingerprint } from "../src/ledger.vibe";
+  import { projects } from "../src/project-share.vibe";
+  import { prospecting } from "../src/prospecting.vibe";
+  import { testUrl } from "./cli-paths.vibe";
+  import { attach, brief, dayMs, desk, firm, footer, product } from "./outreach-fixture.vibe";
+
+  const rows = S.decodeUnknownSync(S.Record(S.String, S.Array(S.JsonObject)))(
+    JSON.parse(readFileSync(new URL("../fixtures/earlier/live-ledger.json", testUrl), "utf8")));
+
+  function ledger(simulated: boolean, filled = true) {
+    const folder = mkdtempSync(join(tmpdir(), "earlier-")), file = join(folder, "ledger.sqlite");
+    const first = new Workspace(file, simulated);
+    if (simulated) first.startClock(1_798_110_000_000);
+    if (filled) {
+      first.create({ brief, account: desk, limits: { turns: 50, sends: 50, perTask: 0, daily: 0, monthly: 0, armed: false } });
+      first.store.transaction(() => {
+        for (const [name, saved] of Object.entries(rows)) for (const row of saved) first.store.collection(product, name, S.Unknown)
+          .put(String(row.id ?? row.companyDomain), row, first.now(), "earlier version");
+      });
+    }
+    first.close();
+    const w = new Workspace(file, simulated);
+    onTestFinished(() => { w.close(); rmSync(folder, { recursive: true, force: true }); });
+    return w;
+  }
+
+  function pipeline(simulated: boolean) {
+    const w = ledger(simulated);
+    const kit = { ...attach(w), w };
+    kit.open();
+    for (const name of ["harbor", "pier", "mill", "quay", "fresh"]) kit.change({ op: "company", ...firm(name + ".example") });
+    for (const [id, name] of [["ada", "harbor"], ["bo", "harbor"], ["cy", "pier"], ["ed", "pier"], ["di", "mill"], ["synced", "quay"], ["new", "fresh"]]) {
+      kit.add({ id, domain: name + ".example", authority: id === "bo" || id === "ed" ? "champion" : "buyer" });
+    }
+    return kit;
+  }
+
+  test("a live ledger from the earlier version keeps its threads, activity and accounts readable and usable", () => {
+    const w = ledger(false), { view } = attach(w);
+    const before = w.store.verify();
+    expect(triageCommand(w, { op: "list", projectId: product })).toMatchObject({ count: 3, summary: { needsReply: 1, closedStop: 1, seen: 1 },
+      items: [{ senderName: "Noa Finch" }, { senderName: "Lee North", suppressed: false, stopFenceHint: { target: "lee@arcade.example" } }, { senderName: "Guide wren" }] });
+    expect(activityCommand(w, { op: "list", projectId: product })).toMatchObject({ count: 2, items: [{ channel: "email" }, { channel: "x", metrics: { views: 4200 } }] });
+    expect(accountProfiles(w, product)).toMatchObject({ unread: 0, accounts: [
+      { id: "roster-gmail", channel: "email", sender: desk.sender, profile: "Field Guide", owner: "Robin Vale", vaultItem: "Field Guide mail", login: "ready",
+        accountType: "google_workspace", label: "Field mail", notes: "Shared by two people" },
+      { id: "roster-x", channel: "x", login: "needs-login" }] });
+    expect(earlierRecords(w, product)).toMatchObject({ unread: 0, leads: [{ name: "Guide ada" }], signals: [{ summary: "Looks for a shared calendar" }],
+      companies: [{ companyDomain: "harbor.example", people: [{ contacted: true }, { contacted: false }] }, { people: [{ contacted: true }] }, { people: [{ contacted: true }] }] });
+    expect(view()).toMatchObject({ earlier: { companies: 3, leads: 1, signals: 1 }, inbox: { triage: { total: 3, unknown: 1, stopsToConfirm: 1 } } });
+    expect(w.store.verify()).toEqual(before);
+
+    accountProfiles(w, product, { id: "roster-x", channel: "x", sender: "@field_guide", profile: "Field Guide", owner: "Noa Finch", login: "ready" });
+    expect(accountProfiles(w, product).accounts.filter(row => row.id === "roster-x")).toMatchObject([{ owner: "Noa Finch", login: "ready", label: "Field X" }]);
+    expect(triageCommand(w, { op: "update", id: "trg-email-1a1b2c3d4e5f", status: "closed_stop", confirmStop: true, reviewer: "robin" }))
+      .toMatchObject({ stopRecorded: true, item: { suppressed: true } });
+    expect(activityCommand(w, { op: "upsert", projectId: product, channel: "x", accountLabel: "X", accountType: "social", direction: "published", status: "published",
+      externalKey: "X:Status:1", fromAddr: "@field_guide", bodyPreview: "The visitor calendar is open.", metrics: { views: 5000 } }))
+      .toMatchObject({ deduped: true, item: { id: "act-x-0a1b2c3d4e5f", permalink: "https://x.com/field_guide/status/1" } });
+  });
+
+  test("nobody an earlier wave or a synced mailbox wrote to gets a second first email or a follow-up", () => {
+    const { w, view, draft, send, advance } = pipeline(true);
+    const people = () => Object.fromEntries(view().people.map(row => [row.contactId, row.stage]));
+    expect(people()).toMatchObject({ ada: "Emailed", cy: "Replied", di: "Do not contact", synced: "Emailed", bo: "Ready", new: "Ready" });
+    const asked = () => ["ada", "cy", "ed", "di", "synced"].map(draft);
+    expect(asked()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(view().wave.find(row => row.contactId === "ada")?.reason).toBe("Already contacted in this project");
+    expect([send("bo"), send("new")]).toEqual([true, true]);
+    for (let week = 0; week < 6; week++) {
+      advance(7);
+      expect(asked()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    }
+    expect(w.now()).toBeGreaterThan(1_798_110_000_000 + 40 * dayMs);
+  });
+
+  test("a project without segments refuses a new message to someone an earlier wave reached", () => {
+    const { run } = attach(ledger(true));
+    const person = (id: string) => run("contact", { id, name: "Guide " + id, company: "harbor hall", segment: "guides", role: "buyer", profiles: { email: id + "@harbor.example" },
+      sources: ["https://harbor.example/team"], timeZone: "UTC", basis: "business", permission: "Published business route", minor: false, banned: false,
+      fit: { audience: true, market: true, stage: true, size: true } });
+    const write = (contactId: string) => run("draft", { id: "note-" + contactId, accountId: desk.id, channel: "email", kind: "message", contactId, campaign: "guides",
+      source: "https://harbor.example/team", subject: "A calendar", body: "Could we show the schedule?\n\n" + footer });
+    person("ada");
+    person("eve");
+    expect(() => write("ada")).toThrow(/already wrote to this person/u);
+    expect(write("eve")).toMatchObject({ state: { phase: "Draft" } });
+  });
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  test("forgetting a person clears their slot in an earlier wave and keeps their colleagues' contact history", () => {
+    const { w, run, draft } = pipeline(true);
+    run("forget", { id: "bo" });
+    const saved = JSON.stringify(w.tables(product).earlier("gojiberry-company-wave").list());
+    expect(saved).not.toMatch(/guide bo|bo@harbor/iu);
+    expect(saved).toContain("ada@harbor.example");
+    expect(draft("ada")).toBeUndefined();
+    run("forget", { id: "ada" });
+    expect(JSON.stringify([w.tables(product).earlier("gojiberry-company-wave").list(), w.tables(product).earlier("gojiberry-enrichment").list(),
+      w.tables(product).earlier("gojiberry-signal").list()])).not.toMatch(/guide ada|ada@/iu);
+    const left = earlierRecords(w, product);
+    expect(left.unread).toBe(0);
+    expect(left.companies.find(row => row.companyDomain === "harbor.example")?.people).toMatchObject([{ contacted: true }, { contacted: false }]);
+  });
+
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  test("a project moves between ledgers of one mode, paused, with its contact history and stops and without its people", () => {
+    const { w, run, view } = pipeline(false);
+    run("stop", { contactId: "new", reason: "Asked by phone" });
+    const file = projects(w, { op: "export" });
+    expect(file).toMatchObject({ simulated: false, armed: false, stopsLeftOut: 0, projects: [{ productId: product, leftOut: { contacts: 7, threads: 3, activity: 2 } }] });
+    expect(JSON.stringify(file)).not.toMatch(/Guide (?:ada|bo)|@harbor|@quay|halls are open/u);
+    const other = ledger(false, false);
+    const clean = other.store.verify();
+    expect(() => projects(ledger(true, false), { op: "import", snapshot: file })).toThrow(/practice export stays in practice/u);
+    expect(() => projects(other, { op: "import", snapshot: { ...file, exportedAt: 1 } })).toThrow(/changed after/u);
+    expect(other.store.verify()).toEqual(clean);
+    expect(projects(other, { op: "import", snapshot: file })).toMatchObject({ projectsCreated: 1, sends: 0, armed: false, next: expect.stringContaining("Only one ledger") });
+    const moved = other.store.verify();
+    expect(projects(other, { op: "import", snapshot: file })).toMatchObject({ projectsCreated: 0, suppressionsImported: 0 });
+    expect(other.store.verify()).toEqual(moved);
+    expect(projects(other)).toMatchObject({ projects: [{ productId: product, paused: true, armed: false, sends: 0 }] });
+    expect(accountProfiles(other, product).accounts).toMatchObject([{ id: "roster-gmail", login: "needs-login" }, { id: "roster-x", login: "needs-login" }]);
+    expect(() => projects(w, { op: "import", snapshot: file })).toThrow(/Already here/u);
+    other.run(product, "resume", { reason: "Moved here" });
+    other.run(product, "limits", { turns: 50, sends: 50, perTask: 0, daily: 0, monthly: 0, armed: false });
+    const { open, change, add } = attach(other);
+    open();
+    for (const name of ["harbor", "fresh"]) change({ op: "company", ...firm(name + ".example") });
+    add({ id: "ada", domain: "harbor.example", authority: "buyer" });
+    expect(prospecting(other, product).people).toMatchObject([{ contactId: "ada", stage: "Emailed" }]);
+    expect(() => { add({ id: "new", domain: "fresh.example", authority: "buyer" }); }).toThrow("Contact restricted");
+    expect(view().people).toHaveLength(7);
+  });
+
+  test("a practice project that moved refuses a second first email from its contact history alone", () => {
+    const { w } = pipeline(true), other = ledger(true, false);
+    projects(other, { op: "import", snapshot: projects(w, { op: "export" }) });
+    other.run(product, "resume", { reason: "Moved here" });
+    other.run(product, "limits", { turns: 50, sends: 50, perTask: 0, daily: 0, monthly: 0, armed: false });
+    const { open, change, add, view } = attach(other);
+    open();
+    for (const name of ["harbor", "fresh"]) change({ op: "company", ...firm(name + ".example") });
+    add({ id: "ada", domain: "harbor.example", authority: "buyer" });
+    add({ id: "new", domain: "fresh.example", authority: "buyer" });
+    const wave = Object.fromEntries(view().wave.map(row => [row.contactId, row]));
+    expect(wave.ada).toMatchObject({ ready: false, reason: "Already contacted in this project" });
+    expect(wave.new).toMatchObject({ ready: true });
+  });
+
+  test("an export made by the earlier version opens here with its records, and a partial one says what it left out", () => {
+    const w = ledger(false);
+    w.create({ brief: { ...brief, id: "second", name: "Second", url: "https://second.example/" } });
+    w.store.transaction(() => { w.tables(product).suppressed.put(fingerprint("someone"), { at: 1, reason: "stop" }, w.now(), "stop"); });
+    expect(projects(w, { op: "export", productIds: ["second"] })).toMatchObject({ suppressionDigests: [], stopsLeftOut: 1 });
+    const [signals, enrichments, waves, accountRoster] = ["signal", "enrichment", "company-wave", "account-roster"].map(name => rows["gojiberry-" + name]);
+    const base = { schemaVersion: "autogtm-shared-state/v2", exportedAt: 1, simulated: false, armed: false, autoSend: false, zeroSecretsVerified: true,
+      projects: [{ productId: product, brief, limits: {}, signals, enrichments, waves, warmTouches: [], contentQueue: [], accountRoster, wow: null, pixelSummary: {} }],
+      suppressionDigests: [fingerprint("someone")] };
+    const other = ledger(false, false);
+    expect(projects(other, { op: "import", snapshot: { ...base, snapshotDigest: fingerprint(base) } })).toMatchObject({ projectsCreated: 1, suppressionsImported: 1 });
+    expect(earlierRecords(other, product)).toMatchObject({ unread: 0, companies: [{}, {}, {}], leads: [{}], signals: [{}] });
+    expect(accountProfiles(other, product).accounts.map(row => row.login)).toEqual(["needs-login", "needs-login"]);
+  });
+
+  export const loaded = true;
+}
+
+import { loaded } from t;
+void loaded;

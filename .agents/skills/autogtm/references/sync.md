@@ -26,6 +26,10 @@ To recover an earlier file use `{"op":"read","digest":"PARENT"}`, where the pare
 
 A digest shows that something changed, not who changed it. Moving or copying the sending ledger blocks it until the original file is back. An import grants no permission to contact anyone. Collaborators send observations back to the dispatcher.
 
+## Move a project to another ledger
+
+`projects '{"op":"export"}' --out project.json` saves the briefs, account names, contact history and stops as digests, without people, threads or activity. On the other machine pipe `{"op":"import","snapshot":{...}}` to `pnpm -s gtm --live projects -`. The projects arrive paused and signed out. Use this to move a project for good, not to share progress: only one ledger may send. An export of some projects leaves the stops out and says how many.
+
 ## Report
 
 Role, sequence number, what changed, any gap, and who acts next.

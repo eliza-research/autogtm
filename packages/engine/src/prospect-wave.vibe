@@ -1,8 +1,9 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 // spec/engine/index.md, "Rank each company once and preserve the first pass"
-import { prospectBounceHold, prospectFirst, prospectFollowup, prospectFollowupWait, prospectRank, suppress } from "../gen/engine.ts";
+import { copiedContact, followupOpen, prospectBounceHold, prospectFirst, prospectFollowup, prospectFollowupWait, prospectRank, suppress } from "../gen/engine.ts";
 import { active } from "./authority.vibe";
 import { canonical, checkPermission, counted, currentFit, day, excludesEmployer, fitBinding, isSuppressed, linkedKeys, personalMail, postal, targetFor } from "./contacts.vibe";
+import { earlierTouches } from "./earlier-records.vibe";
 import { fingerprint, requireThat } from "./ledger.vibe";
 import { inboxClear } from "./native-mail-status.vibe";
 import { checkProspectBody } from "./prospect-message.vibe";
@@ -11,6 +12,7 @@ import { addressUsable } from "./prospect-routes.vibe";
 import { areaActive, companyActive, contactCompany, currentSignal, firmName, prospectingEnabled, readOnce } from "./prospecting-gates.vibe";
 import type { Action, Contact, Tables } from "./records.vibe";
 import { publicUrl } from "./research.vibe";
+import { threadSender } from "./thread-sender.vibe";
 
 type Packet = Action["packet"];
 type Row = {
@@ -18,7 +20,7 @@ type Row = {
   score: number; reason: string; ready: boolean; pass: 1 | 2; opener: string | null;
 };
 export type Standing = Row & { opens: number | null; routed: boolean };
-type First = { at: number; email: boolean };
+type First = { at: number; email: boolean; copied?: true; before?: true };
 type Omitted = string | ReadonlySet<string>;
 
 export function prospectKeys(tables: Tables, person: Contact) {
@@ -133,13 +135,66 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
       for (const key of firms) last.set(key, Math.max(last.get(key) ?? 0, reached));
     }
   }
+  const wrote = new Set<string>();
+  const reach = (id: string, keys: Iterable<string>, first: First) => {
+    for (const key of keys) sentTo.set(key, new Map([...sentTo.get(key) ?? [], [id, first]]));
+  };
+  // spec/engine/index.md, "Count contact an earlier version recorded"
+  for (const { id, domain, name, contactId, profiles, at: reached, ...past } of earlierTouches(tables)) {
+    const firm = employer(domain);
+    const same = [...contacts.values()].filter(person => person.id === contactId ||
+      !!name && firmName(person.name) === firmName(name) && contactCompany(tables, person) === domain);
+    const keys = new Set([...linkedKeys(tables, profiles), ...same.flatMap(person => [...personKeys(person)])]);
+    if (past.answered) for (const key of [...keys, firm]) answered.add(key);
+    if (past.replied) for (const key of keys) wrote.add(key);
+    if (past.bounced) {
+      for (const key of keys) bounced.add(key);
+      bounces.set(firm, new Map([...bounces.get(firm) ?? [], [id, 0]]));
+    }
+    if (reached === null) continue;
+    for (const [key, touches] of sentTo) if (touches.has(id)) keys.add(key);
+    reach(id, keys, { at: reached, email: true, copied: true, before: true });
+    last.set(firm, Math.max(last.get(firm) ?? 0, reached));
+  }
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  for (const { people, companies, held } of tables.movedHistory.list()) {
+    for (const { id, keys, at: reached, email } of people) reach(id, keys, { at: reached, email, copied: true, before: true });
+    for (const { key, at: reached } of companies) last.set(key, Math.max(last.get(key) ?? 0, reached));
+    for (const key of held) answered.add(key);
+  }
+  // spec/engine/index.md, "Keep copied threads and activity in one inbox"
+  const owners = new Map([...contacts.values()].flatMap(person => [...personKeys(person)].map(key => [key, person] as const)));
+  const firmOf = (keys: Iterable<string>) => [...keys].flatMap(key => {
+    const person = owners.get(key), domain = person && contactCompany(tables, person);
+    return domain ? [employer(domain)] : [];
+  });
+  for (const { platform, senderHandle, status } of tables.triage.list()) {
+    const { person, site } = threadSender(platform, senderHandle);
+    const keys = linkedKeys(tables, person);
+    const host = site?.slice(8) ?? person.email?.split("@")[1];
+    for (const key of [...keys, ...firmOf(keys), ...(host && !personalMail.test(host) ? [employer(host)] : [])]) answered.add(key);
+    if (status !== "closed_stop") for (const key of keys) wrote.add(key);
+  }
+  for (const { id, channel, direction, status, fromAddr, toAddr, occurredAt } of tables.activity.list()) {
+    if (direction === "inbound") {
+      for (const key of linkedKeys(tables, threadSender(channel, fromAddr).person)) answered.add(key);
+      continue;
+    }
+    for (const target of direction === "outbound" && toAddr ? toAddr.split(/[,;]/u) : []) {
+      const keys = linkedKeys(tables, threadSender(channel, target).person);
+      const recorded = [...keys].some(key => [...sentTo.get(key)?.values() ?? []].some(item => Math.abs(item.at - occurredAt) < 2 * day));
+      if (!copiedContact(true, status === "draft", recorded)) continue;
+      reach(id, keys, { at: occurredAt, email: channel === "email", copied: true });
+      for (const firm of firmOf(keys)) last.set(firm, Math.max(last.get(firm) ?? 0, occurredAt));
+    }
+  }
   const emails = (keys: Iterable<string>) => [...new Map([...keys].flatMap(key => [...sentTo.get(key) ?? []])).values()]
     .sort((a, b) => a.at - b.at);
   const bounceHeld = (domain: string) => {
     const list = [...bounces.get(employer(domain))?.values() ?? []];
     return prospectBounceHold(list.length, list.length > 1 && tables.evidenceSequence("prospect-company", domain) > Math.max(0, ...list));
   };
-  return { employer, pending, answered, replied, bounced, touched: sentTo, emails, last, sent, engaged, bounceHeld };
+  return { employer, pending, answered, replied, wrote, bounced, touched: sentTo, emails, last, sent, engaged, bounceHeld };
 }
 
 export function matchesEmployer(person: Contact, domain: string, target: string) {
@@ -239,13 +294,14 @@ export function prospectStanding(source: Tables, productId: string, at: number, 
     const first = !selected.has(firm) && !keys.some(key => selected.has(key));
     const [original] = emails;
     const touched = emails.length > 0;
+    const repeats = touched && followupOpen(original.email, !!original.copied);
     const held = heard || bounced;
     const qualified = !hold && !issue;
     const sinceFirst = touched ? at - original.at : 0;
     const ready = prospectFirst(available && inbox, qualified, touched, pending, held, elapsed, first) ||
-      touched && prospectFollowup(available && inbox, qualified && !!followup, emails.length, original.email,
+      touched && prospectFollowup(available && inbox, qualified && !!followup, emails.length, repeats,
         held || pending, remaining, sinceFirst, elapsed, first);
-    const repeatable = emails.length === 1 && original.email && !!followup && remaining === 0;
+    const repeatable = emails.length === 1 && repeats && !!followup && remaining === 0;
     const open = !issue && !held && !pending && (!touched || repeatable);
     if (ready) for (const key of [firm, ...keys]) selected.add(key);
     const opens = open && available && inbox ? Math.max(touched ? original.at + prospectFollowupWait : 0, last + 2 * day,
@@ -255,7 +311,7 @@ export function prospectStanding(source: Tables, productId: string, at: number, 
       bounced ? "The address bounced. Verify another person at this company" :
       pending ? "A draft or unresolved attempt is outstanding" :
       emails.length > 1 ? contacted + ". The one follow-up was sent" :
-      touched && !original.email ? contacted :
+      touched && !repeats ? contacted :
       touched && !followup ? contacted + ". Add a reviewed follow-up to this segment" :
       touched && remaining ? contacted + ". The follow-up waits for " + remaining + " first contact" + (remaining === 1 ? "" : "s") :
       touched && sinceFirst < prospectFollowupWait ? contacted + ". The follow-up opens on " + shortDay(original.at + prospectFollowupWait) :
@@ -300,11 +356,22 @@ function consentIssue(tables: Tables, productId: string, buyer: ReturnType<Table
     "Review fit and explicit consent for this channel and campaign";
 }
 
+// spec/engine/index.md, "Count contact an earlier version recorded"
+function contactedBefore(tables: Tables, contactId: string, at: number) {
+  if (!earlierTouches(tables).length && !tables.movedHistory.list().length) return false;
+  const contacts = new Map(tables.contacts.list().map(person => [person.id, person])), person = contacts.get(contactId);
+  return !!person && prospectHistory(tables, contacts, at).emails(prospectKeys(tables, person)).some(item => item.before);
+}
+
 export function prospectBinding(tables: Tables, productId: string,
   packet: Pick<Packet, "kind"|"channel"|"contactId"|"body"|"id"|"campaign"|"accountId">, at: number,
   selection?: ReadonlyMap<string, Row>): Pick<Packet, "prospectHash"|"prospectEmployer"> {
   const { contactId } = packet;
-  if ((packet.kind !== "message" && !(packet.kind === "comment" && contactId)) || !prospectingEnabled(tables)) return {};
+  if (packet.kind !== "message" && !(packet.kind === "comment" && contactId)) return {};
+  if (!prospectingEnabled(tables)) {
+    if (contactId && packet.kind === "message") requireThat(!contactedBefore(tables, contactId, at), "An earlier version already wrote to this person");
+    return {};
+  }
   requireThat(contactId, "Select a reviewed decision maker");
   const person = tables.contacts.get(contactId);
   const buyer = tables.prospectBuyers.find(contactId);

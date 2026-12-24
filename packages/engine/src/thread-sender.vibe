@@ -1,0 +1,32 @@
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+module impl {
+  import { address, employerDomain, employerSiteStopped, isSuppressed, linkedKeys, matchingStops, personalMail, personErased, privateEmployerHost } from "./contacts.vibe";
+  import { headerAddress } from "./network-bridge-crypto.vibe";
+  import type { Contact, Tables } from "./records.vibe";
+
+  type Sender = { person: Record<string, string>; site?: string };
+
+  export function threadSender(platform: string, raw: string): Sender {
+    const handle = raw.trim();
+    const mail = headerAddress(handle);
+    if (address.test(mail)) return { person: { email: mail.toLowerCase() } };
+    if (!handle || /\s/u.test(handle) && platform !== "imessage") return { person: {} };
+    const domain = handle.toLowerCase().replace(/\.+$/u, "");
+    const site = employerDomain.test(domain) && !personalMail.test(domain) && !privateEmployerHost.test(domain) ? { site: "https://" + domain } : {};
+    const named = platform === "imessage" ? handle.replace(/\D/gu, "").length >= 7 : platform !== "email";
+    return { person: named ? { [platform]: handle } : {}, ...site };
+  }
+
+  export const senderReachable = ({ person, site }: Sender) => !!site || Object.keys(person).length > 0;
+
+  export const senderStopped = (tables: Tables, { person, site }: Sender) => isSuppressed(tables, person) || !!site && employerSiteStopped(tables, site);
+
+  export const senderErased = (tables: Tables, { person }: Sender) => matchingStops(tables, person).some(personErased);
+
+  export function contactOwners(tables: Tables, people: readonly Contact[], keysOf: (person: Contact) => Iterable<string>) {
+    const owners = new Map(people.flatMap(person => [...keysOf(person)].map(key => [key, person] as const)));
+    return (sender: Sender) => [...linkedKeys(tables, sender.person)].flatMap(key => owners.get(key) ?? []).at(0);
+  }
+}
+export { contactOwners, senderErased, senderReachable, senderStopped, threadSender } from impl;

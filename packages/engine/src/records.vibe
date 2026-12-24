@@ -349,8 +349,39 @@ const prospectSegment = S.Struct({
   ...segmentFields, ...reviewed, status: S.Union([S.Literal("proposed"), segmentDecision]), briefHash: digest, revision: amount,
 });
 
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+const threadPlatform = S.Literals(["email", "x", "discord", "telegram", "imessage", "linkedin", "reddit", "github"]);
+export const threadStatus = S.Literals(["needs_reply", "open", "waiting_on_them", "hot_update", "seen", "closed_stop"]);
+export const threadPriority = S.Literals(["urgent", "high", "normal", "low"]);
+export const triageThread = S.Struct({
+  id, projectId: id, platform: threadPlatform, threadKey: label, senderName: label, senderHandle: label, subject: label, snippet: text,
+  status: threadStatus, priority: threadPriority, lastMessageAt: amount, suggestedReply: S.NullOr(text), notes: S.NullOr(text),
+  stopFenceHint: opt(S.NullOr(S.Struct({ kind: S.Literals(["email", "domain"]), target: label, domain: label, action: S.Literal("suppress_and_fence"), note: label }))),
+  stop: opt(S.Struct({ reviewer: personAlias, at: amount })), updatedAt: amount,
+});
+export type TriageThread = typeof triageThread.Type;
+export const accountType = S.Literals(["personal_gmail", "proton_mail", "google_workspace", "domain_email", "social"]);
+export const activityItem = S.Struct({
+  id, projectId: id, channel: threadPlatform, accountLabel: label, accountType, direction: S.Literals(["inbound", "outbound", "published"]),
+  status: S.Literals(["sent", "received", "published", "replied", "needs_reply", "draft"]), externalKey: label, fromAddr: label, toAddr: S.NullOr(label),
+  subject: S.NullOr(label), bodyPreview: text, permalink: S.NullOr(S.String.check(S.isBetweenLength(1, 2048))),
+  metrics: S.NullOr(S.Struct({ views: opt(amount), likes: opt(amount), reposts: opt(amount), replies: opt(amount), bookmarks: opt(amount) })),
+  occurredAt: amount, syncedAt: amount, source: S.Literals(["chrome-live-sync", "cli", "manual"]), updatedAt: amount,
+});
+export type ActivityItem = typeof activityItem.Type;
+// spec/engine/index.md, "Move a project between ledgers without its people"
+export const movedHistory = S.Struct({
+  people: S.Array(S.Struct({ id: digest, keys: S.Array(digest), at: amount, email: flag })),
+  companies: S.Array(S.Struct({ key: digest, at: amount })), held: S.Array(digest),
+});
+export type EarlierRows = "gojiberry-company-wave" | "gojiberry-enrichment" | "gojiberry-signal" | "gojiberry-account-roster";
+
 export function collections(store: Ledger, scope: string) {
   return {
+    triage: store.collection(scope, "gojiberry-inbox-triage", triageThread),
+    activity: store.collection(scope, "gojiberry-live-activity", activityItem),
+    movedHistory: store.collection(scope, "moved-history", movedHistory),
+    earlier: (name: EarlierRows) => store.collection(scope, name, S.Unknown),
     prospectObserver: () => prospectSyncObserver(store, scope),
     prospectSocial: <T>(schema: S.Decoder<T>) => store.collection(scope, "prospect-social", schema),
     prospectSocialHistory: store.collection(scope, "prospect-social-history", S.Struct({ accountId: id, at: amount, receipt: digest })),

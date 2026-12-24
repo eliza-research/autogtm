@@ -4,6 +4,7 @@ import { active } from "./authority.vibe";
 import { excluded, excludesEmployer, isSuppressed } from "./contacts.vibe";
 import type { Workspace } from "./engine.vibe";
 import { instantlySummary } from "./instantly.vibe";
+import { earlierCounts } from "./earlier-records.vibe";
 import { fingerprint, requireThat, sha256Hex } from "./ledger.vibe";
 import { nativeMailStatus } from "./native-mail-status.vibe";
 import { socialSummary } from "./prospect-social.vibe";
@@ -151,6 +152,7 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
     !active(tables, productId) ? "Resolve the project hold before starting new work." :
     inbox.uncertain || social.pending ? "Reconcile pending receipts before attempting another action." :
     inbox.review || !nativeMail.clear || instantly.some(item => item.status !== "clear") ? "Check incomplete inbox coverage and resolve possible opt-outs." :
+    inbox.triage.stopsToConfirm ? "Confirm each thread marked STOP. It is not on the stop list yet." :
     inbox.unanswered ? "Review unanswered conversations and assign the next step." :
     due ? "Review the follow-up assigned to " + due.owner + " for " + due.due + "." :
     !segments.length ? "Propose a segment with evidence, buying roles, pitch and ask." :
@@ -164,7 +166,7 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
     wave.length ? "Review holds and contact history. Expand research without repeating a pitch." :
       "Discover organizations in the active segments and check existing relationships.";
   return { productId, simulated: w.simulated, asOf, revision: version(w, productId, tables), observer,
-    enabled: segments.length > 0, next, segments, buyers: tables.prospectBuyers.list(), signals, followups, inbox, nativeMail, instantly, social,
+    enabled: segments.length > 0, next, earlier: earlierCounts(tables), segments, buyers: tables.prospectBuyers.list(), signals, followups, inbox, nativeMail, instantly, social,
     ...pipeline, ...testerView(tables), owners: ownerAliases(tables) };
 }
 

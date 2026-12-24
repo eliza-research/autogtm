@@ -114,13 +114,41 @@ module t {
     expect(existsSync(db)).toBe(false);
     await gtm("create", fixture("studio.json"));
     expect(await refused("mcp", "--project", "absent")).toContain("Unknown product");
-    for (const command of ["signals", "waves", "approval-queue", "next-action", "record-outcome", "research-account", "simulate-e2e", "projects"]) {
+    for (const command of ["signals", "waves", "approval-queue", "next-action", "record-outcome", "research-account", "simulate-e2e"]) {
       expect(await refused(command, "sample-studio", "{}"), command).toMatch(/unknown/iu);
     }
     expect(await gtm("accounts", "sample-studio")).toMatchObject({ productId: "sample-studio", simulated: true, accounts: [] });
     expect(await gtm("roster", "sample-studio")).toMatchObject({ accounts: [] });
     expect(await gtm("pixel-events", "sample-studio")).toMatchObject({ op: "list", events: [] });
     expect(await gtm("prospecting", "sample-studio")).toMatchObject({ productId: "sample-studio" });
+  }, 120_000);
+
+  // spec/engine/index.md, "Keep copied threads and activity in one inbox"
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  // spec/engine/index.md, "Find an address and never write to a guess"
+  test("the inbox, project and pattern commands work in both modes, keep to one project and never open a live ledger for practice data", async () => {
+    const { db, gtm, refused, piped, file } = shell();
+    for (const command of [["projects", '{"op":"seed-v2"}'], ["triage", '{"op":"seed-demo"}'], ["triage", "sample-studio", '{"op":"seed-demo"}']]) {
+      expect(await refused("--live", ...command)).toContain("simulation mode");
+    }
+    for (const command of [["--live", "simulate-e2e"], ["--live", "accounts", '{"op":"seed"}'], ["triage"], ["projects"], ["earlier", "sample-studio"]]) {
+      expect(await refused(...command)).not.toBe("accepted");
+    }
+    expect(existsSync(db)).toBe(false);
+    await gtm("create", fixture("studio.json"));
+    await gtm("create", fixture("product.json"));
+    const thread = { op: "upsert", platform: "email", threadKey: "mail:1", senderName: "Robin Vale", senderHandle: "robin@canal-hall.example",
+      subject: "Trial", snippet: "Can we see it?" };
+    expect(piped(JSON.stringify(thread), "triage", "sample-studio", "-")).toMatchObject({ projectId: "sample-studio", created: true, liveSends: 0 });
+    expect(await gtm("triage", file("thread.json", { ...thread, projectId: "sample-studio" }))).toMatchObject({ created: false, deduped: true });
+    expect(await refused("triage", "sample-studio", '{"op":"list","projectId":"other"}')).toContain("Conflicting project");
+    expect(await gtm("triage")).toMatchObject({ op: "list", projectId: null, count: 1 });
+    expect(await gtm("activity", "sample-studio")).toMatchObject({ projectId: "sample-studio", op: "list", count: 0, liveSends: 0 });
+    expect(await gtm("earlier", "sample-studio")).toMatchObject({ companies: [], leads: [], signals: [], unread: 0 });
+    expect(await gtm("projects")).toMatchObject({ op: "list", simulated: true, count: 2 });
+    expect(await gtm("infer-pattern", '{"domain":"canal-hall.example","knownEmails":["robin.vale@canal-hall.example"],"targetFirstName":"Noa","targetLastName":"Finch","checkMx":false}'))
+      .toMatchObject({ op: "infer-pattern", candidates: expect.arrayContaining([expect.objectContaining({ email: "noa.finch@canal-hall.example", safeToSend: false })]) });
+    expect(await refused("projects", "--out", file("x.json", {}).slice(1))).toContain("--out only with a projects export");
   }, 120_000);
 
   export const loaded = true;

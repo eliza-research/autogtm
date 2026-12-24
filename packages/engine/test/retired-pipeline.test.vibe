@@ -44,7 +44,8 @@ module t {
       expect(w.tables(product).accounts.get(desk.id).sender).toBe(desk.sender);
       flow.run("forget", { id: "ada" });
       for (const scope of [product, "second"]) expect(kept(scope)).toEqual(expect.arrayContaining([old[6][2], old[7][2]]));
-      for (const scope of [product, "second"]) expect(kept(scope)).toHaveLength(2);
+      const wave = { companyDomain: domain, slots: [{ id: "erased-0" }] };
+      for (const scope of [product, "second"]) expect(kept(scope)).toEqual([wave, old[6][2], old[7][2]]);
       expect(w.store.verify()).toBeTruthy();
     } finally { w.close(); }
     expect(readFileSync(file).includes("Guide Ada")).toBe(false);

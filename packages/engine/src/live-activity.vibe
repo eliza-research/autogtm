@@ -1,0 +1,128 @@
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+module impl {
+  import { Schema as S } from "effect";
+  import type { Workspace } from "./engine.vibe";
+  import { fingerprint, parse, requireThat } from "./ledger.vibe";
+  import { refuseSecrets } from "./private-text.vibe";
+  import { activityItem, amount, id, product, type ActivityItem } from "./records.vibe";
+  import { senderErased, threadSender } from "./thread-sender.vibe";
+
+  const opt = S.optionalKey;
+  const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
+  const maybe = opt(S.NullOr(S.Trim.check(S.isMaxLength(320), S.isPattern(/^[^\p{Cc}]*$/u))));
+  const { channel, accountType, direction, status, source, metrics } = activityItem.fields;
+  const entry = {
+    id: opt(id), channel, accountLabel: line, accountType, direction, status, externalKey: line, fromAddr: line, toAddr: maybe, subject: maybe,
+    bodyPreview: S.Trim.check(S.isBetweenLength(1, 20000)), permalink: opt(S.NullOr(S.String.check(S.isMaxLength(2048)))), metrics: opt(metrics),
+    occurredAt: opt(amount), syncedAt: opt(amount), source: opt(source),
+  };
+  const search = S.String.check(S.isMaxLength(320));
+  const request = S.Union([
+    S.Struct({ op: opt(S.Literal("list")), projectId: opt(id), channel: opt(channel), accountType: opt(accountType), direction: opt(direction), status: opt(status),
+      source: opt(source), query: opt(search), q: opt(search), limit: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 500 }))) }),
+    S.Struct({ op: S.Literal("summary"), projectId: opt(id) }),
+    S.Struct({ op: S.Literal("upsert"), projectId: id, ...entry }),
+    S.Struct({ op: S.Literal("upsert-batch"), projectId: opt(id), items: S.Array(S.Struct({ projectId: opt(id), ...entry })).check(S.isBetweenLength(1, 200)) }),
+    S.Struct({ op: S.Literal("remove"), id, projectId: opt(id) }),
+  ]);
+  type Entry = S.Struct<typeof entry>["Type"];
+
+  const still = { ok: true, armed: false, autoSend: false, liveSends: 0, sends: 0, zeroSecretsVerified: true } as const;
+  const order = (a: ActivityItem, b: ActivityItem) => b.occurredAt - a.occurredAt || b.syncedAt - a.syncedAt || a.id.localeCompare(b.id);
+
+  export function cleanPermalink(raw: string | null | undefined) {
+    const value = raw?.trim();
+    if (!value) return raw === undefined ? undefined : null;
+    const url = /[\p{Cc}\s]/u.test(value) ? null : URL.parse(value);
+    requireThat(url && ["https:", "http:"].includes(url.protocol) && url.hostname && !url.username && !url.password,
+      "Use an http or https link, never javascript:, data: or file:");
+    return value;
+  }
+
+  const projects = (w: Workspace, projectId?: string) => projectId ? [projectId] :
+    w.store.collection("workspace", "product", product).list().map(row => row.brief.id);
+
+  export const activityItems = (w: Workspace, projectId?: string) => projects(w, projectId).flatMap(key => w.tables(key).activity.list()).sort(order);
+
+  function count<K extends string>(names: readonly K[], values: readonly K[]) {
+    const totals: Record<string, number> = Object.fromEntries(names.map(name => [name, 0]));
+    for (const value of values) totals[value]++;
+    return totals;
+  }
+
+  export function activitySummary(items: readonly ActivityItem[]) {
+    const latest = (values: readonly number[]) => values.reduce<number | null>((last, at) => Math.max(last ?? 0, at), null);
+    const byProject = Object.fromEntries([...new Set(items.map(row => row.projectId))].map(projectId => {
+      const own = items.filter(row => row.projectId === projectId);
+      const on = (name: string) => own.filter(row => row.channel === name).length;
+      return [projectId, { total: own.length, email: on("email"), x: on("x"), needsReply: own.filter(row => row.status === "needs_reply").length }];
+    }));
+    return {
+      total: items.length, byChannel: count(channel.literals, items.map(row => row.channel)), byAccountType: count(accountType.literals, items.map(row => row.accountType)),
+      byDirection: count(direction.literals, items.map(row => row.direction)), byStatus: count(status.literals, items.map(row => row.status)), byProject,
+      latestOccurredAt: latest(items.map(row => row.occurredAt)), latestSyncedAt: latest(items.map(row => row.syncedAt)),
+    };
+  }
+
+  function save(w: Workspace, projectId: string, input: Entry) {
+    const at = w.now(), tables = w.tables(projectId);
+    const { id: wanted, toAddr, subject, permalink, metrics: numbers, occurredAt, syncedAt, source: origin, ...fields } = input;
+    const routes = [input.fromAddr, ...toAddr?.split(/[,;]/u) ?? []].map(raw => threadSender(input.channel, raw));
+    if (routes.some(route => senderErased(tables, route))) return;
+    const same = input.externalKey.toLowerCase();
+    const matched = tables.activity.list().find(row => row.channel === input.channel && row.externalKey.toLowerCase() === same);
+    const existing = matched ?? (wanted ? tables.activity.find(wanted) : undefined);
+    const link = cleanPermalink(permalink);
+    const row: ActivityItem = {
+      ...fields, projectId, id: existing?.id ?? wanted ?? "act-" + input.channel + "-" + fingerprint([projectId, input.channel, same]).slice(0, 12),
+      toAddr: toAddr === undefined ? existing?.toAddr ?? null : toAddr || null, subject: subject === undefined ? existing?.subject ?? null : subject || null,
+      permalink: link === undefined ? existing?.permalink ?? null : link,
+      metrics: numbers === undefined ? existing?.metrics ?? null : numbers && Object.keys(numbers).length ? numbers : null,
+      occurredAt: occurredAt ?? existing?.occurredAt ?? at, syncedAt: syncedAt ?? at, source: origin ?? existing?.source ?? "cli", updatedAt: at,
+    };
+    return { item: tables.activity.put(row.id, row, at, "activity copied"), created: !existing, deduped: !!matched };
+  }
+
+  function batch(w: Workspace, projectId: string | undefined, items: readonly (Entry & { projectId?: string })[]) {
+    const saved = items.map(({ projectId: own, ...item }) => {
+      const key = own ?? projectId;
+      requireThat(key && (!own || !projectId || own === projectId), "Give each activity item one projectId that matches the batch");
+      return save(w, key, item);
+    });
+    const kept = saved.filter(row => row !== undefined);
+    const createdCount = kept.filter(row => row.created).length;
+    return { op: "upsert-batch" as const, ...still, simulated: w.simulated, projectId: projectId ?? null, count: kept.length, createdCount,
+      updatedCount: kept.length - createdCount, dedupedCount: kept.filter(row => row.deduped).length, leftOutErased: saved.length - kept.length,
+      summary: activitySummary(activityItems(w, projectId)), items: kept.map(row => row.item).sort(order) };
+  }
+
+  export function activityCommand(w: Workspace, value: unknown = {}) {
+    refuseSecrets(value);
+    const input = parse(request, value);
+    const base = { ...still, simulated: w.simulated };
+    if (input.op === "upsert") return w.store.transaction(() => {
+      const { op: _op, projectId, ...item } = input;
+      const saved = save(w, projectId, item);
+      requireThat(saved, "This person was erased. Nothing was saved");
+      return { op: "upsert" as const, ...base, projectId, ...saved };
+    });
+    if (input.op === "upsert-batch") return w.store.transaction(() => batch(w, input.projectId, input.items));
+    if (input.op === "remove") return w.store.transaction(() => {
+      const found = projects(w, input.projectId).flatMap(key => w.tables(key).activity.find(input.id) ?? []).at(0);
+      requireThat(found, "No activity with this ID. List it again");
+      w.tables(found.projectId).activity.erase(found.id, w.now());
+      return { op: "remove" as const, ...base, projectId: found.projectId, removedId: found.id };
+    });
+    const all = activityItems(w, input.projectId);
+    const shared = { ...base, projectId: input.projectId ?? null, summary: activitySummary(all) };
+    if (input.op === "summary") return { op: "summary" as const, ...shared };
+    const words = (input.query ?? input.q ?? "").trim().toLowerCase();
+    const items = all.filter(row => (!input.channel || row.channel === input.channel) && (!input.accountType || row.accountType === input.accountType) &&
+      (!input.direction || row.direction === input.direction) && (!input.status || row.status === input.status) && (!input.source || row.source === input.source) &&
+      [row.accountLabel, row.accountType, row.channel, row.fromAddr, row.toAddr ?? "", row.subject ?? "", row.bodyPreview, row.externalKey].join(" ")
+        .toLowerCase().includes(words)).slice(0, input.limit);
+    return { op: "list" as const, ...shared, count: items.length, items };
+  }
+}
+export { activityCommand, activityItems, activitySummary, cleanPermalink } from impl;

@@ -95,6 +95,8 @@ jobs:
           packages/engine/test/browser.test.vibe:      sink.listen(0, "127.0.0.1");
           packages/engine/test/dashboard.test.vibe:      const server = createServer((_req, res) => {
           packages/engine/test/dashboard.test.vibe:      server.listen(0, "127.0.0.1");
+          packages/engine/test/sync-server.vibe:    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+          packages/engine/test/sync-server.vibe:    const server = createServer((request, response) => {
           REVIEWED
           )
           if [[ -n "$unexpected" ]]; then

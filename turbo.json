@@ -52,7 +52,7 @@
     },
     "@autogtm/engine#test": {
       "dependsOn": ["gen", "//#gen", "^build", "@autogtm/engine#typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.cache/toolchain-runtime.json", "$TURBO_ROOT$/.agents/skills/**", "$TURBO_ROOT$/packages/emulators/**", "$TURBO_ROOT$/prototype/**", "$TURBO_ROOT$/packages/design-system/tokens.json"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.cache/toolchain-runtime.json", "$TURBO_ROOT$/.agents/skills/**", "$TURBO_ROOT$/apps/app/worker/**", "$TURBO_ROOT$/packages/emulators/**", "$TURBO_ROOT$/prototype/**", "$TURBO_ROOT$/packages/design-system/tokens.json"],
       "outputs": [".cache/test-result-*.json"],
       "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
     },

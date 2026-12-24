@@ -42,6 +42,8 @@ async function held(db: Database) {
   return Number(row?.bytes ?? 0);
 }
 
+const sizeOf = (request: Request) => Number(request.headers.get("content-length") ?? "0");
+
 function source(request: Request) {
   const address = request.headers.get("cf-connecting-ip") ?? "local";
   return address.includes(":") ? address.split(":").slice(0, 4).join(":") : address;
@@ -108,7 +110,7 @@ async function put(db: Database, id: string, proof: string, request: Request) {
   const base = /^"([a-f0-9-]{36})"$/u.exec(request.headers.get("if-match") ?? "")?.[1];
   const owner = request.headers.get("autogtm-owner") ?? "";
   const replacement = request.headers.get("autogtm-access") ?? "";
-  const bytes = Number(request.headers.get("content-length") ?? "0");
+  const bytes = sizeOf(request);
   if (!first && !base) return reply(428, "Name the version this copy was made from");
   if (!request.body || !Number.isSafeInteger(bytes) || !copyFits(bytes)) return reply(413, "A shared copy can hold 16 MiB");
   const project = await find(db, id);
@@ -192,7 +194,11 @@ export default {
     const proof = await sha256(token);
     try {
       if (request.method === "GET") return await get(DB, id, proof);
-      if (request.method === "PUT") return await put(DB, id, proof, request);
+      if (request.method === "PUT") {
+        const answer = await put(DB, id, proof, request);
+        if (!request.bodyUsed && copyFits(sizeOf(request))) await request.body?.pipeTo(new WritableStream());
+        return answer;
+      }
       if (request.method === "DELETE") return await remove(DB, id, proof);
       return reply(405, "Use GET, PUT or DELETE");
     } catch {

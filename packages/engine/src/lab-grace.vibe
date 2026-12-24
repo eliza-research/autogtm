@@ -8,7 +8,7 @@ module impl {
   import { reaction, selected } from "../../emulators/.shared/emulators/gtm/web/lab-feed.vibe";
   import { icon as mark, tip } from "../../emulators/.shared/emulators/gtm/web/lab-icons.vibe";
   import { bind as binding } from "../../emulators/.shared/emulators/gtm/web/lab-pages.vibe";
-  import { icon, tokens } from "./html-kit.vibe";
+  import { tokens } from "./html-kit.vibe";
   import { requireThat, sha256Hex as sha } from "./ledger.vibe";
 
   const text = S.NonEmptyString;
@@ -47,13 +47,13 @@ module impl {
     function graceViews() {
       function graceLink(site: Site) {
         if (!product(site.id)) return "";
-        return `<a class="pill" href="/${site.id}/views" ${bind}>${icon("flask", 16)}Open Grace layout</a>`;
+        return `<a class="pill" href="/${site.id}/views" ${bind}>Open Grace layout</a>`;
       }
 
       function controls(site: Site, key: string) {
         const root = "/" + site.id + "/";
         return `<nav id="grace-tools" aria-label="Grace fixture" ${bind}>
-          <span role="img" aria-label="Fictional data" title="Fictional data">${icon("flask", 14)}</span>
+          <span>Fictional data</span>
           <a href="${root}views"${key === "home" ? ' aria-current="page"' : ""}${tip("Feed")} ${bind}>${mark("home")}</a>
           <a href="${root}compose/post"${tip("Create post")} ${bind}>${mark("compose")}</a>
           <a href="${root}${inboxFor(site)}"${tip("Inbox")} ${bind}>${mark("inbox")}</a>
@@ -80,7 +80,7 @@ module impl {
           #grace-tools a{display:inline-flex;padding:4px;border-radius:8px;color:var(--muted-foreground);text-decoration:none}
           #grace-tools a:hover{color:var(--primary);background:var(--accent)}
           #grace-tools a[aria-current]{color:var(--primary)}
-          #grace-tools span{display:inline-flex;color:var(--primary)}
+          #grace-tools span{color:var(--muted-foreground)}
           [aria-disabled=true],button:disabled{cursor:not-allowed!important}
           button[aria-pressed=true][data-post-id]{color:oklch(0.527 0.137 150.1)!important;background:oklch(0.96 0.02 159.8)!important;border-radius:8px}
           button.ig-icon-btn,.fb-action-btn{background:none;border:0}

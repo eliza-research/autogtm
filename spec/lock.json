@@ -155,8 +155,8 @@
         "4682382fe1b2"
       ],
       "Domain / What is known about one opening": [
-        "11a83b35ea95",
-        "8f1eef48c5de",
+        "696ab213e5f3",
+        "4fe02d5ecc5e",
         "8ebde077b731"
       ],
       "## Story: Queue an opening once": [
@@ -164,21 +164,34 @@
       ],
       "Story: Queue an opening once / An opening starts as a listing nobody has judged, never clicked": [
         "e3b0c44298fc",
-        "5436df7f514e",
-        "78a9f8717047"
+        "3d5a83de085a",
+        "710b5fc04ff8"
       ],
       "Story: Queue an opening once / A listing is judged once and then queued": [
-        "91fffa82aa33",
+        "aa837bfde2f6",
         "50ad5e336b68",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Queue an opening once / A gig proposal is never queued here": [
         "77aa670180e8",
         "b1976f3ca4e8"
       ],
       "Story: Queue an opening once / The same listing from another source is the same opening": [
-        "e8739515f47b",
+        "95eb3b7c1d5f",
         "0aec7694ca4a"
+      ],
+      "Story: Queue an opening once / Each posting at a staffing agency is its own opening, whatever its title": [
+        "14fc19bc8611",
+        "5586f49af10c",
+        "f90619adf5bd"
+      ],
+      "Story: Queue an opening once / A staffing agency's pages are read few at a time, at its site's pace, and a posting is never read twice": [
+        "af31d1b0c6de",
+        "c03c37911e09"
+      ],
+      "Story: Queue an opening once / LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked": [
+        "02bb18e372ef",
+        "71073eae9a2d"
       ],
       "Story: Queue an opening once / An opening is queued for the search profile it fits best": [
         "bcc14242d182",
@@ -187,7 +200,7 @@
       "Story: Queue an opening once / An opening a board gave no form for is queued again only with the same posting from the employer's own board": [
         "f3b658012b1c",
         "8ea9ca725357",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "## Story: Prepare an application": [
         "25521c3c2825"
@@ -195,7 +208,7 @@
       "Story: Prepare an application / One agent at a time works on an opening, and none while everything is paused": [
         "486c7a177490",
         "fd270c313289",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Prepare an application / A run never takes back the claim of another run that is still working": [
         "4c49b64f0308",
@@ -208,26 +221,40 @@
       "Story: Prepare an application / What only the owner can send is reserved for the owner and never clicked": [
         "26a8fb71696e",
         "2d31476e0ee8",
-        "f8ace4cbef7b"
+        "5856d785cf7c"
       ],
       "Story: Prepare an application / A staffing agency's opening is the owner's until the owner hands that agency to the agents": [
         "255696e6721a",
         "d2bf4c54de50"
       ],
+      "Story: Prepare an application / A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is": [
+        "502b5848209d",
+        "051c99f6198d"
+      ],
+      "Story: Prepare an application / The owner signs in in the workspace's own browser, and no agent types a password or creates an account": [
+        "53e389775f7a",
+        "15120eadffbe",
+        "710b5fc04ff8"
+      ],
+      "Story: Prepare an application / The workspace's browser is open in one window or run at a time": [
+        "4e10e4785dcd",
+        "09462ad0153f",
+        "90596c7e50eb"
+      ],
       "Story: Prepare an application / A fact found nowhere in the owner's records is listed and never guessed": [
         "ef4314449a8d",
         "2e17c184619b",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Prepare an application / A prepared application that may not be sent now rests as ready": [
         "f206cba9b446",
         "f0d14121a02a",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Prepare an application / A posting taken off its board, or whose form cannot be read three runs in a row, is closed": [
         "9a58da933bf2",
         "3bfe49ae9fa8",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "## Story: Never apply twice": [
         "4bc09b79f839"
@@ -235,21 +262,21 @@
       "Story: Never apply twice / An application goes out at most once and is on record exactly when it has": [
         "7f883e8c3426",
         "e7948cbe74ef",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Never apply twice / A possible duplicate is set aside and nothing is typed": [
         "0a8040f0d3a8",
         "282edbb4547b",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Never apply twice / An earlier application to the same employer holds the opening": [
-        "0a4cffa1828a",
+        "5c82e56073d1",
         "a745bc8fc466"
       ],
       "Story: Never apply twice / A click with no answer from the site waits for the owner and is never retried": [
         "e3b0c44298fc",
         "7d178f2c115f",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "## Story: Record applications made elsewhere": [
         "5af39dcea733"
@@ -257,17 +284,17 @@
       "Story: Record applications made elsewhere / Reporting an application puts it on record and ends an agent's work on it": [
         "93c07cd3b6d9",
         "4e351f3dcf01",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Record applications made elsewhere / Earlier applications reach the ledger from any reading of them, and a ledger without them holds sends": [
         "e3b0c44298fc",
         "a2e6f14c8c38",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Record applications made elsewhere / A job seeker with no earlier applications says so instead of inventing one": [
         "cd52c2f909ec",
         "d5f3b8026809",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "## Story: Submit only when everything allows it": [
         "a609ba377ead"
@@ -275,52 +302,52 @@
       "Story: Submit only when everything allows it / The switches are the owner's": [
         "e3b0c44298fc",
         "8b7dfa4ac395",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / A workspace lockdown or a paused product stops every claim and click": [
         "06886ba599d9",
         "d4cf57dd2fed",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / The click is made only on a prepared application that may be sent now, and nothing else is asked": [
         "014d46c718a9",
         "f0e7394f2316",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / No more sends count toward a day than its limit, and the count starts again at midnight": [
         "551b78c03996",
         "342f1bb12503",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / Only the site's confirmation makes it submitted, and the other side's word is a further step": [
         "b2ce4d5b9828",
         "5979ada188cb",
-        "77dd2e61f95c"
+        "92c542bd476d"
       ],
       "Story: Submit only when everything allows it / A site's human check goes to the owner and the click does not count for the day": [
-        "f1fd38da3e4f",
-        "e9dbb367b0d3",
-        "78a9f8717047"
+        "f569baf0dda4",
+        "4eb817012dac",
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / A run that stops gives its opening back unless the click was under way, and the owner settles an uncertain click": [
         "c6b0d5847759",
         "97ec0f85c139",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / A send given back never lowers another day's count": [
         "e3b0c44298fc",
         "6425cfe26e40",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / Each application shows the furthest it reached, and an attempt never reads as sent": [
         "e3b0c44298fc",
         "bc5cd4c6cd0d",
-        "78a9f8717047"
+        "710b5fc04ff8"
       ],
       "Story: Submit only when everything allows it / The exported tracker lists every opening and imports back as exactly the applications on record": [
         "b477b3dc2174",
         "d1800c02474d",
-        "0ef6115cfd85"
+        "5bd791289b6c"
       ],
       "## Story: Answer a form from the owner's records": [
         "fd63eeecc463"
@@ -332,7 +359,7 @@
       "Story: Answer a form from the owner's records / Negated or reversed wording is inverted or asked, never answered as written": [
         "5bb965029465",
         "3f2f397dbc8d",
-        "e5e883f323e2"
+        "81f2cc2f7492"
       ],
       "Story: Answer a form from the owner's records / A consent box is ticked only when the form needs it, and marketing is always No": [
         "cbd9834a7aae",
@@ -364,9 +391,9 @@
         "39ee81233dfb"
       ],
       "Story: Answer a form from the owner's records / A reply in the inbox moves only the application it names": [
-        "34a90d40f60f",
+        "f2e8e5c50c36",
         "649b1ce5c26f",
-        "96663ab03cad"
+        "017dec725ca2"
       ],
       "## Story: Run on the owner's schedule": [
         "31c9f1db3b59"
@@ -626,8 +653,8 @@
         "bbe156a1177f"
       ],
       "Story: Review an action before release / Review a reserved packet in a private browser": [
-        "cf59a01c477f",
-        "d2027ab41749",
+        "2c98ca13987c",
+        "421ed40dc15f",
         "bbe156a1177f"
       ],
       "Story: Review an action before release / Dispatch only within the product and contact limits": [
@@ -648,7 +675,7 @@
         "f0673a4c1377"
       ],
       "Story: Review an action before release / Honor one-click unsubscribe on a reviewed email": [
-        "96b09b6c0333",
+        "eaba86063208",
         "3dad254a83ad"
       ],
       "Story: Review an action before release / Check the current placement before suggesting release": [
@@ -724,11 +751,11 @@
         "cdecd0548ad4"
       ],
       "Story: Coordinate parallel agents / Put safety and receipts first in a read-only operator queue": [
-        "6f3a279c7dfa",
+        "ece77b080eec",
         "e1688245e435"
       ],
       "Story: Coordinate parallel agents / The queue shows every application, gig and brand item waiting on the owner": [
-        "24ada3429f85",
+        "9bfd613aa97d",
         "980effc03598"
       ],
       "Story: Coordinate parallel agents / An answer covers only the human messages recorded before it": [
@@ -742,7 +769,7 @@
         "193bd703d2ea"
       ],
       "Story: Coordinate parallel agents / See which products need attention in a workspace": [
-        "900fc870b252",
+        "45bb6868ef9b",
         "200465177f2c"
       ],
       "Story: Coordinate parallel agents / Point an operator from discovery to a first campaign preview": [
@@ -807,7 +834,7 @@
         "193bd703d2ea"
       ],
       "Story: Qualify contacts / Review progress across shortlisted employers": [
-        "9faf9bf8e79b",
+        "82f1e28a6c4d",
         "12fb4917497f",
         "193bd703d2ea"
       ],
@@ -1013,7 +1040,7 @@
         "0889a31c2e9e"
       ],
       "Story: Find openings / A board watch compares only complete readings": [
-        "e0b2d59e666d",
+        "474074b94a6b",
         "70a65d46f3e8"
       ],
       "Story: Find openings / A role review matches preferences only on a current board and a certain quote": [

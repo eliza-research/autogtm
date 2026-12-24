@@ -26,32 +26,64 @@ module t {
   import { recordTransition, reserve } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { fingerprint } from "../src/ledger.vibe";
-  import { label } from "../src/html-kit.vibe";
   import { renderBuyers, type BuyerQueue } from "../src/product-pages.vibe";
   import { buyers as demoBuyers } from "../src/demo-workspace.vibe";
-  import { bound, cells, prototypePage, viewPage } from "./page-view.vibe";
+  import { bound, prototypePage, viewPage } from "./page-view.vibe";
 
   export function register(__metaUrl: string) {
     // spec/engine/index.md, "Review progress across shortlisted employers"
     async function showsBuyers(html: string, report: BuyerQueue) {
-      const rows = report.groups.flatMap(group => group.buyers?.map(buyer => [String(group.position), buyer.contactId, label(buyer.step), buyer.next])
-        ?? [[String(group.position), "Buyers withheld", "Held", "agenda"]]);
+      const rows = report.groups.flatMap(({ position, buyers }) => buyers?.map(buyer => ({ ...buyer, position })) ??
+        [{ contactId: "", position, step: "held", next: "agenda" }]);
+      const words: Record<string, string> = { "response-review": "Reply waiting", held: "On hold", "draft-review": "Draft to review",
+        "pilot-review": "Ready for a pilot", "fit-review": "Check fit", confirmed: "Sent, no reply yet" };
+      const needs = Object.keys(words).filter(step => rows.some(row => row.step === step));
+      const short = (id: string) => id.replace(/^(apollo-[0-9a-f]{8})[0-9a-f]{56}$/u, "$1");
       await viewPage(html, async page => {
         const main = page.getByRole("main", { name: "Buyers", exact: true }).and(bound(page, "Qualify contacts", "buyerQueueProgress"));
         expect(await main.isVisible()).toBe(true);
-        const employers = main.getByRole("region", { name: "Employers", exact: true }).and(bound(page, "Qualify contacts", "buyerQueueCommand"));
-        expect(await employers.isVisible()).toBe(true);
-        expect(await Promise.all([1, 2, 3, 4].map(column => cells(page, "Employers", column))))
-          .toEqual([0, 1, 2, 3].map(column => rows.map(row => row[column])));
-        const limits = main.getByRole("group", { name: "Boundaries", exact: true }).and(bound(page, "Qualify contacts", "matchAllowed"));
-        for (const name of ["0 match credits", "No outreach permission"]) expect(await limits.getByRole("img", { name, exact: true }).isVisible()).toBe(true);
-        expect(await main.getByRole("img", { name: report.guidance, exact: true }).isVisible()).toBe(true);
+        expect(await main.locator(".top time").getAttribute("datetime")).toBe(report.asOf);
+        const groups = main.getByRole("region", { name: "Buyers by need", exact: true }).getByRole("listitem");
+        expect(await groups.locator("> :first-child").allInnerTexts()).toEqual(needs.map(step => words[step]));
+        expect(await groups.evaluateAll(items => items.map(item => [...item.querySelectorAll("p")].map(row => row.textContent.trim()))))
+          .toEqual(needs.map(step => rows.filter(row => row.step === step).map(row => `Employer ${row.position} ${short(row.contactId)}`.trim())));
+        expect(await groups.locator("> :last-child").and(page.locator(":has(> code)")).allInnerTexts())
+          .toEqual(needs.map(step => rows.find(row => row.step === step)?.next));
+        expect(await bound(page, "Qualify contacts", "buyerQueueCommand").count()).toBe(needs.length);
+        expect(await main.innerText()).not.toMatch(/[0-9a-f]{64}/u);
+        const guidance = [...rows.some(row => row.next === "agenda") ? ["Run agenda first."] : [],
+          ...report.outreachPermission ? [] : ["Do not send or retry from this list."]].join(" ");
+        expect(await main.locator("p.quiet").allInnerTexts()).toEqual(guidance ? [guidance] : []);
       });
     }
 
     // spec/engine/index.md, "Review progress across shortlisted employers"
     test("shows the demo buyer queue in the buyers prototype rendered from the shared sample", { timeout: 60_000 }, async () => {
       await showsBuyers(prototypePage("buyers.html", __metaUrl), demoBuyers);
+    });
+
+    // spec/engine/index.md, "Review progress across shortlisted employers"
+    test("leads with counts and places, keeps the do-not-send warning without agenda work and never repeats a shortened ID", { timeout: 60_000 }, async () => {
+      const queue = (groups: BuyerQueue["groups"], outreachPermission = false): BuyerQueue =>
+        ({ simulated: false, asOf: "2026-12-13T16:24:00.000Z", matchCredits: 0, outreachPermission, groups });
+      const at = (position: number, contactId: string, step: string, next: string) => ({ position, status: "review", buyers: [{ contactId, step, next }] });
+      const ready = [at(1, "mira", "pilot-review", "launch-run"), at(2, "lena", "confirmed", "status")];
+      for (const permitted of [false, true]) {
+        const report = queue(ready, permitted);
+        const html = renderBuyers(report);
+        await showsBuyers(html, report);
+        expect(html.includes("Do not send or retry from this list.")).toBe(!permitted);
+        expect(html).toContain("Prepare the pilot for employer 1.");
+      }
+      const replies = [1, 2, 3].map(position => at(position, "apollo-" + String(position).repeat(64), "response-review", "agenda"));
+      const waiting = renderBuyers(queue(replies));
+      expect(waiting).toContain("Read 3 replies, at employers 1, 2 and 3.");
+      expect(waiting).toContain("apollo-11111111<");
+      const near = ["a", "b"].map((end, index) => at(index + 1, "apollo-" + "0".repeat(10) + end.repeat(54), "response-review", "agenda"));
+      const apart = renderBuyers(queue(near));
+      expect(apart).toContain("apollo-0000000000a<");
+      expect(apart).toContain("apollo-0000000000b<");
+      expect(renderBuyers(queue([]))).not.toContain("Do not send");
     });
 
     const product = "walk";

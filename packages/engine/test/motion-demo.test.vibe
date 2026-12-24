@@ -49,7 +49,7 @@ module t {
           for (const file of [row.db, row.audit, row.dashboard, guide.guide]) expect(statSync(file).mode & 0o077).toBe(0);
           expect(readFileSync(row.dashboard, "utf8")).toContain("Simulation");
           expect(readFileSync(row.dashboard, "utf8")).toContain('data-quint="pipelineHistory"');
-          expect(readFileSync(row.dashboard, "utf8")).toContain("1 of 1 reached");
+          expect(readFileSync(row.dashboard, "utf8")).toMatch(/data-quint="pipelineHistory"><div><dt>[^<]+<\/dt><dd class="value">1<\/dd>/u);
           const w = new Workspace(row.db);
           try {
             const tables = w.tables(productId);

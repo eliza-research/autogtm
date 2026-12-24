@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { request } from "playwright";
 import "./shared.mjs";
-import { inlinePolicy, paths, prototypes, sharedStyle } from "../engine/src/html-kit.vibe";
+import { inlinePolicy, prototypes, sharedStyle } from "../engine/src/html-kit.vibe";
 import { inlineModel } from "../engine/src/lab-catalog.vibe";
 
 if (process.argv.length !== 2) throw new Error("Usage: pnpm prototypes");
@@ -17,8 +17,7 @@ for (const name of Object.keys(prototypes)) {
   update(name + ".html", before => {
     const style = /<style>[\s\S]*?<\/style>/u;
     if (!style.test(before)) throw new Error("prototype/" + name + ".html needs a shared <style>");
-    const html = inlineModel(before.replace(style, () => "<style>" + sharedStyle(name) + "</style>")
-      .replace(/^const glyphs = .*;$/mu, () => "const glyphs = " + JSON.stringify(paths) + ";"));
+    const html = inlineModel(before.replace(style, () => "<style>" + sharedStyle(name) + "</style>"));
     const { policy, scripts } = inlinePolicy(html);
     const styled = html.replace(/style-src 'sha256-[^;"]*/u, () => "style-src " + policy);
     return scripts ? styled.replace(/script-src 'sha256-[^;"]*/u, () => "script-src " + scripts) : styled;

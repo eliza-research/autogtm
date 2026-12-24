@@ -19,4 +19,6 @@ const consoleModeFallback: Plugin = {
   },
 };
 
-export default defineConfig({ plugins: [consoleModeFallback, workspace, vibelang(), react(), tailwindcss(), ...vibestackVite()] });
+export default defineConfig({
+  plugins: [consoleModeFallback, workspace, vibelang(), react(), tailwindcss(), ...vibestackVite({ mobile: { warmup: ["./src/main.tsx"] } })],
+});

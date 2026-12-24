@@ -13,11 +13,10 @@ module impl {
   import { Schema as S } from "effect";
   import { agendaPriority, buyerQueueCommand, growthChange, growthFocus, portfolioPriority } from "../gen/engine.ts";
   import type { Group } from "./agenda.vibe";
-  import { buyerGuidance } from "./buyer-queue.vibe";
   import type { Dashboard } from "./dashboard.vibe";
   import { advice, measures, type GrowthKey, type GrowthReport } from "./growth.vibe";
-  import { directions } from "./market-run.vibe";
-  import type { Portfolio } from "./portfolio.vibe";
+  import { direction } from "./market-run.vibe";
+  import { nextCheck, type Portfolio } from "./portfolio.vibe";
   import type { BuyerQueue, CampaignPreview, MarketGaps, RoleWatch } from "./product-pages.vibe";
 
   type Row = Portfolio["rows"][number];
@@ -29,6 +28,7 @@ module impl {
     const guidance = S.decodeUnknownSync(S.Record(S.String, S.Struct({ group: S.String, summary: S.String, blocked: S.Boolean })))(
       JSON.parse(readFileSync(new URL("../data/operations/agenda.json", metaUrl), "utf8")));
 
+    const queueRow = (reason: string, ...channels: string[]) => ({ reason, group: guidance[reason].group as Group, summary: guidance[reason].summary, channels, count: 1, actions: [] });
     const dashboard = {
       progress: { total: 3, open: 3, achieved: 0, lost: 0, incompleteHistory: 0, stages: [
         { stage: "research", current: 0, reached: 3, eligible: 3 }, { stage: "intro", current: 1, reached: 2, eligible: 3 },
@@ -40,25 +40,25 @@ module impl {
       totals: { sent: 1255, delivered: 1248, replies: 234, positive: 86, stopped: 12, humanReplies: 251, ambiguousReplies: 0,
         measuredResponseBps: 1875, measuredSpendCents: 84250, budgetExposureCents: 102000, reservedCents: 12000, revenueCents: 1460000, committedCents: 0, fundedCents: 0 },
       channels: [
-        { channel: "email", sent: 912, replies: 172, ambiguousReplies: 0, impressions: null, clicks: null, conversions: 48,
+        { channel: "email", sent: 912, replies: 172, ambiguousReplies: 0, impressions: null, clicks: null, conversions: 21,
           measuredSpendCents: null, budgetExposureCents: 0 },
         { channel: "linkedin", sent: 336, replies: 62, ambiguousReplies: 0, impressions: null, likes: 162, comments: 47, shares: 9,
-          clicks: null, conversions: 29, measuredSpendCents: null, budgetExposureCents: 0 },
+          clicks: null, conversions: 9, measuredSpendCents: null, budgetExposureCents: 0 },
         { channel: "google-ads", sent: 3, replies: 0, ambiguousReplies: 0, impressions: 24180, likes: 213, comments: 8, shares: 51,
-          clicks: 958, conversions: 82, measuredSpendCents: 52400, budgetExposureCents: 55000 },
+          clicks: 958, conversions: 8, measuredSpendCents: 52400, budgetExposureCents: 55000 },
         { channel: "meta-ads", sent: 2, replies: 0, ambiguousReplies: 0, impressions: 16820, likes: 34, comments: 6, shares: 3,
           latestVideo: { actionId: "intro-009", observed: Date.parse("2026-12-13T16:20:00Z"), views: 1420, likes: 34, comments: 6, shares: 3 },
-          clicks: 584, conversions: 55, measuredSpendCents: 31850, budgetExposureCents: 47000 },
+          clicks: 584, conversions: 5, measuredSpendCents: 31850, budgetExposureCents: 47000 },
         { channel: "youtube", sent: 2, replies: 0, ambiguousReplies: 0, impressions: null, likes: 52, comments: 3, shares: null,
           latestVideo: { actionId: "tour-021", observed: Date.parse("2026-12-13T16:22:00Z"), views: 6780, likes: 52, comments: 3, shares: null },
-          clicks: null, conversions: 12, measuredSpendCents: null, budgetExposureCents: 0 },
+          clicks: null, conversions: 2, measuredSpendCents: null, budgetExposureCents: 0 },
       ],
       audiences: [
         { audience: "Independent markets", campaign: "spring-pilot", hypothesis: "A private stall recording can lead to a paid venue pilot.",
-          goal: "Venue pilot", successes: 37, delivered: 848, replies: 179, positive: 68, spendCents: 51250,
+          goal: "Venue pilot", successes: 37, delivered: 848, replies: 179, positive: 68, measuredResponseBps: 2110, spendCents: 51250,
           measuredSpendCents: 51250, budgetExposureCents: 64000 },
         { audience: "Cultural venues", campaign: "venue-walks", hypothesis: "A sample walk helps venue staff request a trial.",
-          goal: "Meeting", successes: 8, delivered: 400, replies: 55, positive: 18, spendCents: 33000,
+          goal: "Trial request", successes: 8, delivered: 400, replies: 55, positive: 18, measuredResponseBps: 1375, spendCents: 33000,
           measuredSpendCents: 33000, budgetExposureCents: 38000 },
       ],
       analytics: { campaigns: [
@@ -88,8 +88,13 @@ module impl {
         { actionId: "stall-014", label: "From stall to story", channel: "youtube", views: 2640, completionBps: 4930, watchSeconds: 30960 },
         { actionId: "intro-009", label: "Meet Field Notes", channel: "meta-ads", views: 1420, completionBps: null, watchSeconds: null },
       ],
-      operations: { locked: false, paused: false, pending: 12, safety: 1, receipts: 2, publishing: 3, stop: 1, hold: 3, review: 2, descriptive: 1 },
-      alerts: ["Reconcile boost-042 before retrying this account."],
+      operations: { locked: false, paused: false, pending: 12, safety: 1, receipts: 2,
+        queue: [{ ...queueRow("payment-unverified"), actions: ["payment-000002"] }, queueRow("reply", "email"), queueRow("post-due", "linkedin")] },
+      experiments: [
+        { decision: "stop", channel: "email", campaign: "spring-pilot", reason: "variant opt-out above ceiling" },
+        { decision: "hold", channel: "email", campaign: "venue-walks", reason: "Wait for the last UTC day to finish" },
+      ],
+      alerts: ["Check whether boost-042 already ran before you retry it. Nothing on Meta Ads has confirmed it yet."],
       accounts: [
         { id: "notes-mail", channel: "email", status: "ready" }, { id: "notes-social", channel: "linkedin", status: "ready" },
         { id: "search", channel: "google-ads", status: "ready" }, { id: "paid-social", channel: "meta-ads", status: "ready" },
@@ -99,13 +104,15 @@ module impl {
         productId: "field-notes", live: true, realSites: false, paused: false, sentToday: 1, dailyLimit: 2,
         reach: { Discovered: 3, Prepared: 1, Attempted: 1, Sent: 4, OtherSideConfirmed: 1 },
         waiting: [
-          { id: "harbor-guide", employer: "Harbor Museum", role: "Audio guide producer", stage: "ForOwner", step: "finishByHand",
+          { id: "harbor-guide", employer: "Harbor Museum", role: "Audio guide producer", url: "https://jobs.example/harbor-guide", stage: "ForOwner", step: "finishByHand",
             reason: "Only the owner can send this: LinkedIn Easy Apply" },
-          { id: "civic-sound", employer: "Civic Arts Trust", role: "Sound designer", stage: "NeedsAnswers", step: "answer",
+          { id: "civic-sound", employer: "Civic Arts Trust", role: "Sound designer", url: "https://jobs.example/civic-sound", stage: "NeedsAnswers", step: "answer",
             reason: "Missing: Are you authorized to work in Canada?" },
-          { id: "river-walks", employer: "River Walks", role: "Field recordist", stage: "Uncertain", step: "ownerSaysItWentThrough",
+          { id: "river-walks", employer: "River Walks", role: "Field recordist", url: "https://jobs.example/river-walks", stage: "Uncertain", step: "ownerSaysItWentThrough",
             reason: "No answer from the site after the click" },
-          { id: "larkspur-host", employer: "Larkspur Market", role: "Podcast host", stage: "Blocked", step: "requeue",
+          { id: "orchard-tours", employer: "Orchard Tours", role: "Tour writer", url: "https://jobs.example/orchard-tours", stage: "ForOwner", step: "signedIn",
+            reason: "Sign in at orchard.wd1.myworkdayjobs.com yourself: run {\"op\":\"sign-in\",\"id\":\"orchard-tours\"} at your terminal, close the window, then {\"op\":\"signed-in\",\"id\":\"orchard-tours\"}" },
+          { id: "larkspur-host", employer: "Larkspur Market", role: "Podcast host", url: "https://jobs.example/larkspur-host", stage: "Blocked", step: "requeue",
             reason: "May repeat an application on record at Larkspur Market" },
         ],
       },
@@ -113,17 +120,18 @@ module impl {
         revenueCents: 145000, verifiedCents: 120000, unverifiedCents: 25000, unverified: 1, pendingCents: 60000 },
     } satisfies Dashboard;
 
-    function queued(reading: Reading, counts: { pending: number; safety: number; receipts: number }, reason: string, timing = ""): Row {
+    function queued(reading: Reading, counts: { pending: number; safety: number; receipts: number }, reason: string,
+      { timing = "", subject = "", breach }: { timing?: string; subject?: string; breach?: string } = {}): Row {
       const entry = guidance[reason];
       const group = entry.group as Group;
-      return { ...reading, ...counts, next: { group, summary: entry.summary, reason },
+      return { ...reading, ...counts, next: nextCheck({ group, reason, summary: entry.summary }, subject, "", breach),
         priority: portfolioPriority(counts.safety, counts.receipts, agendaPriority(group, entry.blocked, timing)) };
     }
 
     const sender = (account: string, address: string) => [{ account, address, browser: true, held: false }];
     const { motion, operations, tasks, progress, totals } = dashboard;
     const demo = queued({
-      product: "field-notes", senders: sender("notes-mail", "studio@field-notes.example"), motion, paused: operations.paused, locked: operations.locked,
+      product: "field-notes", name: dashboard.product, senders: sender("notes-mail", "studio@field-notes.example"), motion, paused: operations.paused, locked: operations.locked,
       tasks: { ready: tasks.filter(task => task.status === "ready").length, total: tasks.length },
       pipeline: { open: progress.open, achieved: progress.achieved, lost: progress.lost, incompleteHistory: progress.incompleteHistory },
       outreach: { delivered: totals.delivered, replies: totals.replies, measuredResponseBps: totals.measuredResponseBps,
@@ -131,22 +139,22 @@ module impl {
       finance: { measuredSpendCents: totals.measuredSpendCents, unmeasuredPlacements: 0,
         budgetExposureCents: totals.budgetExposureCents, revenueCents: totals.revenueCents, committedCents: totals.committedCents,
         fundedCents: 0 },
-    }, operations, "experiment-stop");
+    }, operations, "experiment-stop", { subject: dashboard.audiences[0].audience, breach: dashboard.experiments[0].reason });
     const none = { measuredSpendCents: 0, unmeasuredPlacements: 0, budgetExposureCents: 0, revenueCents: 0, committedCents: 0, fundedCents: 0 };
     const rows = [demo,
-      queued({ product: "summit-compute", senders: sender("mail", "sales@summit-compute.example"), motion: "gpu", paused: true, locked: true, tasks: { ready: 0, total: 11 },
+      queued({ product: "summit-compute", name: "Summit Compute", senders: sender("mail", "sales@summit-compute.example"), motion: "gpu", paused: true, locked: false, tasks: { ready: 0, total: 11 },
         pipeline: { open: 2, achieved: 1, lost: 1, incompleteHistory: 0 },
         outreach: { delivered: 40, replies: 6, measuredResponseBps: 1500, positive: 2, ambiguousReplies: 0 },
-        finance: { ...none, revenueCents: 3600000 } }, { pending: 1, safety: 1, receipts: 0 }, "lockdown"),
-      queued({ product: "fieldwork-seed", senders: sender("mail", "founders@fieldwork.example"), motion: "fundraise", paused: false, locked: false, tasks: { ready: 2, total: 9 },
+        finance: { ...none, revenueCents: 3600000 } }, { pending: 1, safety: 1, receipts: 0 }, "paused"),
+      queued({ product: "fieldwork-seed", name: "Fieldwork Seed", senders: sender("mail", "founders@fieldwork.example"), motion: "fundraise", paused: false, locked: false, tasks: { ready: 2, total: 9 },
         pipeline: { open: 4, achieved: 1, lost: 2, incompleteHistory: 1 },
         outreach: { delivered: 24, replies: 5, measuredResponseBps: null, positive: 3, ambiguousReplies: 1 },
-        finance: { ...none, committedCents: 25000000, fundedCents: 10000000 } }, { pending: 3, safety: 0, receipts: 1 }, "manual-handoff"),
-      queued({ product: "paper-trail", senders: sender("mail", "hello@paper-trail.example"), motion: "job", paused: false, locked: false, tasks: { ready: 5, total: 8 },
+        finance: { ...none, committedCents: 25000000, fundedCents: 10000000 } }, { pending: 3, safety: 0, receipts: 1 }, "manual-handoff", { subject: "seed-note-12" }),
+      queued({ product: "paper-trail", name: "Paper Trail", senders: sender("mail", "hello@paper-trail.example"), motion: "job", paused: false, locked: false, tasks: { ready: 5, total: 8 },
         pipeline: { open: 3, achieved: 1, lost: 1, incompleteHistory: 0 },
         outreach: { delivered: 6, replies: 2, measuredResponseBps: 3333, positive: 1, ambiguousReplies: 0 },
-        finance: none }, { pending: 2, safety: 0, receipts: 0 }, "hiring-follow-up", "due"),
-      queued({ product: "civic-lab", senders: [], motion: "recruit", paused: false, locked: false, tasks: { ready: 3, total: 12 },
+        finance: none }, { pending: 2, safety: 0, receipts: 0 }, "hiring-follow-up", { timing: "due" }),
+      queued({ product: "civic-lab", name: "Civic Lab", senders: [], motion: "recruit", paused: false, locked: false, tasks: { ready: 3, total: 12 },
         pipeline: { open: 0, achieved: 0, lost: 0, incompleteHistory: 0 },
         outreach: { delivered: 0, replies: 0, measuredResponseBps: null, positive: 0, ambiguousReplies: 0 },
         finance: none }, { pending: 3, safety: 0, receipts: 0 }, "available"),
@@ -181,22 +189,26 @@ module impl {
       }),
     };
     const gap = (position: number, step: string, missing?: NonNullable<MarketGaps["rows"][number]["missing"]>) =>
-      ({ position, step, next: directions.get(step) ?? "", ...(missing ? { missing } : {}) });
-    const research: MarketGaps = { simulated: dashboard.simulated, publicReads: 0, matchCredits: 0, outreachPermission: false, rows: [
+      ({ position, step, ...direction(step), ...(missing ? { missing } : {}) });
+    const research: MarketGaps = { simulated: dashboard.simulated, asOf: dashboard.asOf, publicReads: 0, matchCredits: 0, outreachPermission: false, rows: [
       gap(1, "verify-employer"), gap(2, "review-shortlist"), gap(3, "check-fit", { companyName: false, market: true, terms: [2] }),
       gap(4, "check-redirect"), gap(5, "withheld"),
     ] };
     const buyer = (contactId: string, step: string) => ({ contactId, step, next: buyerQueueCommand(step) });
-    const buyers: BuyerQueue = { simulated: dashboard.simulated, matchCredits: 0, outreachPermission: false, guidance: buyerGuidance, groups: [
-      { position: 1, status: "review", buyers: [buyer("mira", "response-review"), buyer("lena", "confirmed")] },
-      { position: 2, status: "review", buyers: [buyer("ravi", "draft-review"), buyer("jun", "fit-review")] },
+    const buyers: BuyerQueue = { simulated: dashboard.simulated, asOf: dashboard.asOf, matchCredits: 0, outreachPermission: false, groups: [
+      { position: 1, status: "review", buyers: [buyer("apollo-3f9c1b7ae05d4826b1c7f2a96e8d0b4457ac13e9d2f6805b7c4e1a9d3b60f8c2", "response-review"), buyer("noor", "confirmed")] },
+      { position: 2, status: "review", buyers: [buyer("omar", "draft-review"), buyer("jun", "fit-review")] },
       { position: 3, status: "held" },
     ] };
     const drafts: CampaignPreview = {
+      simulated: dashboard.simulated, asOf: dashboard.asOf,
       preview: "5d1b0c7e9a4f3b2c8e6d0a1f7c9b3e5d2a4c6e8f0b1d3f5a7c9e1b3d5f7a9c0e",
       pacing: { productUsed: 12, productCap: 50, accountUsed: 8, accountCap: 25, requested: 3, warmupDay: 9 },
-      eligible: [{ contactId: "mira", name: "Mira Demo", company: "Fictional Market", score: 92 },
-        { contactId: "lena", name: "Lena Demo", company: "Larkspur Market", score: 85 }],
+      eligible: [{ contactId: "mira", name: "Mira Demo", company: "Fictional Market", score: 92, packet: {
+          subject: "A short audio walk for Fictional Market",
+          body: "Hello Mira,\n\nOur pilot pairs independent sellers with a short audio walk. Could it fit your winter program?\n\n" +
+            "studio@field-notes.example · 100 Example Plaza, NY\nReply STOP to opt out." } },
+        { contactId: "lena", name: "Lena Demo", company: "Larkspur Market", score: 85, packet: { body: "Hello Lena" } }],
       held: [{ contactId: "ravi", reason: "Review the existing conversation" }],
       provenance: [
         { url: "https://field-notes.example/pilot", observedOn: "2026-12-10", claim: "Our pilot pairs independent sellers with a short audio walk.", origin: "observed" },
@@ -204,22 +216,22 @@ module impl {
       ],
       drafts: [],
     };
-    const opening = (key: string, title: string, change: string, applicationDeadline: string | null, roles: string[], skills: string[]) =>
-      ({ key, title, change, applicationDeadline, signals: { roles, skills } });
+    const opening = (key: string, title: string, change: string, applicationDeadline: string | null, roles: string[], skills: string[], form = "") =>
+      ({ key, title, change, url: "https://jobs.example/" + key, applyUrl: "https://jobs.example/" + key + form, applicationDeadline, signals: { roles, skills } });
     const reading = (observedAt: string, complete: boolean, total: number) => ({ observedAt, complete, count: total, errors: [] });
     const roles: RoleWatch = {
-      simulated: dashboard.simulated,
+      simulated: dashboard.simulated, asOf: dashboard.asOf,
       summary: { boards: 3, current: 2, openings: 4, held: 1, seen: 2, new: 1, changed: 1, closed: 1, removed: 0 },
       employers: [
         { employer: "Northwind Press", sources: [{ provider: "greenhouse", board: "northwind", status: "current", lastMatched: 3, expired: 0,
           last: reading("2026-12-13T15:40:00.000Z", true, 42), openings: [
-            opening("nw-301", "Product Designer", "new", "2026-12-31T23:59:00.000Z", ["Designer"], ["Figma", "Research"]),
+            opening("nw-301", "Product Designer", "new", "2026-12-31T23:59:00.000Z", ["Designer"], ["Figma", "Research"], "/apply"),
             opening("nw-288", "Senior Product Designer", "seen", "2027-01-15T00:00:00.000Z", ["Designer"], ["Figma"]),
             opening("nw-275", "Design Researcher", "changed", null, ["Researcher"], ["Research"]),
           ] }] },
         { employer: "Sample Test Lab", sources: [{ provider: "lever", board: "sample-lab", status: "current", lastMatched: 1, expired: 1,
           last: reading("2026-12-13T15:42:00.000Z", true, 18), openings: [
-            opening("sl-114", "Content Designer", "seen", "2027-01-08T00:00:00.000Z", ["Designer"], []),
+            opening("sl-114", "Content Designer", "seen", "2027-01-08T00:00:00.000Z", ["Designer"], [], "/apply"),
           ] }] },
         { employer: "Example Studio", sources: [{ provider: "ashby", board: "example", status: "stale", lastMatched: 1, expired: 0,
           last: reading("2026-12-09T10:05:00.000Z", false, 7), openings: [] }] },

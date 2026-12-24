@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-xI/0yxZOf7TTera9xlUU23ByYVhzTUqm1tthhvdfQdk=' 'sha256-UtRQNuZ0SZTcff4AeZVtWVCKPCIXhTGcn7JJzNSJz9g='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-t1c4FRYy3tt961/3c9TjSjbsaZIXpMMFTMinQPsDdlw=' 'sha256-KPGEUA5d1kWuzt3bMPeSiVuK720JsIuBT6CCnF1PiRc='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Growth checkpoints · AutoGTM</title>
+<title>Growth · AutoGTM</title>
 <style>:root {
   color-scheme: light;
   --background: oklch(0.976 0.001 286.4);
@@ -136,268 +136,248 @@
   }
 }
 
-:root { --gutter: clamp(1rem, 2.2vw, 1.75rem); --space: clamp(1rem, 1.7vw, 1.375rem); --radius-panel: 1rem }
+:root { --gutter: clamp(1.25rem, 2.6vw, 2rem); --space: clamp(1.25rem, 2.4vw, 2rem); --radius-panel: 1rem }
 * { box-sizing: border-box; min-width: 0 }
-body { margin: 0; background: var(--background); color: var(--foreground); font: .9rem/1.5 var(--font-sans); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+body { margin: 0; background: var(--background); color: var(--foreground); font: 1rem/1.6 var(--font-sans); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0 }
 svg { flex: none; display: block }
-code, pre, kbd, samp, .mono { font-family: var(--font-mono) }
-code, pre { font-size: .8rem }
+code, pre, kbd, samp { font-family: var(--font-mono) }
+code, pre { font-size: .875rem }
 [hidden] { display: none !important }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
-[title]:not(a, button, summary, label, select, input) { cursor: help }
-[title][tabindex]:focus { anchor-name: --tip }
-[title][tabindex]:focus::after { content: attr(title); position: fixed; position-anchor: --tip; position-area: top; position-try-fallbacks: flip-block, top span-right, top span-left; z-index: 9; width: max-content; max-width: min(18rem, 90vw); margin-block: .35rem; padding: .3rem .6rem; border-radius: var(--radius); background: var(--foreground); color: var(--background); font: 500 .75rem/1.35 var(--font-sans); letter-spacing: 0; white-space: normal; text-align: left; pointer-events: none }
-.wrap { width: min(73rem, 92%); margin-inline: auto }
+.wrap { width: min(64rem, 100% - 2.5rem); margin-inline: auto }
 header { background: var(--card); border-bottom: 1px solid var(--border) }
-header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1.25rem, 4vw, 4rem); min-height: 4.5rem }
-.brand { display: flex; align-items: center; gap: .5rem; color: inherit; font-size: 1.25rem; font-weight: 760; letter-spacing: -.055em; text-decoration: none }
-.brand svg { color: var(--primary) }
-header nav { display: flex; flex-wrap: wrap; gap: 0 clamp(.875rem, 2.1vw, 2rem) }
-header nav :is(a, button) { display: flex; flex: none; align-items: center; gap: .4rem; min-height: 2.75rem; white-space: nowrap; overflow-wrap: normal; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: .875rem; font-weight: 550; text-decoration: none; cursor: pointer }
-header nav :is(a:hover, [aria-current], [aria-pressed="true"]) { color: var(--primary) }
-header nav [aria-pressed="true"] { box-shadow: inset 0 -2px var(--primary) }
-.sections svg { width: 1.125rem; height: 1.125rem }
-.jump { position: relative; margin-left: auto }
-.jump > summary { display: flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: var(--radius); color: var(--muted-foreground); list-style: none; cursor: pointer }
-.jump > summary::-webkit-details-marker { display: none }
-.jump > summary:hover, .jump[open] > summary { background: var(--accent); color: var(--primary) }
-header .jump nav { position: absolute; top: 100%; right: 0; z-index: 5; display: grid; width: max-content; min-width: 11rem; margin-top: .25rem; padding: .375rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-sm) }
-header .jump nav a { min-height: 2.5rem; padding-inline: .625rem; border-radius: var(--radius); color: var(--foreground) }
-header .jump nav a:hover { background: var(--accent); color: var(--primary) }
-header .jump svg { width: 1.125rem; height: 1.125rem }
-@media (max-width: 48rem) { header .wrap > nav { order: 1; width: 100%; flex-wrap: nowrap; justify-content: space-between; overflow-x: auto; scrollbar-width: none } }
-@media (max-width: 40rem) {
-  .brand { font-size: 1.1rem }
-  .brand svg { width: 1.875rem }
-  .sections a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-  .sections svg { width: 1.25rem; height: 1.25rem }
+header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1.5rem, 4vw, 3rem); min-height: 4rem }
+.brand { display: flex; align-items: center; gap: .5rem; color: inherit; font-size: 1.125rem; font-weight: 700; letter-spacing: -.03em; text-decoration: none }
+.brand svg { width: 1.75rem; height: 1.5rem; color: var(--primary) }
+header nav { display: flex; flex-wrap: wrap; gap: 0 clamp(1.25rem, 2.4vw, 2rem) }
+header nav :is(a, button) { display: flex; flex: none; align-items: center; gap: .4rem; min-height: 2.75rem; white-space: nowrap; overflow-wrap: normal; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: .9375rem; text-decoration: none; cursor: pointer }
+header nav :is(a, button):hover { color: var(--primary) }
+header nav :is([aria-current], [aria-pressed="true"]) { color: var(--foreground); font-weight: 600; box-shadow: inset 0 -2px var(--primary) }
+@media (max-width: 48rem) {
+  header .wrap:has(> nav) { padding-top: .75rem }
+  header .wrap > nav { order: 1; width: 100%; column-gap: 1rem }
+  header nav :is(a, button) { font-size: .875rem }
 }
-footer.to-top { display: flex; justify-content: flex-end; padding-block: .5rem 2rem }
-footer.to-top a { display: flex; align-items: center; min-height: 2.75rem; color: var(--muted-foreground) }
-footer.to-top a:hover { color: var(--primary) }
-@media print { header nav, .jump, footer.to-top { display: none } }
-h1 { font-size: clamp(1.875rem, 3.5vw, 2.5rem); letter-spacing: -.05em; line-height: 1.15; font-weight: 710 }
-h2 { display: flex; align-items: center; gap: .625rem; font-size: 1.0625rem; font-weight: 660; letter-spacing: -.025em }
-h2 svg { width: 1.25rem; height: 1.25rem; color: var(--primary) }
-h3 { font-size: .9375rem; font-weight: 620; letter-spacing: -.02em }
-dt { color: var(--muted-foreground); font-size: .8125rem; font-weight: 500 }
-main { display: grid; gap: var(--space); padding-block: var(--space) }
+@media (max-width: 24rem) { header .wrap > nav { column-gap: .5rem } }
+@media print { header nav { display: none } }
+h1 { font-size: clamp(1.75rem, 3.4vw, 2.25rem); letter-spacing: -.03em; line-height: 1.2; font-weight: 680 }
+h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .625rem; font-size: 1.125rem; line-height: 1.4; font-weight: 640; letter-spacing: -.015em }
+h3 { font-size: 1rem; font-weight: 600; letter-spacing: -.01em }
+dt { color: var(--muted-foreground); font-size: .875rem }
+main { display: grid; gap: var(--space); padding-block: clamp(1.75rem, 4vw, 3rem) }
 section { scroll-margin-top: 1rem }
-.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--shadow-sm) }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel) }
 .panel > h2, .panel > .head { padding: 1.25rem var(--gutter) }
-.head, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem }
-.top > time { display: inline-flex; color: var(--muted-foreground) }
-.top svg { width: 1.125rem; height: 1.125rem }
-.pill { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; padding: .2rem .6rem; white-space: nowrap; overflow-wrap: normal; border-radius: 2rem; background: var(--accent); color: var(--primary); font-size: .78rem; font-weight: 600; letter-spacing: 0 }
-a.pill { justify-content: center; min-width: 1.5rem; min-height: 1.5rem }
-.pill.ok { background: var(--ok-wash); color: var(--ok) }
-.pill.warn { background: var(--warn-wash); color: var(--warn) }
-.pill.bad { background: var(--destructive-wash); color: var(--destructive) }
-.pill.muted { background: var(--muted); color: var(--muted-foreground) }
-:is(.pill, .info, .n) svg { width: 1rem; height: 1rem }
-.dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: currentColor }
-.dot.ok { color: var(--ok) } .dot.warn { color: var(--warn) } .dot.bad { color: var(--destructive) } .dot.active { color: var(--primary) } .dot.muted { color: var(--muted-foreground) }
-.quiet { color: var(--muted-foreground); font-size: .8125rem }
-:is(td, dd, strong, b) > .quiet:only-child { display: inline; margin: 0; font-size: inherit; font-weight: 400 }
-.info { display: inline-flex; color: var(--muted-foreground) }
-.n { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted-foreground); font-weight: 620 }
-.n.on { color: var(--primary) }
-.n.on.ok { color: var(--ok) }
-.n.on.warn { color: var(--warn) }
-.n.on.bad { color: var(--destructive) }
-.n.on.muted { color: var(--muted-foreground) }
-.n.zero { color: var(--muted-foreground); font-weight: 500 }
-.alert { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .75rem 1.25rem; border-radius: var(--radius-panel); background: var(--warn-wash); color: var(--warn); font-weight: 600 }
-.alert.bad { background: var(--destructive-wash); color: var(--destructive) }
-.alert.ok { background: var(--ok-wash); color: var(--ok) }
-.alert > svg { width: 1.25rem; height: 1.25rem }
+.head, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: .375rem 1rem; color: var(--muted-foreground); font-size: .9375rem }
+.top > h1 { flex: 1 1 100%; color: var(--foreground) }
+.lead { max-width: 44rem; font-size: 1.1875rem; line-height: 1.5; font-weight: 500; text-wrap: pretty }
+.lead + .quiet { margin-top: .375rem }
+.top + :has(.lead) { margin-top: calc(.75rem - var(--space)) }
+.quiet { color: var(--muted-foreground); font-size: .875rem }
+:is(td, dd, strong, b) > .quiet:only-child { font-size: inherit; font-weight: 400; letter-spacing: 0 }
+.dot { flex: none; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--primary) }
+.dot.ok { background: var(--ok) } .dot.warn { background: var(--warn) } .dot.bad { background: var(--destructive) } .dot.muted { background: var(--muted-foreground) }
+.state { display: inline-flex; align-items: baseline; gap: .5rem; min-width: min-content; overflow-wrap: break-word }
+.state .dot { translate: 0 -.0625rem }
+.alert { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: 1rem 1.25rem; border-radius: var(--radius-panel); background: var(--warn-wash); color: var(--foreground); font-weight: 500 }
+.alert > svg { width: 1.25rem; height: 1.25rem; color: var(--warn) }
+.alert.bad { background: var(--destructive-wash) } .alert.bad > svg { color: var(--destructive) }
+.alert.ok { background: var(--ok-wash) } .alert.ok > svg { color: var(--ok) }
+.items { padding: 0; list-style: none }
+.items > li { display: grid; gap: .25rem; padding: 1.125rem var(--gutter); border-top: 1px solid var(--border) }
 .embedded body > header { display: none }
-svg.tile-icon { width: 2rem; height: 2rem; padding: .375rem; border-radius: var(--radius); background: var(--accent); color: var(--primary) }
 
-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; text-align: left }
-th, td { border-top: 1px solid var(--border); padding: .75rem .6rem; overflow-wrap: break-word }
-th { background: var(--background); color: var(--muted-foreground); font-size: .75rem; font-weight: 600 }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .9375rem; text-align: left }
+th, td { border-top: 1px solid var(--border); padding: .875rem .75rem; overflow-wrap: break-word; vertical-align: baseline }
+th { color: var(--muted-foreground); font-size: .8125rem; font-weight: 500 }
+td b { font-weight: 600 }
 .scroll { overflow-x: auto; overscroll-behavior-x: contain }
-.scroll > table tr > :first-child { padding-left: var(--gutter) }
-.scroll > table tr > :last-child { padding-right: var(--gutter) }
-.panel:has(table, .queue) { container-type: inline-size }
-:is(td, th) :is(code, .mono) { overflow-wrap: anywhere }
-td[data-label]::before { content: attr(data-label); display: none; margin-bottom: .15rem; color: var(--muted-foreground); font-size: .7rem; font-weight: 600; overflow-wrap: normal }
-.scroll:focus-visible [role="img"][tabindex="-1"] { width: auto; height: auto; background: none; font-size: 0 }
-.scroll:focus-visible [role="img"][tabindex="-1"]::after { content: attr(aria-label); font-size: .75rem; font-weight: 600 }
-.empty { border-top: 1px solid var(--border); padding: 1.25rem var(--gutter); color: var(--muted-foreground); font-size: .8125rem }
-.head .empty { margin-left: auto; padding: 0; border: 0 }
-.measure { display: flex; align-items: center; gap: .8rem }
-.measure .bar { flex-shrink: 1; width: 100%; min-width: 2rem; max-width: clamp(3rem, 8cqi, 6rem); background: var(--accent) }
+:where(.scroll) > table tr > :first-child { padding-left: var(--gutter) }
+:where(.scroll) > table tr > :last-child { padding-right: var(--gutter) }
+:is(.panel, .reference):has(table) { container-type: inline-size }
+:is(td, th) code { overflow-wrap: anywhere }
+td[data-label]::before { content: attr(data-label); display: none; color: var(--muted-foreground); font-size: .8125rem; font-weight: 400; overflow-wrap: normal }
+.measure { display: flex; align-items: center; gap: .75rem }
+.measure .bar { flex-shrink: 1; width: 100%; min-width: 2rem; max-width: 6rem }
 .measure b { flex: none; min-width: 3ch }
-@container (max-width: 60rem) {
-  .scroll > table:not(:has(td[data-label])) tr > :not(:first-child) { padding-inline: .4rem; white-space: nowrap; overflow-wrap: normal }
-  .scroll > table:not(:has(td[data-label])) tr > :first-child { position: sticky; left: 0; z-index: 1; min-width: 7rem; overflow-wrap: break-word }
-  .scroll > table:not(:has(td[data-label])) tr > td:first-child { background: var(--card) }
-  .panel table:has(td[data-label]), .panel table:has(td[data-label]) > tbody { display: block }
-  .panel table:has(td[data-label]) > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .panel table:has(td[data-label]) > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr)); gap: .6rem .75rem; padding-block: .9rem; border-top: 1px solid var(--border) }
-  .scroll > table:has(td[data-label]) > tbody > tr { padding-inline: var(--gutter) }
-  .panel table:has(td[data-label]) > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; background: none; text-align: left }
-  .panel table:has(td[data-label]) > tbody > tr > :first-child { grid-column: 1 / -1 }
-  td[data-label]::before { display: block }
-  .scroll > table:has(td[data-label]) .measure { display: grid; justify-content: start; gap: .35rem }
-  .scroll > table:has(td[data-label]) .measure .bar { order: 1; width: 100%; max-width: 5rem }
+.quiet:empty { display: none }
+@container (max-width: 40rem) {
+  table, table > tbody { display: block }
+  table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: .75rem 1.25rem; padding: 1.125rem 0; border-top: 1px solid var(--border) }
+  .scroll > table > tbody > tr { padding-inline: var(--gutter) }
+  table > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; text-align: left }
+  table > tbody > tr > :first-child { grid-column: 1 / -1 }
+  table > tbody > tr > td[data-label]::before { display: block }
+  table > tbody > tr > td[data-label]:empty { display: none }
+  table > tbody > tr .measure { justify-content: flex-start }
+}
+@container (max-width: 58rem) {
+  table.wide, table.wide > tbody { display: block }
+  table.wide > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table.wide > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: .75rem 1.25rem; padding: 1.125rem 0; border-top: 1px solid var(--border) }
+  .scroll > table.wide > tbody > tr { padding-inline: var(--gutter) }
+  table.wide > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; text-align: left }
+  table.wide > tbody > tr > :first-child { grid-column: 1 / -1 }
+  table.wide > tbody > tr > td[data-label]::before { display: block }
+  table.wide > tbody > tr > td[data-label]:empty { display: none }
+  table.wide > tbody > tr .measure { justify-content: flex-start }
 }
 
-svg.bar { display: block; width: 100%; height: .4rem; border-radius: 1rem; background: var(--border); color: var(--primary); overflow: hidden }
+svg.bar { display: block; width: 100%; height: .5rem; border-radius: 1rem; background: var(--muted); color: var(--primary); overflow: hidden }
 .bar :is(.ok), .bar.ok { color: var(--ok) }
 .bar :is(.warn), .bar.warn { color: var(--warn) }
 .bar :is(.bad), .bar.bad { color: var(--destructive) }
-.bar :is(.muted) { color: var(--muted-foreground) }
-dl.finance { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); gap: 1rem var(--space); padding: 0 var(--gutter) 1.25rem }
-dl.finance > div { display: grid; align-content: start; gap: .3rem }
-dl.finance dt { display: flex; align-items: center; gap: .35rem }
-dl.finance dt svg { width: 1rem; height: 1rem }
-dl.finance dd:not(.meter) { font-size: 1.125rem; font-weight: 680; letter-spacing: -.02em }
+.bar :is(.muted), .bar.muted { color: var(--muted-foreground) }
+dl.finance { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: 1.75rem var(--space); padding: 0 var(--gutter) var(--gutter) }
+dl.finance > div { display: grid; align-content: start; gap: .25rem }
+dl.finance dt { font-size: .9375rem }
+dl.finance dd:not(.track, .quiet) { font-size: 1.5rem; line-height: 1.25; font-weight: 640; letter-spacing: -.025em }
+dl.finance .track { margin-top: .375rem }
+
+.chart { display: grid; grid-template-columns: fit-content(15rem) minmax(5rem, 1fr) max-content fit-content(15rem); gap: 1rem 1.25rem; margin: 0; padding: 0 }
+.chart:not(:has(.share)) { grid-template-columns: fit-content(15rem) minmax(5rem, 1fr) max-content }
+.chart > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline }
+.chart > div > * { grid-row: 1 }
+.chart dt { grid-column: 1; color: var(--foreground); font-size: 1rem }
+.chart .track { grid-column: 2; align-self: center }
+.chart .value { grid-column: 3; font-weight: 640; text-align: right }
+.chart .share { grid-column: 4; color: var(--muted-foreground); font-size: .9375rem }
+.chart svg.bar { height: 1rem; border-radius: .25rem }
+.panel > .chart { margin: 0 var(--gutter) var(--gutter) }
+@media (max-width: 40rem) {
+  .chart, .chart:not(:has(.share)) { grid-template-columns: minmax(0, 1fr); gap: 1.25rem }
+  .chart > div { grid-template-columns: minmax(0, 1fr) fit-content(60%); gap: .375rem 1rem }
+  .chart dt { grid-area: 1 / 1 }
+  .chart .value { grid-area: 1 / 2 }
+  .chart .track { grid-area: 2 / 1 / 3 / -1 }
+  .chart .share { grid-area: 3 / 1 / 4 / -1; font-size: .875rem }
+  .chart svg.bar { height: .75rem }
+}
+
+.fold > summary { display: flex; align-items: baseline; gap: .75rem; padding-block: .625rem; color: var(--muted-foreground); cursor: pointer; list-style: none }
+.fold > summary::-webkit-details-marker { display: none }
+.fold > summary::before { content: ""; flex: none; width: .4375rem; height: .4375rem; margin-inline: .125rem; border: solid var(--primary); border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate var(--duration-base) var(--ease-standard) }
+.fold[open] > summary::before { rotate: 45deg }
+.fold > summary:hover, .fold[open] > summary { color: var(--foreground) }
+.fold > .inside { display: grid; gap: 1.25rem; padding-block: .5rem 1rem }
+.panel > .fold > summary { padding-inline: var(--gutter) }
+.panel > .fold { padding-bottom: .5rem }
+.panel > .fold > .inside > :not(.scroll, .items) { margin-inline: var(--gutter) }
+.reference { --gutter: 0rem; padding-top: 1.25rem; border-top: 1px solid var(--border) }
+.reference + .reference { margin-top: calc(var(--space) / -2) }
+@media (min-width: 48rem) {
+  .reference:has(> h2) { --aside: 14rem; display: grid; grid-template-columns: var(--aside) minmax(0, 1fr); align-items: baseline; gap: 0; padding-top: .75rem }
+  .reference > h2 ~ * { grid-column: 2 }
+  .reference > h2 ~ .fold > .inside { margin-left: calc(-1 * var(--aside)); padding-top: 1.25rem }
+}
+@media print {
+  .fold::details-content { content-visibility: visible; block-size: auto }
+  .fold > summary::before { display: none }
+}
+
+@page { margin: 14mm }
+@media print {
+  body { print-color-adjust: exact; background: var(--card); font-size: 10pt }
+  .wrap { width: 100% }
+  main { padding-block: 1rem }
+  .panel { break-inside: auto }
+  :is(tr, li, .chart > div, .finance > div) { break-inside: avoid }
+}
 </style>
 <style>
-main { padding-block: clamp(1.5rem, 3vw, 2.5rem) }
-.context { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: var(--space); align-items: center }
-.context dl { display: grid; gap: .7rem }
-.context dl > div { display: flex; align-items: center; gap: .6rem }
-.context dt svg { width: 1.125rem; height: 1.125rem }
-dd { font-weight: 600 }
-.focus { padding: 1.125rem var(--gutter); border-top: .2rem solid var(--primary) }
-.focus.warn { border-top-color: var(--warn) }
-.focus.bad { border-top-color: var(--destructive) }
-.focus.warn > h2 svg { color: var(--warn) }
-.focus.bad > h2 svg { color: var(--destructive) }
-.focus > h2 { padding: 0 }
-.focus p { margin-top: .5rem }
-.panel:not(.focus) > h2 { padding-block: .9rem }
-th, td { padding-block: .58rem }
-@container (min-width: 40rem) {
-  table { table-layout: fixed }
-  th:first-child { width: 40% }
-  td .measure b { min-width: 5rem }
+.answer { display: grid; gap: .75rem }
+.focus { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem }
+.focus > span:last-child { flex: 1 1 14rem }
+.focus a { color: inherit; text-decoration-color: var(--input); text-underline-offset: .2em }
+.focus a:hover { color: var(--primary) }
+.figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem var(--space); padding: calc(var(--gutter) * 1.25) var(--gutter) }
+.figures > div { display: grid; align-content: start; gap: .25rem }
+.figures dt { font-size: .9375rem }
+.figures .value { min-height: 2.5rem; font-size: 2rem; line-height: 2.5rem; font-weight: 640; letter-spacing: -.03em }
+.figures .value > .quiet { font-size: 1rem }
+.figures .change { color: var(--muted-foreground); font-size: .9375rem }
+.figures .change .state { color: var(--foreground) }
+#measures { container-type: normal }
+.measures table { table-layout: fixed }
+.measures th:first-child { width: 46% }
+.measures :is(th, td) { padding: .625rem .5rem }
+.measures :is(th, td):first-child { padding-left: 0 }
+.measures :is(th, td):last-child { padding-right: 0 }
+.measures :is(th, td):not(:first-child) { text-align: right }
+.measures .group th { padding-top: 2rem; border: 0; color: var(--foreground); font-size: 1rem; font-weight: 640 }
+.measures .same { color: var(--muted-foreground) }
+.measures tr:not(.same) > td:nth-child(2) { font-weight: 640 }
+@media (max-width: 40rem) {
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 1.25rem }
+  .figures .value { min-height: 2rem; font-size: 1.5rem; line-height: 2rem }
+  .measures :is(table, thead, tbody) { display: block }
+  .measures tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.4fr); gap: .25rem .5rem; padding-block: .75rem; border-top: 1px solid var(--border) }
+  .measures thead tr, .measures .group { border: 0 }
+  .measures :is(th, td):nth-child(n) { width: auto; padding: 0; border: 0 }
+  .measures :is(th, td):first-child { grid-column: 1 / -1 }
+  .measures :is(th, td):nth-child(2) { text-align: left }
+  .measures td:nth-child(2):last-child { grid-column: 1 / -1 }
+  .measures .group th { padding-top: 1rem }
 }
-:is(th, td):not(:first-child) { text-align: right }
-td:nth-child(2) { font-weight: 680 }
-td:nth-child(3) { color: var(--muted-foreground) }
-.measure { justify-content: flex-end; gap: .5rem }
-.measure .bar { width: clamp(2rem, 5cqi, 5rem) }
-.measure .bar.pair { height: .625rem; border-radius: 0; background: none }
-@container (max-width: 40rem) {
-  .measure { display: grid; justify-items: end; gap: .3rem }
-  .measure b { min-width: max-content }
-  .measure .bar { order: 1; width: 3rem }
-}
-@container (max-width: 30rem) {
-  .scroll { --gutter: .75rem }
-  .scroll > table:not(:has(td[data-label])) tr > :not(:first-child) { padding-inline: .25rem }
-  .scroll > table:not(:has(td[data-label])) tr > :first-child { min-width: 5.5rem }
-  th, td { font-size: .8rem }
-  td .n { gap: 0 }
-  td .n svg { width: .875rem; height: .875rem }
-}
-@media screen and (max-width: 48rem) {
-  .context { grid-template-columns: minmax(0, 1fr) }
-  .focus { padding: .9rem }
-}
-@page { margin: 11mm }
-@media print {
-  body { font-size: 9pt; line-height: 1.25; background: var(--card) }
-  .wrap { width: 100% }
-  header .wrap { min-height: 0; padding-bottom: 4pt }
-  .brand { font-size: 12pt }
-  .brand svg { width: 18pt; height: 16pt }
-  main { display: block; padding: 0 }
-  .top { padding-block: 6pt 4pt }
-  h1 { font-size: 18pt }
-  .context { grid-template-columns: 1fr 1.6fr; gap: 5pt 12pt; padding-bottom: 6pt; break-inside: avoid }
-  .context dl { gap: 2pt }
-  dt, dd { font-size: 8pt }
-  .panel { box-shadow: none; break-inside: avoid; border-radius: 0; container-type: normal; margin-bottom: 6pt; --gutter: 6pt }
-  .focus { padding: 6pt }
-  .focus p { margin-top: 3pt }
-  .panel > h2 { font-size: 10pt }
-  .panel:not(.focus) > h2 { padding-block: 3pt }
-  td, th { padding-block: 1.5pt; font-size: 8pt }
-  tr { break-inside: avoid }
+@media (max-width: 24rem) {
+  .measures tr { column-gap: .375rem }
+  .measures td { font-size: .875rem }
 }
 </style>
 </head>
-<body id="top">
-<header><div class="wrap"><a class="brand" href="index.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="home"><svg aria-hidden="true" viewBox="0 0 36 32" width="36" height="32" fill="currentColor"><path d="M0 29 15 3h7L7 29zm11 0 13-22 4 7-9 15zm12 0 7-12 6 12z"/></svg>AutoGTM</a><nav class="sections" aria-label="Product pages"><a href="campaign.html" title="Dashboard" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z"/></svg><span>Dashboard</span></a><a href="growth.html" title="Growth" aria-current="page" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17l7-7 4 4 8-9 M14 5h7v7"/></svg><span>Growth</span></a><a href="research.html" title="Research" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z M15.5 15.5 21 21"/></svg><span>Research</span></a><a href="buyers.html" title="Buyers" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0"/></svg><span>Buyers</span></a><a href="drafts.html" title="Drafts" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4L8 20H4v-4z M14 6l4 4"/></svg><span>Drafts</span></a></nav></div></header>
+<body>
+<header><div class="wrap"><a class="brand" href="index.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="home"><svg aria-hidden="true" viewBox="0 0 36 32" width="36" height="32" fill="currentColor"><path d="M0 29 15 3h7L7 29zm11 0 13-22 4 7-9 15zm12 0 7-12 6 12z"/></svg>AutoGTM</a><nav class="sections" aria-label="Product pages"><a href="campaign.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">Dashboard</a><a href="growth.html" aria-current="page" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">Growth</a><a href="research.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">Research</a><a href="buyers.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">Buyers</a><a href="drafts.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">Audience</a></nav></div></header>
 <main class="wrap" aria-labelledby="title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthComparison">
-<div class="top"><h1 id="title">Growth checkpoints</h1><span class="pill" role="img" tabindex="0" aria-label="Simulation" title="Simulation"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6 M10 3v7L4 19q-1 2 1.5 2h13q2.5 0 1.5-2l-6-9V3 M7 15h10"/></svg></span><span class="pill" role="img" tabindex="0" aria-label="Motion: Product sales" title="Motion: Product sales"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M16 8l-2 6-6 2 2-6z"/></svg></span><span class="info" role="img" tabindex="0" aria-label="Figures include earlier briefs for this product. Rates are cumulative. Change is the current reading minus the selected baseline, with rate changes in percentage points (pts). Unavailable means there is no comparable reading." title="Figures include earlier briefs for this product. Rates are cumulative. Change is the current reading minus the selected baseline, with rate changes in percentage points (pts). Unavailable means there is no comparable reading."><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16v-4 M12 8h.01"/></svg></span></div>
-<div class="context">
-<dl><div title="Current"><dt><span class="sr-only">Current</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"/></svg></dt><dd><time datetime="2026-12-13T16:24:00.000Z" title="Dec 13, 2026, 16:24:00 UTC">Dec 13, 2026</time></dd></div>
-<div title="Baseline"><dt><span class="sr-only">Baseline</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V3 M4 4h13l-2.5 4.5L17 13H4"/></svg></dt><dd><time datetime="2026-12-06T16:24:00.000Z" title="Dec 6, 2026, 16:24:00 UTC">Dec 6, 2026</time></dd></div>
-<div title="Saved checkpoints"><dt><span class="sr-only">Saved checkpoints</span><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8 M3 3v5h5 M12 7v5l3 2"/></svg></dt><dd>4</dd></div></dl>
-<section class="panel focus bad" aria-labelledby="focus-title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthFocus">
-<h2><span class="mark" role="img" tabindex="0" aria-label="Safety holds" title="Safety holds"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg></span><span id="focus-title">Next review</span></h2>
-<p>Review safety holds before considering any new outreach.</p>
-</section>
+<div class="top"><h1 id="title">What changed since Dec 6</h1><time datetime="2026-12-13T16:24:00.000Z">Dec 13, 16:24 UTC</time><span>Simulation</span></div>
+<div class="answer">
+<div><p class="lead">Revenue is up $4,800. The response rate fell 1.25 points to 18.75%.</p></div>
+<p class="focus" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthFocus"><span class="state"><i class="dot bad" aria-hidden="true"></i></span>
+<span><a href="campaign.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">Review safety holds before considering any new outreach.</a></span></p>
 </div>
-<section class="panel" id="metrics-0" aria-labelledby="metrics-0-title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthChange">
-<h2 id="metrics-0-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5"/></svg>Prospects</h2>
-<div class="scroll" tabindex="0" role="group" aria-labelledby="metrics-0-title"><table aria-labelledby="metrics-0-title">
-<thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Baseline</th><th scope="col">Change</th></tr></thead>
-<tbody><tr><td>First-party inquiries</td><td><span class="measure" title="Current 17 · baseline 11"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="64.7%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>17</b></span></td><td>11</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+6, better" title="+6, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+6</span></td></tr>
-<tr><td>Awaiting review</td><td><span class="measure" title="Current 3 · baseline 2"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="66.7%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>3</b></span></td><td>2</td><td><span class="n on" role="img" tabindex="-1" aria-label="+1" title="+1"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+1</span></td></tr>
-<tr><td>Past the review deadline</td><td>0</td><td>0</td><td><span class="quiet" title="No change">0</span></td></tr>
-<tr><td>Verified responses to inquiries</td><td><span class="measure" title="Current 12 · baseline 8"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="66.7%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>12</b></span></td><td>8</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+4, better" title="+4, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+4</span></td></tr>
-<tr><td>Withdrawals</td><td><span class="measure" title="Current 2 · baseline 1"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="50%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>2</b></span></td><td>1</td><td><span class="n on bad" role="img" tabindex="-1" aria-label="+1, worse" title="+1, worse"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+1</span></td></tr></tbody>
+<section class="panel" aria-label="Key figures"><dl class="figures"><div><dt>Reached</dt><dd class="value">1,248</dd><dd class="change">+248</dd></div>
+<div><dt>Replied</dt><dd class="value">234</dd><dd class="change">+34</dd></div>
+<div><dt>Response rate</dt><dd class="value">18.75%</dd><dd class="change"><span class="state"><i class="dot warn" aria-hidden="true"></i>−1.25 pts, worse</span></dd></div>
+<div><dt>Positive</dt><dd class="value">86</dd><dd class="change">+16</dd></div>
+<div><dt>Meetings held</dt><dd class="value">2</dd><dd class="change">+1</dd></div>
+<div><dt>Revenue</dt><dd class="value">$14,600</dd><dd class="change">+$4,800</dd></div></dl></section>
+<section class="reference" id="measures" aria-labelledby="measures-title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthChange">
+<h2 id="measures-title">Measures</h2>
+<details class="fold"><summary>22 comparable measures changed</summary><div class="inside"><div class="measures"><table aria-labelledby="measures-title">
+<thead><tr><th scope="col">Measure</th><th scope="col">Dec 13</th><th scope="col">Dec 6</th><th scope="col">Change</th></tr></thead>
+<tbody><tr class="group"><th scope="rowgroup" colspan="4">Prospects</th></tr>
+<tr><td>Inquiries</td><td>17</td><td>11</td><td>+6</td></tr>
+<tr><td>Awaiting review</td><td>3</td><td>2</td><td>+1</td></tr>
+<tr><td>Inquiries answered</td><td>12</td><td>8</td><td>+4</td></tr>
+<tr><td>Withdrawals</td><td>2</td><td>1</td><td><span class="state"><i class="dot warn" aria-hidden="true"></i>+1, worse</span></td></tr></tbody>
+<tbody><tr class="group"><th scope="rowgroup" colspan="4">Outreach</th></tr>
+<tr><td>Reached</td><td>1,248</td><td>1,000</td><td>+248</td></tr>
+<tr><td>Replied</td><td>234</td><td>200</td><td>+34</td></tr>
+<tr><td>Response rate</td><td>18.75%</td><td>20%</td><td><span class="state"><i class="dot warn" aria-hidden="true"></i>−1.25 pts, worse</span></td></tr>
+<tr><td>Positive</td><td>86</td><td>70</td><td>+16</td></tr>
+<tr><td>Positive rate</td><td>6.89%</td><td>7%</td><td><span class="state"><i class="dot warn" aria-hidden="true"></i>−0.11 pts, worse</span></td></tr>
+<tr><td>Bounced</td><td>7</td><td>5</td><td><span class="state"><i class="dot warn" aria-hidden="true"></i>+2, worse</span></td></tr>
+<tr><td>Will not be contacted again</td><td>12</td><td>8</td><td><span class="state"><i class="dot warn" aria-hidden="true"></i>+4, worse</span></td></tr></tbody>
+<tbody><tr class="group"><th scope="rowgroup" colspan="4">Pipeline</th></tr>
+<tr><td>Open opportunities</td><td>3</td><td>4</td><td>−1</td></tr>
+<tr class="same"><td>Qualified and open</td><td>2</td><td>2</td><td>No change</td></tr>
+<tr><td>Meetings booked</td><td>3</td><td>2</td><td>+1</td></tr>
+<tr><td>Meetings held</td><td>2</td><td>1</td><td>+1</td></tr>
+<tr><td>Qualified meetings</td><td>2</td><td>1</td><td>+1</td></tr>
+<tr><td>Attendance rate</td><td>66.67%</td><td>50%</td><td>+16.67 pts</td></tr></tbody>
+<tbody><tr class="group"><th scope="rowgroup" colspan="4">Media</th></tr>
+<tr><td>Videos with measured views</td><td>3</td><td>0</td><td>+3</td></tr>
+<tr><td>Reported video views</td><td>10,840</td><td><span class="quiet">Not measured</span></td><td><span class="quiet">Not comparable</span></td></tr>
+<tr><td>Independent stories</td><td>1</td><td>0</td><td>+1</td></tr>
+<tr><td>Syndicated copies</td><td>2</td><td>0</td><td>+2</td></tr></tbody>
+<tbody><tr class="group"><th scope="rowgroup" colspan="4">Finance</th></tr>
+<tr><td>Spent</td><td>$842.50</td><td>$512.50</td><td>+$330</td></tr>
+<tr><td>Spent at most</td><td>$1,020</td><td>$640</td><td>+$380</td></tr>
+<tr><td>Revenue</td><td>$14,600</td><td>$9,800</td><td>+$4,800</td></tr></tbody>
 </table></div>
-</section>
-<section class="panel" id="metrics-1" aria-labelledby="metrics-1-title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthChange">
-<h2 id="metrics-1-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 6l9 7 9-7"/></svg>Outreach</h2>
-<div class="scroll" tabindex="0" role="group" aria-labelledby="metrics-1-title"><table aria-labelledby="metrics-1-title">
-<thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Baseline</th><th scope="col">Change</th></tr></thead>
-<tbody><tr><td>Recipients</td><td><span class="measure" title="Current 1,248 · baseline 1,000"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="80.1%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>1,248</b></span></td><td>1,000</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+248, better" title="+248, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+248</span></td></tr>
-<tr><td>Responders</td><td><span class="measure" title="Current 234 · baseline 200"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="85.5%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>234</b></span></td><td>200</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+34, better" title="+34, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+34</span></td></tr>
-<tr><td>Response rate</td><td><span class="measure" title="Current 18.75% · baseline 20%"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="18.8%" height="4" rx="2" fill="currentColor"/><rect y="6" width="20%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>18.75%</b></span></td><td>20%</td><td><span class="n on bad" role="img" tabindex="-1" aria-label="−1.25 pts, worse" title="−1.25 pts, worse"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>−1.25 pts</span></td></tr>
-<tr><td>Positive</td><td><span class="measure" title="Current 86 · baseline 70"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="81.4%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>86</b></span></td><td>70</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+16, better" title="+16, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+16</span></td></tr>
-<tr><td>Positive rate</td><td><span class="measure" title="Current 6.89% · baseline 7%"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="6.9%" height="4" rx="2" fill="currentColor"/><rect y="6" width="7%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>6.89%</b></span></td><td>7%</td><td><span class="n on bad" role="img" tabindex="-1" aria-label="−0.11 pts, worse" title="−0.11 pts, worse"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>−0.11 pts</span></td></tr>
-<tr><td>Hard bounces</td><td><span class="measure" title="Current 7 · baseline 5"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="71.4%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>7</b></span></td><td>5</td><td><span class="n on bad" role="img" tabindex="-1" aria-label="+2, worse" title="+2, worse"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+2</span></td></tr>
-<tr><td>Suppressed contacts</td><td><span class="measure" title="Current 12 · baseline 8"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="66.7%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>12</b></span></td><td>8</td><td><span class="n on bad" role="img" tabindex="-1" aria-label="+4, worse" title="+4, worse"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+4</span></td></tr></tbody>
-</table></div>
-</section>
-<section class="panel" id="metrics-2" aria-labelledby="metrics-2-title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthChange">
-<h2 id="metrics-2-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v3H3z M6 11h12v3H6z M10 18h4v2h-4z"/></svg>Pipeline</h2>
-<div class="scroll" tabindex="0" role="group" aria-labelledby="metrics-2-title"><table aria-labelledby="metrics-2-title">
-<thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Baseline</th><th scope="col">Change</th></tr></thead>
-<tbody><tr><td>Open opportunities</td><td><span class="measure" title="Current 3 · baseline 4"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="75%" height="4" rx="2" fill="currentColor"/><rect y="6" width="100%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>3</b></span></td><td>4</td><td><span class="n on" role="img" tabindex="-1" aria-label="−1" title="−1"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>−1</span></td></tr>
-<tr><td>Qualified and open</td><td><span class="measure" title="Current 2 · baseline 2"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="100%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>2</b></span></td><td>2</td><td><span class="quiet" title="No change">0</span></td></tr>
-<tr><td>Appointments booked</td><td><span class="measure" title="Current 3 · baseline 2"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="66.7%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>3</b></span></td><td>2</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+1, better" title="+1, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+1</span></td></tr>
-<tr><td>Appointments completed</td><td><span class="measure" title="Current 2 · baseline 1"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="50%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>2</b></span></td><td>1</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+1, better" title="+1, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+1</span></td></tr>
-<tr><td>Qualified meetings</td><td><span class="measure" title="Current 2 · baseline 1"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="50%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>2</b></span></td><td>1</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+1, better" title="+1, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+1</span></td></tr>
-<tr><td>Interviews completed</td><td>0</td><td>0</td><td><span class="quiet" title="No change">0</span></td></tr>
-<tr><td>Attendance rate</td><td><span class="measure" title="Current 66.67% · baseline 50%"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="66.7%" height="4" rx="2" fill="currentColor"/><rect y="6" width="50%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>66.67%</b></span></td><td>50%</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+16.67 pts, better" title="+16.67 pts, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+16.67 pts</span></td></tr>
-<tr><td>Opportunities reaching the goal</td><td>0</td><td>0</td><td><span class="quiet" title="No change">0</span></td></tr></tbody>
-</table></div>
-</section>
-<section class="panel" id="metrics-3" aria-labelledby="metrics-3-title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthChange">
-<h2 id="metrics-3-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M10 9l5 3-5 3z"/></svg>Media</h2>
-<div class="scroll" tabindex="0" role="group" aria-labelledby="metrics-3-title"><table aria-labelledby="metrics-3-title">
-<thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Baseline</th><th scope="col">Change</th></tr></thead>
-<tbody><tr><td>Videos with measured views</td><td><span class="measure" title="Current 3 · baseline 0"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="0%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>3</b></span></td><td>0</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+3, better" title="+3, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+3</span></td></tr>
-<tr><td>Reported video views</td><td>10,840</td><td><span class="quiet" role="img" tabindex="-1" aria-label="Unavailable" title="Unavailable">—</span></td><td><span class="quiet" role="img" tabindex="-1" aria-label="Unavailable" title="Unavailable">—</span></td></tr>
-<tr><td>Independent stories</td><td><span class="measure" title="Current 1 · baseline 0"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="0%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>1</b></span></td><td>0</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+1, better" title="+1, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+1</span></td></tr>
-<tr><td>Syndicated copies</td><td><span class="measure" title="Current 2 · baseline 0"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="0%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>2</b></span></td><td>0</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+2, better" title="+2, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+2</span></td></tr>
-<tr><td>Unverified press reports</td><td>0</td><td>0</td><td><span class="quiet" title="No change">0</span></td></tr></tbody>
-</table></div>
-</section>
-<section class="panel" id="metrics-4" aria-labelledby="metrics-4-title" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="growthChange">
-<h2 id="metrics-4-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8H5a2 2 0 0 1 0-4h12v4 M3 6v12a2 2 0 0 0 2 2h15V8 M21 12h-5a2 2 0 0 0 0 4h5z"/></svg>Finance</h2>
-<div class="scroll" tabindex="0" role="group" aria-labelledby="metrics-4-title"><table aria-labelledby="metrics-4-title">
-<thead><tr><th scope="col">Metric</th><th scope="col">Current</th><th scope="col">Baseline</th><th scope="col">Change</th></tr></thead>
-<tbody><tr><td>Measured spend</td><td><span class="measure" title="Current $842.50 · baseline $512.50"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="60.8%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>$842.50</b></span></td><td>$512.50</td><td><span class="n on" role="img" tabindex="-1" aria-label="+$330.00" title="+$330.00"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+$330.00</span></td></tr>
-<tr><td>Budget exposure</td><td><span class="measure" title="Current $1,020.00 · baseline $640.00"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="62.7%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>$1,020.00</b></span></td><td>$640.00</td><td><span class="n on" role="img" tabindex="-1" aria-label="+$380.00" title="+$380.00"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+$380.00</span></td></tr>
-<tr><td>Revenue</td><td><span class="measure" title="Current $14,600.00 · baseline $9,800.00"><svg class="bar pair" aria-hidden="true" width="100%" height="10"><rect width="100%" height="4" rx="2" fill="currentColor"/><rect y="6" width="67.1%" height="4" rx="2" class="muted" fill="currentColor"/></svg><b>$14,600.00</b></span></td><td>$9,800.00</td><td><span class="n on ok" role="img" tabindex="-1" aria-label="+$4,800.00, better" title="+$4,800.00, better"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>+$4,800.00</span></td></tr>
-<tr><td>Committed</td><td>$0.00</td><td>$0.00</td><td><span class="quiet" title="No change">$0.00</span></td></tr>
-<tr><td>Funded</td><td>$0.00</td><td>$0.00</td><td><span class="quiet" title="No change">$0.00</span></td></tr></tbody>
-</table></div>
+<p class="quiet">Totals include earlier briefs for this product. Rates cover everything so far, and pts means percentage points.</p></div></details>
 </section>
 </main>
 </body>

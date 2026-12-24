@@ -27,7 +27,8 @@ run after run.
 ### What is known about one opening
 
 `ownerOnly`: only the owner can send it. `formless`: it is held for the owner only because the page had no
-form, with no other reason the owner must send it. `backed`: every required answer and every claim in it comes from
+form, with no other reason the owner must send it. `signIn`: it is held for the owner only until the owner
+hands its kind of account site to the agents or signs in there. `backed`: every required answer and every claim in it comes from
 the owner's records. `possibleDuplicate`: the ledger holds an application that may be this one, and
 `cleared` says the owner judged it different. `clicks` counts agents' submit clicks and `sent` how often
 it is known to have gone out. `history`: the ledger holds the owner's earlier applications.
@@ -38,7 +39,7 @@ workspace is not locked down and the product is not paused, as the engine's oper
 ```rules
 Kind Opening means {
   stage of Stage, ownerOnly of boolean, formless of boolean, possibleDuplicate of boolean, cleared of boolean, backed of boolean, claimed of boolean,
-  humanCheck of boolean, clicks of integer, sent of integer, live of boolean, paused of boolean, history of boolean, countedToday of integer, limit of integer,
+  humanCheck of boolean, signIn of boolean, clicks of integer, sent of integer, live of boolean, paused of boolean, history of boolean, countedToday of integer, limit of integer,
   clickedToday of boolean, operational of boolean
 }.
 
@@ -61,7 +62,7 @@ Check mayBeSentNow(w of Opening) when
 ```rules
 Value initial of Opening equals {
   stage set to Found, ownerOnly set to false, formless set to false, possibleDuplicate set to false, cleared set to false, backed set to false, claimed set to false,
-  humanCheck set to false, clicks set to 0, sent set to 0, live set to false, paused set to false, history set to false, countedToday set to 0, limit set to 2,
+  humanCheck set to false, signIn set to false, clicks set to 0, sent set to 0, live set to false, paused set to false, history set to false, countedToday set to 0, limit set to 2,
   clickedToday set to false, operational set to true
 }.
 
@@ -72,11 +73,14 @@ Check alwaysAFoundListingIsUntouched(w of Opening) when w.stage is Found implies
 
 Whether only the owner can send it and whether that is only because its page had no form, whether it may
 duplicate an application on record and whether the owner's records back every answer are fixed when it
-is read. Whether only the owner can send it and whether the records back every answer are read again
+is read. Only a later application reported with no link makes one a possible duplicate afterwards (see "Each
+posting at a staffing agency is its own opening, whatever its title"). Whether only the owner can send it and whether the records back every answer are read again
 only when the employer's own form replaces the board's (see "An opening a board gave no form for is
-queued again only with the same posting from the employer's own board"). An opening found to need the
-owner while it is prepared records then whether that is only for want of a form (see "What only the owner
-can send is reserved for the owner and never clicked").
+queued again only with the same posting from the employer's own board"). A site that waits only for the
+owner's sign-in is no such reason: its opening is queued and held once an agent takes it up (see "The owner
+signs in in the workspace's own browser, and no agent types a password or creates an account"). An opening
+found to need the owner while it is prepared records then whether that is only for want of a form (see "What
+only the owner can send is reserved for the owner and never clicked").
 
 ```rules
 Check heldOnlyForWantOfAForm(noForm of boolean, otherReason of boolean) when noForm and not(otherReason).
@@ -105,13 +109,201 @@ Check lawAGigIsNeverQueuedHere(gig of boolean) when gig implies not(queuedHere(g
 
 Two readings are one opening when the canonical link matches, when the requisition id and the role match
 at one employer, or when the employer and the role match within 60 days. A posting already sent, or whose
-click may have gone out, matches at any age.
+click may have gone out, matches at any age. At a staffing agency the role never makes two postings one (see
+"Each posting at a staffing agency is its own opening, whatever its title").
 
 ```rules
 Check sameOpening(sameLink of boolean, sameRequisition of boolean, sameRole of boolean, ageDays of integer, sentBefore of boolean) when
   sameLink or sameRequisition or (sameRole and (sentBefore or ageDays is at most 60)).
 
 Check lawASentRoleMatchesAtAnyAge(ageDays of integer) when sameOpening(false, false, true, ageDays, true).
+```
+
+### Each posting at a staffing agency is its own opening, whatever its title
+
+One title at an agency covers many clients' roles. When the agency itself is the employer named, or both
+postings come from one agency, only the same link or job number makes them one opening. An application
+there with a link of its own never holds another posting on the same site for its title or counts toward the
+agency's limit for 30 days there, and a report with a link marks no posting with another link on that site
+and no record without one. Links on two sites, such as LinkedIn's and the agency's own, may be one posting:
+once either application goes out or may have, the other is held as a possible duplicate until the owner
+clears it. Where a client is named, its own
+limit still counts. An application on record with no link may be any posting of that title, so it holds
+them until the owner clears it: one reported once any such posting is known goes on record by itself,
+and each of them not yet on record is held as a possible duplicate, whatever its stage; one whose click got
+no answer is held if the owner says it did not go through. A reply by mail names no link either, so one for
+such a posting that no agent sent goes on record by itself and holds the same postings. A report with a link
+the ledger does not have holds an agency's posting for that client and role the same way when it comes from
+elsewhere, and never marks it as the one applied to.
+
+```rules
+Check titleNamesTheOpening(sameRole of boolean, agencyIsTheEmployer of boolean, sameAgency of boolean) when
+  sameRole and not(agencyIsTheEmployer or sameAgency).
+
+Check mayBeTheOpeningByTitle(sameRole of boolean, agencyIsTheEmployer of boolean, sameAgency of boolean, bothLinked of boolean) when
+  titleNamesTheOpening(sameRole, agencyIsTheEmployer, sameAgency) or (sameRole and not(bothLinked)).
+
+Check countsAtTheEmployer(agencyIsTheEmployer of boolean, bothLinked of boolean) when not(agencyIsTheEmployer and bothLinked).
+
+Check lawAnAgencysTitleNeverMakesTwoPostingsOne(sameRole of boolean, sameAgency of boolean, ageDays of integer, sentBefore of boolean) when
+  not(sameOpening(false, false, titleNamesTheOpening(sameRole, true, sameAgency), ageDays, sentBefore)).
+
+Check lawOneAgencysPostingsForOneClientStayApart(sameRole of boolean, ageDays of integer, sentBefore of boolean) when
+  not(sameOpening(false, false, titleNamesTheOpening(sameRole, false, true), ageDays, sentBefore)).
+
+Check lawAwayFromAnAgencyTheRoleStillNamesTheOpening(sameRole of boolean, bothLinked of boolean) when
+  titleNamesTheOpening(sameRole, false, false) is sameRole and mayBeTheOpeningByTitle(sameRole, false, false, bothLinked) is sameRole.
+
+Check lawALinkedAgencyApplicationHoldsNoOtherPosting(sameRole of boolean, sameAgency of boolean) when
+  not(mayBeTheOpeningByTitle(sameRole, true, sameAgency, true)) and not(countsAtTheEmployer(true, true)).
+
+Check lawAnAgencyApplicationWithNoLinkStillHoldsItsTitle(sameAgency of boolean) when
+  mayBeTheOpeningByTitle(true, true, sameAgency, false) and countsAtTheEmployer(true, false).
+
+Check canSuspectDuplicate(w of Opening) when
+  not(w.possibleDuplicate and not(w.cleared)) and (w.stage is Queued or w.stage is Preparing or w.stage is Ready
+    or w.stage is NeedsAnswers or w.stage is ForOwner or w.stage is Closed or w.stage is Submitting or w.stage is Uncertain).
+
+Compute suspectDuplicate(w of Opening) returning Opening using
+  { copy of w, stage set to if (w.stage is Ready or w.stage is NeedsAnswers) Queued else w.stage, possibleDuplicate set to true, cleared set to false }.
+
+Check stepASuspectedDuplicateIsNeverClicked(before of Opening, via of string, after of Opening) when
+  (before.possibleDuplicate and not(before.cleared)) implies after.clicks is before.clicks.
+```
+
+### A staffing agency's pages are read few at a time, at its site's pace, and a posting is never read twice
+
+Aquent, Artisan Talent, 24 Seven and Onward Search are read as sources of openings, and each posting names
+its agency. One reading opens at most 15 new job pages, waiting ten seconds between pages at Aquent, as its
+site asks, and one second at the others. A posting once read is kept and given again while the agency lists
+it. A page that is refused or holds no posting is reported, never stops the others and is tried again after a
+day. Only https pages on the agency's own host are read and no redirect is followed; Artisan's postings come
+from the one Bullhorn service its own site names. A listing read only in part, as 24 Seven's and Onward
+Search's always are, never shows that a posting is gone. While an agency is the owner's, the form behind its
+posting is not read when the posting is added.
+
+```rules
+Value detailPagesPerReading equals 15.
+
+Check detailPageDue(readNow of integer, kept of boolean, triedBefore of boolean, minutesSince of integer) when
+  not(kept) and readNow is less than detailPagesPerReading and (not(triedBefore) or minutesSince is at least 1440).
+
+Compute agencyPauseSeconds(source of string) returning integer using if (source is "aquent") 10 else 1.
+
+Check agencyPageAllowed(https of boolean, ownHost of boolean) when https and ownHost.
+
+Check lawAKeptPostingIsNeverReadAgain(readNow of integer, triedBefore of boolean, minutesSince of integer) when
+  not(detailPageDue(readNow, true, triedBefore, minutesSince)).
+
+Check lawAReadingNeverOpensMorePagesThanItsBudget(readNow of integer, kept of boolean, triedBefore of boolean, minutesSince of integer) when
+  readNow is at least detailPagesPerReading implies not(detailPageDue(readNow, kept, triedBefore, minutesSince)).
+
+Check lawAFailedPageWaitsADay(readNow of integer, minutesSince of integer) when
+  minutesSince is less than 1440 implies not(detailPageDue(readNow, false, true, minutesSince)).
+
+Check lawEveryAgencySiteIsGivenASecond(source of string) when agencyPauseSeconds(source) is at least 1.
+
+Check lawAPlainOrForeignLinkIsNeverRead(https of boolean, ownHost of boolean) when
+  not(agencyPageAllowed(false, ownHost)) and not(agencyPageAllowed(https, false)).
+```
+
+### LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked
+
+LinkedIn's terms do not allow automated reading, so it is off until the owner, at a terminal, turns it on in
+words that say so and that the risk to the account is the owner's. Anyone may turn it off, and the switch is
+read again before every page. LinkedIn is read in the workspace's own browser, undisguised, where only the
+owner signs in (see "The owner signs in in the workspace's own browser, and no agent types a password or
+creates an account"). Its pages are opened by address and scrolled; nothing on them is clicked, typed or sent.
+
+One reading makes at most three searches, for the words asked or the first three wanted titles of the
+owner's schedule, and opens at most ten postings, taken from each search in turn, waiting at least seven
+seconds between pages. The next is
+due six hours later. A sign-in page ends the reading and the next is due two hours later; a human check ends
+it, unanswered, and the next is due a day later. A posting opened once is never opened again: what it held is
+kept, and given again while a search lists it and until the next reading is due. A search never shows that a
+posting is gone. The owner's agenda names a reading that a sign-in page or a check ended until a later one
+gets further; one that fails before LinkedIn answers leaves it there. All products of a workspace share these
+readings and what they held. Products asked away wait in line, and once a reading is due every other product
+gives way to the first in line, for a day at most for each. One turned away because the browser is in use waits
+in line too.
+
+A posting that names the employer's own form is an opening at that form, judged like any other; when that
+employer or form is one of the staffing agencies read here, it is that agency's. An Easy Apply posting, or
+one that does not show where its form is, is the owner's to apply to. An address on LinkedIn is never taken
+for the employer's form, no other board is searched for one, and no posting closed to applications is given.
+
+```rules
+Value linkedInReadAtTheStart equals false.
+
+Value linkedInSearches equals 3.
+
+Value linkedInPostings equals 10.
+
+Value linkedInPauseSeconds equals 7.
+
+Check mayChangeLinkedInReading(owner of boolean, takesTheRisk of boolean, on of boolean) when not(on) or (owner and takesTheRisk).
+
+Compute linkedInWaitMinutes(ended of string) returning integer using
+  if (ended is "check") 1440 else if (ended is "signIn") 120 else 360.
+
+Check linkedInReadingDue(on of boolean, readBefore of boolean, ended of string, minutesSince of integer) when
+  on and (not(readBefore) or minutesSince is at least linkedInWaitMinutes(ended)).
+
+Compute linkedInReadingEnds(humanCheck of boolean, signInPage of boolean) returning string using
+  if (humanCheck) "check" else if (signInPage) "signIn" else "".
+
+Check linkedInWaitsOnTheOwner(on of boolean, ended of string) when on and (ended is "signIn" or ended is "check").
+
+Compute linkedInStopKept(ended of string, before of string) returning string using
+  if (ended is "signIn" or ended is "check") ended else if (ended is "failed") before else "".
+
+Check linkedInGivesWay(anotherIsNext of boolean, minutesOffered of integer) when anotherIsNext and minutesOffered is less than 1440.
+
+Check linkedInPostingDue(opened of integer, openedBefore of boolean) when not(openedBefore) and opened is less than linkedInPostings.
+
+Compute linkedInLeadsTo(closed of boolean, easyApply of boolean, formElsewhere of boolean) returning string using
+  if (closed) "nothing" else if (formElsewhere and not(easyApply)) "form" else "owner".
+
+Value endedValues equals Set("", "read", "failed", "signIn", "check").
+
+Value beforeValues equals endedValues.
+
+Value minutesSinceValues equals Set(0, 119, 120, 359, 360, 1439, 1440).
+
+Value minutesOfferedValues equals minutesSinceValues.
+
+Check lawLinkedInIsUnreadUntilTheOwnerTakesTheRisk(readBefore of boolean, ended of string, minutesSince of integer) when
+  not(linkedInReadingDue(linkedInReadAtTheStart, readBefore, ended, minutesSince)).
+
+Check lawOnlyTheOwnerTakesTheLinkedInRisk(owner of boolean, takesTheRisk of boolean) when
+  mayChangeLinkedInReading(owner, takesTheRisk, true) is (owner and takesTheRisk) and mayChangeLinkedInReading(owner, takesTheRisk, false).
+
+Check lawLinkedInIsReadAtMostEverySixHoursOrTwoAfterASignInPage(on of boolean, ended of string, minutesSince of integer) when
+  linkedInReadingDue(on, true, ended, minutesSince) implies (minutesSince is at least 360 or (ended is "signIn" and minutesSince is at least 120)).
+
+Check lawAHumanCheckEndsLinkedInForADay(on of boolean, signInPage of boolean, minutesSince of integer) when
+  minutesSince is less than 1440 implies not(linkedInReadingDue(on, true, linkedInReadingEnds(true, signInPage), minutesSince)).
+
+Check lawAReadingLinkedInStoppedWaitsOnTheOwner(humanCheck of boolean, signInPage of boolean) when
+  linkedInWaitsOnTheOwner(true, linkedInReadingEnds(humanCheck, signInPage)) is (humanCheck or signInPage).
+
+Check lawAnOpenedPostingIsNeverOpenedAgain(opened of integer) when not(linkedInPostingDue(opened, true)).
+
+Check lawALinkedInReadingStaysSmall(opened of integer, openedBefore of boolean) when
+  opened is at least linkedInPostings implies not(linkedInPostingDue(opened, openedBefore)).
+
+Check lawAFailedReadingKeepsTheOwnersNotice(on of boolean, before of string) when
+  linkedInWaitsOnTheOwner(on, linkedInStopKept("failed", before)) is linkedInWaitsOnTheOwner(on, before)
+    and not(linkedInWaitsOnTheOwner(on, linkedInStopKept("read", before))).
+
+Check lawAProductGivesWayForADayAndNeverToItself(anotherIsNext of boolean, minutesOffered of integer) when
+  not(linkedInGivesWay(false, minutesOffered)) and (minutesOffered is at least 1440 implies not(linkedInGivesWay(anotherIsNext, minutesOffered))).
+
+Check lawEasyApplyOrAnUnshownFormIsTheOwners(easyApply of boolean, formElsewhere of boolean) when
+  (linkedInLeadsTo(false, easyApply, formElsewhere) is "owner") is (easyApply or not(formElsewhere)).
+
+Check lawAClosedPostingLeadsNowhere(easyApply of boolean, formElsewhere of boolean) when
+  linkedInLeadsTo(true, easyApply, formElsewhere) is "nothing".
 ```
 
 ### An opening is queued for the search profile it fits best
@@ -292,6 +484,104 @@ Check lawAHandedOverAgencyIsLikeAnyOtherSource(otherReason of boolean) when
   onlyOwnerAtDiscovery(otherReason, true, true) is onlyOwnerAtDiscovery(otherReason, false, false).
 ```
 
+### A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is
+
+Workday, iCIMS, Taleo, SuccessFactors, UKG, ADP, Paylocity and Oracle keep applications behind a candidate
+account. The owner, at a terminal, hands each kind over by itself, and anyone may take one back. The kind is
+read from the exact host, or a subdomain of it, of the opening's link and of the page its form is on after
+every redirect, never from what the listing says; at Oracle only the hosts of its recruiting service count,
+not its public file hosting. An agent does not open a link to a kind that is not handed
+over, and types nothing where a link leads to one. No agent applies on LinkedIn, its short links included,
+whatever is handed over, and no form there is filled for the owner to finish.
+Nothing is typed there for an agent that asks to prefill either; the owner, at a terminal, may still have such
+a form filled to finish by hand. A form spread over several pages stays with the owner on any site.
+Handing a kind over overrides no other reason the owner must send an opening. The switch is read again
+at the click, so taking a kind back also stops an application that is being prepared.
+
+```rules
+Check accountSiteOpen(linkedIn of boolean, handedOver of boolean) when handedOver and not(linkedIn).
+
+Check mayChangeAccounts(owner of boolean, handsOver of boolean) when owner or not(handsOver).
+
+Compute accountHold(otherReason of boolean, accountSite of boolean, linkedIn of boolean, handedOver of boolean, signInShowing of boolean) returning string using
+  if (otherReason or not(accountSite)) ""
+  else if (linkedIn) "never"
+  else if (not(accountSiteOpen(linkedIn, handedOver))) "handOver"
+  else if (signInShowing) "signIn"
+  else "".
+
+Check lawLinkedInIsNeverHandedOver(handedOver of boolean, signInShowing of boolean) when
+  not(accountSiteOpen(true, handedOver)) and accountHold(false, true, true, handedOver, signInShowing) is "never".
+
+Check lawAKindIsTheOwnersUntilHandedOver(signInShowing of boolean) when
+  accountHold(false, true, false, false, signInShowing) is "handOver".
+
+Check lawAnotherReasonIsNeverASignInHold(accountSite of boolean, linkedIn of boolean, handedOver of boolean, signInShowing of boolean) when
+  accountHold(true, accountSite, linkedIn, handedOver, signInShowing) is "".
+
+Check lawASiteWithNoAccountIsNeverHeldForOne(linkedIn of boolean, handedOver of boolean, signInShowing of boolean) when
+  accountHold(false, false, linkedIn, handedOver, signInShowing) is "".
+
+Check lawNoAgentHandsAKindOver(handsOver of boolean) when mayChangeAccounts(false, handsOver) is equal to not(handsOver).
+```
+
+### The owner signs in in the workspace's own browser, and no agent types a password or creates an account
+
+Agents read and fill the forms of the kinds handed over in one browser profile that belongs to the
+workspace: a folder beside its ledger that only the owner's user account can open, never a browser the owner
+uses elsewhere. On such a site an agent follows only the posting's own Apply link, never one to another host
+or one of several, and until it submits
+clicks nothing there, a cookie banner included. A page that shows a
+password field, or asks for nothing but an email or user name, and takes no resume is a sign-in page. Its opening goes to the owner with the site's name and
+the command to sign in, which opens that browser at the opening for the owner, at a terminal, and waits until
+its window is closed. The window closes at once, with the name of the host, when the link leads to any other
+kind of site, and does not open for one already sent or closed. The owner signs in at LinkedIn there too, by naming the site instead of an opening, once
+its reading is turned on. The owner then sends the opening back to the queue, where its form is judged afresh; one held
+because its kind was not handed over goes back the same way once it is. A site that forgets the owner when
+the window closes shows its sign-in page again, and the opening goes to the owner again. A box that creates
+an account is never ticked, and a form there that shows a password field at all is the owner's. An opening
+held at an account wall before kinds could be handed over is held for a sign-in like any other. Saying it is
+done for an opening still in the queue changes nothing but its note.
+
+```rules
+Check signInShows(passwordField of boolean, onlyAsksWho of boolean, resumeUpload of boolean) when
+  (passwordField or onlyAsksWho) and not(resumeUpload).
+
+Check lawAFormThatTakesAResumeIsNoSignInPage(passwordField of boolean, onlyAsksWho of boolean) when
+  not(signInShows(passwordField, onlyAsksWho, true)).
+
+Check canHoldForSignIn(w of Opening) when w.stage is Preparing and not(w.ownerOnly).
+
+Compute holdForSignIn(w of Opening) returning Opening using { copy of w, stage set to ForOwner, claimed set to false, signIn set to true, formless set to false }.
+
+Check canSignedIn(w of Opening) when w.stage is ForOwner and w.signIn and not(w.humanCheck).
+
+Compute signedIn(w of Opening) returning Opening using { copy of w, stage set to Queued, signIn set to false, backed set to false }.
+
+Check alwaysASignInHoldHasNoOtherReason(w of Opening) when
+  w.signIn implies (not(w.ownerOnly) and not(w.formless) and not(w.humanCheck)
+                    and (w.stage is ForOwner or w.stage is ByOwner or w.stage is Confirmed)).
+
+Check stepASignInHoldIsQueuedOnlyByTheOwner(before of Opening, via of string, after of Opening) when
+  (before.stage is ForOwner and before.signIn and after.stage is Queued) implies via is "signedIn".
+
+Value eval_witness_canSignedIn equals (("discover", false, false, true, false), "claim", "holdForSignIn", "signedIn").
+```
+
+### The workspace's browser is open in one window or run at a time
+
+Whoever opens it holds it for 15 minutes, renewed at each page a run or a LinkedIn reading opens, on any site,
+and each minute a window stays open. Meanwhile, or when that browser cannot start, a sign-in or a LinkedIn
+reading is refused, and a run gives its opening back to the queue without counting a failure.
+
+```rules
+Check browserMayOpen(holder of string, worker of string, leaseUntil of integer, now of integer) when
+  holder is worker or runMayStart(holder, leaseUntil, now).
+
+Check lawAnOpenBrowserIsNeverShared(holder of string, worker of string, leaseUntil of integer, now of integer) when
+  (holder is not "" and holder is not worker and now is less than leaseUntil) implies not(browserMayOpen(holder, worker, leaseUntil, now)).
+```
+
 ### A fact found nowhere in the owner's records is listed and never guessed
 
 The agent answers from what the records hold. Only a missing fact sets the opening aside, in one line,
@@ -395,9 +685,12 @@ Compute requeue(w of Opening) returning Opening using { copy of w, stage set to 
 
 An opening is skipped when it was sent or possibly sent before, when the same role was applied for, when
 an application to that employer names no role and is recent, or when the employer's limit for 30 days is
-reached; an application counts here once it went out or may have. The same role sent or possibly sent
+reached; an application counts here once it went out or may have. At a staffing agency an application with a
+link of its own holds no other posting on the same site (see "Each posting at a staffing agency is its own opening, whatever
+its title"). The same role sent or possibly sent
 before is already the same opening at any age (see "The same listing from another source is the same
-opening"). The owner's clearing covers only applications recorded before it.
+opening"). The owner's clearing covers only applications recorded before it, and lifts a hold for a title only
+when the opening cleared had that title.
 
 ```rules
 Check priorHold(sentBefore of boolean, sameRole of boolean, recentWithoutRole of boolean, employerCount of integer,
@@ -600,7 +893,7 @@ Check sometimesEmployerConfirmed(w of Opening) when w.stage is Confirmed.
 Three emailed codes from one site within the owner's day send every later form on that site to the owner. Only
 the owner, or the other side's word that the owner sent it, moves an opening held for the owner, except
 one held only for want of a form that never met a human check: it goes back to the queue, its answers to be judged again, when the employer's own form is
-found.
+found. The owner sends one held only for a sign-in back to the queue, its answers to be judged again.
 
 ```rules
 Check siteNeedsOwner(codesToday of integer) when codesToday is at least 3.
@@ -611,10 +904,15 @@ Compute siteChallenges(w of Opening) returning Opening using
   { copy of w, stage set to ForOwner, claimed set to false, humanCheck set to true, formless set to false, clickedToday set to false,
     countedToday set to if (w.clickedToday and w.countedToday is greater than 0) w.countedToday minus 1 else w.countedToday }.
 
+Check alwaysAHumanCheckNeverReturnsToAnAgent(w of Opening) when
+  w.humanCheck implies (w.stage is ForOwner or w.stage is ByOwner or w.stage is Confirmed).
+
 Check stepForOwnerIsMovedOnlyByTheOwner(before of Opening, via of string, after of Opening) when
   before.stage is ForOwner implies
     (after.stage is ForOwner or via is "finishByHand" or via is "reportExternal" or via is "employerConfirms"
      or (via is "findEmployerForm" and before.formless and not(before.humanCheck)
+         and after.stage is Queued and not(after.backed))
+     or (via is "signedIn" and before.signIn and not(before.humanCheck)
          and after.stage is Queued and not(after.backed))).
 
 Check canFinishByHand(w of Opening) when w.stage is ForOwner.
@@ -877,7 +1175,9 @@ names the employer of any application matches only an application of an employer
 those the one with the highest score.
 
 Every reply from the other side shows the application went out, so an opening not yet on record goes on
-record and is never applied to again: a rejection only puts it on record, any other reply confirms it.
+record and is never applied to again: a rejection only puts it on record, any other reply confirms it. Where
+that opening is an agency's posting that no agent sent, an application of its own goes on record instead
+(see "Each posting at a staffing agency is its own opening, whatever its title").
 An opening that cannot move, such as an uncertain click the owner settles, keeps the reply as its
 outcome. The owner telling of a reply does exactly what the same reply by mail does.
 

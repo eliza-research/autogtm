@@ -144,19 +144,26 @@ function checkEmployer(tables: Tables, at: number, productId: string, current: S
 }
 
 // spec/engine/index.md, "Explain missing evidence in a market run"
-export const directions = new Map([
-  ["withheld", "Stop work on this entry. Respect the restriction."],
-  ["resolve-conflict", "Resolve the contradictory evidence or shared profile before reviewing this company."],
-  ["verify-employer", "Open employer-evidence for the saved shortlist. Verify the exact identity independently before enrichment."],
-  ["review-shortlist", "Review the current market-run evidence and its proposed shortlist before saving."],
-  ["check-fit", "Check the missing criteria on the selected page itself. Review a better source in a new run if needed."],
-  ["repair-browser", "Check the Chromium installation and browser cache for this account. After repair, supply the rehearsal document again or review a fresh public read separately."],
-  ["check-redirect", "Review the final site separately. A redirected address cannot serve as direct evidence."],
-  ["supply-document", "Use research with the reserved rehearsal document. Do not request the site."],
-  ["review-read", "Inspect the proposed market-run read cycle and any rate limit before considering approval."],
-  ["check-host", "Review the other observations on this host. A current selected page cannot repair old evidence elsewhere."],
-  ["inspect-source", "Check access, source restrictions and capture freshness. Do not retry a blocked page."],
+const directions = new Map<string, readonly [next: string, command?: string]>([
+  ["withheld", ["Stop work on this entry. Respect the restriction."]],
+  ["resolve-conflict", ["Settle the contradictory evidence or shared profile before you review this company."]],
+  ["verify-employer", ["Confirm the employer from a second source before you look for contacts.", "employer-evidence"]],
+  ["review-shortlist", ["Review the evidence and the proposed shortlist before saving it."]],
+  ["check-fit", ["Look for the missing details on the chosen page, or pick a better page in a new run."]],
+  ["repair-browser", ["Repair Chromium on this computer, then supply the rehearsal page again or review a new page read."]],
+  ["check-redirect", ["The address led to another site. Review that site on its own."]],
+  ["supply-document", ["Supply the rehearsal page yourself. Do not request the site.", "research"]],
+  ["review-read", ["Check the proposed page read and its rate limit before you approve it.", "market-run"]],
+  ["check-host", ["Review the other saved pages from this site. A current page does not replace them."]],
+  ["inspect-source", ["Check whether the page is blocked, restricted or out of date. Do not retry a blocked page."]],
 ]);
+
+export function direction(step: string) {
+  const found = directions.get(step);
+  requireThat(found, "Unknown market evidence step");
+  const [next, command] = found;
+  return { next, ...(command ? { command } : {}) };
+}
 
 function reservedPage(url: string) {
   return /\.(?:example|test)$/u.test(new URL(url).hostname);
@@ -185,9 +192,8 @@ function diagnose(tables: Tables, at: number, data: Run, current: Snapshot, inde
     row.error === "Could not inspect the static HTML in Playwright Chromium.");
   const redirected = errors.some(row => !!row.supersededBy || !!row.redirectedFrom?.length);
   const step = marketGapStep(state, identity, reviewed, offline, redirected, !!request, reservedPage(selected), related);
-  const next = step === "check-identity" ? check?.next : directions.get(step);
-  requireThat(next, "Unknown market evidence step");
-  return { position: index + 1, step, next, ...(step === "check-identity" ? { identity } : {}),
+  const advice = step === "check-identity" && check ? { next: check.next, identity } : direction(step);
+  return { position: index + 1, step, ...advice,
     ...(step === "check-fit" ? { missing } : {}) };
 }
 
@@ -201,7 +207,7 @@ export function marketGaps(path: string, simulated: boolean, productId: string, 
     requireThat(data && data.id === key && data.productId === productId, "Choose an existing market run for this product");
     const current = snapshot({ store, tables: () => tables, now: () => at }, data);
     const rows = current.rows.map((_row, index) => diagnose(tables, at, data, current, index));
-    return { op: "market-gaps", simulated, rows, publicReads: 0, matchCredits: 0, outreachPermission: false };
+    return { op: "market-gaps", simulated, asOf: new Date(at).toISOString(), rows, publicReads: 0, matchCredits: 0, outreachPermission: false };
   });
 }
 

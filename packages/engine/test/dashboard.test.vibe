@@ -6,10 +6,12 @@ module t {
   import { tmpdir } from "node:os";
   import { join } from "node:path";
   import { Schema as S } from "effect";
-  import { chromium } from "playwright";
+  import { chromium, type Page } from "playwright";
   import { expect, onTestFinished, test } from "vitest";
+  import type { agenda } from "../src/agenda.vibe";
   import { applications, openingEvent } from "../src/applications.vibe";
   import { registerAsset } from "../src/assets.vibe";
+  import { ownerQueue } from "../src/dashboard-work.vibe";
   import { renderDashboard, type Dashboard } from "../src/dashboard.vibe";
   import { dashboard } from "../src/demo.vibe";
   import { demoPages, prototypeFile } from "../src/demo-pages.vibe";
@@ -20,6 +22,7 @@ module t {
   import { outcomes } from "../src/outcomes.vibe";
   import type { draft } from "../src/records.vibe";
   import { socialExamples } from "../src/social-input.vibe";
+  import { bound, viewPage } from "./page-view.vibe";
 
   export function register(__metaUrl: string) {
     const prototypeHtml = readFileSync(new URL("../../../prototype/campaign.html", __metaUrl), "utf8");
@@ -27,8 +30,10 @@ module t {
       ["audiences", "Plan a launch", "audienceMatch"], ["analytics", "Measure acquisition", "countSignal"],
       ["channels", "Measure acquisition", "attributable"], ["video", "Produce videos", "videoSample"],
       ["pipeline", "Qualify contacts", "fitPoints"], ["tasks", "Coordinate parallel agents", "assignable"],
-      ["accounts", "Lease a healthy account", "sessionReady"], ["actions", "Review an action before release", "evidenceLabel"],
+      ["actions", "Review an action before release", "evidenceLabel"],
     ] as const;
+    const boundTo = (story: string, quint: string) => `[data-story='spec/engine/index.md, "Story: ${story}"'][data-quint="${quint}"]`;
+    const openAll = (page: Page) => page.locator("details.fold").evaluateAll(nodes => { for (const node of nodes) node.setAttribute("open", ""); });
     const campaign: Dashboard = {
       progress: { total: 8, open: 4, achieved: 3, lost: 1, incompleteHistory: 1, stages: [
         { stage: "research", current: 2, reached: 7, eligible: 7 },
@@ -50,7 +55,7 @@ module t {
           measuredSpendCents: 17341, budgetExposureCents: 22309, clicks: 144, conversions: 55 },
       ],
       audiences: [{ audience:"Pilot operators", campaign:"spring", hypothesis:"Test a walkthrough", delivered:400,
-        replies:75, positive:18, spendCents:17341, measuredSpendCents:17341, budgetExposureCents:22309, goal:"Verified pilot", successes:8 }],
+        replies:75, positive:18, measuredResponseBps:1875, spendCents:17341, measuredSpendCents:17341, budgetExposureCents:22309, goal:"Verified pilot", successes:8 }],
       analytics: { campaigns:[{ campaign:"spring", trackedDeliveries:100, opens:22, openBps:2200,
         clicks:9, filteredHits:45, pageViews:82, ctaClicks:14, conversionSignals:6 }] },
       tasks: [{ title: "Review fit", status: "ready", agent: "Research" }, { title: "Check ad placements", status: "waiting" }],
@@ -61,8 +66,13 @@ module t {
         { actionId: "tour", label: "Studio tour", channel: "meta-ads", views: 3100, completionBps: 7425, watchSeconds: 8452 },
         { actionId: "teaser", label: "Teaser", channel: "meta-ads", views: 700, completionBps: null, watchSeconds: null },
       ],
-      operations: { pending:9, safety:2, receipts:1, publishing:0, stop:0, hold:1, review:1, descriptive:0 },
-      alerts: ["Check account status", "Reconcile boost-042 before retrying this account."],
+      operations: { pending:9, safety:2, receipts:1, queue:[
+        { reason:"post-due", group:"publishing", summary:"Review the scheduled post. Recheck all release conditions.", channels:["linkedin"], count:1, actions:[] },
+        { reason:"ad-stop-at-cap", group:"safety", summary:"The ad has reached its cap. Confirm that delivery stopped at the provider.", channels:["meta-ads"], count:3, actions:["spring-ad", "market-ad", "venue-ad"] },
+      ] },
+      experiments: [{ decision:"stop", channel:"email", campaign:"spring", reason:"variant opt-out above ceiling" },
+        { decision:"hold", channel:"meta-ads", reason:"Verify assignment integrity and allocation balance" }, { decision:"review", channel:"email", campaign:"spring" }],
+      alerts: ["Check account status", "Check whether boost-042 already ran before you retry it. Nothing on Meta Ads has confirmed it yet."],
       accounts: [{ id: "paid-social", channel: "meta-ads", status: "takeover" }],
     };
     // spec/engine/index.md, "Story: Measure acquisition"
@@ -83,14 +93,14 @@ module t {
         for (const [id, story, action] of panelBindings) {
           expect(html).toContain(`id="${id}" aria-labelledby="${id}-title" data-story='spec/engine/index.md, "Story: ${story}"' data-quint="${action}"`);
         }
-        expect(html).toContain("Tracked recipients");
+        expect(html).toContain("Tracked email");
+          expect(html).toContain(`data-story='spec/engine/index.md, "Story: Lease a healthy account"' data-quint="sessionReady"`);
         expect(html).toContain(`<main aria-label="Campaign dashboard" data-story='spec/engine/index.md, "Story: Measure acquisition"' data-quint="responseBps"`);
         expect(html).not.toMatch(/<script|<iframe|<form|\ssrc=|\sstyle=|url\(/iu);
         const links = [...html.matchAll(/href="([^"]*)"/gu)].map(match => match[1]);
         const pages = html === prototypeHtml ? ["campaign.html", "growth.html", "research.html", "buyers.html", "drafts.html"] : [];
-        const work = html === prototypeHtml ? ["#applications", "#gigs"] : [];
-        expect(links).toEqual(["index.html", ...pages, "#audiences", "#analytics", "#channels", "#video", "#pipeline", "#tasks", "#accounts", "#actions", ...work, "#top"]);
-        for (const href of links.filter(link => link.startsWith("#"))) expect(html).toContain(`id="${href.slice(1)}"`);
+        const postings = html === prototypeHtml ? ["harbor-guide", "civic-sound", "river-walks", "orchard-tours", "larkspur-host"].map(id => "https://jobs.example/" + id) : [];
+        expect(links).toEqual(["index.html", ...pages, ...postings]);
       }
       expect(new Map(demoPages(prototypeFile)).get("campaign.html")).toBe(prototypeHtml);
     });
@@ -99,52 +109,151 @@ module t {
     // spec/engine/index.md, "Story: Buy and reconcile paid placements"
     test("separates held funds, commitments and receipts, including an empty campaign and measured zeroes", () => {
       const html = renderDashboard(campaign);
-      for (const value of ["$173.41", "$23.09", "$5.61", "$8,750.00", "$3,419.23", "2h 20m", "74.25%"]) {
+      for (const value of ["$173.41", "$23.09", "$5.61", "$8,750", "$3,419.23", "74.25%"]) {
         expect(html).toContain(value);
       }
       expect(html).toContain("Verified pilot");
-      expect(html).toContain("22 · 22%");
-      expect(html).toContain("exclude recognized automated");
-      expect(html).toContain("Measured spend</dt><dd>$173.41</dd>");
-      expect(html).toContain("Budget exposure</dt><dd>$223.09</dd>");
-      expect(html).toContain('<td data-label="Measured spend"><div class="measure" title="Budget exposure $223.09">');
-      expect(html).toContain('<dt><i class="dot bad" role="img" tabindex="0" aria-label="3 suppressed contacts" title="3 suppressed contacts"></i>Stopped</dt><dd>3</dd>');
-      expect(html).toMatch(/<div title="Measured spend \$173\.41 of \$223\.09 budget exposure"><dt>.*?<\/dt><dd>\$173\.41<\/dd><dd class="meter"><svg class="bar"/u);
+      expect(html).toContain("About 22 of 100 opened (22%), 9 clicked");
+      expect(html).toContain("Opens are an estimate. 45 automated loads left out.");
+      expect(html).toContain('Spent</dt><dd>$173.41</dd><dd class="quiet">of up to $223.09, including $23.09 reserved</dd><dd class="track"><svg class="bar"');
+      expect(html).not.toContain("Reserved</dt>");
+      expect(html).toContain('<p class="lead">400 reached, 8 goals met, $5.61 revenue, $8,750 committed, $3,419.23 funded</p>');
+      for (const [name, value] of [["Revenue", "$5.61"], ["Committed", "$8,750"], ["Funded", "$3,419.23"]]) {
+        expect(html).toContain(`${name}</dt><dd>${value}</dd>`);
+      }
+      expect(html).toContain('<td data-label="Spent">$173.41 of up to $223.09</td>');
+      expect(html).toContain('<td data-label="Goal">Verified pilot <b>8</b></td>');
+      const ranked = renderDashboard({ ...campaign, audiences: [...campaign.audiences ?? [], { ...campaign.audiences?.[0] as NonNullable<Dashboard["audiences"]>[number],
+        audience: "Guides", campaign: "guides", replies: 40, measuredResponseBps: 375 }, { ...campaign.audiences?.[0] as NonNullable<Dashboard["audiences"]>[number],
+        audience: "Hosts", campaign: "hosts", replies: 5, measuredResponseBps: null, measuredSpendCents: null, budgetExposureCents: 500 }] });
+      const audience = (name: string) => new RegExp(`<tr><td><span class="row"><b>${name}</b>.*?</tr>`, "su").exec(ranked)?.[0] ?? "";
+      expect(audience("Pilot operators")).toMatch(/<b>75<\/b><svg[^>]+><rect width="100%".+18\.75%/u);
+      expect(audience("Guides")).toMatch(/<b>40<\/b><svg[^>]+><rect width="20%".+3\.75%/u);
+      expect(audience("Hosts")).toContain('<div class="measure"><b>5</b></div>');
+      expect(audience("Hosts")).toContain("Not reported, up to $5");
+      expect(html).toContain("3 people will not be contacted again.");
       const empty = renderDashboard({
-        ...campaign, audiences:[], analytics:{ campaigns:[] }, channels: [], tasks: [], pipeline: [], accounts: [], actions: [], alerts: [], videos: [],
+        ...campaign, progress: undefined, operations: undefined, experiments: [], audiences:[], analytics:{ campaigns:[] }, channels: [], tasks: [], pipeline: [], accounts: [], actions: [], alerts: [], videos: [],
         totals: {
           sent: 0, delivered: 0, replies: 0, positive: 0, stopped: 0,
           humanReplies: 0, ambiguousReplies: 0, measuredResponseBps: null, measuredSpendCents: null, budgetExposureCents: 0,
           reservedCents: 0, revenueCents: 0, committedCents: 0,
         },
       });
-      expect(empty).toContain("No tasks yet");
-      expect(empty).toContain("No tracking data");
-      expect(empty).toContain("No audience experiments");
-      expect(empty).toContain("No channels selected");
-      expect(empty).toContain("No video measurements");
-      expect(empty).not.toContain('data-quint="videoHighlight"');
-      expect(empty).toContain('<strong><span class="quiet" role="img" tabindex="0" aria-label="No recipients" title="No recipients">—</span></strong><span>Response rate</span>');
-      expect(empty).not.toContain("<strong>0%</strong>");
-      expect(empty).toContain('Measured spend</dt><dd><span class="quiet" role="img" tabindex="0" aria-label="Measured spend not reported" title="Measured spend not reported">—</span></dd>');
+      expect(empty).toContain('<p class="lead">Nothing needs you.</p>');
+      expect(empty).toContain("No recipients yet");
+      expect(empty).not.toContain("0 reached");
+      expect(empty.split("<main")[1]).not.toMatch(/<details|data-quint="videoHighlight"|of those reached|%<\/dd>/u);
+      expect(empty).toContain('Spent</dt><dd><span class="quiet">Not reported</span></dd>');
+      expect(empty).toContain("Funded</dt><dd><span class=\"quiet\">Not reported</span></dd>");
+      expect(empty).not.toContain("Committed</dt>");
       expect(empty).not.toMatch(/Needs attention|NaN|Infinity|undefined/);
       const zero = renderDashboard({
         ...campaign, videos: [{ actionId: "cut-a", label: "Cut A", channel: "video", views: 10, completionBps: 0, watchSeconds: 0 }],
         totals: { ...campaign.totals, replies: 0, humanReplies: 0, positive: 0, measuredResponseBps: 0 },
       });
-      expect(zero).toContain("<strong>0%</strong>");
+      expect(zero).toContain('Replied</dt><dd class="value">0</dd>');
+      expect(zero).toContain('<dd class="share">0% of those reached</dd>');
       const cut = /<tr><td><b>Cut A<\/b>.*?<\/tr>/u.exec(zero)?.[0] ?? "";
-      expect(cut).toContain('data-label="Watch time">0s</td>');
       expect(cut).toContain("<b>0%</b>");
-      expect(cut).not.toContain("Completion not reported");
-      expect(cut).not.toContain("Watch time not reported");
+      expect(cut).not.toContain("Not measured");
+      const unmeasured = renderDashboard({ ...campaign, totals: { ...campaign.totals, delivered: undefined, measuredResponseBps: undefined } });
+      expect(unmeasured).toContain('Reached</dt><dd class="value"><span class="quiet">Not measured</span></dd>');
+      expect(unmeasured).toContain("Rate not measured");
+    });
+
+    // spec/engine/index.md, "Story: Coordinate parallel agents"
+    // spec/engine/index.md, "Story: Freeze and isolate products"
+    test("lists what needs the owner once, safety first, then replies, and says a pause above the title", async () => {
+      const operations = { ...campaign.operations, pending: 9, safety: 2, receipts: 1, paused: true, queue: [...campaign.operations?.queue ?? [],
+        { reason: "reply", group: "contacts" as const, summary: "A reply is waiting. Read it before deciding the next step.", channels: ["email"], count: 12, actions: [] },
+        { reason: "scheduled", group: "publishing" as const, summary: "Check the upcoming publication window.", channels: ["x"], count: 1, actions: [] }] };
+      const paused = { ...campaign, operations,
+        alerts: ["Nothing will send until you resume this product.", ...campaign.alerts, "paid-social needs you to pass its sign-in check."] };
+      await viewPage(renderDashboard(paused), async page => {
+        const alert = bound(page, "Freeze and isolate products", "operational");
+        expect(await alert.innerText()).toBe("Nothing will send until you resume this product.");
+        expect(await alert.evaluate(node => node.className)).toBe("alert");
+        expect(await page.getByText("Nothing will send until you resume this product.").count()).toBe(1);
+        const now = page.getByRole("region", { name: "Do now", exact: true }).and(bound(page, "Coordinate parallel agents", "agendaPriority"));
+        expect(await now.locator("ol").first().getByRole("heading").allInnerTexts()).toEqual(["Stop the test on Pilot operators.",
+          "Check account status", "Check whether boost-042 already ran before you retry it.",
+          "paid-social needs you to pass its sign-in check.", "The ad has reached its cap. 3 of these", "A reply is waiting. 12 of these",
+          "Decide the test on Pilot operators."]);
+        expect(await now.getByText("Too many opt-outs in the variant group.", { exact: true }).isVisible()).toBe(true);
+        expect(await now.getByText("Confirm that delivery stopped at the provider. On Meta Ads: spring-ad, market-ad, venue-ad.", { exact: true }).isVisible()).toBe(true);
+        const publishing = now.locator(`[data-story='spec/engine/index.md, "Story: Publish social posts"'][data-quint="publishable"]`);
+        expect(await publishing.first().isVisible()).toBe(false);
+        await now.getByText("Review the scheduled post, and 1 more", { exact: true }).click();
+        expect(await publishing.first().innerText()).toMatch(/Review the scheduled post\.\s+Recheck all release conditions\. On LinkedIn\./u);
+      });
+      const frozen = renderDashboard({ ...campaign, operations: { ...operations, locked: true }, alerts: ["Nothing will send until you lift the freeze."] });
+      expect(frozen).toContain(`<p class="alert bad" data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">Nothing will send until you lift the freeze.</p>`);
+      expect(frozen.split("Nothing will send until you lift the freeze.")).toHaveLength(2);
+      expect(renderDashboard(campaign).split("<main")[1]).not.toMatch(/class="alert|operational/u);
+    });
+
+    // spec/engine/index.md, "Put safety and receipts first in a read-only operator queue"
+    test("counts items that share a reason and names the actions behind safety and receipt checks", () => {
+      type Items = ReturnType<typeof agenda>["items"];
+      const entry = (reason: string, group: Items[number]["group"], command: Items[number]["next"]["command"], pointer: string, channel: string): Items[number] => ({
+        reason, group, channel, summary: reason, blocked: true, ref: pointer, priority: 0, next: { command, input: {}, pointer } });
+      const ads = [0, 1, 2].map(index => entry("ad-stop-over-cap", "safety", "ad-results", "/placements/" + String(index), "meta-ads"));
+      const replies = Array.from({ length: 12 }, (_, index) => entry("reply", "contacts", "status", "/replies/" + String(index), "email"));
+      expect(ownerQueue([...ads, ...replies], () => false, ({ pointer }) => "action" + pointer.replaceAll("/", "-"))).toEqual([
+        { reason: "ad-stop-over-cap", group: "safety", summary: "ad-stop-over-cap", channels: ["meta-ads"], count: 3,
+          actions: ["action-placements-0", "action-placements-1", "action-placements-2"] },
+        { reason: "reply", group: "contacts", summary: "reply", channels: ["email"], count: 12, actions: [] },
+      ]);
+    });
+
+    // spec/engine/applications.md, "Story: Submit only when everything allows it"
+    // spec/engine/applications.md, "A rehearsal never sends to a real site"
+    test("says whether applications go to real sites, to rehearsal forms or nowhere", async () => {
+      for (const [live, realSites, words, dots] of [[true, true, "Applications go to real sites", 1],
+        [true, false, "Applications go to rehearsal forms only", 0], [false, false, "Applications are off, nothing is sent", 0]] as const) {
+        await viewPage(renderDashboard({ ...campaign, applications: { productId: "studio", live, realSites, paused: false, sentToday: 0, dailyLimit: 2,
+          reach: { Discovered: 0, Prepared: 0, Attempted: 0, Sent: 0, OtherSideConfirmed: 0 }, waiting: [] } }), async page => {
+          const switches = page.getByRole("region", { name: "Applications", exact: true }).getByRole("group", { name: "Application switches", exact: true });
+          expect(await switches.innerText()).toMatch(new RegExp(`^${words}\\s+0 of 2 sends used today$`, "u"));
+          expect(await switches.locator(".dot.warn").count()).toBe(dots);
+        });
+      }
+    });
+
+    // spec/engine/index.md, "Story: Measure acquisition"
+    test("shows confirmed sends on a channel that has no measurements or replies yet", () => {
+      const row = (sent: number) => /<tr><td><b>Email<\/b>.*?<\/tr>/su.exec(renderDashboard({ ...campaign,
+        channels: [{ channel: "email", sent, replies: 0, impressions: null, clicks: null, conversions: 0 }] }))?.[0] ?? "";
+      expect(row(40)).toContain('<td data-label="Activity">40 confirmed</td>');
+      expect(row(0)).toContain("Nothing reported");
+    });
+
+    // spec/engine/index.md, "Put safety and receipts first in a read-only operator queue"
+    test("keeps every urgent check open however many there are", () => {
+      const html = renderDashboard({ ...campaign, experiments: [], alerts: Array.from({ length: 9 }, (_, index) => `Check whether ad-${String(index)} already ran before you retry it.`) });
+      const now = html.split('id="now-title"')[1].split("</section>")[0];
+      const [open, folded] = now.split("<details");
+      expect(open.match(/<li/gu)).toHaveLength(10);
+      expect(open).toContain("The ad has reached its cap.");
+      expect(folded).toContain("<summary>Review the scheduled post</summary>");
+    });
+
+    // spec/engine/index.md, "Story: Advance an opportunity"
+    test("shows the ten furthest companies and says how many more there are", () => {
+      const pipeline = Array.from({ length: 13 }, (_, index) => ({ company: "Company " + String(index), segment: "Seed", stage: "research", nextStep: "Review fit", score: 0 }));
+      const html = renderDashboard({ ...campaign, pipeline: [...pipeline, ...campaign.pipeline] });
+      const rows = html.split('id="pipeline"')[1].split("<tbody>")[1].split("</tbody>")[0].split("</tr>").filter(Boolean);
+      expect(rows).toHaveLength(10);
+      expect(rows[0]).toContain("Fablewren");
+      expect(html).toContain("And 4 more at the same or an earlier stage.");
     });
 
     const approval = S.Struct({ fingerprint: S.String });
     const channelMetrics = S.Struct({
       channel: S.String, sent: S.Int, delivered: S.Int, replies: S.Int, positive: S.Int, humanReplies: S.Int,
       directHumanReplies:S.Int, followUpHumanReplies:S.Int,
-      impressions: S.NullOr(S.Int), latestVideo: S.NullOr(S.Struct({ observed: S.Int, views: S.NullOr(S.Int),
+      impressions: S.NullOr(S.Int), latestVideo: S.NullOr(S.Struct({ actionId: S.String, observed: S.Int, views: S.NullOr(S.Int),
         likes: S.NullOr(S.Int), comments: S.NullOr(S.Int), shares: S.NullOr(S.Int) })),
       ambiguousReplies: S.Int, measuredResponseBps: S.NullOr(S.Int), measuredPositiveBps: S.NullOr(S.Int),
       measuredSpendCents: S.NullOr(S.Int), unmeasuredPlacements: S.Int, budgetExposureCents: S.Int, reservedCents: S.Int,
@@ -232,10 +341,9 @@ module t {
       expect(() => measure("premiere", 1, w.now() + 1)).toThrow(/measurement/u);
       measure("premiere", null);
       const first = view("unknown");
-      expect(first.channel("youtube")?.latestVideo).toEqual({ views: null, likes: 7, comments: 0, shares: null, observed: w.now() });
-      expect(first.html).toContain('<strong><span class="quiet" role="img" tabindex="-1" aria-label="Video views not reported" title="Video views not reported">—</span></strong>');
-      expect(first.html).toMatch(/data-label="Impressions"><div class="measure"><svg class="bar" aria-hidden="true"[^>]*>[^<]*<rect[^>]*\/><\/svg><b>4,876<\/b><\/div><\/td>/u);
-      expect(first.html).toMatch(/<td data-label="Views"><strong><span class="quiet" role="img" tabindex="-1" aria-label="Video views not reported"/u);
+      expect(first.channel("youtube")?.latestVideo).toEqual({ actionId: "premiere", views: null, likes: 7, comments: 0, shares: null, observed: w.now() });
+      expect(first.html).toMatch(/data-quint="videoHighlight"><span class="quiet">Views not reported<\/span>/u);
+      expect(first.html).toMatch(/<td data-label="Activity">1 confirmed, 4,876 impressions, 3 clicks<\/td>/u);
       post("youtube", "encore");
       const earlier = w.now();
       run("advance", { milliseconds: 1000 });
@@ -243,19 +351,19 @@ module t {
       measure("encore", 500, earlier);
       const current = view("measured");
       expect(current.channel("youtube")?.latestVideo).toMatchObject({ observed: w.now(), views: 0 });
-      expect(current.html).toContain('<strong title="Video views" aria-label="0 Video views">0</strong>');
+      expect(current.html).toMatch(/data-quint="videoHighlight"><b>0<\/b> views<\/span>/u);
       expect(current.html).not.toMatch(/Private caption|Private cut|Private delivery|Private measurement/u);
       run("advance", { milliseconds: 1000 });
       measure("premiere", 500);
       run("advance", { milliseconds: 1000 });
       run("measure", { actionId: "encore", views: 500, likes: 9, comments: 4, shares: 2, observed: w.now(), evidence: "Private measurement notes" });
-      const tied = view("tied").html;
-      const rows = [...tied.slice(tied.indexOf('id="video"'), tied.indexOf('id="pipeline"')).matchAll(/<tr><td.*?<\/tr>/gsu)].map(([row]) => row);
+      const tied = view("tied");
+      const video = tied.html.slice(tied.html.indexOf('id="video"'));
+      const rows = [...video.slice(0, video.indexOf("</section>")).matchAll(/<tr><td.*?<\/tr>/gsu)].map(([row]) => row);
       expect(rows).toHaveLength(2);
-      expect(rows[0]).toContain("Engagement not reported");
       expect(rows[0]).not.toContain("videoHighlight");
       expect(rows[1]).toContain("videoHighlight");
-      expect(rows[1]).toContain('aria-label="9 Likes"');
+      expect(tied.channel("youtube")?.latestVideo).toMatchObject({ actionId: "encore", views: 500, likes: 9, comments: 4, shares: 2 });
     });
 
     // spec/engine/index.md, "Story: Buy and reconcile paid placements"
@@ -272,28 +380,28 @@ module t {
       ad("first", 500, true);
       const active = view("active");
       expect(active.totals).toMatchObject({ spendCents: 0, reservedCents: 500, measuredSpendCents: null, budgetExposureCents: 500 });
-      expect(active.html).toContain("Delivery active for first");
-      expect(active.html).not.toMatch(/Reconcile first|simulated-attempt/u);
+      expect(active.html).toContain("Wait for first to finish.");
+      expect(active.html).not.toMatch(/Check whether first|simulated-attempt/u);
       expect(() => settle("first")).toThrow(/Active execution/u);
       run("advance", { milliseconds: 600_000 });
       settle("first", "uncertain");
       expect(() => measure("first", 0)).toThrow(/confirmed/u);
       const pending = view("pending");
-      expect(pending.html).toContain("Reconcile first");
-      expect(pending.html).toContain("Reserved</dt><dd>$5.00</dd>");
+      expect(pending.html).toContain("Check whether first already ran before you retry it.");
+      expect(pending.html).toContain("Nothing on Meta Ads has confirmed it yet.");
+      expect(pending.html).toContain("up to $5, including $5 reserved</dd>");
       expect(pending.channel("meta-ads")).toMatchObject({ sent: 0, reservedCents: 500, measuredSpendCents: null, budgetExposureCents: 500 });
       settle("first");
       const absent = view("unmeasured");
       expect(absent.totals).toMatchObject({ spendCents: 500, reservedCents: 0, measuredSpendCents: null, unmeasuredPlacements: 1 });
-      expect(absent.html).toContain('Measured spend</dt><dd><span class="quiet" role="img" tabindex="0" aria-label="Measured spend not reported" title="Measured spend not reported">—</span></dd>');
-      expect(absent.html).toContain("Budget exposure</dt><dd>$5.00</dd>");
-      expect(absent.html).toContain('<i class="dot warn" role="img" tabindex="0" aria-label="1 missing spend report" title="1 missing spend report"></i>');
-      expect(absent.html).toContain('<div class="scroll" tabindex="0" role="group" aria-labelledby="tasks-title">');
-      expect(absent.html).toContain('<td><span class="pill muted" role="img" tabindex="-1" aria-label="Waiting" title="Waiting">');
+      expect(absent.html).toContain('Spent</dt><dd><span class="quiet">Not reported</span></dd><dd class="quiet">up to $5</dd>');
+      expect(absent.html).toContain("Verify cumulative spend, impressions and clicks for this confirmed paid placement.</h3><p>On Meta Ads.</p>");
+      expect(absent.html).toContain('<i class="dot warn" aria-hidden="true"></i>1 paid placement has no spend report yet</span>');
+      expect(absent.html).toContain('<i class="dot muted" aria-hidden="true"></i>Waiting</span>');
       measure("first", 0);
       const zero = view("zero");
       expect(zero.totals).toMatchObject({ spendCents: 0, measuredSpendCents: 0, budgetExposureCents: 500 });
-      expect(zero.html).toContain("Measured spend</dt><dd>$0.00</dd>");
+      expect(zero.html).toContain('Spent</dt><dd>$0</dd><dd class="quiet">of up to $5</dd>');
       expect(() => measure("first", 125)).toThrow(/fresh/u);
       run("advance", { milliseconds: 1 });
       measure("first", 125);
@@ -305,7 +413,7 @@ module t {
       const partial = view("partial");
       expect(partial.totals).toMatchObject({ measuredSpendCents: null, spendCents: 425, unmeasuredPlacements: 1, budgetExposureCents: 800 });
       expect(partial.html).not.toContain("$4.25");
-      expect(partial.html).toContain('Measured spend</dt><dd><span class="quiet" role="img" tabindex="0" aria-label="Measured spend not reported" title="Measured spend not reported">—</span></dd>');
+      expect(partial.html).toContain('Spent</dt><dd><span class="quiet">Not reported</span></dd><dd class="quiet">up to $8</dd>');
       expect(partial.channel("meta-ads")).toMatchObject({ sent: 2, measuredSpendCents: null, unmeasuredPlacements: 1, budgetExposureCents: 800 });
       measure("second", 350);
       const complete = view("complete");
@@ -313,8 +421,7 @@ module t {
         budgetExposureCents: 850, dailyExposureCents: 850, monthlyExposureCents: 850 });
       expect(complete.channel("meta-ads")).toMatchObject({ sent: 2, measuredSpendCents: 475, budgetExposureCents: 850 });
       expect(complete.channel("email")).toMatchObject({ measuredSpendCents: null, budgetExposureCents: 0 });
-      expect(complete.html).toContain('<div class="measure" title="Budget exposure $8.50">');
-      expect(complete.html).toContain("<b>$4.75</b></div></td>");
+      expect(complete.html).toContain("$4.75 of up to $8.50");
       run("advance", { milliseconds: 86_400_000 });
       expect(view("next-month").totals).toMatchObject({ budgetExposureCents: 850, dailyExposureCents: 0, monthlyExposureCents: 0 });
     });
@@ -343,7 +450,7 @@ module t {
       run("reply", { ...thread, id: "away", body: "Out of office", headers: { "auto-submitted": "auto-replied" } });
       const unanswered = view("unanswered");
       expect(unanswered.totals).toMatchObject({ delivered: 1, replies: 0, humanReplies: 0, measuredResponseBps: 0, measuredPositiveBps: 0 });
-      expect(unanswered.html).toContain("<strong>0%</strong><span>Response rate</span>");
+      expect(unanswered.html).toContain("0% of those reached");
       run("reply", { ...thread, id: "yes", body: "Yes please!" });
       message("repeat", "mira");
       settle("repeat");
@@ -364,7 +471,7 @@ module t {
       const confirmed = view("confirmed");
       expect(confirmed.totals).toMatchObject({ sent: 5, delivered: 2, replies: 2, positive: 1, humanReplies: 4, directHumanReplies: 3, followUpHumanReplies: 1, bounced: 1,
         ambiguousReplies: 0, measuredResponseBps: 10000, measuredPositiveBps: 5000 });
-      expect(confirmed.html).toContain("<strong>100%</strong><span>Response rate</span>");
+      expect(confirmed.html).toContain("100% of those reached");
       message("unresolved", "sam");
       expect(run("reply", { id: "early", actionId: "unresolved", from: address("sam"), body }))
         .toMatchObject({ type: "bounce", review: true, matched: true, human: false });
@@ -373,8 +480,8 @@ module t {
       const review = view("under-review");
       expect(review.totals).toMatchObject({ delivered: 3, replies: 2, positive: 1, bounced: 1, ambiguousReplies: 1,
         responseBps: 6666, measuredResponseBps: null, measuredPositiveBps: null });
-      expect(review.html).toContain('<strong><span class="quiet" role="img" tabindex="0" aria-label="Pending review" title="Pending review">—</span></strong><span>Response rate</span>');
-      expect(review.html).not.toMatch(/66\.66%|stroke-dasharray=|@venue\.example/u);
+      expect(review.html).toContain("Rate withheld, 1 reply in review");
+      expect(review.html).not.toMatch(/66\.66%|\d% of those reached|@venue\.example/u);
       expect(run("reply", { ...thread, id: "stray", from: address("other"), body: "STOP" }))
         .toMatchObject({ matched: false, review: true });
       const contested = view("contested");
@@ -384,8 +491,7 @@ module t {
         measuredResponseBps: null, measuredPositiveBps: null });
       expect(contested.channel("sales")).toMatchObject({ delivered: 1, replies: 1, positive: 0, ambiguousReplies: 0,
         measuredResponseBps: 10000, measuredPositiveBps: 0 });
-      expect(contested.html).toContain("<dt>Human replies</dt><dd>4</dd>");
-      expect(contested.html).toContain("<dt>Replies in review</dt><dd>2</dd>");
+      expect(contested.html).toContain("Rate withheld, 2 replies in review");
     });
 
     // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
@@ -496,91 +602,102 @@ module t {
       for (const markup of [html, prototypeHtml]) {
         expect(markup).toContain(`id="applications" aria-labelledby="applications-title" data-story='spec/engine/applications.md, "Story: Submit only when everything allows it"' data-quint="reachOf"`);
         expect(markup).toContain(`id="gigs" aria-labelledby="gigs-title" data-story='spec/engine/gigs.md, "Story: Count money received"' data-quint="revenueCents"`);
-        expect(markup).toContain('href="#applications"');
-        expect(markup).toContain('href="#gigs"');
       }
+      const signedIn = /<li class="step">(?:(?!<\/li>).)*Orchard Tours.*?<\/li>/su.exec(prototypeHtml)?.[0] ?? "";
+      expect(signedIn).toContain(`data-story='spec/engine/applications.md, "Story: Prepare an application"' data-quint="signedIn">Sign in, then queue it again</span>`);
+      expect(signedIn).toContain("Close the sign-in window first. This puts the application back in the queue.");
+      expect(signedIn).toContain("pnpm -s gtm apply field-notes &#39;{&quot;op&quot;:&quot;signed-in&quot;,&quot;id&quot;:&quot;orchard-tours&quot;}&#39;</code>");
       const browser = await chromium.launch({ headless: true });
       const applicationsBoard = async (markup: string) => {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block", offline: true });
         onTestFinished(() => page.close());
         await page.setContent(markup);
-        const board = page.getByRole("region", { name: "Applications", exact: true }).and(
+        const board = page.getByRole("region", { name: "Applications and gigs", exact: true }).and(
           page.locator(`[data-story='spec/engine/applications.md, "Story: Submit only when everything allows it"'][data-quint="reachOf"]`));
-        const today = (sent: number) => board.getByRole("img", { name: `${String(sent)} of 2 sends today`, exact: true }).and(
+        const today = (sent: number) => board.getByText(`${String(sent)} of 2 sends used today`, { exact: true }).and(
           page.locator(`[data-story='spec/engine/applications.md, "Story: Submit only when everything allows it"'][data-quint="alwaysWithinTheDailyLimit"]`));
-        return { board, today, paused: board.getByRole("group", { name: "Application switches", exact: true }).getByText("Paused", { exact: true }) };
+        return { board, owner: page.getByRole("region", { name: "Do now", exact: true }), today, paused: board.getByRole("group", { name: "Application switches", exact: true }).getByText("Paused", { exact: true }) };
       };
       try {
         for (const width of [1440, 320]) {
           const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: "block", offline: true });
           await page.setContent(html);
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-          const board = page.getByRole("region", { name: "Applications", exact: true }).and(
+          const board = page.getByRole("region", { name: "Applications and gigs", exact: true }).and(
             page.locator(`[data-story='spec/engine/applications.md, "Story: Submit only when everything allows it"'][data-quint="reachOf"]`));
-          const live = board.getByRole("group", { name: "Application switches", exact: true }).getByText("Live switch on", { exact: true });
+          const live = board.getByRole("group", { name: "Application switches", exact: true }).getByText("Applications go to rehearsal forms only", { exact: true });
           expect(await live.isVisible()).toBe(true);
-          expect(await live.getAttribute("title")).toBe("A simulated workspace: sends only reach local forms");
-          expect(await live.getAttribute("class")).toBe("pill muted");
-          expect(await board.getByText("Live", { exact: true }).count()).toBe(0);
+          expect(await board.getByText("Applications go to real sites", { exact: true }).count()).toBe(0);
           expect(await board.getByText("Paused", { exact: true }).count()).toBe(0);
-          const today = board.getByRole("img", { name: "2 of 2 sends today", exact: true }).and(
+          const today = board.getByText("2 of 2 sends used today", { exact: true }).and(
             page.locator(`[data-story='spec/engine/applications.md, "Story: Submit only when everything allows it"'][data-quint="alwaysWithinTheDailyLimit"]`));
-          expect(await today.innerText()).toBe("2/2");
-          const reach = board.getByRole("list", { name: "Application reach", exact: true });
-          expect(await reach.getByRole("heading").allTextContents()).toEqual(["Discovered", "Prepared", "Attempted", "Sent", "Confirmed by the other side"]);
-          expect(await reach.locator("strong").allTextContents()).toEqual(["3", "1", "1", "3", "1"]);
-          const waiting = board.getByRole("table", { name: "Applications", exact: true });
-          for (const [employer, stage, step, story, quint, reason, command] of [
-            ["Hooli", "For owner", "Finish by hand", "Submit only when everything allows it", "finishByHand", "Only the owner can send this: LinkedIn Easy Apply",
-              `pnpm -s gtm apply ${product} '{"op":"finish","id":"owner"}'`],
-            ["Pied Piper", "Needs answers", "Answer the open question", "Prepare an application", "answer", "Missing: Are you authorized to work in Canada?",
-              `pnpm -s gtm apply ${product} '{"op":"answered","id":"facts"}'`],
-            ["Initech", "Blocked", "Clear or keep the hold", "Never apply twice", "requeue", "May repeat an application on record at Initech",
-              `pnpm -s gtm apply ${product} '{"op":"requeue","id":"dup"}'`],
-            ["Globex", "Uncertain", "Settle the click", "Submit only when everything allows it", "ownerSaysItWentThrough", "No answer from the site after the click",
-              `pnpm -s gtm apply ${product} '{"op":"settle","id":"silent","went":<true or false>}'`],
-          ]) {
-            const row = waiting.getByRole("row").filter({ hasText: employer });
-            expect(await row.getByText(stage, { exact: true }).isVisible()).toBe(true);
+          expect(await today.isVisible()).toBe(true);
+          await board.getByText("4 sent, 1 of them confirmed by the other side. 3 gigs open", { exact: true }).click();
+          const reach = board.getByLabel("Application reach", { exact: true });
+          expect(await reach.locator("dt").allInnerTexts()).toEqual(["Discovered", "Prepared", "Attempted", "Sent, not confirmed", "Confirmed by the other side"]);
+          expect(await reach.locator("dd.value").allInnerTexts()).toEqual(["3", "1", "1", "3", "1"]);
+          const waiting = page.getByRole("region", { name: "Do now", exact: true });
+          await waiting.getByText("4 applications wait for you", { exact: true }).click();
+          for (const [id, employer, step, story, quint, reason, when, first, commands] of [
+            ["owner", "Hooli", "Finish by hand", "Submit only when everything allows it", "finishByHand", "Only the owner can send this: LinkedIn Easy Apply",
+              "After you apply", "Submit it on the employer's site first. This records it as sent.", [`pnpm -s gtm apply ${product} '{"op":"finish","id":"owner"}'`]],
+            ["facts", "Pied Piper", "Answer the open question", "Prepare an application", "answer", "Are you authorized to work in Canada?",
+              "After you answer", "Save the answer with setup or answers first.", [`pnpm -s gtm apply ${product} '{"op":"answered","id":"facts"}'`]],
+            ["dup", "Initech", "Clear or keep the hold", "Never apply twice", "requeue", "May repeat an application on record at Initech",
+              "If it is a different job", "Run this only if the two jobs differ. Otherwise leave it held.", [`pnpm -s gtm apply ${product} '{"op":"requeue","id":"dup"}'`]],
+            ["silent", "Globex", "Say whether it went out", "Submit only when everything allows it", "ownerSaysItWentThrough", "No answer from the site after the click",
+              "Record the outcome", "Check the employer's mail or site first.", [`pnpm -s gtm apply ${product} '{"op":"settle","id":"silent","went":true}'`,
+                `pnpm -s gtm apply ${product} '{"op":"settle","id":"silent","went":false}'`]],
+          ] as const) {
+            const row = waiting.locator("li.step").filter({ hasText: employer }).filter({ hasText: step });
             expect(await row.getByText(reason, { exact: true }).isVisible()).toBe(true);
-            expect(await row.getByText(command, { exact: true }).isVisible()).toBe(true);
+            expect(await row.getByRole("link", { name: employer + ", Technical Writer", exact: true }).getAttribute("href")).toBe("https://boards.example/" + id);
+            expect(await row.getByText(commands[0], { exact: true }).isVisible()).toBe(false);
+            await row.getByText(when, { exact: true }).click();
+            expect(await row.getByText(first, { exact: true }).isVisible()).toBe(true);
+            expect(await row.locator("code").allInnerTexts()).toEqual(commands);
+            expect(await row.getByText(commands[0], { exact: true }).isVisible()).toBe(true);
             const owner = row.locator(`[data-story='spec/engine/applications.md, "Story: ${story}"'][data-quint="${quint}"]`);
             expect(await owner.innerText()).toBe(step);
           }
-          expect(await waiting.getByRole("row").filter({ hasText: "Globex" }).locator("code").getAttribute("title"))
-            .toBe("Put true if the application went out and false if it did not");
-          expect(await waiting.getByRole("row").count()).toBe(5);
+          expect(await waiting.locator("li.step").filter({ hasText: "Globex" }).locator("div > div > p").allInnerTexts()).toEqual(["It went out", "It did not"]);
+          expect(await waiting.locator("li code").count()).toBe(5);
           const money = page.getByRole("region", { name: "Gigs", exact: true }).and(
             page.locator(`[data-story='spec/engine/gigs.md, "Story: Count money received"'][data-quint="revenueCents"]`));
-          const open = money.getByRole("list", { name: "Open gigs by stage", exact: true }).and(
+          const open = money.getByLabel("Open gigs by stage", { exact: true }).and(
             page.locator(`[data-story='spec/engine/gigs.md, "Story: Count money received"'][data-quint="gigStage"]`));
-          expect(await open.getByRole("heading").allTextContents()).toEqual(["Research", "Proposed", "Hired"]);
-          expect(await open.locator("strong").allTextContents()).toEqual(["1", "1", "1"]);
+          expect(await open.locator("dt").allInnerTexts()).toEqual(["Research", "Proposed", "Hired"]);
+          expect(await open.locator("dd.value").allInnerTexts()).toEqual(["1", "1", "1"]);
           const received = money.locator(`[data-story='spec/engine/gigs.md, "Story: Count money received"'][data-quint="paymentVerified"]`);
-          expect(await received.locator("dt").allTextContents()).toEqual(["Revenue", "Verified", "Unverified", "Pending"]);
-          expect(await received.locator("dd").allTextContents()).toEqual(["$150.00", "$100.00", "$50.00", "$350.00"]);
-          expect(await money.getByRole("img", { name: "1 unverified payment", exact: true }).isVisible()).toBe(true);
+          expect(await received.locator("dt").allTextContents()).toEqual(["Received", "Verified", "Unverified", "Pending"]);
+          expect(await received.locator("dd").allTextContents()).toEqual(["$150", "$100", "$50", "$350"]);
+          const income = page.getByRole("region", { name: "Money", exact: true }).locator(`[data-story='spec/engine/gigs.md, "Story: Count money received"'][data-quint="revenueCents"]`);
+          expect(await income.isVisible()).toBe(true);
+          expect(await income.locator("dt, dd").allTextContents()).toEqual(["Gig income", "$150", "$50 not yet verified"]);
+          const unproved = waiting.getByRole("listitem").filter({ has: page.getByText("A received payment has no platform payment ID or source link.", { exact: true }) });
+          expect(await unproved.isVisible()).toBe(true);
+          expect(await unproved.locator("p").innerText()).toBe("Add the proof. Until then it counts apart as unverified revenue. Check payment-000003.");
           await page.close();
         }
 
         await apply({ op: "settle", id: "silent", went: true });
         await apply({ op: "switch", pause: true });
         const settled = await applicationsBoard(view("settled").html);
-        expect(await settled.board.getByText("Globex").count()).toBe(0);
+        expect(await settled.owner.getByText("Globex").count()).toBe(0);
         expect(await settled.paused.isVisible()).toBe(true);
-        expect(await settled.today(2).innerText()).toBe("2/2");
+        expect(await settled.today(2).isVisible()).toBe(true);
 
         const day = 86_400_000;
         run("advance", { milliseconds: Math.floor(w.now() / day + 1) * day - w.now() });
         const midnight = await applicationsBoard(view("midnight").html);
-        expect(await midnight.today(0).innerText()).toBe("0/2");
+        expect(await midnight.today(0).isVisible()).toBe(true);
         expect(await midnight.today(2).count()).toBe(0);
         expect(await midnight.paused.isVisible()).toBe(true);
 
         await apply({ op: "switch", pause: false });
         expect(await apply({ op: "run" })).toMatchObject({ worked: [expect.objectContaining({ id: "later", stage: "Submitted" })] });
         const resumed = await applicationsBoard(view("resumed").html);
-        expect(await resumed.today(1).innerText()).toBe("1/2");
+        expect(await resumed.today(1).isVisible()).toBe(true);
         expect(await resumed.paused.count()).toBe(0);
       } finally { await browser.close(); }
     });
@@ -591,6 +708,8 @@ module t {
       const source = {
         ...campaign, audiences:campaign.audiences?.map(row => ({...row, audience:attack, goal:attack, hypothesis:attack})),
         analytics:{ campaigns:(campaign.analytics?.campaigns ?? []).map(row => ({ ...row, campaign:attack })) },
+        experiments: [{ decision: attack, channel: attack, reason: attack }, { decision: "stop", channel: attack, reason: attack }],
+        operations: { pending: 1, safety: 0, receipts: 0, queue: [{ reason: attack, group: "contacts" as const, summary: attack + " Ask help@example.test.", channels: [attack], count: 2, actions: [attack] }] },
         product: attack, motion: attack, asOf: attack, recipient: "private-recipient",
         alerts: [attack, "Contact help@example.test via https://example.test/private-link"],
         channels: [{ ...campaign.channels[1], channel: attack }],
@@ -601,16 +720,18 @@ module t {
         accounts: [{ id: attack, channel: attack, status: attack, sender: "private-sender" }],
         applications: { productId: "studio", live: true, realSites: false, paused: true, sentToday: 0, dailyLimit: 2,
           reach: { Discovered: 1, Prepared: 0, Attempted: 0, Sent: 0, OtherSideConfirmed: 0 },
-          waiting: [{ id: "owner", employer: attack + " hr@example.test", role: attack + " https://example.test/private-link", stage: "ForOwner",
-            step: "finishByHand" as const, reason: attack + " Write to jobs@example.test" }] },
+          waiting: [{ id: "owner", employer: attack + " hr@example.test", role: attack + " https://example.test/private-link", url: 'https://boards.example/"><img src=x>&jobs@boards.example', stage: "ForOwner",
+            step: "finishByHand" as const, reason: attack + " Write to jobs@example.test" },
+          { id: "script", employer: "Hooli", role: "Writer", url: "javascript:alert(1)", stage: "ForOwner", step: "finishByHand" as const, reason: null }] },
         gigs: { stages: [{ stage: attack + " client@example.test", count: 1 }], revenueCents: 0, verifiedCents: 0, unverifiedCents: 0, unverified: 0, pendingCents: 0 },
       };
       const html = renderDashboard(source);
       const safe = "&lt;/style&gt;&lt;img src=x onerror=&quot;alert(&#39;oops&#39;)&quot;&gt;&amp;";
       expect(html).toContain(safe);
-      expect(html).toContain(`<b>${safe} [email]</b><span class="quiet">${safe} [link]</span>`);
-      expect(html).toContain(`<td data-label="Reason">${safe} Write to [email]</td>`);
-      expect(html).toContain(`<h3>${safe} [email]</h3>`);
+      expect(html).toContain(`</span>: <a href="https://boards.example/&quot;&gt;&lt;img src=x&gt;&amp;jobs@boards.example">${safe} [email], ${safe} [link]</a></h3>`);
+      expect(html).toContain("</span>: Hooli, Writer</h3>");
+      expect(html).toContain(`<p>${safe} Write to [email]</p>`);
+      expect(html).toContain(`<dt>${safe} [email]</dt>`);
       expect(html).not.toMatch(/<img|<script|example\.test|private-(recipient|message|link|sender)/i);
       expect(html).toContain("default-src 'none'");
       expect(html).toContain("script-src 'none'");
@@ -658,113 +779,76 @@ module t {
               .and(page.locator(`[data-story='spec/engine/index.md, "Story: Measure acquisition"'][data-quint="responseBps"]`));
             expect(await main.isVisible()).toBe(true);
             expect(await main.getByRole("heading", { name: prototype ? "Field Notes" : "Lark & Reed" }).isVisible()).toBe(true);
-            expect(await main.getByRole("img", { name: prototype ? "Simulation" : "Live", exact: true }).isVisible()).toBe(true);
-            expect(await main.getByTitle(prototype ? "4 of 6 tasks ready" : "1 of 2 tasks ready", { exact: true }).isVisible()).toBe(true);
-            expect(await main.getByText("18.75%", { exact: true }).isVisible()).toBe(true);
-            expect(await main.getByTitle(prototype ? "As of Dec 13, 2026, 16:24:00 UTC" : "As of Nov 24, 2026, 10:00:00 UTC", { exact: true }).isVisible()).toBe(true);
-            // spec/engine/index.md, "Label each action's evidence"
-            const receipts = main.getByRole("region", {name:/^Actions/u}).and(
-              page.locator(`[data-story='spec/engine/index.md, "Story: Review an action before release"'][data-quint="evidenceLabel"]`));
-            expect(await receipts.locator("thead").getByText("Route and evidence", {exact:true}).count()).toBe(1);
-            expect(await receipts.getByText("Check provider history", {exact:true}).isVisible()).toBe(true);
-            const checked = receipts.getByRole("row").filter({ hasText: "Check provider history" })
-              .getByRole("img", { name: prototype ? "Local browser" : "Paid handoff", exact: true });
-            expect(await checked.isVisible()).toBe(true);
-            expect(await checked.getAttribute("title")).toBe(prototype ? "Local browser" : "Paid handoff");
-            expect(await receipts.getByRole("img", {name: prototype ? "Emulated social post" : "Paid handoff", exact:true}).getAttribute("title"))
-              .toBe(prototype ? "Emulated social post" : "Paid handoff");
-            const tasks = main.locator("#tasks");
-            expect(await tasks.getByRole("img", {name:"Unassigned",exact:true}).count()).toBe(1);
-            expect(await tasks.getByRole("img", {name:"Waiting",exact:true}).getAttribute("title")).toBe("Waiting");
-            const growth = main.getByRole("region", { name: "Growth", exact: true }).and(
-              page.locator(`[data-story='spec/engine/index.md, "Story: Measure acquisition"'][data-quint="shownRate"]`));
-            expect(await growth.getByText("18.75%", { exact: true }).isVisible()).toBe(true);
-            expect(await growth.getByText("Responders", { exact: true }).isVisible()).toBe(true);
-            expect(await growth.getByText(prototype ? "234" : "75", { exact: true }).isVisible()).toBe(true);
-            expect(await growth.getByText(prototype ? "251" : "91", { exact: true }).isVisible()).toBe(true);
-            expect(await growth.getByText("Replies in review", { exact: true }).isVisible()).toBe(true);
-            expect(await growth.getByText("Positive", { exact: true }).isVisible()).toBe(true);
-            const finance = main.getByRole("region", { name: "Spend and revenue", exact: true }).and(
-              page.locator(`[data-story='spec/engine/index.md, "Story: Buy and reconcile paid placements"'][data-quint="capCharge"]`));
-            for (const label of ["Measured spend", "Budget exposure", prototype ? "$842.50" : "$173.41",
-              prototype ? "$1,020.00" : "$223.09", prototype ? "$120.00" : "$23.09"]) {
+            expect(await main.getByText("Simulation", { exact: true }).count()).toBe(prototype ? 1 : 0);
+            expect(await main.getByText(prototype ? "Dec 13, 16:24 UTC" : "Nov 24, 10:00 UTC", { exact: true }).isVisible()).toBe(true);
+            const now = main.getByRole("region", { name: "Do now", exact: true }).and(bound(page, "Coordinate parallel agents", "agendaPriority"));
+            expect(await now.getByText("Check whether boost-042 already ran before you retry it.", { exact: true }).isVisible()).toBe(true);
+            expect(await now.getByText(prototype ? "Stop the test on Independent markets." : "Stop the test on Pilot operators.", { exact: true }).isVisible()).toBe(true);
+            const growth = main.getByRole("region", { name: "Results", exact: true }).and(bound(page, "Measure acquisition", "shownRate"));
+            expect(await main.locator(".lead").innerText()).toBe(prototype ? "1,248 reached, 45 goals met, $14,600 revenue"
+              : "400 reached, 8 goals met, $5.61 revenue, $8,750 committed, $3,419.23 funded");
+            const steps = growth.locator(".chart").first();
+            expect(await steps.locator("dt").allInnerTexts()).toEqual(["Reached", "Replied", "Positive", "Goal met"]);
+            expect(await steps.locator("dd.value").allInnerTexts()).toEqual(prototype ? ["1,248", "234", "86", "45"] : ["400", "75", "18", "8"]);
+            expect(await growth.getByText("18.75% of those reached", { exact: true }).isVisible()).toBe(true);
+            const tests = growth.locator("#audiences").and(bound(page, "Plan a launch", "audienceMatch"));
+            if (prototype) expect(await tests.locator('td[data-label="Replied"]').allInnerTexts()).toEqual([expect.stringMatching(/^(Replied\s+)?179\s+21\.1%$/u), expect.stringMatching(/^(Replied\s+)?55\s+13\.75%$/u)]);
+            const decisions = tests.locator(boundTo("Measure acquisition", "experimentDecision"));
+            expect(await decisions.first().innerText()).toBe("Stop");
+            expect(await decisions.filter({ hasText: "Wait" }).isVisible()).toBe(true);
+            const finance = main.getByRole("region", { name: "Money", exact: true }).and(bound(page, "Buy and reconcile paid placements", "capCharge"));
+            for (const label of ["Spent", "Revenue", prototype ? "$842.50" : "$173.41",
+              prototype ? "of up to $1,020, including $120 reserved" : "of up to $223.09, including $23.09 reserved"]) {
               expect(await finance.getByText(label, { exact: true }).isVisible()).toBe(true);
             }
-            expect(await finance.getByText("Reserved", { exact: true }).isVisible()).toBe(true);
-            const alerts = main.getByRole("region", { name: "Alerts" });
-            expect(await alerts.getByRole("listitem").count()).toBe(prototype ? 1 : 2);
-            expect(await alerts.getByText(/Reconcile boost-042/).isVisible()).toBe(true);
-            const work = main.getByRole("region", {name:"Work queue",exact:true}).and(
-              page.locator(`[data-story='spec/engine/index.md, "Story: Coordinate parallel agents"'][data-quint="agendaPriority"]`));
-            expect(await work.getByText(prototype ? "12" : "9",{exact:true}).isVisible()).toBe(true);
-            expect(await work.getByRole("img", {name: prototype ? "12 queue items: 1 safety check, 2 receipts to check, 3 publishing, 6 other items"
-              : "9 queue items: 2 safety checks, 1 receipt to check, 0 publishing, 6 other items", exact:true}).isVisible()).toBe(true);
-            expect(await work.getByRole("img", {name: "6 other items", exact:true}).isVisible()).toBe(true);
-            const publishing = work.locator(`[data-story='spec/engine/index.md, "Story: Publish social posts"'][data-quint="publishable"]`);
-            expect(await publishing.getAttribute("aria-label")).toBe(prototype ? "3 publishing" : "0 publishing");
-            const pilots = main.locator("#audiences").getByRole("group", {name:"Growth experiments",exact:true}).and(
-              page.locator(`[data-story='spec/engine/index.md, "Story: Measure acquisition"'][data-quint="experimentDecision"]`));
-            expect(await pilots.getByRole("img", {name:prototype ? "2 review decisions" : "1 review decision",exact:true}).isVisible()).toBe(true);
+            expect(await finance.getByText("Funded", { exact: true }).count()).toBe(prototype ? 0 : 1);
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+            expect(await page.locator("details[open]").count()).toBe(0);
+            expect(await main.locator("section.reference").count()).toBe(prototype ? 4 : 3);
+            for (const finding of prototype
+              ? ["Email leads with 21 conversions", "3 open, furthest is Proposal", "2 tasks left, next is Check ad placements"]
+              : ["Meta Ads leads with 55 conversions", "4 open, furthest is Committed, 3 met the goal, 1 lost, 1 with an incomplete history", "1 task left, next is Check ad placements"]) {
+              await main.getByText(finding, { exact: true }).click();
+            }
+            // spec/engine/index.md, "Label each action's evidence"
+            const receipts = main.getByRole("region", { name: "Actions", exact: true }).and(bound(page, "Review an action before release", "evidenceLabel"));
+            const checked = receipts.getByRole("row").filter({ hasText: "Check provider history" });
+            expect(await checked.getByText("Uncertain", { exact: true }).isVisible()).toBe(true);
+            expect(await checked.getByText(prototype ? "Local browser" : "Paid handoff", { exact: true }).isVisible()).toBe(true);
+            if (prototype) expect(await receipts.getByText("Emulated social post", { exact: true }).isVisible()).toBe(true);
+            const tasks = main.getByRole("region", { name: "Work", exact: true }).and(main.locator("#tasks"));
+            expect(await tasks.getByText(prototype ? "4 tasks done" : "1 task done", { exact: true }).isVisible()).toBe(true);
+            expect(await tasks.getByText(prototype ? "Ad, Independent markets" : "Ad, seed", { exact: true }).isVisible()).toBe(true);
+            expect(await tasks.getByText("Unassigned", { exact: true }).count()).toBe(prototype ? 1 : 0);
+            expect(await tasks.getByText("Waiting", { exact: true }).isVisible()).toBe(true);
             // spec/engine/index.md, "Story: Advance an opportunity"
-            const pipeline = main.locator("#pipeline");
-            const progress = pipeline.getByRole("list", { name: "Opportunity progress" }).and(
-              page.locator(`[data-story='spec/engine/index.md, "Story: Advance an opportunity"'][data-quint="pipelineHistory"]`));
-            expect(await progress.getByTitle(prototype ? "3 of 3 reached" : "5 of 7 reached", {exact:true}).isVisible()).toBe(true);
-            expect(await progress.getByRole("heading", { name: "Lost", exact: true }).isVisible()).toBe(true);
-            expect(await progress.locator("li").last().locator("svg.bar.bad").count()).toBe(1);
-            expect(await pipeline.getByRole("img", { name: "1 incomplete history", exact: true }).count()).toBe(prototype ? 0 : 1);
-            const channels = main.getByRole("table", { name: "Channels", exact: true });
-            const spot = main.getByRole("table", { name: "Video", exact: true }).getByRole("row").filter({ hasText: "Meta Ads" }).filter({
-              has: page.locator(`[data-story='spec/engine/index.md, "Story: Produce videos"'][data-quint="videoHighlight"]`) });
-            expect(await spot.getByText("Meta Ads", { exact: true }).isVisible()).toBe(true);
-            expect(await spot.getByTitle("Reported video views", { exact: true }).innerText()).toBe(prototype ? "1,420" : "700");
-            expect(await channels.getByRole("row").filter({ hasText: /meta ads/i }).getByText("55", { exact: true }).isVisible()).toBe(true);
-            const paid = channels.getByRole("row").filter({ hasText: "Meta Ads" });
-            expect(await paid.getByText(prototype ? "1,420" : "700", { exact: true }).count()).toBe(0);
-            expect(await paid.getByText(prototype ? "16,820" : "4,330", { exact: true }).isVisible()).toBe(true);
-            expect(await paid.getByText(prototype ? "$318.50" : "$173.41", { exact: true }).isVisible()).toBe(true);
-            expect(await paid.getByTitle(prototype ? "Budget exposure $470.00" : "Budget exposure $223.09", { exact: true }).isVisible()).toBe(true);
-            if (prototype) expect(await paid.getByRole("img", { name: "34 Likes", exact: true }).isVisible()).toBe(true);
-            const email = channels.getByRole("row").filter({ hasText: "Email" });
-            expect(await email.getByRole("img", { name: "Measured spend not reported", exact: true }).isVisible()).toBe(true);
-            const videos = main.getByRole("table", { name: "Video", exact: true });
+            const progress = main.locator("#pipeline").getByLabel("Opportunity progress", { exact: true }).and(bound(page, "Advance an opportunity", "pipelineHistory"));
+            expect(await progress.locator("dt").allInnerTexts()).toEqual(prototype
+              ? ["Research", "Intro", "Contacted", "Meeting", "Proposal"] : ["Research", "Diligence", "Committed", "Lost"]);
+            expect(await progress.locator("dd.value").allInnerTexts()).toEqual(prototype ? ["3", "2", "2", "2", "1"] : ["7", "5", "3", "1"]);
+            expect(await progress.locator("svg.bar.bad").count()).toBe(prototype ? 0 : 1);
+            const channels = main.locator("#channels");
+            const paid = channels.getByRole("table", { name: "Channels", exact: true }).getByRole("row").filter({ hasText: "Meta Ads" });
+            expect(await paid.getByText(prototype ? "2 confirmed, 16,820 impressions, 584 clicks" : "2 confirmed, 4,330 impressions, 144 clicks", { exact: true }).isVisible()).toBe(true);
+            expect(await paid.locator('td[data-label="Conversions"] b').innerText()).toBe(prototype ? "5" : "55");
+            expect(await paid.getByText(prototype ? "$318.50 of up to $470" : "$173.41 of up to $223.09", { exact: true }).isVisible()).toBe(true);
+            const traffic = channels.getByRole("table", { name: "Site traffic", exact: true });
+            expect(await traffic.getByRole("row").nth(1).locator("td").first().innerText()).toBe(prototype ? "Independent markets" : "Pilot operators");
+            expect(await traffic.getByText("Conversions seen on site").count()).toBe(0);
+            // spec/engine/index.md, "Story: Lease a healthy account"
+            const sender = paid.locator(boundTo("Lease a healthy account", "sessionReady"));
+            expect(await sender.innerText()).toMatch(prototype ? /^paid-social$/u : /^paid-social\s+Needs you$/u);
+            const videos = channels.getByRole("table", { name: "Videos", exact: true });
+            const spot = videos.getByRole("row").filter({ hasText: "Meta Ads" }).locator(boundTo("Produce videos", "videoHighlight"));
+            expect(await spot.innerText()).toBe(prototype ? "1,420 views" : "700 views");
             expect(await videos.getByText("74.25%").isVisible()).toBe(true);
-            expect(await videos.getByRole("img", { name: "Completion not reported", exact: true }).count()).toBe(1);
-            expect(await videos.getByRole("img", { name: "Watch time not reported", exact: true }).count()).toBe(1);
+            expect(await videos.getByText("Not measured", { exact: true }).count()).toBe(1);
+            await openAll(page);
             expect(await page.locator("script, [style], iframe, img, form, button").count()).toBe(0);
             expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-            expect(await page.locator(".overview").evaluate(node => getComputedStyle(node).display)).toBe("grid");
-            const sections = page.getByRole("navigation", { name: "Dashboard sections" });
-            const menu = page.getByTitle("Dashboard sections", { exact: true });
-            expect(await sections.getByRole("link", { name: "Audiences", exact: true }).isVisible()).toBe(false);
-            if (width === 1440) {
-              const middle = (box: { y: number; height: number } | null) => Math.round((box?.y ?? -1) + (box?.height ?? 0) / 2);
-              const row = middle(await page.locator("header .brand").boundingBox());
-              expect(middle(await menu.boundingBox())).toBe(row);
-              if (prototype) expect(middle(await page.getByRole("navigation", { name: "Product pages" }).boundingBox())).toBe(row);
+            for (const [id, story, action] of panelBindings) {
+              expect(await main.locator("#" + id).and(bound(page, story, action)).getByRole("heading").first().isVisible()).toBe(true);
             }
-            await menu.click();
-            for (const [name, content] of [
-              ["Audiences", prototype ? "Independent markets" : "Verified pilot"], ["Analytics", prototype ? "spring-pilot" : "22 · 22%"],
-              ["Channels", "Meta Ads"], ["Video", prototype ? "Market walk tour" : "Studio tour"], ["Pipeline", prototype ? "Confirm pilot scope" : "Review milestone"],
-              ["Tasks", "Check ad placements"], ["Accounts", "paid-social"], ["Actions", "Uncertain"],
-            ]) {
-              await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-              const destination = sections.getByRole("link", { name, exact: true });
-              expect(await destination.isVisible()).toBe(true);
-              await destination.click();
-              await page.waitForURL(url + "#" + name.toLowerCase());
-              const section = main.locator(":target");
-              const shown = name === "Actions" ? section.getByRole("img", { name: content, exact: true }) : section.getByText(content);
-              expect(await shown.isVisible()).toBe(true);
-              const [, story, action] = panelBindings.find(([id]) => id === name.toLowerCase()) ?? [];
-              expect(await section.getAttribute("data-story")).toBe(`spec/engine/index.md, "Story: ${story}"`);
-              expect(await section.getAttribute("data-quint")).toBe(action);
-              const box = await section.boundingBox();
-              expect(box && box.y >= 0 && box.y < 900).toBe(true);
-            }
-            await page.getByRole("link", { name: "Back to top" }).click();
-            expect(await page.evaluate(() => window.scrollY)).toBe(0);
             expect(unexpected).toEqual([]);
             await page.close();
           }
@@ -775,7 +859,7 @@ module t {
     // spec/engine/index.md, "Story: Measure acquisition"
     // spec/engine/index.md, "Story: Coordinate parallel agents"
     // spec/engine/index.md, "Story: Produce videos"
-    test("opens the standalone files without a connection", { timeout: 30_000 }, async () => {
+    test("opens the standalone files without a connection", { timeout: 60_000 }, async () => {
       const { post, measure, view } = videoRehearsal();
       for (const channel of ["youtube", "tiktok", "instagram", "x"]) {
         post(channel);
@@ -785,28 +869,26 @@ module t {
       const browser = await chromium.launch({ headless: true });
       try {
         for (const markup of [renderDashboard(campaign), prototypeHtml, launch]) {
-          for (const width of [1440, 768, 390, 320]) {
+          for (const width of [1440, 1024, 768, 390, 320]) {
             const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: "block", offline: true });
             await page.setContent(markup);
             expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-            expect(await page.locator(".overview").evaluate(node => getComputedStyle(node).display)).toBe("grid");
-            const growth = await page.getByRole("region", { name: "Growth", exact: true }).boundingBox();
-            const finance = await page.getByRole("region", { name: "Spend and revenue", exact: true }).boundingBox();
-            if (!growth || !finance) throw new Error("Missing summary panels");
+            const now = await page.getByRole("region", { name: "Do now", exact: true }).boundingBox();
+            const growth = await page.getByRole("region", { name: "Results", exact: true }).boundingBox();
+            const finance = await page.getByRole("region", { name: "Money", exact: true }).boundingBox();
+            if (!now || !growth || !finance) throw new Error("Missing summary panels");
+            expect(growth.y).toBeGreaterThan(now.y);
+            expect(finance.y).toBeGreaterThan(growth.y + growth.height);
+            await openAll(page);
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
             if (markup === launch) {
-              const summary = page.getByRole("table", { name: "Video", exact: true }).getByRole("row").filter({
-                has: page.locator(`[data-story='spec/engine/index.md, "Story: Produce videos"'][data-quint="videoHighlight"]`) });
+              const summary = page.getByRole("table", { name: "Videos", exact: true }).getByRole("row").filter({ has: page.locator(boundTo("Produce videos", "videoHighlight")) });
               expect(await summary.locator('td[data-label="Channel"]').allTextContents()).toEqual(["YouTube", "TikTok", "Instagram", "X"]);
-              expect(await summary.locator("strong").allTextContents()).toEqual(["83", "83", "83", "67"]);
-              expect(await summary.getByTitle("Media views across posts", { exact: true }).isVisible()).toBe(true);
-              expect(await summary.getByTitle("Reel views", { exact: true }).isVisible()).toBe(true);
-              expect(await summary.getByRole("img", { name: "Reposts not reported", exact: true }).isVisible()).toBe(true);
-              expect(await summary.locator(".engagement .n").allTextContents()).toEqual(Array.from({ length: 4 }, () => ["7", "0", "—"]).flat());
+              expect(await summary.locator('td[data-label="Views"]').allInnerTexts()).toEqual(["83 views", "83 views", "83 Reel views", "67 media views across posts"]);
             }
-            if (width === 1440) expect(finance.x).toBeGreaterThan(growth.x + growth.width);
-            else expect(finance.y).toBeGreaterThan(growth.y + growth.height);
-            const row = page.getByRole("table", { name: "Channels", exact: true }).getByRole("row").filter({ hasText: "Meta Ads" });
-            expect(await row.evaluate(node => getComputedStyle(node).display)).toBe(width === 1440 ? "table-row" : "grid");
+            const row = page.getByRole("table", { name: "Channels", exact: true }).getByRole("row").nth(1);
+            const wide = await row.locator("td").count() > 4 ? 1024 : 768;
+            expect(await row.evaluate(node => getComputedStyle(node).display)).toBe(width >= wide ? "table-row" : "grid");
             expect(await page.getByRole("main", { name: "Campaign dashboard" }).isVisible()).toBe(true);
             await page.close();
           }

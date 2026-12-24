@@ -23,6 +23,7 @@ module t {
   import { outcomes } from "../src/outcomes.vibe";
   import { agenda } from "../src/agenda.vibe";
   import { registerAsset } from "../src/assets.vibe";
+  import { actionNamer } from "../src/dashboard-work.vibe";
   import { day } from "../src/contacts.vibe";
   import { videoCompare } from "../src/video-compare.vibe";
   import { videoEvidence } from "../src/video-evidence.vibe";
@@ -463,6 +464,7 @@ module t {
         { reason: "ad-stop-over-budget", priority: 0, group: "safety", next: { pointer: "/placements/1" } },
       ];
       expect(stops()).toMatchObject(notices);
+      expect(stops().map(item => actionNamer(w, productId)(item.next))).toEqual(rows.map(row => row.actionId));
       run("pause", { reason: "Review the overrun" });
       expect(stops()).toMatchObject(notices);
       run("lockdown", { reviewer, reason: "Confirm provider status" });
@@ -590,6 +592,7 @@ module t {
       expect(checks().find(row => row.reason === "payment-invoice")).toMatchObject({
         group: "receipts", next: { command: "paid-close", pointer: "/placements/" + index },
       });
+      expect(checks().filter(row => row.reason === "payment-invoice").map(row => actionNamer(w, productId)(row.next))).toContain(first.actionId);
       const bill = { ...order.binding, kind: "invoice", currency: "USD", invoiceRef: fingerprint("order invoice"),
         totalCents: 657, final: true, through, observed: through + 3000, proof: fingerprint("provider invoice") };
       const expected = review(bill).preview;

@@ -85,7 +85,7 @@ export function App({ runtime }: AppProps) {
         aria-label="Built-in demo fixture notice"
         className="border-b border-warn/40 bg-warn-wash px-4 py-2 text-center text-xs font-semibold text-warn"
       >
-        DEMO FIXTURE DATA · Built-in sample figures (Field Notes, etc.) — not connected to any live workspace, local SQLite ledger, or Network pilot · 0 live sends
+        DEMO FIXTURE DATA · Sample figures only · Disconnected from your live workspace · 0 live sends
       </div>
       <Shown view={state} moved={movedRef} />
       <p data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="home" role="status" className="sr-only">{said}</p>

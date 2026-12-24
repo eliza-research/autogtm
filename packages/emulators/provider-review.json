@@ -2,6 +2,10 @@
   "reviewed": "2026-12-23",
   "scope": "Anonymous reads only. HTTP statuses are observations. A registry stamp applies only to the listed successful public response shapes. Website availability, schema reads, health, errors and local protocols do not confer a stamp.",
   "services": {
+    "24seventalent": {
+      "basis": "local",
+      "finding": "Fictional local pages only, served by the openings emulator. The live site was not observed for this review, so its current structure is unverified."
+    },
     "apollo": {
       "basis": "access-refusal",
       "source": "https://docs.apollo.io/openapi/apollo-rest-api.json",
@@ -18,6 +22,14 @@
           "observedAt": "2026-12-23T10:02:48.639Z"
         }
       ]
+    },
+    "aquent": {
+      "basis": "local",
+      "finding": "Fictional local pages only, served by the openings emulator. The live site was not observed for this review, so its current structure is unverified."
+    },
+    "artisantalent": {
+      "basis": "local",
+      "finding": "Fictional local pages only, served by the openings emulator. The live site was not observed for this review, so its current structure is unverified. Supplies the address of the Artisan Talent job service."
     },
     "ashbyhq": {
       "basis": "public-read",
@@ -84,6 +96,10 @@
           "observedAt": "2026-12-23T10:02:52.249Z"
         }
       ]
+    },
+    "bullhornstaffing": {
+      "basis": "local",
+      "finding": "Fictional local pages only, served by the openings emulator. The live site was not observed for this review, so its current structure is unverified. Serves the Artisan Talent job search."
     },
     "canva": {
       "basis": "browser",
@@ -413,6 +429,10 @@
       "status": 200,
       "source": "https://www.meetup.com/",
       "finding": "The public page exposed a search combobox. No member or organizer action was attempted."
+    },
+    "onwardsearch": {
+      "basis": "local",
+      "finding": "Fictional local pages only, served by the openings emulator. The live site was not observed for this review, so its current structure is unverified."
     },
     "openings": {
       "basis": "local",

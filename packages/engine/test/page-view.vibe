@@ -16,11 +16,15 @@ module impl {
       page.on("console", entry => { if (entry.type() === "error") errors.push(entry.text()); });
       await page.setContent(html);
       expect(await page.locator("script, form, button, [src], [srcset]").count()).toBe(0);
+      expect(await page.locator("[role=img][tabindex], h1 *, .fold > summary:empty").count()).toBe(0);
       await check(page);
-      for (const width of [1280, 390]) {
+      for (const width of [1440, 768, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       }
+      await page.emulateMedia({ media: "print" });
+      await expect.poll(() => page.locator("details.fold > .inside").evaluateAll(nodes => nodes.filter(node =>
+        !node.checkVisibility({ contentVisibilityAuto: true })).length)).toBe(0);
       expect(errors).toEqual([]);
     } finally { await browser.close(); }
   }
@@ -32,8 +36,7 @@ module impl {
   }
 
   export async function cells(page: Page, region: string, column: number) {
-    return page.getByRole("region", { name: region, exact: true }).locator(`tbody tr > td:nth-child(${column})`).evaluateAll(nodes =>
-      nodes.map(node => node.querySelector("[role=img]")?.getAttribute("aria-label") ?? node.textContent));
+    return page.getByRole("region", { name: region, exact: true }).locator(`tbody tr > td:nth-child(${column})`).allTextContents();
   }
 }
 

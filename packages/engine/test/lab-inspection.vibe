@@ -43,7 +43,7 @@ module impl {
     return async (pages: string) => {
       evidence ??= collect();
       const data = {
-        plan: embed(reportPage().replace(/<section id="http"[\s\S]*?<\/section>/, "")),
+        plan: embed(reportPage()),
         pages: embed(pages), ...await evidence,
       };
       const payload = gzipSync(JSON.stringify(data)).toString("base64");

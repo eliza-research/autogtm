@@ -16,9 +16,12 @@ One accent on quiet neutrals. Color carries meaning; position and weight carry h
   panel. Three shadows, by elevation.
 - **Motion.** `fast` for hover and press, `base` for most changes, `slow` for entering and leaving.
 - **Dark.** Follows the system; a `.dark` or `.light` class on an ancestor overrides it.
-- **Pages.** Show a state as an icon, a dot, a bar or a ring in its state color, never as a sentence. Each
-  one carries its words as an accessible name and a tooltip: `badge`, `dot`, `counter`, `hint`, `missing`
-  and `mode` in the page kit. A title row is `.top`: the `h1`, then the mode, then the as-of clock.
+- **Pages.** Answer first: the page opens with one plain sentence saying what to do or what was learned, and
+  whatever needs the owner stays open near the top. Reference tables, commands and hashes are closed in
+  `<details>` whose summary states the finding or names the reference inside. A state is a small colored dot
+  and one short visible word, shown only when it is not the normal state. Nothing means something only in a
+  tooltip, an icon or an accessible name. A chart prints its words and values beside its marks. The title row
+  is the `h1`, then a quiet line with the time, and the word Simulation once when the records are simulated.
 
 Name a value by its token (`bg-primary`, `var(--primary)`), never by its value. Where a literal color
 is unavoidable, such as a chart series or third-party markup, say why on the line above:

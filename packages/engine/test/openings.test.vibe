@@ -1,17 +1,22 @@
 // spec/engine/applications.md, "Story: Queue an opening once"
 module t {
-  import { mkdtempSync, rmSync } from "node:fs";
+  import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join } from "node:path";
   import { createEmulatorControlClient } from "vibestack/emulate";
-  import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+  import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
   import { startOutreachEmulator } from "../../emulators/.shared/emulators/gtm/api/outreach-emulator.vibe";
+  import { listenFixture } from "../../emulators/.shared/emulators/data/fixture-server.vibe";
+  import { startOpeningsEmulator } from "../src/openings-emulator.vibe";
   import { parsePay } from "../src/answers.vibe";
-  import { applications } from "../src/applications.vibe";
+  import { agenda } from "../src/agenda.vibe";
+  import { accountBrowser, applications, applyCommand } from "../src/applications.vibe";
   import { Workspace } from "../src/engine.vibe";
   import type { FormPage, FormSite, Plan, Planner } from "../src/form-site.vibe";
+  import { browserFormSite } from "../src/forms.vibe";
+  import { linkedInRisk } from "../src/linkedin.vibe";
   import { openingStore } from "../src/opening-store.vibe";
-  import { boardNames, manualListing, openingsCommand, readOpenings, type OpeningSource } from "../src/openings.vibe";
+  import { boardNames, manualListing, openingsCommand, readLinkedIn, readOpenings, type OpeningSource, type ReadPages } from "../src/openings.vibe";
 
   export function register() {
     let service: Awaited<ReturnType<typeof startOutreachEmulator>>;
@@ -209,6 +214,331 @@ module t {
           rmSync(dir, { recursive: true, force: true });
         }
       });
+    });
+
+    // spec/engine/applications.md, "A staffing agency's pages are read few at a time, at its site's pace, and a posting is never read twice"
+    describe("reading a staffing agency's own site", () => {
+      let service: Awaited<ReturnType<typeof startOpeningsEmulator>>;
+      let transport: { origin: string };
+      beforeAll(async () => {
+        service = await startOpeningsEmulator();
+        transport = { origin: service.origin };
+      });
+      afterAll(async () => { await service.stop(); });
+      const reads = (path: string) => service.requests.list().filter(item => item.path.startsWith(path)).map(item => item.path);
+      function memory() {
+        const pages = new Map<string, NonNullable<ReturnType<ReadPages["find"]>>>();
+        let now = at;
+        const store: ReadPages = { find: id => pages.get(id), keep: (id, posting) => { pages.set(id, { at: now, ...(posting ? { posting } : {}) }); } };
+        return { store, later: (ms: number) => { now += ms; return now; } };
+      }
+
+      it("reads every Artisan Talent opening from the service its site names, a second apart", async () => {
+        const pauses: number[] = [];
+        const reading = await readOpenings({ source: "artisan" }, { ...transport, pause: ms => { pauses.push(ms); return Promise.resolve(); } }, at);
+        expect(reading).toMatchObject({ complete: true, errors: [], postings: [
+          { id: "50001", requisition: "50001", agency: "Artisan Talent", employer: "Artisan Talent", role: "Production Designer", location: "Chicago, IL",
+            url: "https://artisantalent.com/jobs/50001", employment: "contract", payText: "$45 - $45 an hour", description: "Retouching for a placeholder." },
+          { id: "50002", role: "Production Designer", employment: "temporary", payText: null },
+          { id: "50003", role: "Social Designer", location: "", payText: "$80,000 - $80,000 a year" },
+        ] });
+        expect(pauses).toEqual([1000, 1000]);
+      });
+
+      it("closes no Artisan Talent opening when the list changes size between two pages", async () => {
+        const order = (id: number) => ({ id, title: "Designer", isOpen: true });
+        const pages: Record<string, unknown> = { 0: { total: 3, data: [order(1), order(2)] }, 2: { total: 2, data: [] } };
+        const server = await listenFixture((req, res) => {
+          const url = new URL(req.url ?? "/", "http://127.0.0.1");
+          const body = url.pathname.endsWith("/app.json") ? { service: { swimlane: "32", port: 443, corpToken: "1abcd2" } } : pages[url.searchParams.get("start") ?? ""];
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+        });
+        onTestFinished(() => server.close());
+        const reading = await readOpenings({ source: "artisan", previous: ["1", "2", "3"] }, { origin: server.origin, pause: () => Promise.resolve() }, at);
+        expect(reading).toMatchObject({ complete: false, removed: [] });
+        expect(reading.errors).toHaveLength(1);
+      });
+
+      it("reads the newest fifteen Aquent pages ten seconds apart, then only the ones still unread", async () => {
+        const pauses: number[] = [];
+        const { store, later } = memory();
+        const slow = { ...transport, pause: (ms: number) => { pauses.push(ms); return Promise.resolve(); } };
+        const before = reads("/aquent/find-work/").length;
+        const first = await readOpenings({ source: "aquent", previous: ["gone"] }, slow, at, store);
+        expect(first).toMatchObject({ complete: false, errors: [], removed: [], unread: 2 });
+        expect(first.postings.map(item => item.id)).toEqual(Array.from({ length: 15 }, (_, n) => String(228117 - n)));
+        expect(first.postings[0]).toEqual({
+          id: "228117", requisition: "228117", agency: "Aquent", employer: "Aquent", role: "Graphic Designer", url: "https://aquent.com/find-work/228117",
+          location: "Austin, TX", workplace: "remote", employment: "contract", postedAt: "2026-12-16T00:00:00.000Z",
+          description: "Layouts for a fictional client & its shop.", payText: "$40 - $50 an hour",
+        });
+        expect(parsePay(first.postings[0].payText ?? "")).toBeDefined();
+        expect(pauses).toEqual(Array.from({ length: 15 }, () => 10000));
+        expect(reads("/aquent/find-work/").slice(before)).toHaveLength(15);
+        const second = await readOpenings({ source: "aquent", previous: ["gone"] }, slow, later(3600000), store);
+        expect(reads("/aquent/find-work/").slice(before + 15)).toEqual(["/aquent/find-work/228102", "/aquent/find-work/228101"]);
+        expect(second).toMatchObject({ complete: true, errors: [], removed: ["gone"] });
+        expect(second.postings).toHaveLength(17);
+        expect(second.postings.slice(0, 15)).toEqual(first.postings);
+        expect(second.unread).toBeUndefined();
+        const third = await readOpenings({ source: "aquent" }, slow, later(3600000), store);
+        expect(third.postings).toEqual(second.postings);
+        expect(reads("/aquent/find-work/").slice(before)).toHaveLength(17);
+      });
+
+      it("reads 24 Seven's and Onward Search's listed pages, once each, and never takes a partial listing for the whole", async () => {
+        const seven = await readOpenings({ source: "24seven", previous: ["8000"] }, transport, at);
+        expect(seven).toMatchObject({ complete: false, errors: [], removed: [], postings: [
+          { id: "9001", agency: "24 Seven", employer: "24 Seven", role: "Motion Designer", location: "Brooklyn, NY", workplace: null,
+            employment: "full-time", payText: "$95,000 - $95,000 a year", url: "https://www.24seventalent.com/job/motion-designer-9001/" },
+          { id: "9002", agency: "24 Seven", role: "Art Director", location: "New York, NY", workplace: "remote", postedAt: "2026-12-10T09:00:00.000Z",
+            payText: "Campaign work at $45 - $55 an hour" },
+        ] });
+        expect(seven.postings).toHaveLength(2);
+        expect(seven.postings[1].description).not.toMatch(/WebPage|Menu/u);
+        const onward = await readOpenings({ source: "onwardsearch", previous: ["8000"] }, transport, at);
+        expect(onward).toMatchObject({ complete: false, errors: [], removed: [] });
+        expect(onward.postings.map(item => [item.id, item.role, item.url])).toEqual([
+          ["13327", "Senior Designer", "https://jobs.onwardsearch.com/jobs/senior-designer-13327"],
+          ["15059", "Senior Designer", "https://jobs.onwardsearch.com/jobs/senior-designer-15059"],
+          ["15060", "UX Designer", "https://jobs.onwardsearch.com/jobs/ux-designer-15060"],
+        ]);
+      });
+
+      it("reports a refused, empty or redirecting page and a plain or foreign link, reads the rest and tries the failed ones a day later", async () => {
+        const { store, later } = memory();
+        const site = "https://www.24seventalent.com/job/";
+        const trouble = { source: "24seven" as const, board: "trouble" };
+        const first = await readOpenings(trouble, transport, at, store);
+        expect(first.postings.map(item => item.role)).toEqual(["Copywriter"]);
+        expect(first.errors).toEqual([
+          { page: 1, field: "url", message: "http://www.24seventalent.com/job/plain-9104/: Refused a link that is not https on the agency's own site" },
+          { page: 1, field: "url", message: "https://jobs.elsewhere.example/job/foreign-9105/: Refused a link that is not https on the agency's own site" },
+          { page: 1, field: "http", status: 403, message: site + "refused-9101/: The source did not return a public feed" },
+          { page: 1, field: "body", message: site + "no-posting-9102/: The page holds no job posting" },
+          { page: 1, field: "http", message: site + "moved-9103/: Could not read the public feed" },
+        ]);
+        expect(reads("/24seven/job/").filter(path => /plain|foreign/u.test(path))).toEqual([]);
+        const before = reads("/24seven/job/").length;
+        expect((await readOpenings(trouble, transport, later(3600000), store)).postings).toEqual(first.postings);
+        expect(reads("/24seven/job/")).toHaveLength(before);
+        expect((await readOpenings(trouble, transport, later(86400000), store)).errors).toHaveLength(5);
+        expect(reads("/24seven/job/").slice(before)).toEqual(["/24seven/job/refused-9101/", "/24seven/job/no-posting-9102/", "/24seven/job/moved-9103/"]);
+        const nowhere = await readOpenings({ source: "24seven", board: "empty" }, transport, at);
+        expect(nowhere).toMatchObject({ complete: false, postings: [], errors: [{ page: 1, field: "http", status: 404 }] });
+      });
+    });
+
+    describe("reading LinkedIn", () => {
+      const product = "search";
+      const hour = 3600000;
+
+      const parsed = <T>(value: T | undefined): T => {
+        if (value === undefined) throw new Error("LinkedIn was never read");
+        return value;
+      };
+
+      async function signedOutWorkspace() {
+        const local = await startOpeningsEmulator();
+        const folder = mkdtempSync(join(tmpdir(), "linkedin-"));
+        const w = new Workspace(join(folder, "search.sqlite"));
+        vi.stubEnv("OPENINGS_BASE_URL", local.origin);
+        onTestFinished(async () => {
+          vi.unstubAllEnvs();
+          w.close();
+          await local.stop();
+          rmSync(folder, { recursive: true, force: true });
+        });
+        w.create({ brief: { id: product, name: "Job search", url: "https://search.example", description: "Fictional job search",
+          markets: ["North"], audience: "Hiring teams", goals: ["Apply"], channels: ["newsletter"] } });
+        const requested = () => local.requests.list().map(item => item.path.split("?")[0]).filter(path => path.startsWith("/linkedin"));
+        const own = (value: unknown, terminal = true) => applications(w, product, value, { terminal });
+        const read = (...searches: string[]) => openingsCommand(w, product, { op: "read", source: "linkedin", searches });
+        return { w, local, requested, own, read, later: (milliseconds: number) => w.run(product, "advance", { milliseconds }) };
+      }
+
+      // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+      it("opens the listed postings seven seconds apart, takes the employer's own form and leaves every other one to the owner, touching nothing", async () => {
+        const { w, local, requested } = await signedOutWorkspace();
+        const site = browserFormSite({ live: false, timeoutMs: 6000, accounts: accountBrowser(w, product) });
+        const look = site.look;
+        if (!look) throw new Error("The browser site cannot look at a page");
+        const pauses: number[] = [];
+        const slow = { origin: local.origin, pause: (ms: number) => { pauses.push(ms); return Promise.resolve(); } };
+        const kept = new Map<string, NonNullable<ReturnType<ReadPages["find"]>>>();
+        const pages: ReadPages = { find: id => kept.get(id), keep: (id, posting) => { kept.set(id, { at, ...(posting ? { posting } : {}) }); } };
+        try {
+          const first = await readLinkedIn({ searches: ["Product Designer", "Art Director"] }, { look }, slow, at, pages);
+          expect(first).toMatchObject({ source: "linkedin", complete: false, removed: [], errors: [{ field: "employer", message: "Posting 1000007: Missing employer" }] });
+          expect(first.postings.map(({ id, url, employer, role, agency, ownerOnly }) => ({ id, url, employer, role, agency, ownerOnly }))).toEqual([
+            { id: "1000001", url: "https://job-boards.greenhouse.io/northwind/jobs/555001?utm_source=linkedin", employer: "Northwind Studio", role: "Product Designer" },
+            { id: "1000002", url: "https://www.linkedin.com/jobs/view/1000002/", employer: "Easy Example", role: "Brand Designer", ownerOnly: "it is an Easy Apply posting on LinkedIn" },
+            { id: "1000005", url: "https://www.linkedin.com/jobs/view/1000005/", employer: "Loop Example", role: "Art Director",
+              ownerOnly: "its LinkedIn posting does not show the employer's form" },
+            { id: "1000003", url: "https://www.linkedin.com/jobs/view/1000003/", employer: "Plain Example", role: "Staff Designer",
+              ownerOnly: "its LinkedIn posting does not show the employer's form" },
+            { id: "1000006", url: "https://aquent.com/find-work/228117", employer: "Client Example", role: "Production Designer", agency: "Aquent" },
+          ]);
+          expect(requested()).toHaveLength(9);
+          expect(pauses).toEqual(Array.from({ length: 8 }, () => 7000));
+          const again = await readLinkedIn({ searches: ["Product Designer"] }, { look }, slow, at, pages);
+          expect(again.postings).toEqual([0, 1, 3].map(n => first.postings[n]));
+          expect(requested()).toHaveLength(10);
+          const many = await readLinkedIn({ searches: ["Many", "Art Director"] }, { look }, slow, at, pages);
+          expect(many).toMatchObject({ unread: 4 });
+          expect(many.postings).toHaveLength(13);
+          expect(many.postings.map(item => item.id).slice(0, 5)).toEqual(["2000001", "1000001", "2000002", "1000005", "2000003"]);
+          expect(requested()).toHaveLength(22);
+          expect(requested().filter(path => path.startsWith("/linkedin/touched"))).toEqual([]);
+        } finally { await site.close(); }
+      }, 180_000);
+
+      // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+      it("is off until the owner takes the risk at a terminal, waits six hours between readings and stops for a sign-in page or a human check", async () => {
+        const { w, requested, own, read, later } = await signedOutWorkspace();
+        await expect(read("Later")).rejects.toThrow("LinkedIn is not read until you turn it on yourself");
+        await expect(own({ op: "switch", linkedin: linkedInRisk }, false)).rejects.toThrow("Only the owner, at a terminal, turns LinkedIn reading on");
+        await expect(own({ op: "switch", linkedin: true })).rejects.toThrow();
+        expect(requested()).toEqual([]);
+        await own({ op: "switch", linkedin: linkedInRisk });
+        const stopped = () => agenda(w, product).items.some(item => item.reason === "linkedin-stopped");
+
+        const walled = await read("Later");
+        expect(walled).toMatchObject({ postings: [{ id: "1000001" }], errors: [{ field: "account" }], note: expect.stringContaining("The next reading is due in 2 hours") });
+        expect(requested()).not.toContain("/linkedin/jobs/view/1000009/");
+        expect(stopped()).toBe(true);
+        expect(await read("Later")).toMatchObject({ note: expect.stringContaining("If you have done that since, nothing more is needed") });
+        later(2 * hour);
+        const broken = await openingsCommand(w, product, { op: "read", source: "linkedin", searches: ["Later"] }, { look: () => Promise.reject(new Error("The page did not load")) });
+        expect(broken).toMatchObject({ errors: [{ message: expect.stringContaining("did not load") }] });
+        expect(stopped()).toBe(true);
+        later(6 * hour);
+        await read("Later");
+        const asked = requested().length;
+        later(2 * hour - 60000);
+        expect(await read("Later")).toMatchObject({ postings: [{ id: "1000001" }], note: expect.stringContaining("due in 1 minutes") });
+        expect(requested()).toHaveLength(asked);
+
+        later(60000);
+        expect(await read("Nothing")).toMatchObject({ postings: [], errors: [{ field: "jobs" }] });
+        expect(stopped()).toBe(false);
+        later(6 * hour - 60000);
+        const quiet = requested().length;
+        await read("Nothing");
+        expect(requested()).toHaveLength(quiet);
+
+        later(60000);
+        for (const words of ["Checked", "Asked"]) {
+          expect(await read(words)).toMatchObject({ postings: [], note: expect.stringContaining("The next reading is due in 24 hours") });
+          const checked = requested().length;
+          later(24 * hour - 60000);
+          await read(words);
+          expect(requested()).toHaveLength(checked);
+          later(60000);
+        }
+        expect(stopped()).toBe(true);
+        await own({ op: "switch", linkedin: false }, false);
+        expect(stopped()).toBe(false);
+        await expect(read("Later")).rejects.toThrow("LinkedIn is not read until you turn it on yourself");
+        expect(requested().filter(path => path.startsWith("/linkedin/touched"))).toEqual([]);
+      }, 180_000);
+
+      // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+      it("reads the schedule's wanted titles on a tick, keeps what LinkedIn holds for the owner and never opens a form there", async () => {
+        const { w, requested, own } = await signedOutWorkspace();
+        await applyCommand(w, product, { op: "schedule", days: [0, 1, 2, 3, 4, 5, 6], titles: ["Product Designer", "Brand Designer", "Staff Designer"],
+          sources: [{ source: "linkedin" }] });
+        expect(await applyCommand(w, product, { op: "tick" })).toMatchObject({ ran: true, added: [],
+          read: [{ source: "linkedin", error: expect.stringContaining("LinkedIn is not read until you turn it on yourself") }] });
+        expect(requested()).toEqual([]);
+        await own({ op: "switch", linkedin: linkedInRisk });
+        w.run(product, "advance", { milliseconds: 24 * hour });
+        const ticked = await applyCommand(w, product, { op: "tick" });
+        expect(ticked).toMatchObject({ ran: true, failed: [], read: [{ source: "linkedin", postings: 3 }] });
+        const held = openingStore(w.store, product).rows.list().filter(row => row.url.startsWith("https://www.linkedin.com/"));
+        expect(held.map(row => [row.role, row.state.stage, row.state.ownerOnly, row.state.clicks])).toEqual([
+          ["Brand Designer", "ForOwner", true, 0], ["Staff Designer", "ForOwner", true, 0]]);
+        expect(requested().filter(path => /apply|touched/iu.test(path))).toEqual([]);
+        await expect(applyCommand(w, product, { op: "prefill", id: held[0].id })).rejects.toThrow("Apply on LinkedIn yourself");
+      }, 180_000);
+
+      // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+      it("gives a second product its turn, opens no posting again for it, and records no reading when the browser does not start", async () => {
+        const { w, requested, own, read, later } = await signedOutWorkspace();
+        const other = "second";
+        w.create({ brief: { id: other, name: "Second search", url: "https://second.example", description: "Another fictional job search",
+          markets: ["North"], audience: "Hiring teams", goals: ["Apply"], channels: ["newsletter"] } });
+        await own({ op: "switch", linkedin: linkedInRisk });
+        await applications(w, other, { op: "switch", linkedin: linkedInRisk }, { terminal: true });
+        const also = () => openingsCommand(w, other, { op: "read", source: "linkedin", searches: ["Product Designer"] });
+        const folder = w.store.beside("account-browser");
+        mkdirSync(folder, { mode: 0o755 });
+        chmodSync(folder, 0o755);
+        await expect(read("Product Designer")).rejects.toThrow("The workspace's browser did not start");
+        expect(openingStore(w.store, product).linkedIn()).toBeUndefined();
+        chmodSync(folder, 0o700);
+
+        const first = await read("Product Designer");
+        expect(first).toMatchObject({ postings: [{ id: "1000001" }, { id: "1000002" }, { id: "1000003" }] });
+        const opened = requested().length;
+        expect(await also()).toMatchObject({ postings: [{ id: "1000001" }, { id: "1000002" }, { id: "1000003" }], note: expect.stringContaining("due in 360 minutes") });
+        expect(requested()).toHaveLength(opened);
+        later(24 * hour);
+        expect(await read("Product Designer")).toMatchObject({ note: expect.stringContaining("another product's turn, for 1440 more minutes at most") });
+        expect(requested()).toHaveLength(opened);
+        expect(await also()).toMatchObject({ postings: [{ id: "1000001" }, { id: "1000002" }, { id: "1000003" }] });
+        expect(requested().slice(opened)).toEqual(["/linkedin/jobs/search/"]);
+        later(6 * hour);
+        expect(await also()).toMatchObject({ note: expect.stringContaining("another product's turn") });
+        later(23 * hour);
+        expect(await also()).toMatchObject({ note: expect.stringContaining("for 60 more minutes at most") });
+        expect(requested()).toHaveLength(opened + 1);
+        later(hour);
+        await also();
+        expect(requested()).toHaveLength(opened + 2);
+        later(6 * hour);
+        await read("Product Designer");
+        expect(requested()).toHaveLength(opened + 3);
+
+        const reading = () => openingStore(w.store, product).linkedIn();
+        expect(reading()?.line).toBeUndefined();
+        later(6 * hour);
+        const lease = accountBrowser(w, product);
+        lease.claim();
+        await expect(also()).rejects.toThrow("The workspace's browser is in use");
+        lease.release();
+        expect(reading()?.line).toEqual([other]);
+        w.store.transaction(() => openingStore(w.store, product).setLinkedIn({ ...parsed(reading()), line: ["gone", other, product], offered: w.now() }, w.now()));
+        later(24 * hour);
+        expect(await read("Product Designer")).toMatchObject({ note: expect.stringContaining("for 1440 more minutes at most") });
+        expect(reading()?.line).toEqual([other, product]);
+        expect(requested()).toHaveLength(opened + 3);
+        const since = reading()?.offered;
+        later(5 * 60000);
+        lease.claim();
+        await expect(also()).rejects.toThrow("The workspace's browser is in use");
+        lease.release();
+        expect(reading()?.offered).toBe(since);
+      }, 180_000);
+
+      // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+      it("opens no further page once the owner turns it off in the middle of a reading", async () => {
+        const { w, requested, own } = await signedOutWorkspace();
+        await own({ op: "switch", linkedin: linkedInRisk });
+        const site = browserFormSite({ live: false, timeoutMs: 6000, accounts: accountBrowser(w, product) });
+        try {
+          const reading = await openingsCommand(w, product, { op: "read", source: "linkedin", searches: ["Product Designer"] }, {
+            look: async (url, see, enough) => {
+              if (!site.look) throw new Error("The browser site cannot look at a page");
+              const seen = await site.look(url, see, enough);
+              await own({ op: "switch", linkedin: false }, false);
+              return seen;
+            },
+          });
+          expect(reading).toMatchObject({ postings: [], errors: [{ message: expect.stringContaining("LinkedIn is not read until you turn it on yourself") }] });
+          expect(requested()).toEqual(["/linkedin/jobs/search/"]);
+        } finally { await site.close(); }
+      }, 120_000);
     });
 
     describe("an opening a board gave no form for", () => {

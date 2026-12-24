@@ -35,6 +35,7 @@ module impl {
   import { schedule } from "./schedule.vibe";
   import { checkSpend, reserved } from "./spending.vibe";
   import { gigWaitsOnOwner, setupShown } from "../gen/engine.ts";
+  import { linkedInWaitsOnTheOwner } from "../gen/engine__applications.ts";
   import { pendingDrafts } from "./answers.vibe";
   import { acquisitionAttention } from "./brand-acquisition.vibe";
   import { ownerStep } from "./dashboard-work.vibe";
@@ -42,7 +43,7 @@ module impl {
   import { revenue } from "./gig-money.vibe";
   import { scoreGig, scoreInputs } from "./gig-score.vibe";
   import { gigStore } from "./gig-store.vibe";
-  import { machineState, openingStore } from "./opening-store.vibe";
+  import { accountOpen, machineState, openingStore, readsLinkedIn } from "./opening-store.vibe";
   import { setupCommandWith, setupGigs } from "./setup.vibe";
   import { outreachTemplate } from "./strategy.vibe";
   import { targetStep } from "./targets.vibe";
@@ -127,7 +128,7 @@ module impl {
   }
 
   const ownerFields: Record<OwnerStep, string[]> = {
-    answer: ["op","id"], requeue: ["op","id"], finishByHand: ["op","id"], ownerSaysItWentThrough: ["op","id","went"],
+    answer: ["op","id"], requeue: ["op","id"], signedIn: ["op","id"], finishByHand: ["op","id"], ownerSaysItWentThrough: ["op","id","went"],
   };
 
   // spec/engine/applications.md, "Story: Prepare an application"
@@ -143,12 +144,16 @@ module impl {
     const switches = store.switches();
     let waiting = 0;
     for (const row of rows) {
-      const step = ownerStep(machineState(row, switches));
+      const step = ownerStep(machineState(row, switches), accountOpen(row, switches));
       if (step) add("opening-" + row.state.stage, row.id,
         locate("apply", "/waiting/" + waiting++, { command: "apply", fields: ownerFields[step] }, { op: "status" }));
     }
     const queued = rows.filter(row => row.state.stage === "Queued" || row.state.stage === "Ready").length;
     if (queued) add("openings-queued", "openings", locate("apply", "/openings", undefined, { op: "status" }), { gaps: queued });
+    // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+    if (linkedInWaitsOnTheOwner(readsLinkedIn(switches), store.linkedIn()?.stopped ?? "")) {
+      add("linkedin-stopped", "linkedin", locate("apply", "/linkedIn", { command: "apply", fields: ["op","site"] }, { op: "status" }));
+    }
     // spec/engine/applications.md, "A drafted answer, letter or reply is used only once the owner approves exactly that text"
     for (const [index, draft] of pendingDrafts(w, productId).entries()) {
       add("answer-review", draft.id, locate("answers", "/drafts/" + index, { command: "answers", fields: ["op","id","version"] }, { op: "drafts" }));

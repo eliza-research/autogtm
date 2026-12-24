@@ -5,7 +5,7 @@ module impl {
   import { channelActions, channelSites, type Site as ChannelSite } from "../../emulators/.shared/emulators/gtm/web/lab-catalog.vibe";
   import { referenceCapture } from "../../emulators/.shared/emulators/gtm/web/lab-reference.vibe";
   import { surfaces } from "./browser-surfaces.vibe";
-  import { bind, label as name, pill } from "./html-kit.vibe";
+  import { bind, escape, label } from "./html-kit.vibe";
   import { requireThat } from "./ledger.vibe";
   import { channels } from "./strategy.vibe";
 
@@ -20,8 +20,8 @@ module impl {
     const start = page.lastIndexOf("<", at), end = page.indexOf(">", at) + 1, tag = page.slice(start, end);
     if (tag.includes(' href="/"')) return "labAccess";
     const close = page.indexOf("</" + (/^<(\w+)/.exec(tag)?.[1] ?? ""), end);
-    const label = /title="([^"]*)"/.exec(tag)?.[1] ?? /value="([^"]*)"/.exec(tag)?.[1] ?? page.slice(end, close).replace(/<[^>]*>/g, "").trim();
-    return charges.has(label) ? "labCharge" : "labCommit";
+    const text = /title="([^"]*)"/.exec(tag)?.[1] ?? /value="([^"]*)"/.exec(tag)?.[1] ?? page.slice(end, close).replace(/<[^>]*>/g, "").trim();
+    return charges.has(text) ? "labCharge" : "labCommit";
   };
   export const ownBindings = (page: string) => page.replace(citation, (_, action: string, at: number) => labBinding(actionFor(page, at, action)));
 
@@ -101,21 +101,16 @@ module impl {
     return sites;
   }
 
-  export function metricNames(metaUrl: string) {
-    const metricNotes = S.decodeUnknownSync(S.Record(words, words))(
-      JSON.parse(readFileSync(new URL("../data/strategy/metrics.json", metaUrl), "utf8")));
-    const outputs = (keys: readonly string[], lead = "") => `<div class="row">${lead}${keys.map(key => pill(name(key))).join("")}</div>`;
-    const measures = (keys: readonly string[], lead = "") =>
-      `<div class="row">${lead}${keys.map(key => pill(name(key), "", metricNotes[key])).join("")}</div>`;
-    return { metricNotes, outputs, measures };
-  }
+  export const names = (keys: readonly string[]) => escape(keys.map(label).join(", "));
+  export const metricNames = (metaUrl: string) => S.decodeUnknownSync(S.Record(words, words))(
+    JSON.parse(readFileSync(new URL("../data/strategy/metrics.json", metaUrl), "utf8")));
 }
 
 export { feeds, inboxFor, publicElements, referenceFor, type Article } from "../../emulators/.shared/emulators/gtm/web/lab-catalog.vibe";
 export { graceDetails } from "./lab-grace.vibe";
-export { actions, labBinding, launchCopy, ownBindings, type Goal, type Operation, type Site } from impl;
+export { actions, labBinding, launchCopy, names, ownBindings, type Goal, type Operation, type Site } from impl;
 import { channelBriefs, launchCatalog, metricNames, models } from impl;
 export const { landings, launchSites, goalFor, referencePage, sourceDetails } = launchCatalog(import.meta.url);
 export const sites = channelBriefs(import.meta.url);
-export const { metricNotes, outputs, measures } = metricNames(import.meta.url);
+export const metricNotes = metricNames(import.meta.url);
 export const inlineModel = models(import.meta.url);

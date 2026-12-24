@@ -1,15 +1,93 @@
 // spec/engine/index.md, "Story: Rehearse the plan offline"
 module impl {
   import { escapeHtml as html } from "vibestack/emulate";
-  import { icon as mark, tip, type LabIcon } from "../../emulators/.shared/emulators/gtm/web/lab-icons.vibe";
+  import { icon as mark } from "../../emulators/.shared/emulators/gtm/web/lab-icons.vibe";
   import { bind, createLabPages, form, hidden, labStyles, link } from "../../emulators/.shared/emulators/gtm/web/lab-pages.vibe";
   import { labCharge } from "../gen/engine.ts";
-  import { badge, bar, count, icon, label, missing, money, percent, prototype, type Icon } from "./html-kit.vibe";
-  import { actions, goalFor, labBinding, landings, launchCopy, launchSites, measures, outputs, ownBindings, sites, type Site } from "./lab-catalog.vibe";
+  import { count, label, missing, money, percent, prototype } from "./html-kit.vibe";
+  import { actions, goalFor, labBinding, landings, launchCopy, launchSites, names, ownBindings, sites, type Site } from "./lab-catalog.vibe";
   import { pinAlt } from "./lab-channels.vibe";
   import type { Entry } from "./lab-services.vibe";
   import { requireThat } from "./ledger.vibe";
 
+  const css = `
+main a { color: var(--primary); text-underline-offset: 3px }
+a.pill, .button { text-decoration: none }
+main :is(h1, h2, h3, p) { margin-block: .3rem .7rem }
+h2:not(:has(> svg)) { display: block }
+nav, .row { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap }
+small { color: var(--muted-foreground); font-size: .8125rem }
+:is(aside, article, .sheet, fieldset) { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: var(--space); margin-block: .5rem }
+button[type=submit] { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground) }
+nav button[type=submit], button.secondary { background: var(--card); color: var(--foreground); border-color: var(--border) }
+a.pill:hover { box-shadow: inset 0 0 0 1px var(--primary) }
+label { display: grid; gap: .35rem; margin-block: .75rem; font-weight: 600 }
+input, textarea, select { font-weight: 400 }
+textarea { resize: vertical; min-height: 8rem }
+textarea[role=combobox] { min-height: 2.75rem }
+fieldset label { display: flex; align-items: center; gap: .7rem }
+output { font-family: var(--font-mono); font-size: .87rem; line-height: 1.45 }
+img, video { width: 100%; height: auto; border-radius: var(--radius) }
+.copy { white-space: pre-wrap }
+.narrow { width: 100%; max-width: 40rem; justify-self: center }
+main header { background: none; border: 0 }
+.directory { display: grid; gap: 2rem }
+.directory > .groups { columns: 3 14rem; column-gap: 3rem }
+.groups > section { break-inside: avoid; padding-bottom: 2rem }
+main .directory :is(h1, h2, p) { margin: 0 }
+.sites { padding: .375rem 0 0; list-style: none }
+.sites a { display: inline-block; padding-block: .1875rem }
+.steps .access h2 { display: grid; justify-items: center; gap: .75rem; margin: 0; font-size: 1.25rem }
+.steps .access h2 .icon { width: 3rem; height: 3rem; margin: 0; padding: .75rem; border-radius: 2rem; color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--card)); box-sizing: content-box }
+.lab.access.refused h1 { display: grid; padding: 0; background: none; color: var(--foreground) }
+.lab.access.refused h1 .icon { color: var(--destructive); background: var(--destructive-wash) }
+.steps { margin-top: 1.5rem }
+.steps > .fold { border-top: 1px solid var(--border) }
+.steps > .fold > summary { padding-block: 1rem; font-size: 1.0625rem; font-weight: 600 }
+.steps > .fold > :not(summary) { margin: .5rem 0 2.5rem }
+main .lab nav[aria-label$="orkspace"] { gap: .25rem 1.5rem; margin-block: .75rem 1.5rem }
+main .lab .icon-btn { width: auto; padding: 0; background: none; color: var(--primary); font-weight: 500 }
+main .lab :is(.icon-btn, .glyph) > svg { display: none }
+main .lab :is(.icon-btn, .glyph)::after { content: attr(aria-label) }
+main .lab [aria-current] { color: var(--foreground); font-weight: 600 }
+main .lab.access .scopes .glyph { width: auto; padding-inline: 1rem }
+main .lab .state > .glyph::after { content: attr(aria-label) "." }
+main .lab .stat:is(.ok, .warn, .bad) { background: none }
+main .lab .metric p { margin: 0 }
+.alpha-page, .network-page, .walk-page { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: clamp(1rem, 4vw, 3rem) }
+.alpha-page .story { padding-block: 2rem; border-top: 1px solid var(--border); scroll-margin: 2rem }
+.alpha-page h1, .network-page h1, .walk-page h1 { font-size: clamp(2.2rem, 6vw, 4rem); line-height: 1.05 }
+.alpha-page h2 { font-size: clamp(1.6rem, 4vw, 2.75rem); line-height: 1.1 }
+.alpha-page em { color: var(--primary) }
+.alpha-page [aria-pressed=true] { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary) }
+.alpha-page .story p { max-width: 36rem; font-size: 1.05rem }
+.alpha-page [aria-pressed=false] { background: var(--card); color: var(--foreground); border: 1px solid var(--border) }
+.network-page nav a, .network-page .mt-7 a { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; border-radius: var(--radius); border: 1px solid var(--border); padding: .55rem .75rem; text-decoration: none }
+.network-page footer, .network-page .mt-7 { display: flex; gap: 1rem; margin-block: 1.25rem }
+.network-page mark { background: var(--warn-wash) }
+.mail-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: .5rem }
+#mail-rows { table-layout: fixed }
+#mail-rows td { padding: .75rem .5rem }
+#mail-rows .yW { width: 23%; font-weight: 680 }
+#mail-rows .xW { width: 4rem; text-align: right; font-size: .8rem; color: var(--muted-foreground) }
+#mail-rows .bog { font-weight: 700 }
+#mail-rows .y2 { color: var(--muted-foreground) }
+[data-event-id] { border-top: .3rem solid var(--warn) }
+.thread-view > nav { padding: .6rem; background: var(--background); border-radius: var(--radius-panel); margin-bottom: 1rem }
+.thread-view form { margin-block: 1rem; padding: 1rem; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel) }
+.thread-search { display: flex; gap: .65rem; align-items: flex-end; flex-wrap: wrap }
+.thread-search label { flex: 1 1 9rem; margin: 0 }
+.thread-view textarea { min-height: 5rem }
+.thread-view [data-dm-id] blockquote { margin: 1rem 0 0 12%; background: color-mix(in srgb, var(--primary) 12%, var(--card)); border-radius: var(--radius-panel); padding: .8rem }
+.thread-view ol { list-style: none; padding: 1rem 1.2rem; border-radius: var(--radius-panel); background: var(--foreground); color: var(--background) }
+.thread-view ol strong { color: var(--accent) }
+.thread-view ol li { padding-block: .5rem }
+.lab { --success: var(--ok); --success-soft: var(--ok-wash); --warning: var(--warn); --warning-soft: var(--warn-wash); --danger: var(--destructive); --danger-soft: var(--destructive-wash);
+  --chrome: var(--foreground); --on-chrome: var(--background); --chrome-accent: var(--ok-wash);
+  --cat-marketplace: var(--primary); --cat-social: var(--info); --cat-media: var(--destructive); --cat-services: var(--ok); --cat-knowledge: var(--warn); --cat-productivity: var(--info) }
+main .lab :is(.pill, .stat) { gap: .35rem; padding: .25rem 0; background: none; font-size: .9375rem; font-weight: 500 }
+main .lab .stat:not(.ok, .warn, .bad) { color: var(--muted-foreground) }
+`;
   let template = prototype("lab").html;
   const labStyle = "<style>" + labStyles.replaceAll("var(--quiet,", "var(--muted-foreground,").replaceAll("var(--bad-wash,", "var(--destructive-wash,") + "</style>";
 
@@ -18,21 +96,16 @@ module impl {
       .replace(/<section class="lab">[\s\S]*?<\/main>/, () => content + "</main>");
   }
 
-  const icons: Record<string, Icon> = {
-    Launch: "bolt", Ads: "ads", Social: "chat", Mail: "mail", Publishing: "doc", Groups: "users", Research: "search", Creative: "video", Records: "rows",
-  };
-  const sectionIcon = (section: string) => icon(icons[section] ?? "rows");
-
   export function directory() {
     const groups = new Map<string, string[]>();
     for (const site of [...launchSites.values(), ...sites.values()]) {
-      const cards = groups.get(site.section) ?? [];
-      cards.push(`<a class="card" href="/${site.id}/${site.home}" title="${html(site.title)}" ${labBinding("labAccess")}>${sectionIcon(site.section)}<strong>${html(site.label)}</strong></a>`);
-      groups.set(site.section, cards);
+      const links = groups.get(site.section) ?? [];
+      links.push(`<li><a href="/${site.id}/${site.home}" ${labBinding("labAccess")}>${html(site.label)}</a></li>`);
+      groups.set(site.section, links);
     }
-    return documentPage("Sites", `<h1 class="sr-only">Choose a test workspace</h1><div class="row">
-      <a class="pill" href="/coverage" aria-label="Launch coverage" title="Launch coverage" ${labBinding("labShows")}>${icon("chart", 16)}</a></div>
-      ${[...groups].map(([name, cards]) => `<section id="${name}"><h2>${sectionIcon(name)}${name}</h2><div class="grid">${cards.join("")}</div></section>`).join("")}`);
+    return documentPage("Sites", `<section class="directory"><h1>Choose a test workspace</h1>
+      <div class="groups">${[...groups].map(([name, links]) => `<section id="${name}"><h2>${name}</h2><ul class="sites">${links.join("\n")}</ul></section>`).join("\n")}</div>
+      <p><a href="/coverage" ${labBinding("labShows")}>Launch coverage</a></p></section>`);
   }
 
   export const noticePage = (title: string, text: string, site?: Site, alert = true) => documentPage(title, `<section class="lab narrow sheet access refused">
@@ -47,12 +120,10 @@ module impl {
 
   function outcomes({ result: { outcome }, refunded }: Entry) {
     if (!outcome) return "";
-    const top = Math.max(1, ...outcome.audiences.map(row => row.successes));
-    const scores = outcome.audiences.map(row => `<span class="stat${row.successes ? " ok" : ""}" title="${html(label(row.id))}: ${row.successes}">
-      ${icon(row.successes ? "ready" : "waiting", 16, "icon")}${html(label(row.id))}<meter aria-label="${html(label(row.id))}" min="0" max="${top}" value="${row.successes}">${row.successes}</meter></span>`);
+    const scores = outcome.audiences.map(row => `<div><dt>${html(label(row.id))}</dt><dd>${count(row.successes)}</dd></div>`);
     return `<section aria-label="Simulated outcomes"><h3>${html(label(outcome.campaign))}</h3>
-      ${scores.length ? `<p class="row" role="group" aria-label="Confirmed fixture outcomes">${scores.join("")}</p>` : missing("No audience success metric", "measurement")}
-      <output class="stat" aria-label="Net test revenue" title="Net test revenue">${icon("revenue", 16, "icon")}${money(refunded ? 0 : outcome.revenueCents)}</output></section>`;
+      ${scores.length ? `<dl class="metric" aria-label="Confirmed fixture outcomes">${scores.join("")}</dl>` : `<p>${missing("No audience success metric")}</p>`}
+      <p>Net test revenue <output aria-label="Net test revenue">${money(refunded ? 0 : outcome.revenueCents)}</output></p></section>`;
   }
 
   const shared = createLabPages<Entry>({ documentPage, actions, charged, paid, pinAlt, billing, outcome: outcomes });
@@ -65,24 +136,20 @@ module impl {
 
   export function workspacePage(site: Site, entries: Entry[], content: string) {
     const page = shared.workspacePage({ ...site, deliverables: [], metrics: [] }, entries, content);
-    const brief = (site.deliverables.length ? outputs(site.deliverables, badge("outputs", "Outputs", "quiet")) : "") +
-      (site.metrics.length ? measures(site.metrics, badge("measurement", "Measures", "quiet")) : "");
-    return swap(page, /<aside class="brief"><h2>[\s\S]*?<\/h2>/, found => found + brief);
+    const brief = [["Outputs", site.deliverables], ["Measures", site.metrics]] as const;
+    return swap(page, /<aside class="brief"><h2>[\s\S]*?<\/h2>/, found => found + brief.filter(([, keys]) => keys.length)
+      .map(([name, keys]) => `<p><span class="quiet">${name}</span><br>${names(keys)}</p>`).join(""));
   }
 
-  type Figure = readonly [symbol: Icon, name: string, value: number | null, detail?: string, total?: number];
+  type Figure = readonly [name: string, value: number | null, detail?: string];
   function figures({ result: { metrics, spend, reel } }: Entry) {
     const rows: readonly Figure[] = metrics
-      ? [["views", "Views", metrics.views], ["likes", "Likes", metrics.likes], ["comments", "Comments", metrics.comments], ["shares", "Shares", metrics.shares]]
-      : spend ? [["spend", "Spend", spend.spentCents], ["views", "Impressions", spend.impressions], ["action", "Clicks", spend.clicks, "click-through rate", spend.impressions]]
-      : reel ? [["video", "Plays", reel.available ? reel.plays : null, label(reel.period) + (reel.excludesReplays ? ", replays excluded" : "")]] : [];
-    const tiles = rows.map(([symbol, name, value, detail, total]) => {
-      const shown = value === null ? "" : symbol === "spend" ? money(value) : count(value);
-      const rate = value !== null && total ? percent(Math.round(value / total * 10000)) + " " : "";
-      const title = name + " " + (shown || "not reported") + (detail ? " · " + rate + detail : "");
-      return `<div title="${html(title)}"><dt>${icon(symbol, 16, "icon")}${name}</dt><dd>${shown ? html(shown) : missing(name + " not reported")}${
-        rate && value !== null && total ? bar(value, total) : ""}</dd></div>`;
-    });
+      ? [["Views", metrics.views], ["Likes", metrics.likes], ["Comments", metrics.comments], ["Shares", metrics.shares]]
+      : spend ? [["Spend", spend.spentCents], ["Impressions", spend.impressions],
+        ["Clicks", spend.clicks, spend.impressions ? percent(Math.round(spend.clicks / spend.impressions * 10000)) + " click-through rate" : ""]]
+      : reel ? [["Plays", reel.available ? reel.plays : null, label(reel.period) + (reel.excludesReplays ? ", replays excluded" : "")]] : [];
+    const tiles = rows.map(([name, value, detail]) => `<div><dt>${name}</dt><dd>${value === null ? missing() : html(name === "Spend" ? money(value) : count(value))}</dd>${
+      value !== null && detail ? `<p class="quiet">${html(detail)}</p>` : ""}</div>`);
     return tiles.length ? `<dl class="metric" data-metrics="${html(JSON.stringify(metrics ?? spend ?? reel))}">${tiles.join("")}</dl>` : "";
   }
 
@@ -116,14 +183,14 @@ module impl {
 
   const agents = new Map(["ChatGPT", "Claude", "Grok", "Gemini", "Perplexity", "Cursor", "OpenClaw", "Hermes", "iMessage"]
     .map(name => [name.toLowerCase(), name]));
-  const iconLink = (path: string, text: string, name: LabIcon, current = false) =>
-    `<a class="icon-btn" href="${html(path)}"${current ? ' aria-current="page"' : ""}${tip(text)} ${bind("search")}>${mark(name)}</a>`;
+  const tab = (path: string, text: string, current = false) =>
+    `<a href="${html(path)}"${current ? ' aria-current="page"' : ""} ${bind("search")}>${text}</a>`;
   export function landingPage(site: Site, query: URLSearchParams) {
     const page = landings.get(site.id);
     requireThat(page && (site.id === "alpha-phone" || !query.size), "Unknown launch page");
     const root = "/" + site.id + "/";
-    const nav = `<div class="lab"><nav aria-label="Workspace">${iconLink(root + site.home, "Home", "home", true)}${iconLink(root + "activity", "Activity", "list")}
-      ${site.id === "field-notes" ? iconLink(root + "billing", "Billing", "card") : iconLink(root + "reference", "Open page reference", "eye")}
+    const nav = `<div class="lab"><nav aria-label="Workspace">${tab(root + site.home, "Home", true)}${tab(root + "activity", "Activity")}
+      ${site.id === "field-notes" ? tab(root + "billing", "Billing") : tab(root + "reference", "Open page reference")}
       ${form(site, "access/expire", "Sign out", "labAccess")}</nav></div>`;
     const story = bind("labCommit");
     const content = site.id === "alpha-phone" ? alphaPage(site, query) : site.id === "supper-club" ?
@@ -171,14 +238,14 @@ module impl {
     const main = (page: string, name: string) => page.slice(page.indexOf(">", page.indexOf("<main")) + 1, page.lastIndexOf("</main>")).trim()
       .replace(heading, "").replace(/<(\/?)h1\b/g, "<$1h2").replace('<nav aria-label="Workspace">', () => `<nav aria-label="${name} workspace">`);
     const steps = [
-      ["Sites", "rows", "labAccess", directory()],
-      ["Sign in", "lock", "labAccess", accessPage(site, "out")],
-      ["Checkout", "wallet", "labCharge", workspacePage(site, [], reviewPage(site, packet))],
-      ["Result", "receipt", "labCommit", workspacePage(site, [entry], resultPage(site, entry, [entry]))],
+      ["Sites", "labAccess", directory()],
+      ["Sign in", "labAccess", accessPage(site, "out")],
+      ["Checkout", "labCharge", workspacePage(site, [], reviewPage(site, packet))],
+      ["Result", "labCommit", workspacePage(site, [entry], resultPage(site, entry, [entry]))],
     ] as const;
-    const body = `<section class="lab">\n<h1>Campaign lab</h1>\n<div class="steps">\n${steps.map(([name, symbol, action, page], index) =>
-      `<details${index ? "" : " open"}><summary ${bind(action)}>${icon(symbol)}${name}</summary>\n${main(page, name)}\n</details>`).join("\n")}\n</div>\n</section>\n`;
-    template = document.replace(/(<\/style>\s*<style>[\s\S]*?<\/style>)(?:\s*<style>[\s\S]*?<\/style>)?/, (_, own: string) => own + "\n" + labStyle)
+    const body = `<section class="lab">\n<h1>Campaign lab</h1>\n<div class="steps">\n${steps.map(([name, action, page], index) =>
+      `<details class="fold"${index ? "" : " open"}><summary ${bind(action)}>${name}</summary>\n${main(page, name)}\n</details>`).join("\n")}\n</div>\n</section>\n`;
+    template = document.replace(/(<\/style>\s*<style>)[\s\S]*?<\/style>(?:\s*<style>[\s\S]*?<\/style>)?/, (_, shared: string) => shared + css + "</style>\n" + labStyle)
       .replace(/<section class="lab">[\s\S]*?<\/main>/, () => ownBindings(body).replace(/^ +$/gm, "") + "</main>");
     return template;
   }

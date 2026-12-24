@@ -4,23 +4,29 @@ module impl {
   import { basename } from "node:path";
   import { Schema as S } from "effect";
   import { lookAlikeForm, startOutreachEmulator } from "../../emulators/.shared/emulators/gtm/api/outreach-emulator.vibe";
+  import { actorIsOwner } from "../gen/engine__acquisition.ts";
   import {
-    canClosePosting, canFindEmployerForm, canReportExternal, closesAfterFailures, dayStarts, decodeEvent, heldOnlyForWantOfAForm, isApplicationForm,
-    isOnRecord, mailCounts, mailMatchesAmong, mailScore, mayBeSentNow, mayHaveGoneOut, onlyOwnerAtDiscovery, outcomeEvent, prefillable, priorHold,
-    queuedHere, reachOf, realSiteClickAllowed, reimportedAsSent, relevanceBps, replyAction, runHolds, runLeaseMinutes, runMayStart, sameOpening,
-    scheduledMinimum, scheduleWait, siteNeedsOwner, submitOutcome, wantedBps, worthQueueing, type Event, type Opening, type Reach, type Stage,
+    accountHold, browserMayOpen, canClosePosting, canFindEmployerForm, canHoldDuplicate, canReportExternal, canSignedIn, canSuspectDuplicate, closesAfterFailures, countsAtTheEmployer,
+    dayStarts, decodeEvent, heldOnlyForWantOfAForm,
+    isApplicationForm, isOnRecord, mailCounts, mailMatchesAmong, mailScore, mayBeSentNow, mayBeTheOpeningByTitle, mayChangeAccounts,
+    mayChangeLinkedInReading, mayHaveGoneOut,
+    onlyOwnerAtDiscovery, outcomeEvent, prefillable, priorHold, queuedHere, reachOf, realSiteClickAllowed, reimportedAsSent, relevanceBps, replyAction, runHolds,
+    runLeaseMinutes, runMayStart, sameOpening, scheduledMinimum, scheduleWait, siteNeedsOwner, submitOutcome, titleNamesTheOpening, wantedBps,
+    worthQueueing, type Event, type Opening, type Reach, type Stage,
   } from "../gen/engine__applications.store.ts";
   import { planner, turnAway } from "./answers.vibe";
   import { active } from "./authority.vibe";
   import type { Workspace } from "./engine.vibe";
   import {
-    noApplicationForm, type FormPage, type FormSite, type Plan, type Planner, type Prepared, type Shown, type SubmitResult,
+    AccountBrowserUnavailable, noApplicationForm, siteKind, type AccountBrowser, type FormPage, type FormSite, type Plan, type Planner, type Prepared, type Shown,
+    type SiteKind, type SubmitResult,
   } from "./form-site.vibe";
   import { browserFormSite, loopbackHttp } from "./forms.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
+  import { linkedInHome, linkedInRisk } from "./linkedin.vibe";
   import {
-    boardScoped, boardSlug, canonicalUrl, employerKey, machineState, opening, openingSource, openingStore, OpeningRefusal, ownerDay, ownState,
-    roleBase, roleDetail, roleKey, sameLink, sameRole, step, titleWords, type OpeningRow, type Schedule, type Switches,
+    accountKind, agencyOf, boardScoped, boardSlug, canonicalUrl, employerKey, kindHandedOver, machineState, opening, openingSource, openingStore, OpeningRefusal,
+    ownerDay, ownState, readsLinkedIn, roleBase, roleDetail, roleKey, sameLink, sameRole, step, titleWords, type OpeningRow, type Schedule, type Switches,
   } from "./opening-store.vibe";
   import { parseOp } from "./op-input.vibe";
   import { openingsCommand, type Posting } from "./openings.vibe";
@@ -44,7 +50,8 @@ module impl {
   };
   const hour = (minimum: number, maximum: number) => S.Int.check(S.isBetween({ minimum, maximum }));
   const switchInput = S.Struct({ op: S.Literal("switch"), live: opt(S.Union([S.Literal("SUBMIT LIVE"), S.Literal(false)])), pause: opt(S.Boolean),
-    limit: opt(S.Int.check(S.isBetween({ minimum: 0, maximum: 200 }))), agencies: opt(S.Array(label).check(S.isMaxLength(100))) });
+    limit: opt(S.Int.check(S.isBetween({ minimum: 0, maximum: 200 }))), agencies: opt(S.Array(label).check(S.isMaxLength(100))),
+    accounts: opt(S.Array(accountKind).check(S.isMaxLength(20))), linkedin: opt(S.Union([S.Literal(linkedInRisk), S.Literal(false)])) });
   const request = S.Union([
     addInput,
     switchInput,
@@ -57,6 +64,8 @@ module impl {
     S.Struct({ op: S.Literal("history"), none: S.Literal(noEarlierApplications) }),
     S.Struct({ op: S.Literal("report"), id: opt(id), ...elsewhere }),
     S.Struct({ op: S.Literal("run"), limit: opt(S.Int.check(S.isGreaterThanOrEqualTo(1), S.isLessThanOrEqualTo(1000))) }),
+    S.Struct({ op: S.Literals(["sign-in", "signed-in"]), id }),
+    S.Struct({ op: S.Literal("sign-in"), site: S.Literal("linkedin") }),
     S.Struct({ op: S.Literal("settle"), id, went: S.Boolean }),
     S.Struct({ op: S.Literals(["requeue", "finish", "answered", "reopen", "prefill"]), id }),
     S.Struct({ op: S.Literal("confirm"), id, kind: S.Literals(["confirmation", "interview", "offer", "rejection"]) }),
@@ -65,9 +74,9 @@ module impl {
   ]);
   type AddInput = typeof addInput.Type;
   type Store = ReturnType<typeof openingStore> & { operational(): boolean };
-  type Change = Partial<Pick<OpeningRow, "url" | "sentAt" | "sentBy" | "outcome" | "payCents" | "failures" | "evidence">> & { reason?: string | null };
+  type Change = Partial<Pick<OpeningRow, "url" | "account" | "sentAt" | "sentBy" | "outcome" | "payCents" | "failures" | "evidence">> & { reason?: string | null };
   type Elsewhere = { id?: string; url?: string; employer?: string; role?: string; appliedAt?: number; kind?: "job" | "gig"; by?: string };
-  export type Deps = { site?: FormSite; planner?: Planner };
+  export type Deps = { site?: FormSite; planner?: Planner; terminal?: boolean };
 
   const dayMs = 86400000;
   const brief = (why: string) => why.replace(/\p{Cc}+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 300).trimEnd() || "No reason given";
@@ -87,6 +96,63 @@ module impl {
   function codesToday(store: Store, site: string, at: number) {
     const zone = store.schedule().timeZone;
     return (store.switches().codes[site] ?? []).filter(t => ownerDay(t, zone) === ownerDay(at, zone)).length;
+  }
+
+  // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+  type AccountStop = { how: string; kind: SiteKind; why: string };
+  type Reached = Pick<FormPage, "account" | "signIn"> & { url?: string };
+
+  const kindOpen = (store: Store, kind: SiteKind) => kindHandedOver(store.switches(), kind);
+
+  function accountStop(store: Store, row: { id: string; url: string }, site: FormSite | undefined, form: Reached = {}, otherReason = false): AccountStop | undefined {
+    const linked: Reached = { url: row.url, account: (site?.kindOf ?? siteKind)(row.url) };
+    for (const { url, account: kind, signIn } of [form, linked]) {
+      if (!kind) continue;
+      const how = accountHold(otherReason, true, kind === "linkedin", kindOpen(store, kind), signIn ?? false);
+      if (!how) continue;
+      const host = siteOf(url ?? row.url) || kind;
+      const back = "{\"op\":\"signed-in\",\"id\":\"" + row.id + "\"}";
+      return { how, kind, why: how === "never" ? "LinkedIn applications are the owner's: no agent applies there"
+        : how === "handOver" ? host + " keeps applications behind an account: send it yourself, or hand " + kind + " to the agents with {\"op\":\"switch\",\"accounts\":[" + JSON.stringify(kind) + "]} (the list replaces the last one) and then " + back
+        : "Sign in at " + host + " yourself: run {\"op\":\"sign-in\",\"id\":\"" + row.id + "\"} at your terminal, close the window, then " + back };
+    }
+    return undefined;
+  }
+
+  // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+  const holdFor = (stop: AccountStop): Event => stop.how === "never"
+    ? { type: "reserveForOwner", needsOwnerNow: true, noForm: false } : { type: "holdForSignIn" };
+
+  const walled = (page: { ownerOnly?: string }) => page.ownerOnly !== undefined && page.ownerOnly !== noApplicationForm;
+
+  // spec/engine/applications.md, "The workspace's browser is open in one window or run at a time"
+  const browserLease = S.Struct({ token: id, expires: amount });
+
+  export function accountBrowser(w: Workspace, productId: string): AccountBrowser {
+    const store = storeOf(w, productId);
+    const lease = w.store.collection("workspace", "account-browser", browserLease);
+    const token = randomUUID();
+    let claimed = false;
+    return {
+      profile: () => w.store.beside("account-browser"),
+      open: kind => kindOpen(store, kind),
+      claim: () => {
+        w.store.transaction(() => {
+          const at = w.now();
+          const held = lease.find("lease");
+          if (!browserMayOpen(held?.token ?? "", token, held?.expires ?? 0, at)) {
+            throw new AccountBrowserUnavailable("The workspace's browser is in use by a run or an open window: try again once that ends");
+          }
+          lease.put("lease", { token, expires: at + leaseMs }, at, "account browser");
+        });
+        claimed = true;
+      },
+      release: () => {
+        if (claimed) w.store.transaction(() => {
+          if (lease.find("lease")?.token === token) lease.put("lease", { token, expires: w.now() }, w.now(), "account browser closed");
+        });
+      },
+    };
   }
 
   function saveSwitches(store: Store, s: Switches, next: Opening, at: number, why: string, patch: Partial<Switches> = {}) {
@@ -134,7 +200,7 @@ module impl {
   }
 
   const agentEvents = new Set<Event["type"]>(["claim", "reserveForOwner", "listMissingFact", "recordsCoverTheForm", "formAsksMore", "rest",
-    "holdDuplicate", "clickSubmit", "siteConfirms", "siteChallenges", "siteStaysSilent", "processStops", "findEmployerForm", "closePosting"]);
+    "holdDuplicate", "suspectDuplicate", "clickSubmit", "siteConfirms", "siteChallenges", "siteStaysSilent", "processStops", "findEmployerForm", "closePosting", "holdForSignIn"]);
 
   export function openingEvent(w: Workspace, productId: string, key: string, input: unknown) {
     const decoded = decodeEvent(input);
@@ -148,7 +214,20 @@ module impl {
     });
   }
 
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+  type Named = { employer: string; agency?: string };
+  const atAgency = (a: Named, b: Named) => {
+    const [one, other] = [a.agency, b.agency].map(name => name ? employerKey(name) : undefined);
+    return [[one, other].includes(employerKey(a.employer)), one !== undefined && one === other] as const;
+  };
+  const linked = (row: { canonical: string }) => !row.canonical.startsWith("elsewhere:");
+  const titled = " / ";
+  const titleCleared = (row: OpeningRow) => (employerKey(row.employer) + titled + roleKey(row.role)).slice(0, 200);
+  const apart = (canonical: string | undefined, row: { canonical: string }) =>
+    canonical !== undefined && linked(row) && siteOf(canonical) === siteOf(row.canonical);
+
   // spec/engine/applications.md, "The same listing from another source is the same opening"
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
   // spec/engine/applications.md, "An opening is queued for the search profile it fits best"
   // spec/engine/applications.md, "An earlier application to the same employer holds the opening"
   function judge(store: Store, input: AddInput, at: number) {
@@ -159,7 +238,7 @@ module impl {
     const twin = store.rows.list().find(row => {
       const matches = employerKey(row.employer) === employer && sameRole(row.role, input.role);
       return sameOpening(sameLink(row, canonical), matches && !!input.requisition && row.requisition === input.requisition,
-        matches, Math.max(0, Math.floor((at - row.created) / dayMs)), mayHaveGoneOut(machineState(row, store.switches())));
+        titleNamesTheOpening(matches, ...atAgency(input, row)), Math.max(0, Math.floor((at - row.created) / dayMs)), mayHaveGoneOut(machineState(row, store.switches())));
     });
     if (twin) return { duplicateOf: twin.id };
     const relevance = relevanceBps(input.titleBps, input.descriptionBps, input.resumeBps, input.excluded ?? false);
@@ -172,22 +251,29 @@ module impl {
   }
 
   // spec/engine/applications.md, "An earlier application to the same employer holds the opening"
-  function mayDuplicate(store: Store, s: Switches, employer: string, role: string, at: number) {
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+  function mayDuplicate(store: Store, s: Switches, input: AddInput, at: number) {
+    const employer = employerKey(input.employer);
+    const canonical = canonicalUrl(input.url);
     const rows = store.rows.list().filter(row => employerKey(row.employer) === employer);
     const when = (row: OpeningRow) => row.sentAt ?? row.updated;
     const prior = rows.filter(row => mayHaveGoneOut(machineState(row, s)));
-    const recent = prior.filter(row => at - when(row) <= 30 * dayMs);
-    const repeated = prior.filter(row => sameRole(row.role, role));
+    const recent = prior.filter(row => at - when(row) <= 30 * dayMs && countsAtTheEmployer(atAgency(input, row)[0], apart(canonical, row)));
+    const repeated = prior.filter(row => mayBeTheOpeningByTitle(sameRole(row.role, input.role), ...atAgency(input, row), apart(canonical, row)));
+    const sentBefore = repeated.some(row => titleNamesTheOpening(true, ...atAgency(input, row)));
     const withoutRole = recent.filter(row => roleKey(row.role) === "");
     const holding = [...repeated, ...withoutRole, ...(recent.length >= s.employerLimit ? recent : [])];
     const clearedAt = s.cleared[employer];
-    return priorHold(repeated.length > 0, repeated.length > 0, withoutRole.length > 0, recent.length, s.employerLimit,
-      holding.some(row => (row.recordedAt ?? when(row)) > (clearedAt ?? 0)), clearedAt !== undefined);
+    const titleClearedAt = Math.max(0, ...Object.entries(s.cleared).flatMap(([key, clearing]) =>
+      key.startsWith(employer + titled) && sameRole(key.slice((employer + titled).length), input.role) ? [clearing] : []));
+    const liftedAt = (row: OpeningRow) => repeated.includes(row) ? titleClearedAt : clearedAt ?? 0;
+    return priorHold(sentBefore, repeated.length > 0, withoutRole.length > 0, recent.length, s.employerLimit,
+      holding.some(row => (row.recordedAt ?? when(row)) > liftedAt(row)), clearedAt !== undefined);
   }
 
   // spec/engine/applications.md, "Only an application form is filled and clicked"
   function applicationForm(url: string, page: FormPage) {
-    const known = [siteOf(url), siteOf(page.url)].some(host => systems.some(name => host === name || host.endsWith("." + name)));
+    const known = [siteOf(url), siteOf(page.url)].some(onSystem);
     const resume = page.fields.some(field => field.kind === "file" && field.upload === "resume");
     const asks = (pattern: RegExp) => page.fields.some(field => field.kind !== "file" && pattern.test(field.label));
     return isApplicationForm(known, resume, asks(/\bname\b/iu) && asks(/\be-?mail\b/iu), page.hasSubmit);
@@ -216,12 +302,19 @@ module impl {
     // spec/engine/applications.md, "An employer the owner never applies to, or a posting that pays below the floor, is turned away"
     const away = turnAway(w, productId, input);
     if (away) return { op: "add" as const, added: false, skipped: away };
-    const reading = deps?.site && deps.planner ? await (async () => {
+    // spec/engine/applications.md, "A staffing agency's opening is the owner's until the owner hands that agency to the agents"
+    const agencys = () => !!input.agency && !(store.switches().agencies ?? []).some(name => employerKey(name) === employerKey(input.agency ?? ""));
+    // spec/engine/applications.md, "A staffing agency's pages are read few at a time, at its site's pace, and a posting is never read twice"
+    // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+    const linkStop = accountStop(store, input, deps?.site);
+    const reading = deps?.site && deps.planner && !agencys() && !linkStop ? await (async () => {
       const page = await deps.site?.read(input.url);
       requireThat(page && deps.planner, "Read the listing's form");
+      const stop = accountStop(store, input, deps.site, page, walled(page));
+      if (stop) return { ownerOnly: undefined, noForm: false, known: false, stop };
       const plan = deps.planner(page, details(input));
       const owner = ownerReason(input.url, page, plan);
-      return { ownerOnly: owner.why, noForm: owner.noForm, known: plan.missing.length === 0 };
+      return { ownerOnly: owner.why, noForm: owner.noForm, known: plan.missing.length === 0, stop: undefined };
     })() : undefined;
     return w.store.transaction(() => {
       const at = w.now();
@@ -229,14 +322,14 @@ module impl {
       if (!("canonical" in judged)) return { op: "add" as const, added: false, ...judged };
       const s = store.switches();
       const site = siteOf(input.url);
-      const other = input.ownerOnly ?? reading?.ownerOnly ??
+      const stop = linkStop ?? reading?.stop;
+      const other = input.ownerOnly ?? reading?.ownerOnly ?? (stop?.how === "never" ? stop.why : undefined) ??
         (siteNeedsOwner(codesToday(store, site, at)) ? site + " asked for emailed codes three times today" : undefined);
       const { requisition, profile, postedAt, agency, payText } = input;
-      // spec/engine/applications.md, "A staffing agency's opening is the owner's until the owner hands that agency to the agents"
-      const handedOver = !!agency && (s.agencies ?? []).some(name => employerKey(name) === employerKey(agency));
+      const handedOver = !!agency && !agencys();
       const onlyOwner = onlyOwnerAtDiscovery(other !== undefined, !!agency, handedOver);
       const why = other ?? (onlyOwner ? "the staffing agency " + agency + " applies through the owner until the owner hands it to the agents" : undefined);
-      const maybe = mayDuplicate(store, s, employerKey(input.employer), input.role, at);
+      const maybe = mayDuplicate(store, s, input, at);
       const noForm = heldOnlyForWantOfAForm(reading?.noForm ?? false, input.ownerOnly !== undefined || (!!agency && !handedOver));
       const next = step(machineState(undefined, s, store.operational()),
         { type: "discover", onlyOwner, maybeDuplicate: maybe, known: reading?.known ?? false, noForm });
@@ -244,10 +337,11 @@ module impl {
         id: input.id, kind: input.kind, url: input.url, employer: input.employer, role: input.role, source: input.source,
         ...(requisition ? { requisition } : {}), ...(profile ? { profile } : {}), ...(postedAt === undefined ? {} : { postedAt }),
         ...(agency ? { agency } : {}), ...(payText ? { payText } : {}),
-        canonical: judged.canonical, relevance: judged.relevance, state: ownState(next),
-        ...(why ? { reason: brief("Only the owner can send this: " + why) } : {}), created: at, updated: at,
+        canonical: judged.canonical, relevance: judged.relevance, state: ownState(next), ...(stop ? { account: stop.kind } : {}),
+        ...(why ? { reason: brief((maybe ? mayRepeat(input.employer) + ". " : "") + "Only the owner can send this: " + why) } : stop ? { reason: brief(stop.why) } : {}), created: at, updated: at,
       }), at, "discover");
-      return { op: "add" as const, added: true, id: input.id, relevance: judged.relevance, ownerOnly: why ?? null, possibleDuplicate: maybe, backed: next.backed };
+      return { op: "add" as const, added: true, id: input.id, relevance: judged.relevance, ownerOnly: why ?? null, possibleDuplicate: maybe, backed: next.backed,
+        ...(stop && !why ? { waitsFor: stop.why } : {}) };
     });
   }
 
@@ -266,6 +360,25 @@ module impl {
     });
   }
 
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+  const mayRepeat = (employer: string) => "May be the application on record at " + employer;
+  const onSystem = (host: string) => systems.some(name => host === name || host.endsWith("." + name));
+  const agencyPostings = (titled: readonly OpeningRow[]) => titled.filter(item => linked(item) && item.agency);
+
+  function suspect(store: Store, rows: readonly OpeningRow[], at: number) {
+    for (const row of rows) {
+      if (!canSuspectDuplicate(machineState(row, store.switches(), store.operational()))) continue;
+      move(store, row.id, { type: "suspectDuplicate" }, at, row.state.stage === "Submitting" || row.state.stage === "Uncertain" ? {} :
+        { reason: brief(mayRepeat(row.employer) + (row.state.stage === "ForOwner" && row.reason ? ". " + row.reason : "")) });
+    }
+  }
+
+  function suspectSamePosting(store: Store, sent: OpeningRow, at: number) {
+    const employer = employerKey(sent.employer);
+    suspect(store, store.rows.list().filter(item => item.id !== sent.id && linked(item) && employerKey(item.employer) === employer &&
+      (item.agency !== undefined || atAgency(sent, item).some(Boolean)) && mayBeTheOpeningByTitle(sameRole(item.role, sent.role), ...atAgency(sent, item), apart(sent.canonical, item))), at);
+  }
+
   // spec/engine/applications.md, "Reporting an application puts it on record and ends an agent's work on it"
   function record(store: Store, at: number, entry: Elsewhere, how: string) {
     const rows = store.rows.list();
@@ -275,11 +388,18 @@ module impl {
     let row = entry.id ? store.rows.find(entry.id) : undefined;
     if (entry.id && !row) throw new OpeningRefusal("Unknown opening " + entry.id);
     row ??= canonical ? rows.find(item => sameLink(item, canonical)) : undefined;
-    row ??= entry.employer && entry.role ? rows
-      .filter(item => employerKey(item.employer) === employer && sameRole(item.role, role))
-      .sort((a, b) => Number(a.state.sent > 0) - Number(b.state.sent > 0) || b.created - a.created).at(0) : undefined;
+    // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+    const known = canonical && agencyOf(canonical);
+    const named = { employer: entry.employer ?? "", ...(known ? { agency: known } : {}) };
+    const titled = !row && entry.employer && entry.role ? rows.filter(item => employerKey(item.employer) === employer && (!known || linked(item)) &&
+      mayBeTheOpeningByTitle(sameRole(item.role, role), ...atAgency(named, item), apart(canonical, item))) : [];
+    const mayBe = agencyPostings(titled);
+    const agency = known ?? mayBe.find(item => !canonical || (siteOf(item.url) === siteOf(canonical) && !onSystem(siteOf(canonical))))?.agency;
+    row ??= titled.filter(item => !mayBe.includes(item))
+      .sort((a, b) => Number(a.state.sent > 0) - Number(b.state.sent > 0) || b.created - a.created).at(0);
     const sentAt = Math.min(entry.appliedAt ?? at, at);
     const reason = "Applied elsewhere (" + how + ")";
+    if (canonical || !row || how !== "history import") suspect(store, mayBe, at);
     if (row) {
       const stage = row.state.stage;
       if (isOnRecord(stage)) return { id: row.id, recorded: false, created: false, stage };
@@ -287,6 +407,7 @@ module impl {
         return { id: row.id, recorded: false, created: false, stage, reason: "An agent's click is under way or unsettled: settle it instead" };
       }
       const moved = move(store, row.id, { type: "reportExternal" }, at, { sentAt, sentBy: "owner", reason });
+      suspectSamePosting(store, moved, at);
       return { id: row.id, recorded: true, created: false, stage: moved.state.stage };
     }
     requireThat(entry.employer && entry.role, "Name the employer and the role of an application made elsewhere");
@@ -297,7 +418,7 @@ module impl {
     const next = step(found, { type: "reportExternal" });
     store.rows.put(key, parse(opening, {
       id: key, kind: entry.kind ?? "job", url: entry.url ?? link, canonical: link, employer: entry.employer, role: entry.role,
-      source: how, relevance: 0, state: ownState(next), reason, sentAt, recordedAt: at, sentBy: "owner", created: at, updated: at,
+      ...(agency ? { agency } : {}), source: how, relevance: 0, state: ownState(next), reason, sentAt, recordedAt: at, sentBy: "owner", created: at, updated: at,
     }), at, "reportExternal");
     return { id: key, recorded: true, created: true, stage: next.stage };
   }
@@ -502,12 +623,23 @@ module impl {
     // spec/engine/applications.md, "What only the owner can send is reserved for the owner and never clicked"
     if (claimed.state.ownerOnly) return done(act({ type: "reserveForOwner", needsOwnerNow: false, noForm: false }, { reason: claimed.reason ?? "Only the owner can send this" }));
     // spec/engine/applications.md, "A possible duplicate is set aside and nothing is typed"
-    if (claimed.state.possibleDuplicate && !claimed.state.cleared) {
-      return done(act({ type: "holdDuplicate" }, { reason: "May repeat an application on record at " + claimed.employer }));
-    }
+    const holding = (at: number) =>
+      move(store, claimed.id, { type: "holdDuplicate" }, at, { reason: "May repeat an application on record at " + claimed.employer });
+    if (claimed.state.possibleDuplicate && !claimed.state.cleared) return done(preparing(holding));
+    // spec/engine/applications.md, "The workspace's browser is open in one window or run at a time"
+    const gaveUp = (error: unknown, why: string) => done(preparing((at, row) => error instanceof AccountBrowserUnavailable
+      ? move(store, claimed.id, { type: "processStops" }, at, { reason: error.message })
+      : failed(store, row, at, why + errorText(error))));
+    // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+    const stopped = (form?: Reached, otherReason?: boolean) => accountStop(store, claimed, site, form, otherReason);
+    const held = (stop: AccountStop, at: number) =>
+      move(store, claimed.id, holdFor(stop), at, { failures: 0, account: stop.kind, reason: stop.why });
+    const linkStop = stopped();
+    if (linkStop) return done(preparing(at => held(linkStop, at)));
     let page: FormPage;
-    try { page = await site.read(claimed.url); }
-    catch (error) { return done(preparing((at, row) => failed(store, row, at, "Could not read the form: " + errorText(error)))); }
+    try { page = await site.read(claimed.url); } catch (error) { return gaveUp(error, "Could not read the form: "); }
+    const readStop = stopped(page, walled(page));
+    if (readStop) return done(preparing(at => held(readStop, at)));
     const plan = planner(page, details(claimed));
     const owner = ownerReason(claimed.url, page, plan);
     if (owner.why) return done(act({ type: "reserveForOwner", needsOwnerNow: true, noForm: owner.noForm }, { failures: 0, reason: "The form now needs the owner: " + owner.why }));
@@ -522,6 +654,7 @@ module impl {
     // spec/engine/applications.md, "A prepared application that may not be sent now rests as ready"
     const resting = (row: OpeningRow, at: number) => {
       const state = machineState(row, store.switches(), store.operational());
+      if (canHoldDuplicate(state)) return holding(at);
       return mayBeSentNow(state) ? undefined : move(store, row.id, { type: "rest" }, at, { ...pay, failures: 0, reason: whyResting(state, w.simulated) });
     };
     const backed = preparing((at, row) => {
@@ -531,9 +664,11 @@ module impl {
     if (backed.state.stage !== "Preparing") return done(backed);
     // spec/engine/applications.md, "The click is made only on a prepared application that may be sent now, and nothing else is asked"
     let prepared: Prepared;
-    try { prepared = await site.fill(claimed.url, plan.values); }
-    catch (error) { return done(preparing((at, row) => failed(store, row, at, "Nothing was sent: could not fill the form: " + errorText(error)))); }
+    try { prepared = await site.fill(claimed.url, plan.values, kind => kindOpen(store, kind)); }
+    catch (error) { return gaveUp(error, "Nothing was sent: could not fill the form: "); }
     try {
+      const fillStop = stopped(prepared, walled(prepared));
+      if (fillStop) return done(preparing(at => held(fillStop, at)));
       if (prepared.ownerOnly) {
         return done(act({ type: "reserveForOwner", needsOwnerNow: true, noForm: prepared.ownerOnly === noApplicationForm },
           { failures: 0, reason: "The form now needs the owner: " + prepared.ownerOnly }));
@@ -543,9 +678,12 @@ module impl {
       const answers = answersOf(page, prepared.shown);
       const ready = within(at => {
         const row = store.rows.get(claimed.id);
+        const takenBack = row.state.stage === "Preparing" ? stopped(prepared) : undefined;
+        if (takenBack) return { row: held(takenBack, at), clicked: false as const };
         const rested = row.state.stage === "Preparing" ? resting(row, at) : row;
         if (rested) return { row: rested, clicked: false as const };
         const state = machineState(row, store.switches(), store.operational());
+        suspectSamePosting(store, row, at);
         return { row: move(store, row.id, { type: "clickSubmit" }, at, { ...pay, failures: 0, evidence: { answers }, reason: null }),
           clicked: true as const, rehearsal: !realSiteClickAllowed(w.simulated, state.live) };
       });
@@ -614,7 +752,7 @@ module impl {
   }
 
   // spec/engine/applications.md, "What only the owner can send is reserved for the owner and never clicked"
-  async function prefill(store: Store, key: string, deps?: Deps) {
+  async function prefill(store: Store, key: string, owner: boolean, keep: (account: SiteKind) => void, deps?: Deps) {
     const site = deps?.site;
     const planner = deps?.planner;
     requireThat(site && planner, "A prefill needs a form site and a planner");
@@ -622,12 +760,30 @@ module impl {
     if (!row) throw new OpeningRefusal("Unknown opening " + key);
     requireThat(queuedHere(row.kind === "gig"), "Send a gig proposal with the gigs command: nothing is typed into it here");
     requireThat(prefillable(row.state.stage, false, true), "Prefill only an opening held for the owner or waiting on an answer");
+    // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+    const notThere = (kind: SiteKind | undefined) => requireThat(kind !== "linkedin", "Apply on LinkedIn yourself: no form there is opened or filled for you");
+    const barred = (form?: FormPage) => {
+      const stop = owner ? undefined : accountStop(store, row, site, form);
+      requireThat(!stop, stop?.why ?? "");
+    };
+    notThere((site.kindOf ?? siteKind)(row.url));
+    barred();
     const page = await site.read(row.url);
+    notThere(page.account);
+    barred(page);
+    // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+    if (page.signIn && page.account) {
+      const kind = page.account;
+      keep(kind);
+      throw new Error("Sign in at " + (siteOf(page.url) || kind) + " yourself: " + (kindOpen(store, kind) ? "" :
+        "hand " + kind + " to the agents with {\"op\":\"switch\",\"accounts\":[" + JSON.stringify(kind) + "]} (the list replaces the last one), ") +
+        "run {\"op\":\"sign-in\",\"id\":\"" + row.id + "\"} at your terminal, close the window, then ask for this again");
+    }
     // spec/engine/applications.md, "Only an application form is filled and clicked"
     requireThat(prefillable(row.state.stage, row.kind === "gig", applicationForm(row.url, page)),
       "The page is not an application form: nothing of the owner's is typed into it");
     const plan = planner(page, details(row));
-    const prepared = await site.fill(row.url, plan.values);
+    const prepared = await site.fill(row.url, plan.values, kind => owner ? kind !== "linkedin" : kindOpen(store, kind));
     try {
       await prepared.hold();
       return { op: "prefill" as const, id: row.id, filled: answersOf(page, prepared.shown), missing: plan.missing, readBack: prepared.readBack,
@@ -635,16 +791,48 @@ module impl {
     } finally { await prepared.close(); }
   }
 
+  // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+  function accountOpening(store: Store, key: string, site?: FormSite) {
+    const row = store.rows.find(key);
+    if (!row) throw new OpeningRefusal("Unknown opening " + key);
+    const stop = accountStop(store, row, site, row.account ? { account: row.account } : {});
+    requireThat(!stop, stop?.why ?? "");
+    return { row, kind: row.account ?? (site?.kindOf ?? siteKind)(row.url) };
+  }
+
+  // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+  async function signIn(store: Store, key: string, deps?: Deps) {
+    const { row, kind } = accountOpening(store, key, deps?.site);
+    const state = machineState(row, store.switches(), store.operational());
+    requireThat(!mayHaveGoneOut(state) && state.stage !== "Closed", "This opening was already sent or closed: " + (row.reason ?? state.stage));
+    requireThat(kind, "This opening's form is not on a kind of account site");
+    requireThat(store.operational(), "The workspace is locked down or the product is paused");
+    requireThat(deps?.site?.signIn, "A sign-in needs the workspace's browser");
+    await deps.site.signIn(row.url, kind);
+    return { op: "sign-in" as const, id: row.id, account: kind,
+      next: state.stage === "Blocked" ? { op: "status" as const } : { op: state.stage !== "ForOwner" || canSignedIn(state) ? "signed-in" as const : "prefill" as const,
+        id: row.id } };
+  }
+
+  // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+  async function linkedInSignIn(store: Store, deps?: Deps) {
+    requireThat(readsLinkedIn(store.switches()), "Turn LinkedIn reading on before you sign in for it");
+    requireThat(store.operational(), "The workspace is locked down or the product is paused");
+    requireThat(deps?.site?.signIn, "A sign-in needs the workspace's browser");
+    await deps.site.signIn(linkedInHome + "/login", "linkedin");
+    return { op: "sign-in" as const, site: "linkedin" as const };
+  }
+
   const receipt = /thank(s| you) for (applying|your application|your interest)|application (received|submitted|confirmation)|we('ve| have) received your application|received your application/iu;
   const declined = new RegExp("(?:" + [
     /(?:mov|proceed|go|continu)(?:e|ing)? (?:forward |ahead |on )?with (?:other|another|(?:a )?different|(?:a )?more [\w-]+|(?:a )?(?:better|stronger))(?: [\w-]+){0,2} (?:candidate|applicant)/,
     /(?:decided|chosen|chose|elected|opted) to (?:(?:move forward|proceed) with|pursue) (?:other|another|a different|candidates)/,
-    /(?:(?<!\bdo |\bdoes )\bnot|\bcannot|\bunable|\b(?:won|can|aren)'t)(?: be able| able| going)?(?: to)?(?: be)? (?:mov(?:e|ing) (?:you |your \w+ )?forward|(?:proceed|progress)(?:ing)?(?: with)?(?: you\b| your (?:application|candidacy)| any further| further| at this|$))(?! with (?:(?:every(?:one|body)?|each|most|many|all (?:of (?:the|our|these) |the |our |these )?(?:[\w-]+ )?(?:candidates|applicants|applications))\b|(?:any )?(?:candidates|applicants|applications|anyone|those) (?:who|that|whose|without|requiring|outside|submitted|received)\b)(?!.*\b(?:including|like) you(?:rs(?:elf)?)?\b))/,
-    /\bunfortunately\b[^;]*\b(?:not|unable|cannot|can't|won't)\b[^;]*\b(?:mov(?:e|ing) forward|proceed(?:ing)?) with (?:any )?(?:candidates|applicants)\b/,
-    /\b(?:gone|going|go|went|move|moving|moved) in (?:another|a different) direction\b/,
+    /(?:(?<!\bdo |\bdoes )\bnot|\bcannot|\bunable|\b(?:won|can|aren)'t)(?: be able| able| going)?(?: to)?(?: be)? (?:mov(?:e|ing) (?:you |your \w+ )?forward|(?:proceed|progress)(?:ing)?(?: with)?(?: you\b| your (?:application|candidacy)| any further| further| at this|$))(?! with (?:(?:every(?:one|body)?|each|most|many|all (?:of (?:the|our|these) |the |our |these )?(?:[\w-]+ )?(?:candidates|applicants|applications))\b)(?!.*\b(?:including|like) you(?:rs(?:elf)?)?\b))/,
+    /\b(?:unfortunately|regrettably|sorry)\b[^;]*\b(?:not|unable|cannot|can't|won't)\b[^;]*\b(?:mov(?:e|ing) forward|proceed(?:ing)?) with (?:everyone|everybody|(?:any |all |every |each |most |many )?(?:of (?:the|our) |the |our )?(?:candidate|applicant|application)s?)\b/,
+    /\b(?:we(?:'ve|'re| have| are| will be| went| decided to| (?:have|'ve) decided to)?|(?:decided|chosen|chose|elected|opted) to) ?(?:gone|going|go|went|move|moving|moved)? ?in (?:another|a different) direction\b/,
     /no longer (?:being |under )?consider(?:ed|ation)/,
     /(?:position|role|job|vacancy) has (?:now |already |since )?been filled/,
-    /\b(?:you|application|candidacy) (?:was|were|are|is|has|have)(?: not|n't)(?: been)? (?:selected|chosen|shortlisted|successful)/,
+    /\b(?:you|application|candidacy) (?:was|were|are|is|has|have)(?: not|n't)(?: been)? (?:selected|chosen|shortlisted|successful)\b/,
   ].map(({ source }) => source).join("|") + ")(?!(?:(?![,;]| and | but ).)*(?:,? (?:until|unless)| (?:without|before|if|yet))\\b)", "iu");
   const supposed = new RegExp([
     /\b(?:if|in case|in the event|assuming|unless|until|should (?:you|we|your|the))\b/,
@@ -674,7 +862,7 @@ module impl {
     const turnedDown = text.replaceAll("\u2019", "'").replace(/\?(?=\s+(?:that|this) means\b)/giu, "").split(/[.!?]|\n\s*\n/u).map(sentence => sentence.replace(/\s+/gu, " ")).some(sentence => {
       const at = sentence.search(declined);
       const before = sentence.slice(0, at), refusal = sentence.slice(at);
-      return at >= 0 && !supposed.test(before) && !(inability.test(refusal) && lacking.test(before)) && !(/ has [\w ]*been filled/iu.test(refusal) && afterFilling.test(before));
+      return at >= 0 && !supposed.test(before) && !(inability.test(refusal) && lacking.test(before) && !/\b(?:unfortunately|regrettably|sorry)\b/iu.test(before)) && !(/ has [\w ]*been filled/iu.test(refusal) && afterFilling.test(before));
     });
     if (turnedDown) return "rejection";
     return receipt.test(text) ? "confirmation" : mailClasses.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
@@ -746,7 +934,9 @@ module impl {
     const action = replyAction(machineState(row, store.switches()), kind === "rejection");
     const sent: Change = isOnRecord(row.state.stage) ? {} : { sentAt: at, sentBy: "owner" };
     if (action === "keep") return store.rows.put(row.id, { ...row, outcome: kind, updated: at }, at, kind);
-    return move(store, row.id, { type: action === "employerConfirms" ? "employerConfirms" : "reportExternal" }, at, { ...sent, outcome: kind, reason: "A " + kind + " " + how });
+    const moved = move(store, row.id, { type: action === "employerConfirms" ? "employerConfirms" : "reportExternal" }, at, { ...sent, outcome: kind, reason: "A " + kind + " " + how });
+    if (!isOnRecord(row.state.stage)) suspectSamePosting(store, moved, at);
+    return moved;
   }
 
   // spec/engine/applications.md, "A reply in the inbox moves only the application it names"
@@ -777,7 +967,12 @@ module impl {
       const best = scored.find(candidate => mailMatchesAmong(...candidate.flags,
         scored.some(other => other.naming !== undefined && !(onlyRole && candidate.roleNamed && other === candidate))));
       if (!best) return { kind, matched: null, score: scored.at(0)?.score ?? 0 };
-      return { kind, matched: best.row.id, score: best.score, stage: reply(store, best.row, kind, at, "arrived by mail").state.stage };
+      // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+      const { employer, role } = best.row;
+      const mayMean = best.flags[3] || isOnRecord(best.row.state.stage) ? [] : agencyPostings(store.rows.list()
+        .filter(other => employerKey(other.employer) === employerKey(employer) && sameRole(other.role, role)));
+      const row = mayMean.some(other => other.id === best.row.id) ? store.rows.get(record(store, at, { employer, role }, "by mail").id) : best.row;
+      return { kind, matched: row.id, score: best.score, stage: reply(store, row, kind, at, "arrived by mail").state.stage };
     });
   }
 
@@ -792,9 +987,11 @@ module impl {
       ...(row.sentAt === undefined ? {} : { sentAt: row.sentAt }), ...(row.outcome ? { outcome: row.outcome } : {}),
       ...(row.evidence ? { evidence: row.evidence } : {}),
     }));
+    const last = store.linkedIn();
     const count = (keys: readonly string[]) => Object.fromEntries([...new Set(keys)].map(k => [k, keys.filter(x => x === k).length]));
     return {
       op: "status" as const, switches: s, openings,
+      linkedIn: { reads: readsLinkedIn(s), ...(last ? { lastRead: last.at, ended: last.ended } : {}) },
       byReach: count(openings.map(row => row.reach)),
       bySentBy: count(rows.flatMap(row => row.sentBy ? [row.sentBy] : [])),
       waiting: rows.filter(row => waiting.includes(row.state.stage)).map(row => ({ id: row.id, stage: row.state.stage, reason: row.reason ?? null })),
@@ -854,6 +1051,8 @@ module impl {
       op: "add", id: listingId(source, board, posting.id), kind: "job", url: posting.url,
       employer: plain(posting.employer), role: plain(posting.role), source: source + (board ? "/" + board : ""),
       ...(Number.isFinite(postedAt) && postedAt >= 0 ? { postedAt } : {}), ...(posting.payText && plain(posting.payText) ? { payText: plain(posting.payText) } : {}),
+      ...(posting.agency ? { agency: posting.agency } : {}), ...(posting.requisition ? { requisition: posting.requisition } : {}),
+      ...(posting.ownerOnly ? { ownerOnly: posting.ownerOnly } : {}),
       titleBps: wantedBps(wanted, names(posting.role)), descriptionBps: wantedBps(wanted, names(posting.description)), resumeBps: 0,
       minimum: scheduledMinimum(wanted, plan.minimum),
     });
@@ -880,10 +1079,11 @@ module impl {
       const where = { source, ...(board ? { board } : {}) };
       const list = fingerprint([source, board ?? "", w.simulated]);
       let reading: Awaited<ReturnType<typeof openingsCommand>>;
-      try { reading = await openingsCommand(w, productId, { op: "read", ...where, intent: "public-read" }, store.listed(list)); }
+      try { reading = await openingsCommand(w, productId, { op: "read", ...where, intent: "public-read" }, deps.site, store.listed(list)); }
       catch (error) { read.push({ ...where, error: brief(error instanceof Error ? error.message : String(error)) }); continue; }
       if (reading.op !== "read") continue;
-      read.push({ ...where, postings: reading.postings.length, complete: reading.complete, errors: reading.errors.length });
+      read.push({ ...where, postings: reading.postings.length, complete: reading.complete, errors: reading.errors.length,
+        ...(reading.unread ? { unread: reading.unread } : {}), ...(reading.note ? { note: reading.note } : {}) });
       // spec/engine/applications.md, "A posting taken off its board, or whose form cannot be read three runs in a row, is closed"
       w.store.transaction(() => {
         const held: string[] = [];
@@ -924,24 +1124,25 @@ module impl {
       return lookAlikeForm((await service).origin, url);
     };
     return {
+      ...(site.kindOf ? { kindOf: site.kindOf } : {}), ...(site.signIn ? { signIn: site.signIn } : {}), ...(site.look ? { look: site.look } : {}),
       read: async url => site.read(await local(url)),
-      fill: async (url, values) => site.fill(await local(url), values),
+      fill: async (url, values, mayType) => site.fill(await local(url), values, mayType),
       close: async () => { try { await site.close(); } finally { await (await service)?.close(); } },
     };
   }
 
   // spec/engine/applications.md, "Story: Submit only when everything allows it"
-  export async function applyCommand(w: Workspace, productId: string, value: unknown) {
-    const owner = typeof value === "object" && value !== null && "op" in value && value.op === "prefill";
-    const browser = browserFormSite({ live: !w.simulated, headless: w.simulated || !owner });
+  export async function applyCommand(w: Workspace, productId: string, value: unknown, channel: "terminal" | "agent" = "agent") {
+    const owner = typeof value === "object" && value !== null && "op" in value && (value.op === "prefill" || value.op === "sign-in");
+    const browser = browserFormSite({ live: !w.simulated, headless: w.simulated || !owner, accounts: accountBrowser(w, productId) });
     const site = w.simulated ? rehearsalSite(browser) : browser;
-    try { return await applications(w, productId, value, { site, planner: planner(w, productId) }); } finally { await site.close(); }
+    try { return await applications(w, productId, value, { site, planner: planner(w, productId), terminal: channel === "terminal" }); } finally { await site.close(); }
   }
 
   // spec/engine/applications.md, "The switches are the owner's"
-  function switches(w: Workspace, store: Store, input: typeof switchInput.Type, at: number) {
-    requireThat(input.live !== undefined || input.pause !== undefined || input.limit !== undefined || input.agencies !== undefined,
-      "Turn the live switch or the pause, set the daily limit or hand agencies to the agents");
+  function switches(w: Workspace, store: Store, input: typeof switchInput.Type, at: number, owner = false) {
+    requireThat(input.live !== undefined || input.pause !== undefined || input.limit !== undefined || input.agencies !== undefined || input.accounts !== undefined ||
+      input.linkedin !== undefined, "Turn the live switch, the pause or LinkedIn reading, set the daily limit or hand agencies or kinds of account site to the agents");
     // spec/engine/applications.md, "No more sends count toward a day than its limit, and the count starts again at midnight"
     if (input.limit !== undefined) moveAll(store, { type: "setLimit", limit: input.limit }, at);
     if (input.live !== undefined) moveAll(store, { type: input.live ? "turnLiveOn" : "turnLiveOff" }, at);
@@ -950,6 +1151,19 @@ module impl {
     if (input.agencies !== undefined) {
       const before = store.switches();
       store.setSwitches({ ...before, agencies: [...new Set(input.agencies)] }, at, "agencies");
+    }
+    // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+    if (input.accounts !== undefined) {
+      const before = store.switches();
+      requireThat(mayChangeAccounts(owner, input.accounts.some(kind => !(before.accounts ?? []).includes(kind))),
+        "Only the owner, at a terminal, hands a kind of account site to the agents");
+      store.setSwitches({ ...before, accounts: [...new Set(input.accounts)] }, at, "accounts");
+    }
+    // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+    if (input.linkedin !== undefined) {
+      const on = input.linkedin !== false;
+      requireThat(mayChangeLinkedInReading(owner, input.linkedin === linkedInRisk, on), "Only the owner, at a terminal, turns LinkedIn reading on");
+      store.setSwitches({ ...store.switches(), linkedIn: on }, at, "linkedin");
     }
     return switchesNow(w, store);
   }
@@ -978,10 +1192,14 @@ module impl {
     const input = parseOp("apply", request, value);
     const store = storeOf(w, productId);
     const write = <T>(change: (at: number) => T) => w.store.transaction(() => change(w.now()));
+    // spec/engine/acquisition.md, "Only the workspace operator at a terminal acts as the owner"
+    const operator = w.meta.get("clock").principal;
+    const owner = actorIsOwner(true, !!operator && operator === w.store.principal, deps?.terminal ?? false);
+    if (input.op === "sign-in" || input.op === "signed-in") requireThat(owner, "Only the owner, at a terminal, signs in at a site");
     write(at => rollDay(store, at));
     switch (input.op) {
       case "add": return add(w, productId, store, input, deps);
-      case "switch": return write(at => switches(w, store, input, at));
+      case "switch": return write(at => switches(w, store, input, at, owner));
       case "history": return write(at => "none" in input ? declareNone(store, at) : history(store, at, input.csv));
       case "report": return write(at => {
         return { op: "report" as const, ...record(store, at, input, input.by === "browser" ? "a browser session" : "by the owner") };
@@ -1011,11 +1229,12 @@ module impl {
       case "requeue": return write(at => {
         const row = move(store, input.id, { type: "requeue" }, at, { reason: null });
         const s = store.switches();
-        store.setSwitches({ ...s, cleared: { ...s.cleared, [employerKey(row.employer)]: at } }, at, "cleared");
+        store.setSwitches({ ...s, cleared: { ...s.cleared, [employerKey(row.employer)]: at, [titleCleared(row)]: at } }, at, "cleared");
         return { op: "requeue" as const, id: row.id, stage: row.state.stage };
       });
       case "finish": return write(at => {
         const row = move(store, input.id, { type: "finishByHand" }, at, { sentAt: at, sentBy: "owner", reason: "Finished by the owner" });
+        suspectSamePosting(store, row, at);
         return { op: "finish" as const, id: row.id, stage: row.state.stage };
       });
       // spec/engine/applications.md, "A posting taken off its board, or whose form cannot be read three runs in a row, is closed"
@@ -1023,7 +1242,24 @@ module impl {
         const row = move(store, input.id, { type: "reopenPosting" }, at, { failures: 0, reason: null });
         return { op: "reopen" as const, id: row.id, stage: row.state.stage };
       });
-      case "prefill": return prefill(store, input.id, deps);
+      case "prefill": return prefill(store, input.id, owner, account => {
+        write(at => store.rows.put(input.id, { ...store.rows.get(input.id), account }, at, "account site"));
+      }, deps);
+      // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+      case "sign-in": return "site" in input ? linkedInSignIn(store, deps) : signIn(store, input.id, deps);
+      case "signed-in": return write(at => {
+        const opened = accountOpening(store, input.id, deps?.site);
+        const stage = opened.row.state.stage;
+        if (opened.kind && (stage === "Queued" || stage === "Ready" || stage === "NeedsAnswers")) {
+          if (stage === "Queued" && !opened.row.state.ownerOnly && !opened.row.state.possibleDuplicate) {
+            const { reason: _, ...rest } = opened.row;
+            store.rows.put(rest.id, { ...rest, failures: 0, updated: at }, at, "signed in before a run");
+          }
+          return { op: "signed-in" as const, id: input.id, stage };
+        }
+        const row = move(store, input.id, { type: "signedIn" }, at, { failures: 0, reason: null });
+        return { op: "signed-in" as const, id: row.id, stage: row.state.stage };
+      });
       case "answered": return write(at => {
         const row = move(store, input.id, { type: "answer" }, at, { reason: null });
         return { op: "answered" as const, id: row.id, stage: row.state.stage };
@@ -1041,4 +1277,4 @@ module impl {
   }
 }
 
-export { applications, applyCommand, openingEvent, setDailyLimit, takeEmployerForm, type Deps } from impl;
+export { accountBrowser, applications, applyCommand, openingEvent, setDailyLimit, takeEmployerForm, type Deps } from impl;

@@ -1,0 +1,66 @@
+// spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+module impl {
+  import { linkedInReadingEnds } from "../gen/engine__applications.ts";
+  import { siteKind } from "./form-site.vibe";
+
+  export const linkedInHome = "https://www.linkedin.com";
+  export const linkedInRisk = "LINKEDIN TERMS DO NOT ALLOW AUTOMATED READING AND THE RISK TO MY ACCOUNT IS MINE";
+
+  export type LinkedInPage = {
+    title: string; employer: string; location: string; description: string; data: string; words: string;
+    easy: boolean; closed: boolean; password: boolean; challenge: boolean; addresses: string[]; ids: string[];
+  };
+
+  export function linkedInPage(): LinkedInPage {
+    const text = (e: Element | null | undefined) => (e?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const shows = (e: Element) => {
+      const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+      return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none";
+    };
+    const says = (e: Element, pattern: RegExp) => pattern.test(text(e)) || pattern.test((e.getAttribute("aria-label") ?? "").trim());
+    const main = document.querySelector<HTMLElement>("main") ?? document.body;
+    const named = document.title.replace(/^\(\d+\+?\)\s*/, "").split(" | ").map(part => part.trim());
+    const about = document.querySelector<HTMLElement>('#job-details, [class*="description__text"], [class*="jobs-description"]');
+    const controls = [...main.querySelectorAll("button, a")].filter(shows);
+    return {
+      title: text(main.querySelector("h1")) || (named[0] ?? ""),
+      employer: [...main.querySelectorAll('a[href*="/company/"]')].map(text).find(Boolean) ?? (named.length > 2 ? named[1] : ""),
+      location: [...main.querySelectorAll("span, div")].filter(e => !e.children.length).map(text)
+        .find(t => t.length > 2 && t.length < 70 && (/\b(remote|hybrid|on-site)\b|united states/i.test(t) || /, [A-Z]{2}\b/.test(t))) ?? "",
+      description: about?.innerText ?? "",
+      data: [...document.querySelectorAll('script[type="application/ld+json"]')].map(e => e.outerHTML).join(""),
+      words: document.body.innerText.slice(0, 3000),
+      easy: controls.some(e => says(e, /^easy apply\b/i)),
+      closed: /no longer accepting applications/i.test(main.innerText),
+      password: [...document.querySelectorAll('input[type="password"]')].some(shows),
+      challenge: [...document.querySelectorAll('iframe[src*="captcha"], iframe[src*="challenge"]')].some(shows),
+      addresses: [
+        ...controls.flatMap(e => e instanceof HTMLAnchorElement && says(e, /^apply\b/i) ? [e.href] : []),
+        ...(document.querySelector("code#applyUrl")?.innerHTML.match(/https?:\/\/[^\s"'<>]+/g) ?? []),
+      ],
+      ids: [...new Set([...document.querySelectorAll('a[href*="/jobs/view/"], [data-job-id], [data-occludable-job-id]')].flatMap(e =>
+        [e.getAttribute("data-job-id"), e.getAttribute("data-occludable-job-id"),
+          e instanceof HTMLAnchorElement ? /\/jobs\/view\/(?:[^/?#]*-)?(\d{6,})/.exec(e.href)?.[1] : undefined]
+          .find(id => /^\d{6,20}$/.test(id ?? "")) ?? []))],
+    };
+  }
+
+  const asksForAPerson = /security verification|quick security check|unusual activity|verify (that )?you.?re (a )?human|are you a robot/iu;
+
+  export function linkedInEnds(path: string, page: LinkedInPage) {
+    const holdsPostings = page.description !== "" || page.data !== "" || page.ids.length > 0;
+    return linkedInReadingEnds(/^\/checkpoint\b/iu.test(path) || page.challenge || (!holdsPostings && asksForAPerson.test(page.words)),
+      /^\/(authwall|login|signup|uas\/|m\/login)/iu.test(path) || page.password);
+  }
+
+  export function employersForm(addresses: readonly string[]) {
+    for (const address of addresses) {
+      const link = URL.parse(address.replaceAll("&amp;", "&"));
+      const form = link && siteKind(link.href) === "linkedin" ? URL.parse(link.searchParams.get("url") ?? "") : link;
+      if (form?.protocol === "https:" && !form.username && !form.password && siteKind(form.href) !== "linkedin") return form.href;
+    }
+    return undefined;
+  }
+}
+
+export { employersForm, linkedInEnds, linkedInHome, linkedInPage, linkedInRisk, type LinkedInPage } from impl;

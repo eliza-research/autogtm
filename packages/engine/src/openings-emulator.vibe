@@ -1,0 +1,79 @@
+// spec/engine/applications.md, "Story: Queue an opening once"
+module impl {
+  import { readFileSync } from "node:fs";
+  import { createEmulatorServer, sendBytes, sendHtml, sendJson, sendRedirect } from "vibestack/emulate";
+  import { openingRoutes } from "../../emulators/.shared/emulators/gtm/api/openings-emulator.vibe";
+
+  const field = (value: unknown, key: string): unknown =>
+    value && typeof value === "object" ? Object.entries(value).find(([k]) => k === key)?.[1] : undefined;
+  const list = (value: unknown, key: string): unknown[] => {
+    const found = field(value, key);
+    return Array.isArray(found) ? found : [];
+  };
+
+  const linkedInPage = (html: string) => "<!doctype html><html><head><meta charset=\"utf-8\"><title>Local look-alike</title></head><body><main>" + html +
+    "</main><script>for (const kind of ['click', 'input', 'keydown', 'submit']) document.addEventListener(kind, () => void fetch('/linkedin/touched/' + kind), true);" +
+    "</script></body></html>";
+
+  export async function startOpenings(metaUrl: string) {
+    const json = (name: string): unknown => JSON.parse(readFileSync(new URL("../fixtures/openings/" + name, metaUrl), "utf8"));
+    return await createEmulatorServer({
+      options: { host: "127.0.0.1", port: 0, maxBodyBytes: 4096, maxRequestLog: 50 },
+      createInitial: () => ({ reads: 0 }),
+      onRequest(req, res, ctx) {
+        const path = req.pathname;
+        const query = req.url.searchParams;
+        if (!/^\/(?:aquent|artisan|24seven|onwardsearch|linkedin)\//.test(path)) return openingRoutes(req, res, []);
+        if (req.method !== "GET") return sendJson(res, 405, { error: "Read only" });
+        if (req.headers.authorization || req.headers.cookie) return sendJson(res, 400, { error: "Anonymous requests only" });
+        ctx.getState().reads++;
+        // spec/engine/applications.md, "A staffing agency's pages are read few at a time, at its site's pace, and a posting is never read twice"
+        const agency = /^\/(aquent|artisan|24seven|onwardsearch)(\/.*)$/.exec(path);
+        if (agency) {
+          const [, name, at] = agency;
+          const site = field(json("agencies.json"), name);
+          if (at === "/feeds/jobs-map.xml") {
+            const urls = Object.keys(site ?? {}).map(id => "<url><loc>https://aquent.com/find-work/" + id + "</loc><lastmod>2026-12-16</lastmod></url>").join("");
+            return sendBytes(res, 200, Buffer.from("<?xml version=\"1.0\"?><urlset><url><loc>https://aquent.com/find-work</loc></url>" + urls + "</urlset>"), "application/xml");
+          }
+          const job = /^\/find-work\/(\d+)$/.exec(at)?.[1];
+          if (name === "aquent" && job && field(site, job)) {
+            const posting = JSON.stringify(Object.assign({ "@context": "https://schema.org", "@type": "JobPosting" }, field(site, job)));
+            return sendHtml(res, 200, "<!doctype html><script type=\"application/ld+json\">" + posting + "</script>");
+          }
+          if (at.endsWith("/career-portal/src/app.json")) return sendJson(res, 200, { service: field(site, "service") });
+          if (at === "/rest-services/1abcd2/search/JobOrder") {
+            const orders = list(site, "orders"), start = Number(query.get("start"));
+            return sendJson(res, 200, { total: orders.length, start, count: 2, data: orders.slice(start, start + 2) });
+          }
+          const listing = at === "/jobs/" ? field(field(site, "listings"), query.get("_job_sector") ?? "") :
+            at === "/jobs" ? list(site, "listings")[Number(query.get("page")) - 1] : undefined;
+          if (typeof listing === "string") return sendHtml(res, 200, "<!doctype html><main>" + listing + "</main>");
+          const shown = field(field(site, "pages"), at);
+          const html = field(shown, "html"), redirect = field(shown, "redirect"), status = field(shown, "status");
+          if (typeof html === "string") return sendHtml(res, 200, html);
+          if (typeof redirect === "string") return sendRedirect(res, redirect);
+          return sendJson(res, typeof status === "number" ? status : 404, { error: "No page" });
+        }
+        // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+        const linkedIn = /^\/linkedin(\/.*)$/.exec(path)?.[1];
+        if (linkedIn) {
+          const site = json("linkedin.json"), search = linkedIn === "/jobs/search/";
+          const shown = search ? field(field(site, "searches"), query.get("keywords") ?? "") : field(field(site, "pages"), linkedIn);
+          const redirect = field(shown, "redirect");
+          const many = /^\/jobs\/view\/(20000\d\d)\/$/.exec(linkedIn)?.[1];
+          if (typeof redirect === "string") return sendRedirect(res, "/linkedin" + redirect);
+          const html = typeof shown === "string" ? shown : many ? "<h1>Role " + many + "</h1><a href=\"/company/many\">Many Example</a>" : undefined;
+          return html ? sendHtml(res, 200, linkedInPage(html)) : sendJson(res, 404, { error: "No page" });
+        }
+        return sendJson(res, 404, { error: "Unknown source" });
+      },
+    });
+  }
+}
+
+import { startOpenings } from impl;
+
+export function startOpeningsEmulator() {
+  return startOpenings(import.meta.url);
+}

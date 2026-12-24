@@ -7,6 +7,7 @@ import { analyticsReport } from "./analytics.vibe";
 import { isSuppressed } from "./contacts.vibe";
 import { reserved, summarizeCost } from "./dispatch.vibe";
 import { distributionSource } from "./distribution-check.vibe";
+import { channelName } from "./html-kit.vibe";
 import { fingerprint, parse, requireThat } from "./ledger.vibe";
 import { bookCost, latestPerformance, observedCharge, paidWire, reportingMetrics, reviewedStatement, type Measured } from "./measurements.vibe";
 import { acquisitions } from "./spending.vibe";
@@ -257,16 +258,21 @@ function latestVideo(tables: Tables, rows: Action[], samples: (typeof videoMetri
 }
 
 // spec/engine/index.md, "Story: Freeze and isolate products"
+export const holdNotice = (frozen: boolean, paused: boolean) => frozen ? "Nothing will send until you lift the freeze."
+  : paused ? "Nothing will send until you resume this product." : "";
+export const waitFor = (id: string) => "Wait for " + id + " to finish. It is being delivered now.";
+
+// spec/engine/index.md, "Story: Freeze and isolate products"
 function reservationAlert(row: Action, at: number) {
   return mayReconcile(row.flight?.until ?? 0, at, false, true)
-    ? "Reconcile " + row.packet.id + " before retrying this account"
-    : "Delivery active for " + row.packet.id + ". Wait for the current attempt to finish.";
+    ? "Check whether " + row.packet.id + " already ran before you retry it. Nothing on " + channelName(row.packet.channel) + " has confirmed it yet." : waitFor(row.packet.id);
 }
 
 // spec/engine/index.md, "Story: Measure acquisition"
 export function snapshot(tables: Tables, productId: string, at: number, simulated: boolean) {
   const { brief, paused:localPause } = tables.products.get(productId);
-  const paused = localPause || !!tables.control.find("lockdown")?.locked;
+  const locked = !!tables.control.find("lockdown")?.locked;
+  const paused = localPause || locked;
   const all = tables.actions.list();
   const confirmed = all.filter(row => row.state.phase === "Confirmed");
   const measurement = reportingMetrics(tables);
@@ -293,6 +299,7 @@ export function snapshot(tables: Tables, productId: string, at: number, simulate
     status: account.takeover ? "takeover" : account.suspended ? "suspended" : paused ? "paused" : "ready",
   }));
   const tasks = queue(tables, productId, at).tasks.map(({ title, status, agent }) => ({ title, status, ...(agent ? { agent } : {}) }));
+  const gaps = tasks.filter(task => ["blocked","stale"].includes(task.status));
   const alertRows = all.filter(reserved).map(row => reservationAlert(row, at));
   const analytics = analyticsReport(tables,productId);
   const win = brief.target?.stages.at(-1) ??
@@ -355,8 +362,9 @@ export function snapshot(tables: Tables, productId: string, at: number, simulate
       return [{ actionId: packet.id, label: packet.asset ?? packet.id, channel: packet.channel, views: row.views, watchSeconds: row.watchSeconds ?? null,
         completionBps: row.completions === undefined || !row.views ? null : responseBps(row.completions, row.views) }];
     }),
-    alerts: [...(paused ? ["Emergency pause active"] : []), ...alertRows,
-      ...accounts.filter(account => account.status !== "ready").map(account => account.id + " requires review"),
-      ...tasks.filter(task => ["blocked","stale"].includes(task.status)).map(task => task.title + " needs evidence or replanning")],
+    alerts: [...(paused ? [holdNotice(locked, paused)] : []), ...alertRows,
+      ...accounts.flatMap(({ id, status }) => status === "takeover" ? id + " needs you to pass its sign-in check."
+        : status === "suspended" ? id + " is suspended. Check it with the platform before using it again." : []),
+      ...(gaps.length ? [gaps[0].title + (gaps.length > 1 ? " and " + String(gaps.length - 1) + " more task" + (gaps.length > 2 ? "s" : "") + " need" : " needs") + " evidence or a new plan."] : [])],
   };
 }

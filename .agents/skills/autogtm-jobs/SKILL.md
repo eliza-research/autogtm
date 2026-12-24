@@ -20,7 +20,7 @@ The person is the product. A few well-chosen applications with a real introducti
 
    | Stage | The person does | Then |
    | --- | --- | --- |
-   | `ForOwner` | Sends it on the employer's site | `finish` |
+   | `ForOwner` | Sends it on the employer's site, or signs in when the reason names an account site | `finish`, or `{"op":"sign-in","id":"ID"}` then `{"op":"signed-in","id":"ID"}` |
    | `NeedsAnswers` | Answers the missing fact | `answered` |
    | `Uncertain` | Checks whether it arrived. Never try it again | `settle` |
    | `Blocked` | Compares it with the earlier application | `requeue` only when they differ |
@@ -36,7 +36,7 @@ The person is the product. A few well-chosen applications with a real introducti
 
 ## Switches that belong to the person
 
-The live switch `{"op":"switch","live":"SUBMIT LIVE"}`, the daily limit, the pause, handing over a staffing agency, importing earlier applications, `settle`, `requeue` and `finish`. Never type these for them. Give them the exact command and the `id`.
+The live switch `{"op":"switch","live":"SUBMIT LIVE"}`, the daily limit, the pause, handing over a staffing agency or a kind of account site, turning LinkedIn reading on, signing in at a site, importing earlier applications, `settle`, `requeue` and `finish`. Never type these for them. Give them the exact command and the `id`.
 
 ## Gigs and hiring
 

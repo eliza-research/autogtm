@@ -135,243 +135,201 @@
   }
 }
 
-:root { --gutter: clamp(1rem, 2.2vw, 1.75rem); --space: clamp(1rem, 1.7vw, 1.375rem); --radius-panel: 1rem }
+:root { --gutter: clamp(1.25rem, 2.6vw, 2rem); --space: clamp(1.25rem, 2.4vw, 2rem); --radius-panel: 1rem }
 * { box-sizing: border-box; min-width: 0 }
-body { margin: 0; background: var(--background); color: var(--foreground); font: .9rem/1.5 var(--font-sans); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+body { margin: 0; background: var(--background); color: var(--foreground); font: 1rem/1.6 var(--font-sans); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0 }
 svg { flex: none; display: block }
-code, pre, kbd, samp, .mono { font-family: var(--font-mono) }
-code, pre { font-size: .8rem }
+code, pre, kbd, samp { font-family: var(--font-mono) }
+code, pre { font-size: .875rem }
 [hidden] { display: none !important }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
-[title]:not(a, button, summary, label, select, input) { cursor: help }
-[title][tabindex]:focus { anchor-name: --tip }
-[title][tabindex]:focus::after { content: attr(title); position: fixed; position-anchor: --tip; position-area: top; position-try-fallbacks: flip-block, top span-right, top span-left; z-index: 9; width: max-content; max-width: min(18rem, 90vw); margin-block: .35rem; padding: .3rem .6rem; border-radius: var(--radius); background: var(--foreground); color: var(--background); font: 500 .75rem/1.35 var(--font-sans); letter-spacing: 0; white-space: normal; text-align: left; pointer-events: none }
-.wrap { width: min(73rem, 92%); margin-inline: auto }
+.wrap { width: min(64rem, 100% - 2.5rem); margin-inline: auto }
 header { background: var(--card); border-bottom: 1px solid var(--border) }
-header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1.25rem, 4vw, 4rem); min-height: 4.5rem }
-.brand { display: flex; align-items: center; gap: .5rem; color: inherit; font-size: 1.25rem; font-weight: 760; letter-spacing: -.055em; text-decoration: none }
-.brand svg { color: var(--primary) }
-header nav { display: flex; flex-wrap: wrap; gap: 0 clamp(.875rem, 2.1vw, 2rem) }
-header nav :is(a, button) { display: flex; flex: none; align-items: center; gap: .4rem; min-height: 2.75rem; white-space: nowrap; overflow-wrap: normal; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: .875rem; font-weight: 550; text-decoration: none; cursor: pointer }
-header nav :is(a:hover, [aria-current], [aria-pressed="true"]) { color: var(--primary) }
-header nav [aria-pressed="true"] { box-shadow: inset 0 -2px var(--primary) }
-.sections svg { width: 1.125rem; height: 1.125rem }
-.jump { position: relative; margin-left: auto }
-.jump > summary { display: flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: var(--radius); color: var(--muted-foreground); list-style: none; cursor: pointer }
-.jump > summary::-webkit-details-marker { display: none }
-.jump > summary:hover, .jump[open] > summary { background: var(--accent); color: var(--primary) }
-header .jump nav { position: absolute; top: 100%; right: 0; z-index: 5; display: grid; width: max-content; min-width: 11rem; margin-top: .25rem; padding: .375rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-sm) }
-header .jump nav a { min-height: 2.5rem; padding-inline: .625rem; border-radius: var(--radius); color: var(--foreground) }
-header .jump nav a:hover { background: var(--accent); color: var(--primary) }
-header .jump svg { width: 1.125rem; height: 1.125rem }
-@media (max-width: 48rem) { header .wrap > nav { order: 1; width: 100%; flex-wrap: nowrap; justify-content: space-between; overflow-x: auto; scrollbar-width: none } }
-@media (max-width: 40rem) {
-  .brand { font-size: 1.1rem }
-  .brand svg { width: 1.875rem }
-  .sections a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-  .sections svg { width: 1.25rem; height: 1.25rem }
+header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1.5rem, 4vw, 3rem); min-height: 4rem }
+.brand { display: flex; align-items: center; gap: .5rem; color: inherit; font-size: 1.125rem; font-weight: 700; letter-spacing: -.03em; text-decoration: none }
+.brand svg { width: 1.75rem; height: 1.5rem; color: var(--primary) }
+header nav { display: flex; flex-wrap: wrap; gap: 0 clamp(1.25rem, 2.4vw, 2rem) }
+header nav :is(a, button) { display: flex; flex: none; align-items: center; gap: .4rem; min-height: 2.75rem; white-space: nowrap; overflow-wrap: normal; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: .9375rem; text-decoration: none; cursor: pointer }
+header nav :is(a, button):hover { color: var(--primary) }
+header nav :is([aria-current], [aria-pressed="true"]) { color: var(--foreground); font-weight: 600; box-shadow: inset 0 -2px var(--primary) }
+@media (max-width: 48rem) {
+  header .wrap:has(> nav) { padding-top: .75rem }
+  header .wrap > nav { order: 1; width: 100%; column-gap: 1rem }
+  header nav :is(a, button) { font-size: .875rem }
 }
-footer.to-top { display: flex; justify-content: flex-end; padding-block: .5rem 2rem }
-footer.to-top a { display: flex; align-items: center; min-height: 2.75rem; color: var(--muted-foreground) }
-footer.to-top a:hover { color: var(--primary) }
-@media print { header nav, .jump, footer.to-top { display: none } }
-h1 { font-size: clamp(1.875rem, 3.5vw, 2.5rem); letter-spacing: -.05em; line-height: 1.15; font-weight: 710 }
-h2 { display: flex; align-items: center; gap: .625rem; font-size: 1.0625rem; font-weight: 660; letter-spacing: -.025em }
-h2 svg { width: 1.25rem; height: 1.25rem; color: var(--primary) }
-h3 { font-size: .9375rem; font-weight: 620; letter-spacing: -.02em }
-dt { color: var(--muted-foreground); font-size: .8125rem; font-weight: 500 }
-main { display: grid; gap: var(--space); padding-block: var(--space) }
+@media (max-width: 24rem) { header .wrap > nav { column-gap: .5rem } }
+@media print { header nav { display: none } }
+h1 { font-size: clamp(1.75rem, 3.4vw, 2.25rem); letter-spacing: -.03em; line-height: 1.2; font-weight: 680 }
+h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .625rem; font-size: 1.125rem; line-height: 1.4; font-weight: 640; letter-spacing: -.015em }
+h3 { font-size: 1rem; font-weight: 600; letter-spacing: -.01em }
+dt { color: var(--muted-foreground); font-size: .875rem }
+main { display: grid; gap: var(--space); padding-block: clamp(1.75rem, 4vw, 3rem) }
 section { scroll-margin-top: 1rem }
-.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--shadow-sm) }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel) }
 .panel > h2, .panel > .head { padding: 1.25rem var(--gutter) }
-.head, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem }
-.top > time { display: inline-flex; color: var(--muted-foreground) }
-.top svg { width: 1.125rem; height: 1.125rem }
-.pill { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; padding: .2rem .6rem; white-space: nowrap; overflow-wrap: normal; border-radius: 2rem; background: var(--accent); color: var(--primary); font-size: .78rem; font-weight: 600; letter-spacing: 0 }
-a.pill { justify-content: center; min-width: 1.5rem; min-height: 1.5rem }
-.pill.ok { background: var(--ok-wash); color: var(--ok) }
-.pill.warn { background: var(--warn-wash); color: var(--warn) }
-.pill.bad { background: var(--destructive-wash); color: var(--destructive) }
-.pill.muted { background: var(--muted); color: var(--muted-foreground) }
-:is(.pill, .info, .n) svg { width: 1rem; height: 1rem }
-.dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: currentColor }
-.dot.ok { color: var(--ok) } .dot.warn { color: var(--warn) } .dot.bad { color: var(--destructive) } .dot.active { color: var(--primary) } .dot.muted { color: var(--muted-foreground) }
-.quiet { color: var(--muted-foreground); font-size: .8125rem }
-:is(td, dd, strong, b) > .quiet:only-child { display: inline; margin: 0; font-size: inherit; font-weight: 400 }
-.info { display: inline-flex; color: var(--muted-foreground) }
-.n { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted-foreground); font-weight: 620 }
-.n.on { color: var(--primary) }
-.n.on.ok { color: var(--ok) }
-.n.on.warn { color: var(--warn) }
-.n.on.bad { color: var(--destructive) }
-.n.on.muted { color: var(--muted-foreground) }
-.n.zero { color: var(--muted-foreground); font-weight: 500 }
-.alert { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .75rem 1.25rem; border-radius: var(--radius-panel); background: var(--warn-wash); color: var(--warn); font-weight: 600 }
-.alert.bad { background: var(--destructive-wash); color: var(--destructive) }
-.alert.ok { background: var(--ok-wash); color: var(--ok) }
-.alert > svg { width: 1.25rem; height: 1.25rem }
+.head, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: .375rem 1rem; color: var(--muted-foreground); font-size: .9375rem }
+.top > h1 { flex: 1 1 100%; color: var(--foreground) }
+.lead { max-width: 44rem; font-size: 1.1875rem; line-height: 1.5; font-weight: 500; text-wrap: pretty }
+.lead + .quiet { margin-top: .375rem }
+.top + :has(.lead) { margin-top: calc(.75rem - var(--space)) }
+.quiet { color: var(--muted-foreground); font-size: .875rem }
+:is(td, dd, strong, b) > .quiet:only-child { font-size: inherit; font-weight: 400; letter-spacing: 0 }
+.dot { flex: none; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--primary) }
+.dot.ok { background: var(--ok) } .dot.warn { background: var(--warn) } .dot.bad { background: var(--destructive) } .dot.muted { background: var(--muted-foreground) }
+.state { display: inline-flex; align-items: baseline; gap: .5rem; min-width: min-content; overflow-wrap: break-word }
+.state .dot { translate: 0 -.0625rem }
+.alert { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: 1rem 1.25rem; border-radius: var(--radius-panel); background: var(--warn-wash); color: var(--foreground); font-weight: 500 }
+.alert > svg { width: 1.25rem; height: 1.25rem; color: var(--warn) }
+.alert.bad { background: var(--destructive-wash) } .alert.bad > svg { color: var(--destructive) }
+.alert.ok { background: var(--ok-wash) } .alert.ok > svg { color: var(--ok) }
+.items { padding: 0; list-style: none }
+.items > li { display: grid; gap: .25rem; padding: 1.125rem var(--gutter); border-top: 1px solid var(--border) }
 .embedded body > header { display: none }
-svg.tile-icon { width: 2rem; height: 2rem; padding: .375rem; border-radius: var(--radius); background: var(--accent); color: var(--primary) }
 
-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; text-align: left }
-th, td { border-top: 1px solid var(--border); padding: .75rem .6rem; overflow-wrap: break-word }
-th { background: var(--background); color: var(--muted-foreground); font-size: .75rem; font-weight: 600 }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .9375rem; text-align: left }
+th, td { border-top: 1px solid var(--border); padding: .875rem .75rem; overflow-wrap: break-word; vertical-align: baseline }
+th { color: var(--muted-foreground); font-size: .8125rem; font-weight: 500 }
+td b { font-weight: 600 }
 .scroll { overflow-x: auto; overscroll-behavior-x: contain }
-.scroll > table tr > :first-child { padding-left: var(--gutter) }
-.scroll > table tr > :last-child { padding-right: var(--gutter) }
-.panel:has(table, .queue) { container-type: inline-size }
-:is(td, th) :is(code, .mono) { overflow-wrap: anywhere }
-td[data-label]::before { content: attr(data-label); display: none; margin-bottom: .15rem; color: var(--muted-foreground); font-size: .7rem; font-weight: 600; overflow-wrap: normal }
-.scroll:focus-visible [role="img"][tabindex="-1"] { width: auto; height: auto; background: none; font-size: 0 }
-.scroll:focus-visible [role="img"][tabindex="-1"]::after { content: attr(aria-label); font-size: .75rem; font-weight: 600 }
-.empty { border-top: 1px solid var(--border); padding: 1.25rem var(--gutter); color: var(--muted-foreground); font-size: .8125rem }
-.head .empty { margin-left: auto; padding: 0; border: 0 }
-.measure { display: flex; align-items: center; gap: .8rem }
-.measure .bar { flex-shrink: 1; width: 100%; min-width: 2rem; max-width: clamp(3rem, 8cqi, 6rem); background: var(--accent) }
+:where(.scroll) > table tr > :first-child { padding-left: var(--gutter) }
+:where(.scroll) > table tr > :last-child { padding-right: var(--gutter) }
+:is(.panel, .reference):has(table) { container-type: inline-size }
+:is(td, th) code { overflow-wrap: anywhere }
+td[data-label]::before { content: attr(data-label); display: none; color: var(--muted-foreground); font-size: .8125rem; font-weight: 400; overflow-wrap: normal }
+.measure { display: flex; align-items: center; gap: .75rem }
+.measure .bar { flex-shrink: 1; width: 100%; min-width: 2rem; max-width: 6rem }
 .measure b { flex: none; min-width: 3ch }
-@container (max-width: 60rem) {
-  .scroll > table:not(:has(td[data-label])) tr > :not(:first-child) { padding-inline: .4rem; white-space: nowrap; overflow-wrap: normal }
-  .scroll > table:not(:has(td[data-label])) tr > :first-child { position: sticky; left: 0; z-index: 1; min-width: 7rem; overflow-wrap: break-word }
-  .scroll > table:not(:has(td[data-label])) tr > td:first-child { background: var(--card) }
-  .panel table:has(td[data-label]), .panel table:has(td[data-label]) > tbody { display: block }
-  .panel table:has(td[data-label]) > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .panel table:has(td[data-label]) > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr)); gap: .6rem .75rem; padding-block: .9rem; border-top: 1px solid var(--border) }
-  .scroll > table:has(td[data-label]) > tbody > tr { padding-inline: var(--gutter) }
-  .panel table:has(td[data-label]) > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; background: none; text-align: left }
-  .panel table:has(td[data-label]) > tbody > tr > :first-child { grid-column: 1 / -1 }
-  td[data-label]::before { display: block }
-  .scroll > table:has(td[data-label]) .measure { display: grid; justify-content: start; gap: .35rem }
-  .scroll > table:has(td[data-label]) .measure .bar { order: 1; width: 100%; max-width: 5rem }
+.quiet:empty { display: none }
+@container (max-width: 40rem) {
+  table, table > tbody { display: block }
+  table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: .75rem 1.25rem; padding: 1.125rem 0; border-top: 1px solid var(--border) }
+  .scroll > table > tbody > tr { padding-inline: var(--gutter) }
+  table > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; text-align: left }
+  table > tbody > tr > :first-child { grid-column: 1 / -1 }
+  table > tbody > tr > td[data-label]::before { display: block }
+  table > tbody > tr > td[data-label]:empty { display: none }
+  table > tbody > tr .measure { justify-content: flex-start }
+}
+@container (max-width: 58rem) {
+  table.wide, table.wide > tbody { display: block }
+  table.wide > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table.wide > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: .75rem 1.25rem; padding: 1.125rem 0; border-top: 1px solid var(--border) }
+  .scroll > table.wide > tbody > tr { padding-inline: var(--gutter) }
+  table.wide > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; text-align: left }
+  table.wide > tbody > tr > :first-child { grid-column: 1 / -1 }
+  table.wide > tbody > tr > td[data-label]::before { display: block }
+  table.wide > tbody > tr > td[data-label]:empty { display: none }
+  table.wide > tbody > tr .measure { justify-content: flex-start }
 }
 
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); gap: var(--space) }
-.stat { display: grid; align-content: start; gap: .6rem; padding: var(--gutter) }
-.stat h2 { gap: .375rem .5rem; padding: 0; overflow-wrap: normal; color: var(--muted-foreground); font-size: .875rem; font-weight: 600 }
-.stat strong { font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1; white-space: nowrap; font-weight: 710; letter-spacing: -.05em }
-.stat.bad strong { color: var(--destructive) }
-.stat.warn strong { color: var(--warn) }
-@media (max-width: 40rem) {
-  .stat { padding: .875rem }
-  .stat h2 { flex-direction: column; align-items: flex-start; gap: .35rem; font-size: .8rem }
-  .stat h2 svg { width: 1rem; height: 1rem }
+.fold > summary { display: flex; align-items: baseline; gap: .75rem; padding-block: .625rem; color: var(--muted-foreground); cursor: pointer; list-style: none }
+.fold > summary::-webkit-details-marker { display: none }
+.fold > summary::before { content: ""; flex: none; width: .4375rem; height: .4375rem; margin-inline: .125rem; border: solid var(--primary); border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate var(--duration-base) var(--ease-standard) }
+.fold[open] > summary::before { rotate: 45deg }
+.fold > summary:hover, .fold[open] > summary { color: var(--foreground) }
+.fold > .inside { display: grid; gap: 1.25rem; padding-block: .5rem 1rem }
+.panel > .fold > summary { padding-inline: var(--gutter) }
+.panel > .fold { padding-bottom: .5rem }
+.panel > .fold > .inside > :not(.scroll, .items) { margin-inline: var(--gutter) }
+.reference { --gutter: 0rem; padding-top: 1.25rem; border-top: 1px solid var(--border) }
+.reference + .reference { margin-top: calc(var(--space) / -2) }
+@media (min-width: 48rem) {
+  .reference:has(> h2) { --aside: 14rem; display: grid; grid-template-columns: var(--aside) minmax(0, 1fr); align-items: baseline; gap: 0; padding-top: .75rem }
+  .reference > h2 ~ * { grid-column: 2 }
+  .reference > h2 ~ .fold > .inside { margin-left: calc(-1 * var(--aside)); padding-top: 1.25rem }
+}
+@media print {
+  .fold::details-content { content-visibility: visible; block-size: auto }
+  .fold > summary::before { display: none }
 }
 
-svg.bar { display: block; width: 100%; height: .4rem; border-radius: 1rem; background: var(--border); color: var(--primary); overflow: hidden }
-.bar :is(.ok), .bar.ok { color: var(--ok) }
-.bar :is(.warn), .bar.warn { color: var(--warn) }
-.bar :is(.bad), .bar.bad { color: var(--destructive) }
-.bar :is(.muted) { color: var(--muted-foreground) }
-dl.finance { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); gap: 1rem var(--space); padding: 0 var(--gutter) 1.25rem }
-dl.finance > div { display: grid; align-content: start; gap: .3rem }
-dl.finance dt { display: flex; align-items: center; gap: .35rem }
-dl.finance dt svg { width: 1rem; height: 1rem }
-dl.finance dd:not(.meter) { font-size: 1.125rem; font-weight: 680; letter-spacing: -.02em }
-
-button, .button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; padding: .45rem .9rem; border: 1px solid var(--input); border-radius: var(--radius); background: var(--card); color: var(--foreground); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer }
-:is(button, .button).primary { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground) }
-:is(button, .button) svg { width: 1rem; height: 1rem }
-button.icon { padding: .45rem }
+button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; padding: .5rem 1rem; border: 1px solid var(--input); border-radius: var(--radius); background: var(--card); color: var(--foreground); font: inherit; font-size: .9375rem; font-weight: 600; text-decoration: none; cursor: pointer }
+button.primary { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground) }
+button svg { width: 1rem; height: 1rem }
 button:disabled { opacity: .5; cursor: default }
 
 input, select, textarea { width: 100%; padding: .5rem .8rem; border: 1px solid var(--input); border-radius: var(--radius); background: var(--card); color: var(--foreground); font: inherit }
 input:is([type="checkbox"], [type="radio"]) { flex: none; width: 1.05rem; height: 1.05rem; padding: 0; accent-color: var(--primary) }
-
-summary { cursor: pointer; list-style: none }
-summary::-webkit-details-marker { display: none }
-summary::before { content: ""; flex: none; width: .45rem; height: .45rem; border: solid var(--primary); border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate var(--duration-base) var(--ease-standard) }
-details[open] > summary::before { rotate: 45deg }
 </style>
 <style>
-main[data-story] { padding-block: 0 }
-iframe { border: 0; width: 100%; display: block; height: calc(100dvh - 4.6rem); min-height: 30rem; background: var(--background) }
-article { padding-block: var(--space); display: grid; gap: var(--space) }
-header nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none }
-.steps { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem } .steps select { flex: 1 }
-.rows tbody th { background: var(--card); color: var(--foreground); font-size: .8125rem; font-weight: 600 }
-.rows :is(th, td) { white-space: nowrap }
-.card details summary { display: flex; align-items: center; gap: .6rem; padding: .75rem var(--gutter); border-top: 1px solid var(--border); font-size: .8125rem; font-weight: 600 }
-.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr); gap: .75rem }
-#detail { padding: var(--gutter); display: grid; gap: 1rem }
-.route { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-size: .85rem }
-#path { font-size: .85rem }
-.card > .head > .row { margin-left: auto; gap: .35rem }
-.card > .head + details > summary { border-top: 0 }
-#jobSummary { gap: .5rem 1rem }
-#jobSummary svg.split { width: 8rem; height: .6rem }
-.rows .measure .bar { width: 5rem }
-.panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space) }
-.card { overflow: hidden }
-.card > .head { border-bottom: 1px solid var(--border) }
-pre { margin: 0; max-height: 55vh; overflow: auto; padding: 1rem var(--gutter); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; background: var(--background) }
+header .wrap > h1 { font-size: 1.125rem; letter-spacing: -.02em }
+main { padding-block: 0 }
+iframe { border: 0; width: 100%; display: block; height: calc(100dvh - 4.1rem); min-height: 30rem; background: var(--background) }
+article { display: grid; gap: 2rem; padding-block: clamp(1.75rem, 4vw, 3rem) }
+h2 { font-size: 1.375rem }
+label { display: grid; gap: .375rem; color: var(--muted-foreground); font-size: .875rem }
+label > :is(select, input) { height: 2.75rem; font-size: 1rem }
+.steps button { min-height: 2.75rem }
+.reference { padding: 0; border: 0 }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 1rem 1.25rem }
+.steps { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem }
+.steps > label { flex: 1 1 18rem; min-width: 0 }
+.count { margin-top: -1rem }
+#detail { display: grid; gap: 1.5rem }
+#detail h3 { font-size: 1.125rem }
+#route { display: block; margin-block: .25rem .5rem }
+.panes { display: grid; gap: .5rem; border-top: 1px solid var(--border) }
+.panes > details { border-bottom: 1px solid var(--border) }
+.fold > summary b { color: var(--foreground); font-weight: 600 }
+pre { margin: 0; max-height: 55vh; overflow: auto; padding: 1.25rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--card) }
+.run { max-width: 20rem }
+td, tbody th { font-size: .9375rem }
+tbody th { color: var(--foreground); font-weight: 500 }
 #status { padding-block: var(--space) }
 @media (max-width: 48rem) {
-  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)) } .filters input { grid-column: 1 / -1 }
-  .panes { grid-template-columns: minmax(0, 1fr) }
-  iframe { height: calc(100dvh - 7.5rem) }
-  #exchange { flex-basis: 100%; order: -1 }
-}
-@media (max-width: 30rem) {
-  header nav span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  header nav button { min-width: 2.75rem; justify-content: center }
+  header .wrap { padding-bottom: 0 }
+  iframe { height: calc(100dvh - 7rem) }
 }
 </style>
 </head>
 <body>
 <header><div class="wrap">
-<div class="brand"><svg aria-hidden="true" viewBox="0 0 36 32" width="36" height="32" fill="currentColor"><path d="M0 29 15 3h7L7 29zm11 0 13-22 4 7-9 15zm12 0 7-12 6 12z"/></svg>AutoGTM</div>
+<h1>Offline QA</h1>
 <nav aria-label="Rehearsal results">
-<button data-tab="plan" title="Launch coverage" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 12h10"/></svg><span>Launch coverage</span></button>
-<button data-tab="pages" title="Browser archive" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 17h6"/></svg><span>Browser archive</span></button>
-<button data-tab="api" title="API contracts" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5 M16 7l5 5-5 5"/></svg><span>API contracts</span></button>
-<button data-tab="jobs" title="Workers" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8 M4 8h16v12H4z M2 14h2 M20 14h2 M9 13v2 M15 13v2"/></svg><span>Workers</span></button>
+<button data-tab="plan" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">Launch coverage</button>
+<button data-tab="pages" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">Browser archive</button>
+<button data-tab="api" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">API contracts</button>
+<button data-tab="jobs" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">Workers</button>
 </nav>
 </div></header>
 <main data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">
-<h1 class="sr-only">Offline QA</h1>
 <p id="status" class="wrap quiet" role="status">Opening…</p>
 <iframe hidden id="plan" title="Launch coverage" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
 <iframe hidden id="pages" title="Browser archive" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
-<article id="api" class="wrap" aria-label="API contracts" hidden>
-<h2 class="sr-only">API contracts</h2>
+<article id="api" class="wrap" aria-labelledby="api-title" hidden>
+<h2 id="api-title">API contracts</h2>
 <div class="filters">
-<select id="service" aria-label="Service" title="Service" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="">All services</option></select>
-<select id="origin" aria-label="Source" title="Source" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="">All sources</option>
-<option value="client">AutoGTM client</option><option value="probe">Fixture probe</option><option value="application">App endpoint</option>
-</select>
-<select id="response" aria-label="Response" title="Response" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="">All statuses</option>
-<option value="error">4xx and 5xx</option><option value="fault">Failure scenarios</option>
-</select>
-<input id="search" type="search" aria-label="Route or scenario" title="Route or scenario" placeholder="Search" autocomplete="off" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">
+<label>Service<select id="service" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="">All services</option></select></label>
+<label>Source<select id="origin" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="">All sources</option><option value="client">AutoGTM client</option><option value="probe">Fixture probe</option><option value="application">App endpoint</option></select></label>
+<label>Response<select id="response" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="">All responses</option><option value="error">4xx and 5xx</option><option value="fault">Failure scenarios</option></select></label>
+<label>Route or scenario<input id="search" type="search" autocomplete="off" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"></label>
 </div>
 <div class="steps">
-<span id="count" class="pill muted" role="status"></span>
-<select id="exchange" aria-label="Exchange" title="Exchange" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labStep"></select>
-<button id="previous" aria-label="Previous" title="Previous" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labStep"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
-<button id="next" aria-label="Next" title="Next" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labStep"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
-<button id="clear" aria-label="Reset filters" title="Reset filters" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 3-6.2 M4 4v5h5"/></svg></button>
+<label>Exchange<select id="exchange" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labStep"></select></label>
+<button id="previous" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labStep">Previous</button>
+<button id="next" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labStep">Next</button>
+<button id="clear" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">Reset filters</button>
 </div>
-<p id="empty" class="pill warn" hidden><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v4 M12 17h.01"/></svg>No matching requests</p>
-<section id="detail" class="panel" aria-label="Request detail">
-<div class="row"><b id="scenario"></b><span class="info" id="source" role="img"></span><span class="pill bad" id="outcome" title="Transaction outcome" hidden></span></div>
-<div class="route"><span class="pill" id="status-code" role="img"></span><span id="route" class="row"><span class="pill muted" id="method" title="Method"></span><code id="path"></code></span></div>
+<p id="count" class="quiet count" role="status"></p>
+<section id="detail" aria-labelledby="scenario">
+<div><h3 id="scenario"></h3>
+<code id="route"></code>
+<p class="row"><span class="state"><i id="mark" class="dot" aria-hidden="true"></i><span id="status-code"></span></span><span id="outcome" hidden></span><span id="source" class="quiet"></span></p></div>
 <div class="panes">
-<div class="panel card"><div class="head"><h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7 M8 7h9v9"/></svg>Request</h2><span class="row" id="request-meta"></span></div>
-<details id="request-body"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" title="Request fields"><span class="row" id="request-keys"></span></summary><pre id="request" tabindex="0"></pre></details></div>
-<div class="panel card"><div class="head"><h2 id="result"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17 M16 17H7V8"/></svg>Response</h2><span class="row" id="response-meta"></span></div>
-<details id="response-body"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" title="Response fields"><span class="row" id="response-keys"></span></summary><pre id="output" tabindex="0"></pre></details></div>
+<details class="fold" id="request-body"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><b>Request</b><span id="request-keys"></span></summary><div class="inside"><pre id="request" tabindex="0"></pre></div></details>
+<details class="fold" id="response-body"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><b>Response</b><span id="response-keys"></span></summary><div class="inside"><pre id="output" tabindex="0"></pre></div></details>
 </div>
 </section>
 </article>
-<article id="jobs" class="wrap" aria-label="Workers" hidden>
-<h2 class="sr-only">Workers</h2>
-<select id="job" aria-label="Run" title="Run" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">
-<option value="agents">Worker assignments</option><option value="delivery">Delivery scenario</option><option value="measurement">Measurement scenario</option>
-</select>
-<div class="row" id="jobSummary"></div>
-<div class="panel card"><div class="rows scroll" tabindex="0" role="group" aria-label="Run results"><table id="jobRows" aria-label="Run results"></table></div><details><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" title="Raw run record"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5 M16 7l5 5-5 5"/></svg>JSON</summary><pre tabindex="0" id="jobData"></pre></details></div>
+<article id="jobs" class="wrap" aria-labelledby="jobs-title" hidden>
+<h2 id="jobs-title">Workers</h2>
+<label class="run">Run<select id="job" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="agents">Worker assignments</option><option value="delivery">Delivery scenario</option><option value="measurement">Measurement scenario</option></select></label>
+<p class="lead" id="jobSummary"></p>
+<div class="reference"><div class="scroll" tabindex="0" role="group" aria-label="Run results"><table class="wide" id="jobRows" aria-label="Run results"></table></div></div>
+<details class="fold"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">Raw run record</summary><div class="inside"><pre tabindex="0" id="jobData"></pre></div></details>
 </article>
 </main>
 <script type="application/octet-stream" id="payload"></script>
@@ -379,30 +337,21 @@ pre { margin: 0; max-height: 55vh; overflow: auto; padding: 1rem var(--gutter); 
 const $ = id => document.getElementById(id);
 const pretty = value => JSON.stringify(value, null, 2);
 const text = value => String(value).replace(/[&<>"]/g, character => "&#" + character.charCodeAt(0) + ";");
-const glyph = path => '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
-const glyphs = {"users":"M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5","accounts":"M8 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 20a6 6 0 0 1 12 0 M15 4a4 4 0 0 1 0 8 M17 15q5 1 5 5","contact":"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 8 0 0 1 16 0","pulse":"M2 12h5l3-8 4 16 3-8h5","flask":"M9 3h6 M10 3v7L4 19q-1 2 1.5 2h13q2.5 0 1.5-2l-6-9V3 M7 15h10","radio":"M16.2 7.8a6 6 0 0 1 0 8.4 M7.8 16.2a6 6 0 0 1 0-8.4 M19.1 4.9a10 10 0 0 1 0 14.2 M4.9 19.1a10 10 0 0 1 0-14.2 M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z","warn":"M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v4 M12 17h.01","growth":"M2 17l7-7 4 4 8-9 M14 5h7v7","wallet":"M20 8H5a2 2 0 0 1 0-4h12v4 M3 6v12a2 2 0 0 0 2 2h15V8 M21 12h-5a2 2 0 0 0 0 4h5z","dollar":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M15 9h-4a1.5 1.5 0 0 0 0 3h2a1.5 1.5 0 0 1 0 3H9 M12 7v2 M12 15v2","chart":"M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z","video":"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M10 9l5 3-5 3z","pipeline":"M3 4h18v3H3z M6 11h12v3H6z M10 18h4v2h-4z","stages":"M3 5h18 M6 12h12 M10 19h4","tasks":"M2 6l2 2 4-5 M11 6h10 M2 16l2 2 4-5 M11 16h10","bolt":"M13 2 3 14h8l-1 8 11-13h-9z","mail":"M3 5h18v14H3z M3 6l9 7 9-7","ads":"M3 9h5l12-5v16L8 15H3z M8 9v6l2 6H6l-2-6","network":"M9 3 5 21 M19 3l-4 18 M4 9h18 M2 15h18","globe":"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3q4 4.5 0 18 M12 3q-4 4.5 0 18","chat":"M4 5h16v11H9l-5 4z","doc":"M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 17h6","search":"M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z M15.5 15.5 21 21","rows":"M4 4h16v4H4z M4 10h16v4H4z M4 16h16v4H4z","info":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16v-4 M12 8h.01","clock":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2","check":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8 12l3 3 5-6","target":"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z","ban":"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M6 6l12 12","shield":"M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z","verified":"M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4","receipt":"M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6","send":"M22 2 11 13 M22 2l-7 20-4-9-9-4z","sliders":"M4 6h10 M18 6h2 M4 18h4 M12 18h8 M16 4v4 M10 16v4","layers":"M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4","repeat":"M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3","filter":"M3 4h18l-7 9v6l-4 2v-8z","pause":"M8 5v14 M16 5v14","lock":"M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3","swap":"M4 8h15l-4-4 M20 16H5l4 4","outgoing":"M7 17 17 7 M8 7h9v9","incoming":"M17 7 7 17 M16 17H7V8","up":"M12 20V4 M5 11l7-7 7 7","down":"M12 4v16 M5 13l7 7 7-7","clipboard":"M9 3h6v4H9z M16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2","image":"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M9 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M21 17l-5-5-9 8","tag":"M3 12V4h8l10 10-8 8z M7.5 7.5h.01","hash":"M5 9h14 M5 15h14 M10 3 8 21 M16 3l-2 18","heart":"M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z","bot":"M12 8V4H8 M4 8h16v12H4z M2 14h2 M20 14h2 M9 13v2 M15 13v2","at":"M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8","userCheck":"M2 21a7 7 0 0 1 13 0 M8.5 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M16 11l2 2 4-4","userMinus":"M2 21a7 7 0 0 1 13 0 M8.5 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M16 11h6","hand":"M18 11V6a2 2 0 0 0-4 0v5 M14 10V4a2 2 0 0 0-4 0v6 M10 10.5V6a2 2 0 0 0-4 0v8 M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15","key":"M7.5 20a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z M10.7 12.3 20 3 M16 7l3 3 M18 5l2 2","box":"M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10","pencil":"M17 3l4 4L8 20H4v-4z M14 6l4 4","checkSquare":"M4 4h16v16H4z M8 12l3 3 5-6","bookmark":"M6 3h12v18l-6-4-6 4z","inbox":"M22 12h-6l-2 3h-4l-2-3H2 M5.5 5h13L22 12v7H2v-7z","reply":"M9 17l-5-5 5-5 M4 12h11a5 5 0 0 1 5 5v2","share":"M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M8.6 13.5l6.8 4 M15.4 6.5l-6.8 4","eye":"M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z","eyeOff":"M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2","thumbsUp":"M7 10v11 M7 10l4-8a2.5 2.5 0 0 1 3.5 3L14 10h5.5a2 2 0 0 1 2 2.4l-1.5 6.8a2 2 0 0 1-2 1.8H3V10z","help":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6 M12 17h.01","circle":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z","hourglass":"M5 22h14 M5 2h14 M17 22v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22 M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2","refresh":"M20 12a8 8 0 1 1-2.3-5.7L20 8 M20 3v5h-5","octagon":"M8.5 2h7L22 8.5v7L15.5 22h-7L2 15.5v-7z M8 12h8","minusCircle":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8 12h8","xCircle":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M15 9l-6 6 M9 9l6 6","trophy":"M7 4h10v5a5 5 0 0 1-10 0z M7 6H4v1a3 3 0 0 0 3 3 M17 6h3v1a3 3 0 0 1-3 3 M12 14v4 M8 21h8 M9 18h6","trendDown":"M2 7l7 7 4-4 8 8 M14 18h7v-7","snowflake":"M12 2v20 M3.3 7l17.4 10 M3.3 17 20.7 7 M9 4l3 3 3-3 M9 20l3-3 3 3","alarm":"M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M12 9v4l2 2 M5 3 2 6 M22 6l-3-3","calendar":"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4","flag":"M4 22V3 M4 4h13l-2.5 4.5L17 13H4","history":"M3 12a9 9 0 1 0 2.6-6.4L3 8 M3 3v5h5 M12 7v5l3 2","compass":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M16 8l-2 6-6 2 2-6z","magnet":"M5 3h4v8a3 3 0 0 0 6 0V3h4v8a7 7 0 0 1-14 0z M5 7h4 M15 7h4","shuffle":"M2 18h3.5a4 4 0 0 0 3.3-1.7l6.4-8.6A4 4 0 0 1 18.5 6H22 M18 2l4 4-4 4 M2 6h3.5a4 4 0 0 1 3 1.4 M22 18h-3.5a4 4 0 0 1-3-1.4 M18 14l4 4-4 4","scatter":"M3 3v18h18 M8 15h.01 M11 10h.01 M15 13h.01 M18 7h.01","menu":"M4 6h16 M4 12h16 M4 18h10","scan":"M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 12h10","chevronUp":"M6 15l6-6 6 6","chevronDown":"M6 9l6 6 6-6","card":"M2 5h20v14H2z M2 10h20 M6 15h4","gauge":"M12 14l4-4 M3.3 19a10 10 0 1 1 17.4 0z","fileCheck":"M6 3h9l4 4v14H6z M14 3v5h5 M9 15l2 2 4-4","bank":"M3 21h18 M5 21V11 M10 21V11 M14 21V11 M19 21V11 M2 11l10-7 10 7z","coins":"M9 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M18.1 10.4A6 6 0 1 1 10.4 18 M8 6h1v4","server":"M3 4h18v7H3z M3 13h18v7H3z M7 7.5h.01 M7 16.5h.01","plug":"M12 22v-5 M9 8V2 M15 8V2 M6 8h12v3a6 6 0 0 1-12 0z","code":"M8 7l-5 5 5 5 M16 7l5 5-5 5","briefcase":"M3 7h18v13H3z M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M3 13h18","fingerprint":"M12 10a2 2 0 0 0-2 2c0 1-.1 2.5-.3 4 M14 13.1c0 2.4 0 6.4-1 8.9 M17.3 21c.1-.6.4-2.3.5-3 M2 12a10 10 0 0 1 18-6 M2 16h.01 M21.8 16c.2-2 .1-5.4 0-6 M5 19.5c.5-1.5 1-4.5 1-7.5a6 6 0 0 1 .3-2 M8.7 22c.2-.7.4-1.3.6-2 M9 6.8a6 6 0 0 1 9 5.2v2","audience":"M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5","agents":"M12 8V4H8 M4 8h16v12H4z M2 14h2 M20 14h2 M9 13v2 M15 13v2","account":"M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8","assigned":"M2 21a7 7 0 0 1 13 0 M8.5 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M16 11l2 2 4-4","takeover":"M18 11V6a2 2 0 0 0-4 0v5 M14 10V4a2 2 0 0 0-4 0v6 M10 10.5V6a2 2 0 0 0-4 0v8 M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15","challenge":"M7.5 20a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z M10.7 12.3 20 3 M16 7l3 3 M18 5l2 2","optOut":"M2 21a7 7 0 0 1 13 0 M8.5 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M16 11h6","products":"M3 7l9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10","outputs":"M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4","action":"M13 2 3 14h8l-1 8 11-13h-9z","draft":"M17 3l4 4L8 20H4v-4z M14 6l4 4","approved":"M4 4h16v16H4z M8 12l3 3 5-6","reserved":"M6 3h12v18l-6-4-6 4z","publish":"M22 2 11 13 M22 2l-7 20-4-9-9-4z","recipients":"M22 12h-6l-2 3h-4l-2-3H2 M5.5 5h13L22 12v7H2v-7z","email":"M3 5h18v14H3z M3 6l9 7 9-7","replies":"M9 17l-5-5 5-5 M4 12h11a5 5 0 0 1 5 5v2","comments":"M4 5h16v11H9l-5 4z","likes":"M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z","shares":"M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M8.6 13.5l6.8 4 M15.4 6.5l-6.8 4","views":"M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z","positive":"M7 10v11 M7 10l4-8a2.5 2.5 0 0 1 3.5 3L14 10h5.5a2 2 0 0 1 2 2.4l-1.5 6.8a2 2 0 0 1-2 1.8H3V10z","ambiguous":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6 M12 17h.01","ready":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8 12l3 3 5-6","available":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z","waiting":"M5 22h14 M5 2h14 M17 22v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22 M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2","paused":"M8 5v14 M16 5v14","stale":"M20 12a8 8 0 1 1-2.3-5.7L20 8 M20 3v5h-5","blocked":"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M6 6l12 12","stop":"M8.5 2h7L22 8.5v7L15.5 22h-7L2 15.5v-7z M8 12h8","excluded":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8 12h8","cancelled":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M15 9l-6 6 M9 9l6 6","achieved":"M7 4h10v5a5 5 0 0 1-10 0z M7 6H4v1a3 3 0 0 0 3 3 M17 6h3v1a3 3 0 0 1-3 3 M12 14v4 M8 21h8 M9 18h6","lost":"M2 7l7 7 4-4 8 8 M14 18h7v-7","frozen":"M12 2v20 M3.3 7l17.4 10 M3.3 17 20.7 7 M9 4l3 3 3-3 M9 20l3-3 3 3","locked":"M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3","withheld":"M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2","safety":"M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z","receipts":"M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6","warning":"M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v4 M12 17h.01","overdue":"M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M12 9v4l2 2 M5 3 2 6 M22 6l-3-3","asOf":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2","days":"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4","baseline":"M4 22V3 M4 4h13l-2.5 4.5L17 13H4","checkpoints":"M3 12a9 9 0 1 0 2.6-6.4L3 8 M3 3v5h5 M12 7v5l3 2","simulation":"M9 3h6 M10 3v7L4 19q-1 2 1.5 2h13q2.5 0 1.5-2l-6-9V3 M7 15h10","live":"M16.2 7.8a6 6 0 0 1 0 8.4 M7.8 16.2a6 6 0 0 1 0-8.4 M19.1 4.9a10 10 0 0 1 0 14.2 M4.9 19.1a10 10 0 0 1 0-14.2 M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z","motion":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M16 8l-2 6-6 2 2-6z","setup":"M4 6h10 M18 6h2 M4 18h4 M12 18h8 M16 4v4 M10 16v4","analytics":"M2 12h5l3-8 4 16 3-8h5","measurement":"M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z","metrics":"M4 4h16v4H4z M4 10h16v4H4z M4 16h16v4H4z","increase":"M6 15l6-6 6 6","decrease":"M6 9l6 6 6-6","retention":"M5 3h4v8a3 3 0 0 0 6 0V3h4v8a7 7 0 0 1-14 0z M5 7h4 M15 7h4","turns":"M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3","randomized":"M2 18h3.5a4 4 0 0 0 3.3-1.7l6.4-8.6A4 4 0 0 1 18.5 6H22 M18 2l4 4-4 4 M2 6h3.5a4 4 0 0 1 3 1.4 M22 18h-3.5a4 4 0 0 1-3-1.4 M18 14l4 4-4 4","descriptive":"M3 3v18h18 M8 15h.01 M11 10h.01 M15 13h.01 M18 7h.01","coverage":"M3 7V5a2 2 0 0 1 2-2h2 M17 3h2a2 2 0 0 1 2 2v2 M21 17v2a2 2 0 0 1-2 2h-2 M7 21H5a2 2 0 0 1-2-2v-2 M7 12h10","finance":"M20 8H5a2 2 0 0 1 0-4h12v4 M3 6v12a2 2 0 0 0 2 2h15V8 M21 12h-5a2 2 0 0 0 0 4h5z","spend":"M2 5h20v14H2z M2 10h20 M6 15h4","budget":"M12 14l4-4 M3.3 19a10 10 0 1 1 17.4 0z","revenue":"M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M15 9h-4a1.5 1.5 0 0 0 0 3h2a1.5 1.5 0 0 1 0 3H9 M12 7v2 M12 15v2","committed":"M6 3h9l4 4v14H6z M14 3v5h5 M9 15l2 2 4-4","funded":"M3 21h18 M5 21V11 M10 21V11 M14 21V11 M19 21V11 M2 11l10-7 10 7z","credits":"M9 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M18.1 10.4A6 6 0 1 1 10.4 18 M8 6h1v4","channel":"M9 3 5 21 M19 3l-4 18 M4 9h18 M2 15h18","media":"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M9 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4z M21 17l-5-5-9 8","website":"M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3q4 4.5 0 18 M12 3q-4 4.5 0 18","page":"M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 17h6","research":"M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z M15.5 15.5 21 21","services":"M3 4h18v7H3z M3 13h18v7H3z M7 7.5h.01 M7 16.5h.01","endpoint":"M12 22v-5 M9 8V2 M15 8V2 M6 8h12v3a6 6 0 0 1-12 0z","api":"M8 7l-5 5 5 5 M16 7l5 5-5 5","exchange":"M4 8h15l-4-4 M20 16H5l4 4","request":"M7 17 17 7 M8 7h9v9","response":"M17 7 7 17 M16 17H7V8","sections":"M4 6h16 M4 12h16 M4 18h10","copy":"M9 3h6v4H9z M16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2","top":"M12 20V4 M5 11l7-7 7 7","roles":"M3 7h18v13H3z M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M3 13h18"};
 const model = (() => { function exact_engine(n) { if (!Number.isSafeInteger(n)) throw new RangeError("an integer result is beyond the safe range from -(2^53 - 1) to 2^53 - 1"); return n === 0 ? 0 : n; } function labShows(scoped, inScope, matches) { return (!scoped || inScope) && matches; } function labStep(index, shown, delta) { return shown <= 0 ? -1 : (exact_engine(index + delta) < 0 ? 0 : (exact_engine(index + delta) >= shown ? exact_engine(shown - 1) : exact_engine(index + delta))); } return { labShows, labStep }; })();
 const number = value => Number(value).toLocaleString("en-US");
-const counter = (symbol, value, one, many, tone = "", detail = "") => { const name = number(value) + " " + (value === 1 ? one : many); return '<span class="n' + (value ? " on" + (tone ? " " + tone : "") : " zero") + '" role="img" tabindex="0" aria-label="' + text(name) + '" title="' + text(detail ? name + " · " + detail : name) + '">' + glyph(glyphs[symbol]) + text(number(value)) + '</span>'; };
-const badge = (symbol, name, tone = "") => '<span class="pill' + (tone ? " " + tone : "") + '" role="img" tabindex="0" aria-label="' + text(name) + '" title="' + text(name) + '">' + glyph(glyphs[symbol]) + '</span>';
-const missing = name => '<span class="quiet" role="img" tabindex="0" aria-label="' + text(name) + '" title="' + text(name) + '">—</span>';
-const share = (value, max) => max > 0 ? Math.min(100, Math.max(0, value / max * 100)) : 0;
-const bar = (value, max, tone = "") => '<svg class="bar' + (tone ? " " + tone : "") + '" aria-hidden="true" width="100%" height="6"><rect width="' + share(value, max) + '%" height="6" rx="3" fill="currentColor"/></svg>';
-const split = (label, parts) => { const total = parts.reduce((sum, part) => sum + part.value, 0); let offset = 0; return '<svg class="bar split" role="img" aria-label="' + text(label) + '" width="100%" height="10">' + parts.map(part => { const x = offset; offset += share(part.value, total); return '<rect x="' + x + '%" width="' + share(part.value, total) + '%" height="100%" class="' + part.tone + '" fill="currentColor"><title>' + text(part.title) + '</title></rect>'; }).join("") + '</svg>'; };
+const plural = (value, noun) => number(value) + " " + (value === 1 ? noun.replace(/ies$/, "y").replace(/s$/, "") : noun);
 const heading = key => { const words = String(key).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(); return words.charAt(0).toUpperCase() + words.slice(1); };
-const pill = (value, title) => '<span class="pill muted" title="' + text(title) + '">' + text(value) + '</span>';
 const fields = body => !body ? [] : body.form ? body.form.map(([key]) => key) : "json" in body
   ? (body.json && typeof body.json === "object" ? (Array.isArray(body.json) ? [number(body.json.length) + " items"] : Object.keys(body.json)) : [typeof body.json])
-  : [number(body.bytes) + " B"];
-const keys = body => { const names = fields(body); return names.length ? names.map(key => pill(key, "Field")).join("") : missing(body ? "No fields" : "No body"); };
-const headers = values => Object.entries(values || {}).map(([key, value]) => pill(key, key + ": " + value)).join("");
-const states = { accepted: ["ready", "ok"], refused: ["blocked", "warn"] };
-function cell(key, value, top) {
-  if (typeof value === "number") return '<div class="measure" title="' + text(heading(key) + " " + number(value)) + '">' + bar(value, top[key]) + '<b>' + text(number(value)) + '</b></div>';
-  if (key === "state" && states[value]) return badge(states[value][0], heading(value), states[value][1]);
-  if (value && typeof value === "object") { const names = Object.keys(value); return counter("verified", names.length, "checked field", "checked fields", "ok", names.join(", ")); }
-  if (key === "command") return '<code>' + text(value) + '</code>';
-  return value === null || value === undefined ? missing("Not reported") : text(value);
+  : [plural(body.bytes, "bytes")];
+const keys = body => fields(body).join(", ") || (body ? "No fields" : "No body");
+const refused = '<span class="state"><i class="dot warn" aria-hidden="true"></i>Refused</span>';
+function cell(key, value) {
+  if (value === null || value === undefined) return '<span class="quiet">Not reported</span>';
+  if (key === "state" && value === "accepted") return "";
+  if (key === "state" && value === "refused") return refused;
+  if (key === "command") return "<code>" + text(value) + "</code>";
+  return text(typeof value === "number" ? number(value) : typeof value === "object" ? Object.keys(value).map(heading).join(", ") : value);
 }
 async function load() {
   const encoded = $("payload").textContent;
@@ -439,44 +388,28 @@ function openRun(data) {
   const codes = new Set(examples.map(row => row.response.status));
   for (const name of [...services].sort()) $("service").add(new Option(name,name));
   for (const code of [...codes].sort()) $("response").add(new Option("HTTP " + code, code));
-  const description = {
-    client:["AutoGTM client","request"],
-    probe:["Fixture probe","target"],
-    application:["App endpoint","endpoint"],
-  };
-  const tone = code => code >= 400 ? ["bad", "blocked"] : code >= 300 ? ["warn", "warning"] : ["ok", "ready"];
+  const origins = { client: "AutoGTM client", probe: "Fixture probe", application: "App endpoint" };
   const select = $("exchange");
   function draw() {
     const empty = !select.length;
     select.disabled = empty;
     $("detail").hidden = empty;
-    $("empty").hidden = !empty;
     $("previous").disabled = model.labStep(select.selectedIndex, select.length, -1) === select.selectedIndex;
     $("next").disabled = model.labStep(select.selectedIndex, select.length, 1) === select.selectedIndex;
-    $("count").innerHTML = glyph(glyphs.filter) + text(select.length + " / " + examples.length);
-    $("count").title = select.length + " of " + examples.length + " exchanges shown";
+    $("count").textContent = empty ? "No matching requests" : select.length === examples.length ? "" : number(select.length) + " of " + number(examples.length) + " exchanges";
     const row = examples[Number(select.value)];
     $("request").textContent = $("output").textContent = "";
     if (empty) return;
     const code = row.response.status;
-    $("method").textContent = row.request.method;
-    $("path").textContent = row.request.path;
-    $("scenario").textContent = row.service + " · " + row.scenario;
-    const [origin, symbol] = description[row.source];
-    $("source").innerHTML = glyph(glyphs[symbol]);
-    $("source").title = origin;
-    $("source").setAttribute("aria-label", origin);
+    $("route").textContent = row.request.method + " " + row.request.path;
+    $("scenario").textContent = row.service + ": " + row.scenario;
+    $("source").textContent = origins[row.source];
     $("outcome").hidden = !row.outcome;
-    $("outcome").textContent = row.outcome || "";
-    const [status, mark] = tone(code);
-    $("status-code").innerHTML = glyph(glyphs[mark]) + text(code);
-    $("status-code").className = "pill " + status;
-    $("status-code").title = "HTTP " + code;
-    $("status-code").setAttribute("aria-label", "HTTP " + code);
-    $("request-meta").innerHTML = (row.request.authenticated ? badge("locked", "Fixture authorization", "muted") : "") + headers(row.request.headers);
-    $("response-meta").innerHTML = headers(row.response.headers);
-    $("request-keys").innerHTML = keys(row.request.body);
-    $("response-keys").innerHTML = keys(row.response.body);
+    $("outcome").textContent = row.outcome ? heading(row.outcome) : "";
+    $("mark").className = "dot " + (code >= 400 ? "bad" : code >= 300 ? "warn" : "ok");
+    $("status-code").textContent = "HTTP " + code;
+    $("request-keys").textContent = keys(row.request.body);
+    $("response-keys").textContent = keys(row.response.body);
     $("request").textContent = pretty(row.request);
     $("output").textContent = pretty(row.response);
   }
@@ -490,7 +423,7 @@ function openRun(data) {
       const answered = status === "fault" ? Boolean(row.outcome) : status === "error" ? code >= 400 : String(code) === status;
       if (![model.labShows(Boolean(service), row.service === service, true), model.labShows(Boolean(source), row.source === source, true),
         model.labShows(Boolean(status), answered, label.toLowerCase().includes(text))].every(Boolean)) return;
-      select.add(new Option((index + 1) + " · " + label, index));
+      select.add(new Option(label, index));
     });
     draw();
   }
@@ -503,15 +436,13 @@ function openRun(data) {
   const job = $("job");
   function selectRun() {
     const row = data[job.value];
-    const refused = row.results.filter(step => step.state === "refused").length;
-    const accepted = row.results.length - refused;
-    $("jobSummary").innerHTML = row.agents ? counter("agents", row.agents.length, "agent", "agents", "", row.agents.map(heading).join(", ")) + row.agents.map(name => pill(heading(name), "Agent")).join("") + counter("products", row.results.length, "launch", "launches") + counter("blocked", row.refused, "refusal", "refusals", "warn") :
-      counter("tasks", row.steps, "step", "steps") + split(accepted + " accepted, " + refused + " refused", [{ value: accepted, title: accepted + " accepted", tone: "ok" }, { value: refused, title: refused + " refused", tone: "warn" }]) +
-      counter("ready", accepted, "acceptance", "acceptances", "ok") + counter("blocked", refused, "refusal", "refusals", "warn");
+    const stopped = row.results.filter(step => step.state === "refused").length;
+    $("jobSummary").textContent = row.agents
+      ? row.agents.map(heading).join(" and ") + " planned " + (row.results.length === 1 ? "one launch" : number(row.results.length) + " launches") + (row.refused ? ". " + plural(row.refused, "attempts") + " refused." : ".")
+      : stopped ? stopped + " of " + plural(row.steps, "steps") + " were refused." : "All " + plural(row.steps, "steps") + " were accepted.";
     const columns = [...new Set(row.results.flatMap(Object.keys))];
-    const top = Object.fromEntries(columns.map(key => [key, Math.max(0, ...row.results.map(step => typeof step[key] === "number" ? step[key] : 0))]));
     $("jobRows").innerHTML = "<thead><tr>" + columns.map(key => '<th scope="col">' + text(heading(key)) + "</th>").join("") + "</tr></thead><tbody>" +
-      row.results.map(step => "<tr>" + columns.map((key, index) => index ? "<td>" + cell(key, step[key], top) + "</td>" : '<th scope="row">' + text(step[key] ?? "") + "</th>").join("") + "</tr>").join("") + "</tbody>";
+      row.results.map(step => "<tr>" + columns.map((key, index) => index ? '<td data-label="' + text(heading(key)) + '">' + cell(key, step[key]) + "</td>" : '<th scope="row">' + text(step[key] ?? "") + "</th>").join("") + "</tr>").join("") + "</tbody>";
     $("jobData").textContent = pretty(row);
   }
   job.addEventListener("change", selectRun);

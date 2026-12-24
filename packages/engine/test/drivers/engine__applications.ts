@@ -32,7 +32,7 @@ const site: FormSite = {
 };
 const planner: Planner = () => ({ values: { name: "Sam Example" }, missing: known ? [] : ["How many years of experience do you have?"] });
 const url = (key: string) => "https://jobs.example/apply/" + key;
-const send = (value: unknown) => applications(workspace, product, value, { site, planner });
+const send = (value: unknown) => applications(workspace, product, value, { site, planner, terminal: true });
 const operational = () => active(workspace.tables(product), product);
 const reviewer = { reviewer: "owner" };
 
@@ -53,6 +53,7 @@ async function accepted(key: string, event: Event): Promise<boolean> {
     case "discover": return discover(key, event.onlyOwner, event.maybeDuplicate, event.known, event.noForm);
     case "answer": await send({ op: "answered", id: key }); return true;
     case "requeue": await send({ op: "requeue", id: key }); return true;
+    case "signedIn": await send({ op: "signed-in", id: key }); return true;
     case "finishByHand": await send({ op: "finish", id: key }); return true;
     case "ownerSaysItWentThrough": await send({ op: "settle", id: key, went: true }); return true;
     case "ownerSaysItDidNot": await send({ op: "settle", id: key, went: false }); return true;
@@ -93,7 +94,7 @@ async function accepted(key: string, event: Event): Promise<boolean> {
     }
     case "claim": case "reserveForOwner": case "listMissingFact": case "recordsCoverTheForm": case "formAsksMore": case "rest":
     case "holdDuplicate": case "clickSubmit": case "siteConfirms": case "siteChallenges": case "siteStaysSilent": case "processStops":
-    case "findEmployerForm": case "closePosting":
+    case "findEmployerForm": case "closePosting": case "holdForSignIn": case "suspectDuplicate":
       openingEvent(workspace, product, key, event);
       return true;
   }
@@ -103,7 +104,7 @@ export const options: Options = {
   keys: ["one"],
   steps: 40,
   stateKey: (s) => [s.stage, s.live, s.paused, s.history, s.claimed, s.countedToday > 0, s.countedToday < s.limit, s.ownerOnly,
-    s.formless, s.backed, s.possibleDuplicate, s.cleared, s.humanCheck, s.clickedToday, s.operational].join("|"),
+    s.formless, s.backed, s.possibleDuplicate, s.cleared, s.humanCheck, s.signIn, s.clickedToday, s.operational].join("|"),
 };
 export const driver: Driver = {
   reset() {

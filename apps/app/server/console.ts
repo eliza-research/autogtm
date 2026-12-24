@@ -9,10 +9,11 @@ import { operatorName, saveOperator } from "./operator.ts";
 const USAGE = [
   "AutoGTM operator console, on this computer only. It never sends.",
   "",
-  "Usage: pnpm console [--db PATH] [--port PORT] [--media-dir PATH] [--operator NAME]",
+  "Usage: pnpm console [--live] [--db PATH] [--port PORT] [--media-dir PATH] [--operator NAME]",
   "",
   "Options:",
-  "  --db PATH         SQLite ledger path (defaults to AUTOGTM_DB or ~/.autogtm/simulation.sqlite)",
+  "  --live            Require a live ledger even when selecting a database explicitly",
+  "  --db PATH         Select a ledger (defaults to AUTOGTM_DB or ~/.autogtm/live.sqlite)",
   "  --port PORT       Loopback port on 127.0.0.1 (defaults to AUTOGTM_CONSOLE_PORT or 4173)",
   "  --media-dir PATH  Optional media directory for digest-verified MP4 playback",
   "  --operator NAME   Your short name on every decision (defaults to AUTOGTM_OPERATOR or the name saved in Setup)",
@@ -33,6 +34,7 @@ async function run() {
   const { values } = parseArgs({
     args: process.argv.slice(2),
     options: {
+      live: { type: "boolean" },
       db: { type: "string" },
       port: { type: "string" },
       "media-dir": { type: "string" },
@@ -47,7 +49,7 @@ async function run() {
     return;
   }
 
-  const dbPath = resolveConsoleDbPath(values.db);
+  const dbPath = resolveConsoleDbPath(values.db, Boolean(values.live));
   const port = parsePort(values.port);
   const meta = readWorkspaceMeta(dbPath);
 

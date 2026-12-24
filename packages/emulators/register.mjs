@@ -28,6 +28,9 @@ const mail = [...filesFor("mail"), sources + "inbound.vibe", sources + "correspo
 const boards = [...filesFor("boards"), sources + "vertical.vibe", sources + "fixtures.vibe"];
 const openings = [sources + "openings.vibe", sources + "applications.vibe"];
 const outreach = [...openings, sources + "events-bridge.vibe", sources + "community-channels.vibe"];
+const feeds = "packages/engine/fixtures/openings/";
+const agencies = [...openings, sources + "linkedin.vibe", sources + "openings-emulator.vibe",
+  ...readdirSync(resolve(root, feeds)).sort().map(name => feeds + name)];
 const groups = new Map();
 
 function entry(service, baseUrlEnv, contract, notes, port) {
@@ -86,6 +89,10 @@ for (const service of ["openings", "smartrecruiters", "workable", "remoteok", "r
   entries.push(entry(service, "OUTREACH_BASE_URL", openings,
     service === "openings" ? "Local feed router. See individual job providers for the observed routes." :
       "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."));
+}
+for (const service of ["aquent", "artisantalent", "bullhornstaffing", "24seventalent", "onwardsearch"]) {
+  entries.push(entry(service, "OPENINGS_BASE_URL", agencies,
+    "The simulated workspace starts the read-only openings emulator on loopback. Its fictional pages do not establish live parity."));
 }
 for (const host of ["x", "t", "facebook", "instagram", "google", "youtube", "tiktok", "tiktokapis", "bsky", "mastodon"]) {
   const group = groups.get(host) ?? { channels: [] };

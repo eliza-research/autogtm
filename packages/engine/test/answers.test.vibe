@@ -273,6 +273,12 @@ module t {
         expect(Object.values(plan(page(field("I agree to receive SMS text messages about my application", "checkbox", false))).values)).toEqual([true]);
         const account = plan(page(field("Create an account to track my application", "checkbox", true)));
         expect(account.ownerOnly).toBe("account creation");
+        for (const label of ["I agree to create a careers account", "I agree to create an applicant profile", "I consent to the creation of a candidate account",
+          "I agree to create a job seeker account", "I understand that an account will be created for me"]) {
+          expect(plan(page(field(label, "checkbox", true)))).toMatchObject({ ownerOnly: "account creation" });
+          expect(Object.values(plan(page(field(label, "checkbox", false))).values)).not.toContain(true);
+        }
+        expect(Object.values(plan(page(field("I certify that I am a registered nurse and that this information is true", "checkbox", true))).values)).toEqual([true]);
         expect(plan(page(field("Yes, send me marketing email", "checkbox", true))).ownerOnly).toBe("a required marketing consent");
       });
 
@@ -583,6 +589,7 @@ module t {
       it("reserves password fields, account boxes and other uploads for the owner", () => {
         expect(plan(page(field("Access code for your portfolio", "password", true))).ownerOnly).toBe("a password field");
         expect(plan(page(field("Site PIN", "password", false), field("Email", "text", true)))).toEqual({ values: { email: "maya@example.test" }, missing: [] });
+        expect(plan({ ...page(field("Site PIN", "password", false), field("Email", "text", true)), account: "workday" }).ownerOnly).toBe("a password field");
         expect(plan(page(field("Portfolio PDF", "file", true, [], { upload: "other" }))).ownerOnly).toBe("an upload other than the resume");
         expect(plan({ ...page(field("Email", "text", true)), ownerOnly: "a captcha" })).toEqual({ values: {}, missing: [], ownerOnly: "a captcha" });
       });

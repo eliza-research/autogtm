@@ -2,34 +2,56 @@
 // spec/engine/index.md, "See which products need attention in a workspace"
 import { Schema as S } from "effect";
 import { portfolioPriority, portfolioSelection } from "../gen/engine.ts";
-import { agenda, type Group } from "./agenda.vibe";
-import { asOfMark, badge, bar, bind, brand, count, counter, dot, escape, frame, held, icon, label, missing, mode, money, tip, nonzero, percent, plural, prototype, region,
-  split, stat, toTop, withheld, type Icon } from "./html-kit.vibe";
+import { agenda } from "./agenda.vibe";
+import { actionNamer, sends } from "./dashboard-work.vibe";
+import { about, mask, stopTest } from "./dashboard.vibe";
+import { experimentSummary } from "./experiment.vibe";
+import { bind, brand, channelName, count, escape, fold, frame, heading, missing, outcome, pageStyle, percent, plural, region, spend, status } from "./html-kit.vibe";
 import type { Workspace } from "./engine.vibe";
-import { motionName } from "./growth-report.vibe";
 import { parse, requireThat } from "./ledger.vibe";
 import { pipeline } from "./pipeline.vibe";
 import { id, product } from "./records.vibe";
-import { snapshot } from "./report.vibe";
+import { holdNotice, snapshot, waitFor } from "./report.vibe";
+
+type Item = ReturnType<typeof agenda>["items"][number];
 
 const selection = S.Struct({ products: S.optionalKey(S.NonEmptyArray(id)) });
+
+// spec/engine/index.md, "See which products need attention in a workspace"
+export function nextCheck({ group, reason, summary }: Pick<Item, "group" | "reason" | "summary">, subject: string, channel = "", breach?: string) {
+  const text = !subject ? about(summary, channel ? [channel] : []) : reason === "experiment-stop" ? stopTest(subject, breach)
+    : reason === "in-flight" ? waitFor(subject) : sends.has(reason) ? `Check whether ${subject} already went out. Never send it twice.`
+      : about(summary, channel ? [channel] : [], [subject]);
+  return { group, reason, subject: subject || (channel ? channelName(channel) : null), summary: text };
+}
+
+// spec/engine/index.md, "See which products need attention in a workspace"
+function step(w: Workspace, key: string, item: Item) {
+  if (item.reason !== "experiment-stop") {
+    return nextCheck(item, item.group === "safety" || item.group === "receipts" ? actionNamer(w, key)(item.next) ?? "" : "", item.channel);
+  }
+  const { breaches, registration: { plan } } = experimentSummary(w, key).experiments[Number(item.next.pointer.split("/").at(-1))];
+  const audience = w.tables(key).products.get(key).brief.audiences?.find(row => row.campaign === plan.campaign)?.audience;
+  return nextCheck(item, audience ?? channelName(plan.channel), plan.channel, breaches.at(0)?.reason);
+}
 
 function reading(w: Workspace, key: string, at: number) {
   const tables = w.tables(key);
   const { brief } = tables.products.get(key);
   const { totals, tasks } = snapshot(tables, key, at, w.simulated);
-  const { groups, total, paused, locked, items } = agenda(w, key, { limit: 1 });
+  const { groups, total, paused, locked, items } = agenda(w, key, { limit: 2 });
   const { open, achieved, lost, incompleteHistory } = pipeline(w, key);
   const { measuredSpendCents, budgetExposureCents, revenueCents, committedCents, fundedCents,
     delivered, replies, measuredResponseBps, positive, ambiguousReplies, unmeasuredPlacements } = totals;
   const safety = groups.safety ?? 0, receipts = groups.receipts ?? 0;
   const [first] = items;
-  const next = first ? { group: first.group, summary: first.summary, reason: first.reason } : null;
+  const check = items.find(row => row.reason !== "lockdown");
+  const next = check ? step(w, key, check) : null;
   // spec/engine/index.md, "Each product's Gmail runs in its own signed-in browser profile"
   const senders = tables.accounts.list().filter(row => row.channel === "email")
     .map(row => ({ account: row.id, address: row.sender, browser: !!row.browser, held: row.suspended || row.takeover }));
   return {
-    product: key, motion: brief.target ? "custom" : brief.motion ?? "product", paused, locked,
+    product: key, name: brief.name, motion: brief.target ? "custom" : brief.motion ?? "product", paused, locked,
     priority: portfolioPriority(safety, receipts, first?.priority ?? 9), pending: total, safety, receipts, next,
     senders,
     tasks: { ready: tasks.filter(row => row.status === "ready").length, total: tasks.length },
@@ -62,98 +84,108 @@ export function portfolio(w: Workspace, input: unknown = {}) {
 
 export type Portfolio = ReturnType<typeof portfolio>;
 
-const groups = {
-  safety: ["bad", "safety"], receipts: ["warn", "receipts"], contacts: ["", "contact"], publishing: ["", "publish"],
-  measurement: ["", "measurement"], pipeline: ["", "pipeline"], agents: ["", "agents"], setup: ["", "setup"],
-} as const satisfies Record<Group, readonly [string, Icon]>;
-
 type Row = Portfolio["rows"][number];
 
 const encode = (v: string) => { try { return encodeURIComponent(v); } catch { return v; } };
+const listed = (parts: readonly string[]) => parts.filter(Boolean).join(", ");
+const figure = (name: string, value: string, binding = "") => `<div${binding ? " " + binding : ""}><dt>${name}</dt><dd>${value}</dd></div>`;
+
 // spec/app/index.md, "Story: Browse the workspace"
-const open = (row: Row, page: string | undefined) => `<b title="${escape(motionName(row.motion))} motion">${page === undefined ? escape(row.product)
-  : `<a href="${escape(page)}" ${bind("Browse the workspace", "open", "spec/app/index.md")}>${escape(row.product)}</a>`}</b>`;
+const open = (row: Row, page: string | undefined) => `<b>${page === undefined ? escape(row.name)
+  : `<a href="${escape(page)}" ${bind("Browse the workspace", "open", "spec/app/index.md")}>${escape(row.name)}</a>`}</b>`;
 
-const lane = (name: string, symbol: Icon, binding: string, items: readonly string[]) =>
-  `<div class="lane" role="group" aria-label="${escape(name)}" title="${escape(name)}" ${binding}>${icon(symbol)}${items.join("")}</div>`;
-
-function outcomes({ open, achieved, lost, incompleteHistory }: Row["pipeline"]) {
-  const name = open + achieved + lost ? `${count(open)} open · ${count(achieved)} achieved · ${count(lost)} lost` : "No opportunities";
-  return `<div class="measure">${split(name, [{ value: open, title: count(open) + " open", tone: "" },
-    { value: achieved, title: count(achieved) + " achieved", tone: "ok" }, { value: lost, title: count(lost) + " lost", tone: "bad" }])}<b title="${name}">${count(open + achieved + lost)}</b>${
-    incompleteHistory ? dot("warn", plural(incompleteHistory, "incomplete histories")) : ""}</div>`;
-}
-
-function rate(bps: number | null, ambiguous: number, delivered: number) {
-  if (bps === null) return withheld(ambiguous, delivered);
-  const name = "Response rate " + percent(bps);
-  return `<span class="measure" ${tip(name, name, false)}>${bar(bps, 10000)}<b>${percent(bps)}</b></span>`;
-}
-
-function cash(symbol: Icon, cents: number | null, name: string, tone = "") {
-  if (cents === null) return missing(name + " not reported", symbol);
-  const text = name + " " + money(cents);
-  return `<span class="n${cents ? " on" + (tone ? " " + tone : "") : " zero"}" ${tip(text, text, false)}>${icon(symbol)}${money(cents)}</span>`;
-}
-
-const used = (measured: number | null, exposure: number) => measured !== null && exposure > 0
-  ? `<span class="measure" title="${escape(money(measured) + " of " + money(exposure) + " budget exposure measured")}">${bar(measured, exposure)}</span>` : "";
+const checks = ({ locked, safety }: Row) => safety - (locked ? 1 : 0);
 
 // spec/engine/index.md, "Story: Freeze and isolate products"
-// spec/engine/index.md, "Story: Coordinate parallel agents"
+function condition(row: Row) {
+  const { locked, paused, receipts, priority, next } = row;
+  return (locked ? next?.reason === "paused" : paused) ? status("Paused", "warn", bind("Freeze and isolate products", "operational"))
+    : checks(row) > 0 ? status("Safety check", "bad") : receipts ? next?.reason === "in-flight" ? status("Sending")
+      : status(next && sends.has(next.reason) ? "Check a send" : "Check a record", "warn")
+      : priority === 2 ? status("Overdue", "warn") : "";
+}
+
+// spec/engine/index.md, "See which products need attention in a workspace"
+const needed = (row: Row) => row.locked ? checks(row) + row.receipts > 0 || row.next?.group === "safety" : row.priority <= 2;
+
+function replied({ replies, ambiguousReplies, measuredResponseBps }: Row["outreach"]) {
+  return listed([count(replies), ambiguousReplies ? count(ambiguousReplies) + " unclear" : "", measuredResponseBps === null
+    ? ambiguousReplies ? "response rate in review" : "response rate not measured" : percent(measuredResponseBps) + " response rate"]);
+}
+
+const opportunities = ({ open, achieved, lost, incompleteHistory }: Row["pipeline"]) => listed([open ? count(open) + " open" : "",
+  achieved ? count(achieved) + " met the goal" : "", lost ? count(lost) + " lost" : "", incompleteHistory ? count(incompleteHistory) + " with incomplete history" : ""]);
+
 // spec/engine/index.md, "Story: Advance an opportunity"
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
 // spec/engine/index.md, "Story: Buy and reconcile paid placements"
-function queued(row: Row, page: string | undefined) {
-  const state = held(row.locked, row.paused, bind("Freeze and isolate products", "operational"));
-  const [tone, symbol] = row.next ? groups[row.next.group] : ["ok", "ready"] as const;
-  const guidance = row.next?.summary ?? "No checks due";
-  const name = (row.next ? label(row.next.group) : "Clear") + ": " + guidance;
-  const figure = `${count(row.tasks.ready)}/${count(row.tasks.total)}`;
-  const { pipeline: p, outreach: o, finance: f } = row;
-  return `<li>${open(row, page)}${state}
-<div class="counts">${nonzero("tasks", row.pending, "pending")}${nonzero("safety", row.safety, "safety checks", "bad")}${nonzero("receipts", row.receipts, "receipts", "warn")}</div>
-<div class="meter" title="${figure} tasks ready" ${bind("Coordinate parallel agents", "assignable")}>${bar(row.tasks.ready, row.tasks.total)}<span>${figure}</span></div>
-${badge(symbol, name, "check" + (tone ? " " + tone : ""), guidance)}
-<div class="lanes">${lane("Sends from", "account", bind("Freeze and isolate products", "mayOwn"), row.senders.length
-    ? row.senders.map(({ address, held: stopped }) => `<span${stopped ? ' class="bad" title="Held"' : ""}>${escape(address)}</span>`) : [missing("No email sender", "account")])}
-${lane("Pipeline", "pipeline", bind("Advance an opportunity", "pipelineHistory"), [outcomes(p)])}
-${lane("Outreach", "email", region("humanReply").binding, [counter("recipients", o.delivered, "recipients"),
-    ...o.delivered ? [counter("replies", o.replies, "responders"), counter("positive", o.positive, "positive replies", "ok")] : [],
-    nonzero("ambiguous", o.ambiguousReplies, "ambiguous replies", "warn"), rate(o.measuredResponseBps, o.ambiguousReplies, o.delivered)])}
-${lane("Spend & revenue", "finance", bind("Buy and reconcile paid placements", "capCharge"), [cash("spend", f.measuredSpendCents, "Measured spend"),
-    used(f.measuredSpendCents, f.budgetExposureCents), cash("budget", f.budgetExposureCents, "Budget exposure"),
-    cash("revenue", f.revenueCents, "Revenue", "ok"), cash("committed", f.committedCents, "Committed"), cash("funded", f.fundedCents, "Funded", "ok")])}</div></li>`;
+function results({ senders, pipeline, outreach, finance }: Row) {
+  const { measuredSpendCents: spent, budgetExposureCents: exposure } = finance;
+  const summary = outcome({ reached: outreach.delivered, positive: outreach.positive }, finance) || "No results yet";
+  const progress = opportunities(pipeline), sender = bind("Freeze and isolate products", "mayOwn");
+  const figures = [outreach.replies || outreach.ambiguousReplies ? figure("Replied", replied(outreach), region("humanReply").binding) : "",
+    progress ? figure("Opportunities", progress, bind("Advance an opportunity", "pipelineHistory")) : "",
+    spent === 0 && !exposure ? "" : figure("Spent", spend(spent, exposure), bind("Buy and reconcile paid placements", "capCharge"))].filter(Boolean);
+  if (!figures.length && !senders.length) return `<p class="quiet">${summary}. <span ${sender}>No email sender.</span></p>`;
+  const from = senders.map(({ address, held }) => `<span>${escape(address)}</span>${held ? " " + status("Held", "bad") : ""}`).join("<br>");
+  return fold(summary, `<dl class="figures">
+${[figure("Sends from", from || missing("No email sender"), sender), ...figures].join("\n")}
+</dl>`);
 }
 
-const share = (part: number, whole: number, affected: string, tone: string) => split(`${count(part)} ${affected} · ${count(whole - part)} clear`,
-  [{ value: part, title: count(part) + " " + affected, tone }, { value: whole - part, title: count(whole - part) + " clear", tone: "ok" }]);
+function queued(row: Row, page: string | undefined) {
+  const others = checks(row) + row.receipts - 1;
+  return `<li>${open(row, page)}${condition(row)}
+<div>${row.next && row.next.reason !== "available" ? `<p>${escape(mask(row.next.summary))}</p>` : ""}${others > 0 ? `<p class="quiet">${plural(others, "more checks")} after this</p>` : ""}
+${results(row)}</div></li>`;
+}
 
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 // spec/engine/index.md, "See which products need attention in a workspace"
-// spec/engine/index.md, "Story: Freeze and isolate products"
-export function renderPortfolio({ rows, counts, asOf, simulated, selection }: Portfolio,
+export function renderPortfolio({ rows, asOf, simulated, selection }: Portfolio,
   pages: ReadonlyMap<string, string> = new Map(rows.map(row => [row.product, encode(row.product) + ".html"]))): string {
-  const frozen = rows.filter(row => row.locked).length;
-  const paused = rows.filter(row => row.paused && !row.locked).length;
-  const active = counts.products - frozen - paused;
-  const status = [`${count(active)} active`, `${count(paused)} paused`, `${count(frozen)} frozen`];
+  const now = rows.filter(needed), next = rows.filter(row => !needed(row));
+  const all = plural(rows.length, "products"), need = (now.length === 1 ? "needs" : "need") + " you";
+  const answer = !now.length ? "Nothing needs you now" : next.length ? `${count(now.length)} of ${all} ${need}` : `${all} ${need}`;
+  const list = (name: string, group: readonly Row[]) =>
+    `<ul class="queue" aria-label="${name}">${group.map(row => queued(row, pages.get(row.product))).join("\n")}</ul>`;
   return frame(page, "Workspace overview", brand(), `<main aria-label="Workspace overview" class="wrap" ${bind("Coordinate parallel agents", "portfolioPriority")}>
-<div class="top"><h1>Workspace overview</h1>${mode(simulated)}${
-  selection === "selected" ? badge("filter", "Selected products") : ""
-}${asOfMark(asOf)}</div>
-<div class="stats">
-${stat("products", "Products", counts.products, "", split(status.join(" · "), [{ value: active, title: status[0], tone: "ok" },
-    { value: paused, title: status[1], tone: "warn" }, { value: frozen, title: status[2], tone: "bad" }]))}
-${stat("safety", "Safety", counts.safety, counts.safety ? "bad" : "", share(counts.safety, counts.products, "with safety checks", "bad"), "Products with safety checks")}
-${stat("receipts", "Receipts", counts.receipts, counts.receipts ? "warn" : "", share(counts.receipts, counts.products, "with pending receipts", "warn"), "Products with pending receipts")}
-</div>
-<section class="panel" id="queue" aria-labelledby="queue-title">
-<h2 id="queue-title">${icon("tasks")}Review queue</h2>
-<ul class="queue" aria-label="Review queue">${rows.map(row => queued(row, pages.get(row.product))).join("\n")}</ul>
-</section>
-</main>
-${toTop()}`);
+${rows.some(row => row.locked) ? `<p class="alert bad" ${bind("Freeze and isolate products", "operational")}>This workspace is frozen. ${holdNotice(true, true)}</p>\n` : ""}${
+  heading(answer, { simulated, asOf, state: selection === "selected" ? "<span>Selected products</span>" : "" })}
+${now.length ? `<section class="panel" id="queue" aria-label="Needs you">${list("Needs you", now)}</section>` : ""}
+${next.length ? `<section class="next" id="next" aria-labelledby="next-title"><h2 id="next-title">Up next</h2>
+${list("Up next", next)}</section>` : ""}
+</main>`);
 }
 
-const page = prototype("index");
+const page = pageStyle("index", `
+.queue { list-style: none; padding: 0 }
+.queue > li { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: .25rem 2rem; padding: 1.75rem var(--gutter) 1rem }
+.queue > li + li { border-top: 1px solid var(--border) }
+.queue b { font-size: 1.125rem; font-weight: 640; letter-spacing: -.01em }
+.queue > li > .state { grid-column: 1; font-size: .9375rem; color: var(--muted-foreground) }
+.queue > li > div { grid-area: 1 / 2 / span 2 / auto; max-width: 42rem }
+.queue p + .quiet { margin-top: .25rem }
+.queue .fold, .queue p + p.quiet:last-child { margin-top: .375rem }
+.queue .fold:first-child { margin-top: -.625rem }
+.queue :is(.fold, p.quiet:last-child) { font-size: .9375rem }
+.next { --inset: var(--gutter) }
+.next .queue { --gutter: 0rem }
+.next { margin-top: 1rem }
+.next h2 { margin-bottom: .25rem }
+.next b { font-size: 1rem }
+.next p { color: var(--muted-foreground) }
+.next .queue > li { grid-template-columns: minmax(0, calc(13rem + var(--inset))) minmax(0, 1fr); padding-block: 1.25rem .5rem }
+.next .queue > li > div { max-width: none }
+.next .fold { margin-top: 0 }
+.figures { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .625rem 1.5rem }
+.figures > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid }
+.figures dt { font-size: inherit }
+b a { color: inherit; text-decoration-color: var(--input); text-underline-offset: .2em }
+b a:hover { color: var(--primary) }
+@media (max-width: 48rem) {
+  .queue > li:nth-child(n) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: .375rem }
+  .queue > li > div { grid-area: auto; margin-top: .25rem }
+  .figures { column-gap: 1rem }
+}
+`);

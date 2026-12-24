@@ -882,7 +882,7 @@ module impl {
       case "apply": {
         requireThat(out === undefined || S.is(S.Struct({ op: S.Literal("export") }))(value), "Use --out only with apply PRODUCT {\"op\":\"export\"}");
         const { applyCommand } = await import("./applications.vibe");
-        const result = await applyCommand(w, key, value);
+        const result = await applyCommand(w, key, value, process.stdin.isTTY && process.stderr.isTTY ? "terminal" : "agent");
         // spec/engine/applications.md, "The exported tracker lists every opening and imports back as exactly the applications on record"
         return out === undefined || result.op !== "export" ? result : { op: result.op, rows: result.rows, ...save(output(out, ".csv"), result.csv) };
       }
@@ -1270,6 +1270,7 @@ module impl {
     ownerSaysItDidNot: "Only an application whose result is unknown (Uncertain) can be settled",
     answer: "Only an application that needs answers (NeedsAnswers) goes back to the queue with answered",
     requeue: "Only an opening held as a possible duplicate (Blocked) can be requeued",
+    signedIn: "Only an opening held until you sign in at its site or hand its kind of site to the agents (ForOwner) goes back with signed-in",
     finishByHand: "Only an application waiting for the owner (ForOwner) can be finished by hand",
     employerConfirms: "Only an application on record (Submitted or ByOwner) can be confirmed",
     reportExternal: "This opening is already on record or an agent is working on it",

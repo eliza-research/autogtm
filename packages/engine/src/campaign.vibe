@@ -149,5 +149,5 @@ export function campaign(tables: Tables, productId: string, value: unknown, at: 
   const link = previous ? { replaces: previous.replaces } : {};
   const drafts = create ? eligible.map(row => propose(tables, productId, row.packet, at, simulated, undefined,
     { ...link, ...(row.unsubscribe ? { unsubscribe: row.unsubscribe } : {}) })) : [];
-  return { preview, eligible, held, pacing, provenance, drafts, ...link };
+  return { simulated, asOf: new Date(at).toISOString(), preview, eligible, held, pacing, provenance, drafts, ...link };
 }

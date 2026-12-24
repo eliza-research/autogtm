@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
 import { expect, it } from "vitest";
-import { defaultEngineMainPath } from "../server/console-bridge.ts";
+import { defaultEngineMainPath, sharedNodeCompileCacheDir } from "../server/console-bridge.ts";
 import { createApi } from "../src/console/api.ts";
 
 const story = 'spec/engine/index.md, "Story: Run a local prospecting pipeline"';
@@ -143,7 +143,7 @@ function seedLedger(path: string, env: NodeJS.ProcessEnv) {
 async function withConsole(run: (url: string, path: string) => Promise<void>) {
   const directory = mkdtempSync(join(tmpdir(), "prospecting-ui-"));
   const path = join(directory, "simulation.sqlite");
-  const env = { ...process.env, NODE_COMPILE_CACHE: join(directory, "cache") };
+  const env = { ...process.env, NODE_COMPILE_CACHE: sharedNodeCompileCacheDir() };
   try {
     seedLedger(path, env);
     const entry = fileURLToPath(new URL("../server/console.ts", import.meta.url));

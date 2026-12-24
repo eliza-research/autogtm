@@ -1,7 +1,9 @@
 // spec/engine/index.md, "Story: Measure acquisition"
 import type { Reach } from "../gen/engine__applications.store.ts";
-import { asOfMark, badge, bar, bind, channelName as networkName, count, counter, dot, duration, escape as escapeHtml, finance, frame, held, hint, icon, jump, label, missing, mode, tip,
-  masthead, money, panel as table, percent, pill, plural, prototype, region, ring, spend, split, state, toTop, when, withheld, type Frame, type Icon } from "./html-kit.vibe";
+import type { Group } from "./agenda.vibe";
+import { bar, bind, channelName as networkName, count, escape as escapeHtml, finance, fold, frame, funnel, heading, label, lead, masthead, missing,
+  money, outcome, pageStyle, percent, plural, reference, region, spend, state, status, table, type Frame, type Tone } from "./html-kit.vibe";
+import { holdNotice } from "./report.vibe";
 import { gtm, quoted } from "./project.vibe";
 
 const applicationsFile = "spec/engine/applications.md";
@@ -9,7 +11,7 @@ const gigsFile = "spec/engine/gigs.md";
 
 // spec/engine/applications.md, "Each application shows the furthest it reached, and an attempt never reads as sent"
 const reachNames: Record<Reach, string> = {
-  Discovered: "Discovered", Prepared: "Prepared", Attempted: "Attempted", Sent: "Sent", OtherSideConfirmed: "Confirmed by the other side",
+  Discovered: "Discovered", Prepared: "Prepared", Attempted: "Attempted", Sent: "Sent, not confirmed", OtherSideConfirmed: "Confirmed by the other side",
 };
 const reaches = Object.keys(reachNames).filter((key): key is Reach => Object.hasOwn(reachNames, key));
 
@@ -19,14 +21,24 @@ const reaches = Object.keys(reachNames).filter((key): key is Reach => Object.has
 export const ownerSteps = {
   answer: ["Answer the open question", "Prepare an application", "answered"],
   requeue: ["Clear or keep the hold", "Never apply twice", "requeue"],
+  signedIn: ["Sign in, then queue it again", "Prepare an application", "signed-in"],
   finishByHand: ["Finish by hand", "Submit only when everything allows it", "finish"],
-  ownerSaysItWentThrough: ["Settle the click", "Submit only when everything allows it", "settle"],
+  ownerSaysItWentThrough: ["Say whether it went out", "Submit only when everything allows it", "settle"],
 } as const;
 
+// spec/engine/applications.md, "Story: Submit only when everything allows it"
+// spec/engine/applications.md, "Story: Never apply twice"
+const beforeCommand: Record<OwnerStep, readonly [when: string, first: string]> = {
+  finishByHand: ["After you apply", "Submit it on the employer's site first. This records it as sent."],
+  answer: ["After you answer", "Save the answer with setup or answers first."],
+  ownerSaysItWentThrough: ["Record the outcome", "Check the employer's mail or site first."],
+  signedIn: ["After you sign in", "Close the sign-in window first. This puts the application back in the queue."],
+  requeue: ["If it is a different job", "Run this only if the two jobs differ. Otherwise leave it held."],
+};
+
 // spec/engine/index.md, "The queue shows every application, gig and brand item waiting on the owner"
-export function ownerCommand(step: OwnerStep, id: string, productId: string) {
-  const op = ownerSteps[step][2];
-  const input = `{"op":"${op}","id":"${id.replace(/[\\"]/gu, "\\$&")}"${op === "settle" ? ',"went":<true or false>' : ""}}`;
+export function ownerCommand(step: OwnerStep, id: string, productId: string, went?: boolean) {
+  const input = `{"op":"${ownerSteps[step][2]}","id":"${id.replace(/[\\"]/gu, "\\$&")}"${went === undefined ? "" : `,"went":${String(went)}`}}`;
   return `apply ${productId} ${quoted(input)}`;
 }
 export type OwnerStep = keyof typeof ownerSteps;
@@ -80,7 +92,7 @@ export type Dashboard = {
   alerts: string[];
   audiences?: {
     audience: string; campaign: string; hypothesis: string; goal: string; successes: number;
-    delivered: number; replies: number; positive: number; spendCents: number;
+    delivered: number; replies: number; positive: number; measuredResponseBps: number | null; spendCents: number;
     measuredSpendCents?: number | null; budgetExposureCents?: number;
   }[];
   analytics?: { campaigns: {
@@ -88,54 +100,58 @@ export type Dashboard = {
     filteredHits: number; pageViews: number; ctaClicks: number; conversionSignals: number;
   }[] };
   operations?: {
-    locked?:boolean; paused?:boolean; pending:number; safety:number; receipts:number; publishing:number;
-    stop:number; hold:number; review:number; descriptive:number;
+    locked?: boolean; paused?: boolean; pending: number; safety: number; receipts: number;
+    queue?: { reason: string; group: Group; summary: string; channels: string[]; count: number; actions: string[] }[];
   };
+  experiments?: { decision: string; channel: string; campaign?: string; reason?: string }[];
   accounts: { id: string; channel: string; status: string }[];
   applications?: {
     productId: string; live: boolean; realSites: boolean; paused: boolean; sentToday: number; dailyLimit: number; reach: Record<Reach, number>;
-    waiting: { id: string; employer: string; role: string; stage: string; step: OwnerStep; reason: string | null }[];
+    waiting: { id: string; employer: string; role: string; url: string; stage: string; step: OwnerStep; reason: string | null }[];
   };
   gigs?: { stages: { stage: string; count: number }[]; revenueCents: number; verifiedCents: number; unverifiedCents: number; unverified: number; pendingCents: number };
 };
 
 type Channel = Dashboard["channels"][number];
 type Highlight = { channel: string; latestVideo: NonNullable<Channel["latestVideo"]> };
+type Application = NonNullable<Dashboard["applications"]>["waiting"][number];
+type Experiment = NonNullable<Dashboard["experiments"]>[number];
 
-const noted = (value: number | null | undefined, name: string) => value === null || value === undefined ? missing(name + " not reported") : count(value);
-const mask = (value: string) => value.replace(/https?:\/\/[^\s<>"']+/giu, "[link]").replace(/[^\s<>@"']+@[^\s<>@"']+/gu, "[email]");
+export const mask = (value: string) => value.replace(/https?:\/\/[^\s<>"']+/giu, "[link]").replace(/[^\s<>@"']+@[^\s<>@"']+/gu, "[email]");
 const escape = (value: string) => escapeHtml(mask(value));
-const page = prototype("campaign");
-
-const channelName = (name: string) => escape(networkName(name));
-
-function channelLabel(name: string): string {
-  const symbol: Icon = name.endsWith("-ads") ? "ads" : name === "email" ? "email"
-    : ["youtube", "tiktok", "video"].includes(name) ? "video" : "channel";
-  return `<div class="channel">${icon(symbol, 20, "tile-icon")}<b>${channelName(name)}</b></div>`;
+const channelName = (name: string) => mask(networkName(name));
+const sentence = (value: string) => value.replace(/^./u, first => first.toUpperCase()).replace(/[^.?!]$/u, "$&.");
+const known = (value: number | null | undefined): value is number => typeof value === "number";
+const page = pageStyle("campaign", `
+.items h3 { line-height: 1.45 }
+.items p { max-width: 44rem }
+.now > li { position: relative; padding-block: 1.25rem }
+.now h3 > .quiet { margin-left: .5rem; font-weight: 400 }
+.now .state .dot { position: absolute; left: calc(var(--gutter) / 2 - .25rem); translate: 0 .5rem }
+.now .inside { gap: .75rem }
+.now code { display: block }
+.now a, .now a:hover { color: inherit; text-decoration-color: var(--input); text-underline-offset: .2em }
+.now > .many { padding-block: 0 }
+.many > .fold > summary { flex-direction: row-reverse; justify-content: space-between; padding-block: 1.25rem; color: var(--foreground); font-weight: 600 }
+.many .now > li { padding-inline: 0 }
+.many .now > li:last-child { padding-bottom: 0 }
+@media (min-width: 58rem) {
+  .now > .step > :is(h3, p) { margin-right: 13rem }
+  .now > .step > .fold > summary { position: absolute; top: .875rem; right: var(--gutter) }
+  .many .now > .step > .fold > summary { right: 0 }
 }
-
-const measure = (value: number | null | undefined, peak: number, name: string, tone = "") => value === null || value === undefined
-  ? missing(name + " not reported") : `<div class="measure">${value ? bar(value, peak, tone) : ""}<b>${count(value)}</b></div>`;
-
-// spec/engine/index.md, "Label each action's evidence"
-function route(execution: Dashboard["actions"][number]["execution"]): string {
-  if (!execution) return missing("Source unrecorded");
-  const { method, proof } = execution;
-  const symbol: Icon = method.startsWith("Emulated") ? "simulation" : method.endsWith("browser") ? "website"
-    : /gmail|mail|mime/iu.test(method) ? "email" : method.startsWith("Provider") ? "publish"
-    : method === "Research" ? "research" : method === "Withheld" ? "withheld" : "exchange";
-  return badge(symbol, mask(method)) + `<span class="quiet">${escape(proof)}</span>`;
-}
-
-// spec/engine/index.md, "Story: Produce videos"
-function engagement(channel: string, values: readonly (number | null | undefined)[]): string {
-  if (values.every(value => value === null || value === undefined)) return missing("Engagement not reported");
-  const names = channel === "x" ? ["Likes", "Replies", "Reposts"] : ["Likes", "Comments", "Shares"];
-  const symbols = ["likes", "comments", "shares"] as const;
-  return `<span class="engagement">${values.map((value, i) => value === null || value === undefined ? missing(names[i] + " not reported", symbols[i])
-    : `<span class="n" ${tip(count(value) + " " + names[i], names[i], false)}>${icon(symbols[i], 16)}${count(value)}</span>`).join("")}</span>`;
-}
+.results > .quiet { padding: 0 var(--gutter) var(--gutter) }
+#audiences { border-top: 1px solid var(--border) }
+#audiences > h3 { padding: 1.5rem var(--gutter) .5rem }
+#audiences th { border-top: 0 }
+#audiences td .quiet { font-weight: 400 }
+.finance .state { padding: 0 var(--gutter) var(--gutter) }
+.reference > .row { margin-top: .375rem }
+.inside > section { display: grid; gap: .75rem }
+.inside > * + section { margin-top: 1rem }
+.measure b { min-width: 3.5ch }
+.measure > .quiet { flex: none }
+`);
 
 // spec/engine/index.md, "Story: Plan a launch"
 // spec/engine/index.md, "Story: Measure acquisition"
@@ -145,62 +161,188 @@ function engagement(channel: string, values: readonly (number | null | undefined
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 // spec/engine/index.md, "Story: Lease a healthy account"
 // spec/engine/index.md, "Story: Review an action before release"
-const panels = {
-  audiences: ["audience", bind("Plan a launch", "audienceMatch")],
-  analytics: ["analytics", region("countSignal").binding],
-  channels: ["measurement", region("attributable").binding],
-  video: ["video", bind("Produce videos", "videoSample")],
-  pipeline: ["pipeline", bind("Qualify contacts", "fitPoints")],
-  tasks: ["tasks", bind("Coordinate parallel agents", "assignable")],
-  accounts: ["account", bind("Lease a healthy account", "sessionReady")],
-  actions: ["action", region("evidenceLabel").binding],
-} as const satisfies Record<string, readonly [Icon, string]>;
+const bindings = {
+  audiences: bind("Plan a launch", "audienceMatch"),
+  channels: region("attributable").binding,
+  video: bind("Produce videos", "videoSample"),
+  pipeline: bind("Qualify contacts", "fitPoints"),
+  tasks: bind("Coordinate parallel agents", "assignable"),
+  accounts: bind("Lease a healthy account", "sessionReady"),
+};
 
-function panel(key: keyof typeof panels, title: string, columns: string[], rows: string[][], options: Parameters<typeof table>[6]): string {
-  const [symbol, binding] = panels[key];
-  return table(key, symbol, binding, title, columns, rows, options);
+type Item = { readonly title: string; readonly html: string };
+
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+function item(text: string, tone: Tone = "", attributes = "", total = 1): Item {
+  const [, first, rest = ""] = /^(.*?[.?!])\s+(.+)$/su.exec(text) ?? [text, text];
+  const title = tone ? status(mask(first), tone) : escape(first);
+  return { title: first, html: `<li${attributes ? " " + attributes : ""}><h3>${title}${
+    total > 1 ? ` <span class="quiet">${count(total)} of these</span>` : ""}</h3>${rest ? `<p>${escape(rest)}</p>` : ""}</li>` };
 }
 
-// spec/engine/index.md, "Story: Advance an opportunity"
-function stages(progress: Dashboard["progress"]) {
-  if (!progress?.total) return "";
-  const items = progress.stages.map(row => {
-    const tone = ["won", "committed", "hired", "accepted"].includes(row.stage) ? "ok" : row.stage === "lost" ? "bad" : "";
-    const reach = row.eligible ? count(row.reached) + " of " + count(row.eligible) + " reached" : "No complete history";
-    return `<li><h3>${escape(label(row.stage))}</h3><strong>${count(row.reached)}</strong><span title="${reach}">${bar(row.reached, row.eligible, tone)}</span></li>`;
-  });
-  return `<ol class="stages" aria-label="Opportunity progress" ${bind("Advance an opportunity", "pipelineHistory")}>${items.join("")}</ol>`;
+// spec/engine/index.md, "Put safety and receipts first in a read-only operator queue"
+export function about(summary: string, channels: readonly string[], actions: readonly string[] = []) {
+  const place = [channels.map(channelName).join(", "), actions.join(", ")].filter(Boolean).join(": ");
+  return summary + (place ? ` ${channels.length ? "On" : "Check"} ${place}.` : "");
 }
 
-type Metric = { name: string; value: string; mark?: string };
+// spec/engine/applications.md, "Story: Prepare an application"
+// spec/engine/applications.md, "Story: Never apply twice"
+// spec/engine/applications.md, "Story: Submit only when everything allows it"
+function application(row: Application, productId: string, prefix: string): string {
+  const [step, story] = ownerSteps[row.step];
+  const [when, first] = beforeCommand[row.step];
+  const name = `${escape(row.employer)}, ${escape(row.role)}`;
+  const command = (went?: boolean) => `<code>${escapeHtml(prefix)} ${escape(ownerCommand(row.step, row.id, productId, went))}</code>`;
+  const commands = row.step === "ownerSaysItWentThrough"
+    ? `<div><p>It went out</p>${command(true)}</div><div><p>It did not</p>${command(false)}</div>` : command();
+  return `<li class="step"><h3><span ${bind(story, row.step, applicationsFile)}>${step}</span>: ${
+    /^https?:\/\//iu.test(row.url) ? `<a href="${escapeHtml(row.url)}">${name}</a>` : name}</h3><p>${
+    row.reason ? escape(row.reason.replace(/^Missing: /u, "")) : missing("No reason recorded")}</p>${
+    fold(when, `<p>${escape(first)}</p>${commands}`)}</li>`;
+}
 
-function metrics(entries: Metric[]): string {
-  return `<dl>${entries.map(({ name, value, mark = "" }) => `<div><dt>${mark}${name}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+// spec/engine/applications.md, "Story: Prepare an application"
+function waiting({ applications: data, simulated, ledger }: Dashboard): Item[] {
+  if (!data?.waiting.length) return [];
+  const rows = data.waiting.map(row => application(row, data.productId, gtm(simulated, ledger)));
+  const title = rows.length > 1 ? count(rows.length) + " applications wait for you" : "An application waits for you";
+  return [{ title, html: rows.length > 1 ? `<li class="many">${fold(title, `<ol class="items now">${rows.join("\n")}</ol>`)}</li>` : rows[0] }];
+}
+
+const verdicts = new Map<string, readonly [string, Tone]>([
+  ["stop", ["Stop", "bad"]], ["review", ["Ready to review", ""]], ["hold", ["Wait", "muted"]], ["descriptive", ["No verdict", "muted"]],
+]);
+const named = (campaign: string | undefined, audiences: Dashboard["audiences"]) => audiences?.find(group => group.campaign === campaign)?.audience;
+const testName = (row: Experiment, audiences: Dashboard["audiences"]) => named(row.campaign, audiences) ?? channelName(row.channel);
+
+const plain = (reason: string) => sentence(reason.replace(/^(control|variant) (opt-out|complaint|failure|refund) above ceiling$/u, "Too many $2s in the $1 group")
+  .replace(/^Cost above ceiling$/u, "It cost more than its budget"));
+
+// spec/engine/index.md, "Review a preregistered growth experiment"
+export const stopTest = (name: string, reason?: string) => `Stop the test on ${name}.` + (reason ? " " + plain(reason) : "");
+
+const openItems = 7;
+
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+// spec/engine/index.md, "Story: Measure acquisition"
+function doNow(snapshot: Dashboard) {
+  const { alerts, audiences, experiments = [], operations } = snapshot;
+  const notice = holdNotice(!!operations?.locked, !!operations?.paused);
+  const queue = (operations?.queue ?? []).map(row => ({ group: row.group,
+    ...item(about(row.summary, row.channels, row.actions), row.group === "safety" ? "bad" : "",
+      row.group === "publishing" ? bind("Publish social posts", "publishable") : "", row.count) }));
+  const decided = (decision: string) => experiments.filter(row => row.decision === decision);
+  const urgent = [
+    ...decided("stop").map(row => item(stopTest(testName(row, audiences), row.reason), "bad")),
+    ...alerts.filter(alert => alert !== notice).map(alert => item(alert, "warn")),
+    ...queue.filter(row => row.group === "safety" || row.group === "receipts"),
+  ];
+  const items: Item[] = [
+    ...urgent,
+    ...queue.filter(row => row.group === "contacts"),
+    ...waiting(snapshot),
+    ...decided("review").map(row => item(`Decide the test on ${testName(row, audiences)}. The result is ready.` + (row.reason ? " " + plain(row.reason) : ""))),
+    ...queue.filter(row => !["safety", "receipts", "contacts"].includes(row.group)),
+  ];
+  const binding = bind("Coordinate parallel agents", "agendaPriority");
+  if (!items.length) return `<section aria-label="Do now" ${binding}>${lead("Nothing needs you.")}</section>`;
+  const open = Math.max(openItems, urgent.length);
+  const rest = items.slice(open);
+  const list = (rows: readonly Item[]) => `<ol class="items now">${rows.map(row => row.html).join("\n")}</ol>`;
+  return `<section class="panel" aria-labelledby="now-title" ${binding}>
+<h2 id="now-title">Do now</h2>
+${list(items.slice(0, open))}
+${rest.length ? fold(mask(rest[0].title).replace(/\.$/u, "") + (rest.length > 1 ? `, and ${count(rest.length - 1)} more` : ""), list(rest)) : ""}
+</section>`;
+}
+
+// spec/engine/index.md, "Story: Measure acquisition"
+function rate({ delivered, ambiguousReplies = 0, measuredResponseBps: bps }: Dashboard["totals"]) {
+  return known(bps) ? percent(bps) + " of those reached" : ambiguousReplies ? `Rate withheld, ${plural(ambiguousReplies, "replies")} in review`
+    : delivered === 0 ? "No recipients" : "Rate not measured";
+}
+
+// spec/engine/index.md, "Story: Buy and reconcile paid placements"
+type Cost = Pick<Measures, "measuredSpendCents" | "budgetExposureCents">;
+const costly = (rows: readonly Cost[]) => rows.some(row => row.measuredSpendCents || row.budgetExposureCents);
+const cost = (row: Cost) => known(row.measuredSpendCents) || row.budgetExposureCents
+  ? spend(row.measuredSpendCents, row.budgetExposureCents) : "";
+
+// spec/engine/index.md, "Story: Measure acquisition"
+function verdict(row: Experiment) {
+  const [word, tone] = verdicts.get(row.decision) ?? [mask(label(row.decision)), "muted"];
+  return status(word, tone, region("experimentDecision").binding);
 }
 
 // spec/engine/index.md, "Story: Plan a launch"
-function reach(row: NonNullable<Dashboard["audiences"]>[number]): string {
-  const steps = [[row.delivered, "recipients", "muted"], [row.replies, "responders", ""], [row.positive, "positive", "ok"],
-    [row.successes, "results", "ok"]] as const;
-  const rects = steps.map(([value, noun, tone], i) => {
-    const width = row.delivered > 0 ? Math.min(100, Math.max(0, value / row.delivered * 100)) : 0;
-    return `<rect x="${(100 - width) / 2}%" y="${i * 7}" width="${width}%" height="5" rx="2.5" class="${tone}" fill="currentColor"><title>${count(value)} ${noun}</title></rect>`;
+function audienceTable({ audiences = [], experiments = [] }: Dashboard) {
+  if (!audiences.length && !experiments.length) return "";
+  const peak = Math.max(0, ...audiences.map(row => row.measuredResponseBps ?? 0));
+  const paid = costly(audiences);
+  const first = (name: string, tests: readonly Experiment[]) => `<span class="row"><b>${escape(name)}</b>${tests.map(verdict).join("")}</span>${
+    tests.map(test => test.decision !== "stop" && test.reason ? `<p class="quiet">${escape(plain(test.reason))}</p>` : "").join("")}`;
+  const rows = [...audiences].sort((a, b) => b.successes - a.successes || b.delivered - a.delivered).map(row => {
+    const bps = row.measuredResponseBps;
+    return [first(row.audience, experiments.filter(test => test.campaign === row.campaign)), count(row.delivered),
+      `<div class="measure"><b>${count(row.replies)}</b>${bps === null ? "" : `${bar(bps, peak)}<span class="quiet">${percent(bps)}</span>`}</div>`,
+      count(row.positive), `${escape(row.goal)} <b>${count(row.successes)}</b>`, ...paid ? [cost(row)] : []];
   });
-  return `<div class="reach"><svg class="bar funnel" aria-hidden="true" width="100%" height="26">${rects.join("")}</svg><span class="engagement">${
-    counter("recipients", row.delivered, "recipients", "muted")}${counter("replies", row.replies, "responders")}${counter("positive", row.positive, "positive replies", "ok")}</span></div>`;
+  const columns = ["Audience", "Reached", "Replied", "Positive", "Goal", ...paid ? ["Spent"] : []];
+  const others = experiments.filter(test => !audiences.some(row => row.campaign === test.campaign))
+    .map(test => columns.map((_, index) => index ? "" : first(testName(test, audiences), [test])));
+  return `<section id="audiences" aria-labelledby="audiences-title" ${bindings.audiences}>
+<h3 id="audiences-title">Audiences</h3>
+${table(columns, [...rows, ...others], "audiences-title")}
+</section>`;
+}
+
+const goalsMet = (audiences: Dashboard["audiences"] = []) => audiences.reduce((sum, row) => sum + row.successes, 0);
+
+// spec/engine/index.md, "Story: Measure acquisition"
+function results(snapshot: Dashboard) {
+  const { totals, audiences = [] } = snapshot;
+  const goals = new Map<string, number>();
+  for (const row of audiences) goals.set(row.goal, (goals.get(row.goal) ?? 0) + row.successes);
+  const met = goalsMet(audiences);
+  const started = totals.delivered !== 0 || totals.replies || totals.ambiguousReplies || met;
+  const steps = [
+    { name: "Reached", value: totals.delivered ?? null },
+    { name: "Replied", value: totals.replies, share: rate(totals) },
+    { name: "Positive", value: totals.positive },
+    ...audiences.length ? [{ name: "Goal met", value: met, tone: "ok" as const,
+      share: [...goals].filter(([, value]) => value).map(([goal, value]) => mask(goal) + " " + count(value)).join(", ") }] : [],
+  ];
+  return `${region("shownRate").open}
+<h2 id="results-title">Results</h2>
+${started ? funnel(steps) : `<p class="quiet">No recipients yet.</p>`}
+${totals.stopped ? `<p class="quiet">${totals.stopped === 1 ? "1 person" : count(totals.stopped) + " people"} will not be contacted again.</p>` : ""}
+${audienceTable(snapshot)}
+</section>`;
+}
+
+// spec/engine/gigs.md, "Story: Count money received"
+// spec/engine/gigs.md, "Revenue is the payments received, and a payment without proof is shown as unverified"
+const gigIncome = (data: Dashboard["gigs"]) => data ? `
+<div ${bind("Count money received", "revenueCents", gigsFile)}><dt>Gig income</dt><dd>${money(data.revenueCents)}</dd>${
+  data.unverifiedCents ? `<dd class="quiet">${money(data.unverifiedCents)} not yet verified</dd>` : ""}</div>` : "";
+
+// spec/engine/index.md, "Story: Buy and reconcile paid placements"
+function funds({ totals, gigs }: Dashboard) {
+  const unmeasured = totals.unmeasuredPlacements ?? 0;
+  return `<section class="panel finance" aria-labelledby="money-title" ${bind("Buy and reconcile paid placements", "capCharge")}>
+<h2 id="money-title">Money</h2>
+${finance(totals, gigIncome(gigs))}
+${unmeasured ? status(plural(unmeasured, "paid placements") + (unmeasured === 1 ? " has" : " have") + " no spend report yet", "warn") : ""}
+</section>`;
 }
 
 // spec/engine/index.md, "Story: Produce videos"
 function viewed(channel: string, video: Highlight["latestVideo"]): string {
-  const basis = video.plays !== undefined ? "Reel plays excluding replays" : channel === "x" ? "Media views across posts" : channel === "instagram" ? "Reel views" :
-    channel === "youtube" || channel === "tiktok" ? "Video views" : "Reported video views";
+  const basis = video.plays !== undefined ? "Reel plays, replays left out" : channel === "x" ? "media views across posts" : channel === "instagram" ? "Reel views" : "views";
   const value = video.plays ?? video.views;
-  return value === null ? `<strong>${missing(basis + " not reported")}</strong>` : `<strong title="${basis}" aria-label="${count(value)} ${basis}">${count(value)}</strong>`;
+  return `<span ${bind("Produce videos", "videoHighlight")}>${value === null ? missing("Views not reported") : `<b>${count(value)}</b> ${basis}`}</span>`;
 }
-
-// spec/engine/index.md, "Story: Produce videos"
-const latest = ({ channel, latestVideo }: Highlight) =>
-  `<span class="latest" title="Latest ${channelName(channel)} video" ${bind("Produce videos", "videoHighlight")}>${icon("asOf", 16)}<span class="sr-only">Latest ${channelName(channel)} video</span>${when(latestVideo.observed)}</span>`;
 
 // spec/engine/index.md, "Story: Produce videos"
 function videoRows(channels: Dashboard["channels"], videos: Dashboard["videos"]): string[][] {
@@ -212,182 +354,140 @@ function videoRows(channels: Dashboard["channels"], videos: Dashboard["videos"])
     if (index < 0) unlisted.push({ channel, latestVideo });
     else marked.set(index, { channel, latestVideo });
   }
-  const observed = (mark: Highlight) => [viewed(mark.channel, mark.latestVideo),
-    engagement(mark.channel, [mark.latestVideo.likes, mark.latestVideo.comments, mark.latestVideo.shares])];
   return [...videos.map((row, i) => {
     const mark = marked.get(i);
-    return [`<b>${escape(row.label)}</b>${mark ? latest(mark) : ""}`, channelName(row.channel),
-      ...mark ? observed(mark) : [count(row.views), missing("Engagement not reported")],
-      row.completionBps === null ? missing("Completion not reported") : `<div class="measure">${bar(row.completionBps, 10000)}<b>${percent(row.completionBps)}</b></div>`,
-      row.watchSeconds === null ? missing("Watch time not reported") : duration(row.watchSeconds)];
-  }), ...unlisted.map(mark => [latest(mark), channelName(mark.channel), ...observed(mark),
-    missing("Completion not reported"), missing("Watch time not reported")])];
+    return [`<b>${escape(row.label)}</b>`, escape(channelName(row.channel)), mark ? viewed(mark.channel, mark.latestVideo) : `<b>${count(row.views)}</b> views`,
+      row.completionBps === null ? missing("Not measured") : `<div class="measure"><b>${percent(row.completionBps)}</b>${bar(row.completionBps, 10000)}</div>`];
+  }), ...unlisted.map(mark => ["<b>Latest video</b>", escape(channelName(mark.channel)), viewed(mark.channel, mark.latestVideo), missing("Not measured")])];
 }
 
 // spec/engine/index.md, "Story: Measure acquisition"
-function growth(totals: Dashboard["totals"]) {
-  const rate = totals.measuredResponseBps ?? null;
-  return `${region("shownRate").open}
-<h2>${icon("growth")}Growth</h2>
-<div class="outreach">
-<div class="rate">
-${ring(rate)}<strong>${rate === null ? withheld(totals.ambiguousReplies, totals.delivered) : percent(rate)}</strong><span>Response rate</span></div>
-${metrics([{ name: "Recipients", value: noted(totals.delivered, "Recipients") }, { name: "Responders", value: count(totals.replies) },
-    { name: "Positive", value: count(totals.positive) },
-    { name: "Stopped", value: count(totals.stopped), mark: totals.stopped ? dot("bad", plural(totals.stopped, "suppressed contacts")) : "" },
-    { name: "Human replies", value: noted(totals.humanReplies, "Human replies") },
-    { name: "Replies in review", value: noted(totals.ambiguousReplies, "Replies in review") }])}
-</div>
-</section>`;
-}
-
-// spec/engine/index.md, "Story: Buy and reconcile paid placements"
-function funds(totals: Dashboard["totals"]) {
-  const unmeasured = totals.unmeasuredPlacements ?? 0;
-  return `<section class="panel finance" aria-label="Spend and revenue" ${bind("Buy and reconcile paid placements", "capCharge")}>
-<div class="head"><h2>${icon("finance")}Spend &amp; revenue</h2>${unmeasured ? dot("warn", plural(unmeasured, "missing spend reports")) : ""}${
-  hint("Each confirmed placement counts at the higher of its authorized and measured costs")}</div>
-${finance(totals)}
-</section>`;
-}
-
-// spec/engine/index.md, "Story: Measure acquisition"
-function overview({ product, simulated, asOf, tasks, alerts, totals, operations: progressData }: Dashboard): string {
-  const ready = tasks.filter(task => task.status === "ready").length;
-  const progress = tasks.length ? `${count(ready)} of ${count(tasks.length)} tasks ready` : "No tasks yet";
-  return `<div class="intro">
-<div class="top"><h1>${escape(product)}</h1>${mode(simulated)}${progressData ? held(!!progressData.locked, !!progressData.paused,
-  bind("Freeze and isolate products", "operational")) : ""}${asOfMark(asOf)}</div>
-<div class="motion" title="${progress}">${icon("tasks")}${bar(ready, tasks.length)}<b>${tasks.length ? count(ready) + "/" + count(tasks.length) : missing(progress)}</b></div>
-</div>
-${alerts.length ? `<section class="alert" aria-label="Alerts">${icon("warning")}
-<ul>${alerts.map(alert => `<li>${escape(alert)}</li>`).join("")}</ul></section>` : ""}
-<div class="overview">
-${growth(totals)}
-${funds(totals)}
-${operations(progressData)}
-</div>`;
-}
-
-// spec/engine/index.md, "Story: Coordinate parallel agents"
-// spec/engine/index.md, "Story: Measure acquisition"
-function operations(data:Dashboard["operations"]) {
-  if (!data) return "";
-  const other = Math.max(0, data.pending - data.safety - data.receipts - data.publishing);
-  const total = plural(data.pending, "queue items");
-  const receipts = data.receipts === 1 ? "receipt to check" : "receipts to check";
-  const parts = [{ value: data.safety, title: plural(data.safety, "safety checks"), tone: "bad" },
-    { value: data.receipts, title: plural(data.receipts, receipts), tone: "warn" },
-    { value: data.publishing, title: count(data.publishing) + " publishing", tone: "" },
-    { value: other, title: plural(other, "other items"), tone: "muted" }];
-  return `<section class="panel agenda" aria-label="Work queue" ${bind("Coordinate parallel agents", "agendaPriority")}>
-<div class="head"><h2>${icon("tasks")}Work queue</h2><strong title="${total}">${count(data.pending)}</strong></div>
-${split(total + ": " + parts.map(part => part.title).join(", "), parts)}
-<div class="row">${counter("safety", data.safety, "safety checks", "bad")}${counter("receipts", data.receipts, receipts, "warn")}${
-    counter("publish", data.publishing, "publishing", "", "", bind("Publish social posts", "publishable"))}${
-    counter("tasks", other, "other items", "muted")}</div>
-</section>`;
+// spec/engine/index.md, "Story: Lease a healthy account"
+function channelList({ channels, accounts, videos, audiences, analytics }: Dashboard) {
+  const keys = [...new Set([...channels, ...accounts].map(row => row.channel))];
+  const visits = traffic(analytics, audiences);
+  if (!keys.length && !visits) return "";
+  const won = (key: string) => channels.find(row => row.channel === key)?.conversions ?? -1;
+  keys.sort((a, b) => won(b) - won(a));
+  const best = Math.max(0, ...channels.map(row => row.conversions));
+  const leaders = channels.filter(row => row.conversions === best).map(row => channelName(row.channel));
+  const finding = best ? leaders.join(" and ") + (leaders.length > 1 ? " lead" : " leads") + " with " + plural(best, "conversions") : "No conversions yet";
+  const paid = costly(channels);
+  const rows = keys.map(key => {
+    const row = channels.find(entry => entry.channel === key);
+    const seen = [row?.sent ? count(row.sent) + " confirmed" : "", known(row?.impressions) ? count(row.impressions) + " impressions" : "",
+      known(row?.clicks) ? plural(row.clicks, "clicks") : "", row?.replies ? count(row.replies) + " replied" : ""].filter(Boolean);
+    const senders = accounts.filter(entry => entry.channel === key).map(entry =>
+      `<span class="row"><span>${escape(entry.id)}</span>${state(mask(entry.status), "account")}</span>`);
+    return [`<b>${escape(channelName(key))}</b>`,
+      row ? `<div class="measure"><b>${count(row.conversions)}</b>${best ? bar(row.conversions, best) : ""}</div>` : missing(),
+      seen.length ? seen.join(", ") : missing("Nothing reported"), ...paid ? [row ? cost(row) : ""] : [],
+      senders.length ? `<div ${bindings.accounts}>${senders.join("")}</div>` : missing("No account")];
+  });
+  const clips = videoRows(channels, videos);
+  return reference("channels", bindings.channels, "Channels", finding, [
+    keys.length ? table(["Channel", "Conversions", "Activity", ...paid ? ["Spent"] : [], "Account"], rows, "channels-title") : "", visits,
+    clips.length ? `<section id="video" aria-labelledby="video-title" ${bindings.video}><h3 id="video-title">Videos</h3>${
+      table(["Video", "Channel", "Views", "Watched to the end"], clips, "video-title")}</section>` : ""].join(""));
 }
 
 // spec/engine/index.md, "Story: Measure acquisition"
-function experiments(data: Dashboard["operations"]) {
-  if (!data) return "";
-  return `${region("experimentDecision").open}${
-    counter("stop", data.stop, "stop decisions", "bad", "· a guardrail rate passed its ceiling")}${
-    counter("paused", data.hold, "hold decisions", "warn", "· waiting for the window to close, complete data or the minimum sample")}${
-    counter("randomized", data.review, "review decisions", "", "· randomized with verified assignment")}${
-    counter("descriptive", data.descriptive, "descriptive decisions", "muted", "· not randomized")}</span>`;
+function traffic(data: Dashboard["analytics"], audiences: Dashboard["audiences"]) {
+  const rows = (data?.campaigns ?? []).filter(row => row.trackedDeliveries || row.pageViews || row.clicks || row.ctaClicks || row.filteredHits);
+  return rows.length ? `${region("countSignal").open}<h3 id="analytics-title">Site traffic</h3>${
+    table(["Audience", "Page views", "Clicks on the main link", "Tracked email"], rows.map(row => [`<b>${escape(named(row.campaign, audiences) ?? row.campaign)}</b>`,
+      count(row.pageViews), count(row.ctaClicks),
+      `${row.openBps === null ? "Opens not estimated" : `About ${count(row.opens)} of ${count(row.trackedDeliveries)} opened (${percent(row.openBps)})`}, ${count(row.clicks)} clicked`]), "analytics-title")}
+<p class="quiet">Opens are an estimate. ${plural(rows.reduce((sum, row) => sum + row.filteredHits, 0), "automated loads")} left out.</p></section>` : "";
 }
 
-// spec/engine/index.md, "Story: Measure acquisition"
-function funnel(row: NonNullable<Dashboard["analytics"]>["campaigns"][number]): string[] {
-  const scale = Math.max(row.trackedDeliveries, row.opens, row.clicks, row.pageViews, row.ctaClicks, row.conversionSignals);
-  const step = (value: number, name: string, text = count(value), tone = "") =>
-    `<div class="measure" title="${name} ${text}">${bar(value, scale, tone)}<b>${text}</b></div>`;
-  return [`<b>${escape(row.campaign)}</b>`, step(row.trackedDeliveries, "Tracked recipients"),
-    row.openBps === null ? missing("Opens not estimated") : step(row.opens, "Estimated opens", count(row.opens) + " · " + percent(row.openBps)),
-    step(row.clicks, "Email clicks"), counter("filter", row.filteredHits, "filtered loads", "muted", "· recognized automated and proxy loads"),
-    step(row.pageViews, "Page views"), step(row.ctaClicks, "CTA clicks"), step(row.conversionSignals, "Conversion signals", count(row.conversionSignals), "ok")];
+const shownCompanies = 10;
+
+// spec/engine/index.md, "Story: Advance an opportunity"
+// spec/engine/index.md, "Story: Qualify contacts"
+function pipelineList({ pipeline, progress }: Dashboard) {
+  if (!pipeline.length && !progress?.total) return "";
+  const order = (progress?.stages ?? []).map(row => row.stage);
+  const place = (stage: string) => stage === "lost" ? -1 : order.indexOf(stage);
+  const rows = [...pipeline].sort((a, b) => place(b.stage) - place(a.stage) || b.score - a.score);
+  const steps = (progress?.total ? progress.stages : []).filter(row => row.reached || row.current);
+  const furthest = progress?.stages.findLast(row => row.current && row.stage !== "lost");
+  const finding = progress?.total ? [count(progress.open) + " open" + (furthest ? ", furthest is " + mask(label(furthest.stage)) : ""), progress.achieved ? count(progress.achieved) + " met the goal" : "",
+    progress.lost ? count(progress.lost) + " lost" : "", progress.incompleteHistory ? count(progress.incompleteHistory) + " with an incomplete history" : ""].filter(Boolean).join(", ")
+    : plural(pipeline.length, "companies");
+  const chart = steps.length ? funnel(steps.map(row => ({ name: mask(label(row.stage)), value: row.eligible ? row.reached : null, text: row.eligible ? count(row.reached) : "No complete history",
+    share: row.current ? count(row.current) + (row.current === 1 ? " is" : " are") + " here now" : "",
+    tone: ["won", "committed", "hired", "accepted"].includes(row.stage) ? "ok" : row.stage === "lost" ? "bad" : "" })),
+  `aria-label="Opportunity progress" ${bind("Advance an opportunity", "pipelineHistory")}`) : "";
+  return reference("pipeline", bindings.pipeline, "Pipeline", finding, chart + (rows.length ? table(["Company", "Stage", "Next step"],
+    rows.slice(0, shownCompanies).map(row => [`<b>${escape(row.company)}</b>`, escape(label(row.stage)), escape(row.nextStep)]), "pipeline-title") : "") +
+    (rows.length > shownCompanies ? `<p class="quiet">And ${count(rows.length - shownCompanies)} more at the same or an earlier stage.</p>` : ""));
+}
+
+// spec/engine/gigs.md, "Story: Count money received"
+function gigWork(data: Dashboard["gigs"]) {
+  if (!data) return undefined;
+  const open = data.stages.reduce((sum, row) => sum + row.count, 0);
+  const received = [["Received", data.revenueCents], ["Verified", data.verifiedCents], ["Unverified", data.unverifiedCents], ["Pending", data.pendingCents]] as const;
+  return { binding: bind("Count money received", "revenueCents", gigsFile),
+    finding: plural(open, "gigs") + " open",
+    body: funnel(data.stages.map(row => ({ name: mask(label(row.stage)), value: row.count })), `aria-label="Open gigs by stage" ${bind("Count money received", "gigStage", gigsFile)}`) +
+      `<dl class="finance" ${bind("Count money received", "paymentVerified", gigsFile)}>${received.map(([name, cents]) =>
+        `<div><dt>${name}</dt><dd>${money(cents)}</dd></div>`).join("")}</dl>` };
 }
 
 // spec/engine/applications.md, "Story: Submit only when everything allows it"
 // spec/engine/applications.md, "A rehearsal never sends to a real site"
-function applications(data: Dashboard["applications"], prefix: string): string {
-  if (!data) return "";
-  const total = reaches.reduce((sum, key) => sum + data.reach[key], 0);
-  const reach = `<ol class="stages" aria-label="Application reach">${reaches.map(key => `<li><h3>${reachNames[key]}</h3><strong>${count(data.reach[key])}</strong><span title="${
-    plural(data.reach[key], "openings")}">${bar(data.reach[key], total, key === "Sent" || key === "OtherSideConfirmed" ? "ok" : "")}</span></li>`).join("")}</ol>`;
-  const today = count(data.sentToday) + " of " + plural(data.dailyLimit, "sends") + " today";
-  const switches = `<span class="row" role="group" aria-label="Application switches">${
-    data.live ? pill("Live switch on", data.realSites ? "ok" : "muted", data.realSites ? "Sends reach real sites" : "A simulated workspace: sends only reach local forms")
-      : pill("Live switch off", "muted", "A dry run: nothing is sent")}${data.paused ? pill("Paused", "warn", "The application queue is paused") : ""}${
-    `<span class="measure" ${tip(today)} ${bind("Submit only when everything allows it", "alwaysWithinTheDailyLimit", applicationsFile)}>${
-      bar(data.sentToday, data.dailyLimit, data.sentToday >= data.dailyLimit ? "warn" : "")}<b>${count(data.sentToday)}/${count(data.dailyLimit)}</b></span>`}</span>`;
-  const rows = data.waiting.map(row => {
-    const [step, story] = ownerSteps[row.step];
-    const settle = row.step === "ownerSaysItWentThrough" ? ' title="Put true if the application went out and false if it did not"' : "";
-    return [`<b>${escape(row.employer)}</b><span class="quiet">${escape(row.role)}</span>`, pill(row.stage.replace(/(?<=[a-z])(?=[A-Z])/gu, " ").toLowerCase().replace(/^./u, c => c.toUpperCase()), "warn"),
-      `<span class="pill" ${bind(story, row.step, applicationsFile)}>${step}</span>`, `<code${settle}>${escapeHtml(prefix)} ${escape(ownerCommand(row.step, row.id, data.productId))}</code>`,
-      row.reason ? escape(row.reason) : missing("No reason recorded")];
-  });
-  return table("applications", "roles", bind("Submit only when everything allows it", "reachOf", applicationsFile), "Applications",
-    ["Waiting on the owner", "Stage", "Owner's step", "Command", "Reason"], rows, { empty: "Nothing waits on the owner.", head: switches, lead: reach });
+function applicationList(data: Dashboard["applications"], gigs: ReturnType<typeof gigWork>): string {
+  if (!data) return gigs ? reference("gigs", gigs.binding, "Gigs", gigs.finding, gigs.body) : "";
+  const { live, realSites, paused, reach: stage, sentToday, dailyLimit } = data;
+  const sent = stage.Sent + stage.OtherSideConfirmed;
+  const goes = !live ? "<span>Applications are off, nothing is sent</span>"
+    : realSites ? status("Applications go to real sites", "warn") : "<span>Applications go to rehearsal forms only</span>";
+  return `<section class="reference" id="applications" aria-labelledby="applications-title" ${bind("Submit only when everything allows it", "reachOf", applicationsFile)}>
+<h2 id="applications-title">${gigs ? "Applications and gigs" : "Applications"}</h2>
+<p class="row" role="group" aria-label="Application switches">${goes}${
+    paused ? status("Paused", "warn") : ""}<span ${bind("Submit only when everything allows it", "alwaysWithinTheDailyLimit", applicationsFile)}>${
+    count(sentToday)} of ${plural(dailyLimit, "sends")} used today</span></p>
+${fold(`${count(sent)} sent, ${count(stage.OtherSideConfirmed)} of them confirmed by the other side` + (gigs ? ". " + gigs.finding : ""),
+    funnel(reaches.map(key => ({ name: reachNames[key], value: stage[key], tone: key === "Sent" || key === "OtherSideConfirmed" ? "ok" : "" })), 'aria-label="Application reach"') +
+    (gigs ? `<section id="gigs" aria-labelledby="gigs-title" ${gigs.binding}><h3 id="gigs-title">Gigs</h3>${gigs.body}</section>` : ""))}
+</section>`;
 }
 
-// spec/engine/gigs.md, "Story: Count money received"
-function gigs(data: Dashboard["gigs"]): string {
-  if (!data) return "";
-  const open = data.stages.reduce((sum, row) => sum + row.count, 0);
-  const stages = `<ol class="stages" aria-label="Open gigs by stage" ${bind("Count money received", "gigStage", gigsFile)}>${data.stages.map(row =>
-    `<li><h3>${escape(label(row.stage))}</h3><strong>${count(row.count)}</strong><span title="${plural(row.count, "open gigs")}">${bar(row.count, open)}</span></li>`).join("")}</ol>`;
-  const shown = [["revenue", "Revenue", data.revenueCents], ["verified", "Verified", data.verifiedCents], ["ambiguous", "Unverified", data.unverifiedCents],
-    ["committed", "Pending", data.pendingCents]] as const;
-  const received = `<dl class="finance" ${bind("Count money received", "paymentVerified", gigsFile)}>${shown.map(([concept, name, cents]) =>
-    `<div title="${name} ${money(cents)}"><dt>${icon(concept, 16)}${name}</dt><dd>${money(cents)}</dd></div>`).join("")}</dl>`;
-  return table("gigs", "revenue", bind("Count money received", "revenueCents", gigsFile), "Gigs", [], [], {
-    lead: stages + received, head: data.unverified ? dot("warn", plural(data.unverified, "unverified payments")) : "" });
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+// spec/engine/index.md, "Label each action's evidence"
+function work({ tasks, actions, audiences }: Dashboard) {
+  if (!tasks.length && !actions.length) return "";
+  const left = tasks.filter(task => task.status !== "ready");
+  const done = tasks.length - left.length;
+  const agents = left.some(task => task.agent);
+  const plan = left.length ? table(agents ? ["Task", "Agent", "Status"] : ["Task", "Status"], left.map(task => [`<b>${escape(task.title)}</b>`,
+    ...agents ? [task.agent ? escape(task.agent) : missing("Unassigned")] : [], state(mask(task.status), "task")]), "tasks-title") : "";
+  const unsure = (row: Dashboard["actions"][number]) => row.phase === "Uncertain";
+  const receipts = actions.length ? `${region("evidenceLabel").open}<h3 id="actions-title">Actions</h3>${table(["Action", "Channel", "State", "Evidence"],
+    [...actions.filter(unsure), ...actions.filter(row => !unsure(row))].map(row => [
+      `<b>${escape(row.id)}</b><br><span class="quiet">${escape(label(row.kind))}, ${escape(named(row.campaign, audiences) ?? row.campaign)}</span>`, escape(channelName(row.channel)),
+      row.phase === "Confirmed" ? missing("Confirmed") : state(mask(row.phase), "action"),
+      row.execution ? `${escape(row.execution.proof)}<br><span class="quiet">${escape(row.execution.method)}</span>` : missing("Source unrecorded")]), "actions-title")}</section>` : "";
+  const finished = done ? plural(done, "tasks") + " done" : "";
+  return reference("tasks", bindings.tasks, "Work", left.length ? `${plural(left.length, "tasks")} left, next is ${mask(left[0].title)}` : finished || plural(actions.length, "actions"),
+    plan + (left.length && finished ? `<p class="quiet">${finished}</p>` : "") + receipts);
 }
 
+// spec/engine/index.md, "Story: Freeze and isolate products"
+function held(operations: Dashboard["operations"]) {
+  const notice = holdNotice(!!operations?.locked, !!operations?.paused);
+  return notice ? `<p class="alert${operations?.locked ? " bad" : ""}" ${bind("Freeze and isolate products", "operational")}>${notice}</p>` : "";
+}
+
+// spec/engine/index.md, "Story: Measure acquisition"
 export function renderDashboard(snapshot: Dashboard, nav: Frame = {}): string {
-  const { channels, videos, pipeline, tasks, accounts, actions, progress } = snapshot;
-  const peak = (key: "sent" | "replies" | "impressions" | "clicks" | "conversions") => channels.reduce((max, row) => Math.max(row[key] ?? 0, max), 0);
-  const agents = tasks.some(row => row.agent);
-  const work = [...snapshot.applications ? [["#applications", "Applications", "roles"] as const] : [], ...snapshot.gigs ? [["#gigs", "Gigs", "revenue"] as const] : []];
-  return frame(page, snapshot.product, masthead(nav) + jump("Dashboard sections", [...Object.entries(panels).map(([key, [symbol]]) => ["#" + key, label(key), symbol] as const), ...work]),
-    `${region("responseBps").open}
-${overview(snapshot)}
-${panel("audiences", "Audiences", ["Audience", "Campaign", "Funnel", "Measured spend", "Goal"],
-    (snapshot.audiences ?? []).map(row => [`<b title="${escape(row.hypothesis)}">${escape(row.audience)}</b>`, escape(row.campaign), reach(row),
-      spend(row.measuredSpendCents, row.budgetExposureCents), `<span class="row">${counter("achieved", row.successes, "results", "ok")}${escape(row.goal)}</span>`]),
-    { empty: "No audience experiments.", head: experiments(snapshot.operations) })}
-${panel("analytics", "Analytics", ["Campaign", "Tracked recipients", "Estimated opens", "Email clicks", "Filtered", "Page views", "CTA clicks", "Conversion signals"],
-    (snapshot.analytics?.campaigns ?? []).map(funnel), { empty: "No tracking data.",
-    head: hint("Open estimates exclude recognized automated and proxy loads. Only recorded outcomes count toward audience goals") })}
-${panel("channels", "Channels", ["Channel", "Confirmed", "Responders", "Impressions", "Engagement", "Clicks", "Conversions", "Measured spend"],
-    channels.map(row => [channelLabel(row.channel), measure(row.sent, peak("sent"), "Confirmed"), measure(row.replies, peak("replies"), "Responders"),
-      measure(row.impressions, peak("impressions"), "Impressions"), engagement(row.channel, [row.likes, row.comments, row.shares]),
-      measure(row.clicks, peak("clicks"), "Clicks"), measure(row.conversions, peak("conversions"), "Conversions", "ok"),
-      spend(row.measuredSpendCents, row.budgetExposureCents)]),
-    { empty: "No channels selected." })}
-${panel("video", "Video", ["Video", "Channel", "Views", "Engagement", "Completion", "Watch time"], videoRows(channels, videos),
-    { empty: "No video measurements yet." })}
-${panel("pipeline", "Pipeline", ["Company", "Segment", "Score", "Stage", "Next step"],
-    pipeline.map(row => [`<b>${escape(row.company)}</b>`, escape(row.segment), `<div class="measure">${bar(row.score, 100)}<b>${count(row.score)}</b></div>`, state(mask(row.stage), "stage"), escape(row.nextStep)]),
-    { empty: "No opportunities yet.", lead: stages(progress), head: progress?.incompleteHistory
-      ? dot("warn", plural(progress.incompleteHistory, "incomplete histories")) : "" })}
-<div class="work">
-${panel("tasks", "Tasks", agents ? ["Task", "Agent", "Status"] : ["Task", "Status"],
-    tasks.map(row => [`<b>${escape(row.title)}</b>`, ...agents ? [row.agent ? escape(row.agent) : missing("Unassigned")] : [], state(mask(row.status), "task")]),
-    { empty: "No tasks planned." })}
-${panel("accounts", "Accounts", ["Account", "Channel", "Status"],
-    accounts.map(row => [`<b>${escape(row.id)}</b>`, channelName(row.channel), state(mask(row.status), "account")]), { empty: "No accounts linked." })}
-</div>
-${panel("actions", "Actions", ["Action", "Campaign", "Channel", "Phase", "Route and evidence"],
-    actions.map(row => [`<b>${escape(row.id)}</b><span class="quiet">${escape(label(row.kind))}</span>`, escape(row.campaign), channelName(row.channel),
-      state(mask(row.phase), "action"), route(row.execution)]),
-    { empty: "No campaign actions yet." })}
-${applications(snapshot.applications, gtm(snapshot.simulated, snapshot.ledger))}
-${gigs(snapshot.gigs)}
-</main>
-${toTop()}`);
+  const { product, simulated, asOf, totals, audiences, operations } = snapshot;
+  const goals = goalsMet(audiences);
+  const result = outcome({ reached: totals.delivered, ...goals ? { goals } : { positive: totals.positive } }, totals);
+  return frame(page, product, masthead(nav), [region("responseBps").open, held(operations),
+    heading(product, { simulated, asOf }), result ? lead(result) : "",
+    doNow(snapshot), results(snapshot), funds(snapshot), channelList(snapshot), pipelineList(snapshot),
+    applicationList(snapshot.applications, gigWork(snapshot.gigs)), work(snapshot), "</main>"].filter(Boolean).join("\n"));
 }

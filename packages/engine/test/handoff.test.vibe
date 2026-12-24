@@ -1,10 +1,10 @@
 // spec/engine/index.md, "Story: Review an action before release"
 module t {
-  import { mkdtempSync, rmSync } from "node:fs";
+  import { mkdtempSync, realpathSync, rmSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join } from "node:path";
   import { Schema as S } from "effect";
-  import { chromium, type Page } from "playwright";
+  import { chromium, type Locator, type Page } from "playwright";
   import { expect, onTestFinished, test, vi } from "vitest";
   import { agenda } from "../src/agenda.vibe";
   import { surfaces } from "../src/browser-surfaces.vibe";
@@ -27,7 +27,7 @@ module t {
 
     function setup(simulation = false) {
       vi.stubEnv("AUTOGTM_OPERATOR_KEY_FILE", undefined);
-      const folder = mkdtempSync(join(tmpdir(), "review-"));
+      const folder = mkdtempSync(join(realpathSync(tmpdir()), "review-"));
       const db = join(folder, "pilot.db");
       const workspace = new Workspace(db, simulation);
       onTestFinished(() => {
@@ -53,60 +53,82 @@ module t {
       return { workspace, run, approve, reserve, db };
     }
 
-    async function checklist(page:Page) {
+    async function checklist(page:Page, service = "X") {
       page.setDefaultTimeout(8000);
       const main = page.getByRole("main");
       await main.waitFor({ state:"visible" });
-      const notice = main.getByRole("region", { name:"No receipt recorded", exact:true });
+      const notice = main.getByRole("region", { name:"This may already have been sent.", exact:true });
       const match = main.getByRole("radio", { name:"Found a matching item", exact:true });
       const unclear = main.getByRole("radio", { name:"Cannot verify the outcome", exact:true });
-      const absent = main.getByRole("radio", { name:"No submission or pending item, and I am the only operator", exact:true });
+      const absent = main.getByRole("radio", { name:"Nothing was sent or is pending, and no one else is sending it", exact:true });
       const sender = main.getByRole("checkbox", { name:"Sender and destination match", exact:true });
       const rights = main.getByRole("checkbox", { name:"Permissions, rights and exact text verified", exact:true });
-      const copy = main.getByRole("button", { name:"Copy body", exact:true });
+      const copy = main.getByRole("button", { name:"Copy body", exact:true, includeHidden:true });
       const subject = main.getByRole("button", { name:"Copy subject", exact:true, includeHidden:true });
-      const open = main.getByRole("button", { name:"Open publisher", exact:true });
+      const target = main.getByRole("button", { name:"Copy recipient", exact:true, includeHidden:true });
+      const open = main.getByRole("button", { name:"Open " + service, exact:true, includeHidden:true });
       const banner = page.getByRole("banner", { name:"Private handoff", exact:true });
       expect(await banner.isVisible()).toBe(true);
       expect(await notice.isVisible()).toBe(true);
       expect(await main.innerText()).not.toContain("Nothing has been sent.");
-      const instructions = main.getByRole("region", { name:"Reconcile", exact:true });
-      for (const [outcome, title] of [["Confirmed", "Unique matching receipt"], ["Cancelled", "Verified non-delivery, nothing pending"],
-        ["Uncertain", "Hold. Do not retry."]]) {
-        const legend = instructions.getByRole("img", { name:outcome, exact:true });
-        expect(await legend.isVisible()).toBe(true);
-        expect(await legend.getAttribute("title")).toBe(outcome + " · " + title);
-      }
+      const text = await main.innerText();
+      for (const line of ["check sent, drafts, queues and scheduled items since it was reserved", "Ask anyone else who sends from this account.",
+        "Closing this page records nothing.", "Finish steps 1 and 2."]) expect(text).toContain(line);
+      expect(await main.locator("[title], [role=img]").count()).toBe(0);
+      expect(await main.locator("#account").isVisible()).toBe(true);
+      const outcome = main.getByRole("region", { name:"Record what happened", exact:true, includeHidden:true });
+      expect(await outcome.isHidden()).toBe(true);
       for (const item of [banner, main, notice]) {
         expect(await item.getAttribute("data-story")).toBe(story);
         expect(await item.getAttribute("data-quint")).toBe("handoffAvailable");
       }
-      for (const item of [match, unclear, absent, sender, rights, copy, subject, open]) {
+      for (const item of [match, unclear, absent, sender, rights, open]) {
         expect(await item.getAttribute("data-story")).toBe(story);
         expect(await item.getAttribute("data-quint")).toBe("handoffProceed");
+      }
+      for (const item of [target, subject, copy]) {
+        expect(await item.getAttribute("data-story")).toBe(story);
+        expect(await item.getAttribute("data-quint")).toBe("handoffCopy");
       }
       for (const field of [match, unclear, absent, sender, rights]) expect(await field.isChecked()).toBe(false);
       expect(await open.isDisabled()).toBe(true);
       expect(await copy.isDisabled()).toBe(true);
       expect(await subject.isDisabled()).toBe(true);
-      return { main, match, unclear, absent, sender, rights, copy, subject, open };
+      expect(await target.isDisabled()).toBe(true);
+      return { main, match, unclear, absent, sender, rights, copy, subject, target, open, outcome };
     }
 
-    async function controls(page:Page) {
-      const { main, absent, sender, rights, copy, subject, open } = await checklist(page);
+    const lines = { confirmed:"You found exactly one matching item in sent or published history.", cancelled:"You checked, and nothing was sent or is pending.",
+      uncertain:"It is still a draft, queued or scheduled, or you cannot tell. Hold. Do not retry." };
+    async function recorded(outcome:Locator, action:string, command:string, ...outcomes:(keyof typeof lines)[]) {
+      expect(await outcome.isVisible()).toBe(true);
+      const text = await outcome.innerText();
+      expect(text).toContain("Action ID " + action);
+      for (const [name, line] of Object.entries(lines)) expect(text.includes(line)).toBe(outcomes.some(item => item === name));
+      expect(await outcome.locator(".command:visible").allTextContents()).toEqual(outcomes.map(name =>
+        command + " '" + JSON.stringify({ id:action, outcome:name, reviewer:"", evidence:"" }) + "'"));
+    }
+
+    async function controls(page:Page, service?:string) {
+      const { main, absent, sender, rights, copy, subject, target, open, outcome } = await checklist(page, service);
+      const next = main.locator("#next");
       await sender.check();
       expect(await open.isDisabled()).toBe(true);
       await rights.check();
       await expect.poll(() => absent.isEnabled()).toBe(true);
+      expect(await next.innerText()).toBe("Finish step 1.");
       expect(await open.isDisabled()).toBe(true);
       expect(await copy.isDisabled()).toBe(true);
       await absent.check();
       await expect.poll(() => copy.isEnabled()).toBe(true);
       await rights.uncheck();
       await expect.poll(() => copy.isDisabled()).toBe(true);
+      await expect.poll(() => next.innerText()).toBe("Finish step 2.");
       await rights.check();
       await expect.poll(() => open.isEnabled()).toBe(true);
-      return { main, copy, subject, open };
+      expect(await next.isHidden()).toBe(true);
+      expect(await outcome.isHidden()).toBe(true);
+      return { main, copy, subject, target, open, outcome };
     }
 
     test("the standalone review checks its exact controls at both widths without opening a provider or clipboard", { timeout:60000 }, async () => {
@@ -122,68 +144,101 @@ module t {
         for (const width of [360, 1280]) {
           await page.setViewportSize({ width, height:830 });
           await page.goto(url);
-          const { subject, copy, open } = await controls(page);
-          expect(await page.getByRole("img", { name:"Simulation", exact:true }).isVisible()).toBe(true);
+          const { subject, copy, target, open, outcome } = await controls(page, "Gmail");
+          const sample = "pnpm -s gtm --live reconcile field-notes";
+          expect(await page.getByText("Simulation", { exact:true }).isVisible()).toBe(true);
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+          expect(await page.locator("#target").evaluate(el => {
+            const box = el.getBoundingClientRect();
+            return box.top >= 0 && box.bottom <= window.innerHeight;
+          })).toBe(width === 1280);
           await subject.click();
           expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("The market walk pilot you asked about");
           await copy.click();
           expect(await page.getByRole("status").innerText()).toContain("without copying");
           await open.click();
-          expect(await page.getByRole("status").innerText()).toContain("Publisher stayed closed");
+          expect(await page.getByRole("status").innerText()).toContain("Gmail stayed closed");
+          await recorded(outcome, "invite", sample, "confirmed", "cancelled", "uncertain");
           expect(await open.isDisabled()).toBe(true);
           expect(page.url()).toBe(url);
           expect(page.context().pages()).toHaveLength(1);
-          expect(await copy.isDisabled()).toBe(true);
-          expect(await subject.isDisabled()).toBe(true);
+          for (const [button, text] of [[target, "mira@market.example"], [subject, "The market walk pilot you asked about"], [copy, "Reply STOP to opt out."]] as const) {
+            await button.click();
+            await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toContain(text);
+          }
+          expect(await open.isDisabled()).toBe(true);
           await page.reload();
-          const hold = await checklist(page);
-          await (width === 360 ? hold.match : hold.unclear).check();
-          await expect.poll(() => page.getByRole("status").innerText()).toContain(width === 360 ? "Do not repeat" : "Do not retry");
-          expect(await page.getByRole("status").getAttribute("class")).toBe("alert bad");
+          const hold = await checklist(page, "Gmail");
+          await hold.match.focus();
+          for (const [key, answer] of [["ArrowDown", hold.unclear], ["ArrowRight", hold.absent], ["ArrowDown", hold.match],
+            ["ArrowUp", hold.absent], ["ArrowLeft", hold.unclear]] as const) {
+            await page.keyboard.press(key);
+            expect(await answer.evaluate(item => item === document.activeElement)).toBe(true);
+            for (const item of [hold.match, hold.unclear, hold.absent]) {
+              expect(await item.isChecked()).toBe(false);
+              expect(await item.isEnabled()).toBe(true);
+            }
+          }
+          expect(await hold.outcome.isHidden()).toBe(true);
+          if (width === 360) await hold.match.check();
+          else await page.keyboard.press("Space");
+          const alert = page.getByRole("alert");
+          await alert.waitFor();
+          expect(await alert.innerText()).toContain(width === 360 ? "Do not send it again" : "Do not retry");
+          expect(await alert.getAttribute("class")).toBe("alert bad");
+          await recorded(hold.outcome, "invite", sample, ...(width === 360 ? ["confirmed", "uncertain"] as const : ["uncertain"] as const));
+          expect(await (width === 360 ? hold.match : hold.unclear).isChecked()).toBe(true);
           expect(await hold.absent.isDisabled()).toBe(true);
           expect(await hold.open.isDisabled()).toBe(true);
           expect(await hold.copy.isDisabled()).toBe(true);
           expect(await hold.subject.isDisabled()).toBe(true);
+          expect(await hold.target.isDisabled()).toBe(true);
         }
         expect(requests.filter(request => request !== url)).toEqual([]);
       } finally { await browser.close(); }
     });
 
     test("the live reservation renders once as inert text and only an independent reconciliation changes it", { timeout:60000 }, async () => {
-      const { workspace, run, reserve } = setup();
+      const { workspace, run, reserve, db } = setup();
       const key = await reserve(post);
       const before = run("audit");
       const { page, closed } = await previewHandoff(workspace, product, key);
       try {
-        const { main, copy, subject, open } = await controls(page);
+        const { main, copy, subject, target, open, outcome } = await controls(page);
+        expect(await target.isHidden()).toBe(true);
+        const ask = (operation:string) => page.evaluate(name => {
+          const client = window as Window & { checkHandoff?:(operation:string, proof:string) => Promise<boolean> };
+          return client.checkHandoff?.(name, "unknown");
+        }, operation);
         expect(page.url()).toBe("https://handoff.invalid/review");
         expect(await subject.isVisible()).toBe(true);
-        expect(await page.getByRole("img", { name:"Simulation", exact:true }).count()).toBe(0);
+        expect(await page.getByText("Simulation", { exact:true }).count()).toBe(0);
         expect(await main.locator("form, a, iframe, img, script, video, audio").count()).toBe(0);
         for (const [field, text] of Object.entries({ sender:account.sender, target:post.target, reviewer,
           subject:post.subject, body:post.body, rights:post.rights, review:post.review, fingerprint:key.fingerprint, source:"X · Post" })) {
           expect(await main.locator("#" + field).textContent()).toBe(text);
         }
-        expect(await main.locator("#fingerprint").getAttribute("title")).toBe(key.fingerprint);
-        expect(await open.getAttribute("title")).toBe("https://x.com/home");
-        expect(await main.locator("#guide").getAttribute("title")).toBe(surfaces.get("x")?.instructions);
+        expect(await main.locator("details").getAttribute("open")).toBe(null);
+        expect(await main.locator("details #publisher").textContent()).toBe("https://x.com/home");
+        expect(await main.locator("#guide").innerText()).toBe(surfaces.get("x")?.instructions);
         expect(await main.locator("#media").isHidden()).toBe(true);
         await page.setViewportSize({ width:375, height:830 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
         await open.evaluate(element => (element as HTMLButtonElement).click());
         expect(await open.isEnabled()).toBe(true);
-        expect(await page.evaluate(() => {
-          const client = window as Window & { checkHandoff?:(operation:string, proof:string) => Promise<boolean> };
-          return client.checkHandoff?.("open", "unknown");
-        })).toBe(false);
+        for (const operation of ["open", "copy-body", "copy-target"]) expect(await ask(operation)).toBe(false);
         await subject.click();
         await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(post.subject);
         await copy.click();
         await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(post.body);
         await open.click();
-        await expect.poll(() => page.getByRole("status").innerText()).toContain("Publisher stayed closed");
+        await expect.poll(() => page.getByRole("status").innerText()).toContain("X stayed closed");
         expect(await open.isDisabled()).toBe(true);
+        await recorded(outcome, key.id, "pnpm -s gtm --live --db '" + db + "' reconcile " + product, "confirmed", "cancelled", "uncertain");
+        const unfilled = await outcome.locator(".command").evaluateAll(items => items.map(item => /'(\{.*\})'/u.exec(item.textContent ?? "")?.[1] ?? ""));
+        for (const text of unfilled) expect(() => run("reconcile", JSON.parse(text))).toThrow();
+        await subject.click();
+        await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(post.subject);
         expect(page.context().pages()).toHaveLength(1);
         expect(await page.context().cookies()).toEqual([]);
         expect(await page.evaluate(() => [sessionStorage.length, localStorage.length])).toEqual([0, 0]);
@@ -219,12 +274,14 @@ module t {
       const { workspace, run, key, address } = await reservedLetter(true);
       const { page, closed } = await previewHandoff(workspace, product, key);
       try {
-        const { copy } = await controls(page);
+        const { copy } = await controls(page, "Gmail");
         expect(await page.locator("#target").textContent()).toBe(address);
-        expect(await page.locator("#open").getAttribute("title")).toBe("https://mail.google.com/mail/#drafts");
+        expect(await page.locator("#publisher").textContent()).toBe("https://mail.google.com/mail/#drafts");
         run("stop", { contactId:"mira", reason:"Requested no further messages" });
         await copy.click();
         await page.getByRole("alert").waitFor();
+        expect(await page.getByRole("alert").innerText()).toBe(
+          "This review has stopped. Do not send it again. Check Sent, then record what happened to letter.");
         expect(await page.locator("body").innerText()).not.toContain(address);
         expect(await page.locator("main").textContent()).toBe("");
         await expect(reviewHandoff(workspace, product, key)).rejects.toThrow("permission");
@@ -238,7 +295,7 @@ module t {
       const { workspace, run, key, address } = await reservedLetter(false);
       const { page, closed } = await previewHandoff(workspace, product, key);
       try {
-        const { copy } = await controls(page);
+        const { copy } = await controls(page, "Gmail");
         expect(await page.locator("#target").textContent()).toBe(address);
         const registration = { accountId:"mail", reviewer, endpointTested:true, dkimHeaders:true, evidence:"Verified endpoint and signer" };
         run("mail-list", { ...registration, campaign:"unrelated" });
@@ -320,25 +377,28 @@ module t {
       try {
         const { open, copy, subject } = await controls(first.page);
         await open.click();
-        await expect.poll(() => first.page.getByRole("status").innerText()).toContain("Publisher stayed closed");
-        for (const button of [open, copy, subject]) expect(await button.isDisabled()).toBe(true);
+        await expect.poll(() => first.page.getByRole("status").innerText()).toContain("X stayed closed");
+        expect(await open.isDisabled()).toBe(true);
+        for (const button of [copy, subject]) expect(await button.isEnabled()).toBe(true);
       } finally { await first.page.close(); }
       expect(await first.closed).toEqual({ id:key.id, opened:false });
       const peer = new Workspace(db, false);
       try {
         const receipts = () => agenda(peer, product, { group:"receipts" }).items;
         expect(receipts()).toMatchObject([{ reason:"manual-handoff", blocked:true, channel:"x" }]);
-        expect(receipts()[0].summary).toContain("No receipt recorded");
+        expect(receipts()[0].summary).toContain("No result is recorded");
         expect(JSON.stringify(receipts())).not.toContain(account.sender);
         expect(JSON.stringify(receipts())).not.toContain(key.fingerprint);
         await expect(deliver(peer, product, { ...key, intent:"handoff" })).rejects.toThrow();
         const reopened = await previewHandoff(peer, product, key);
         try {
-          const { main, match, absent, open, copy, subject } = await checklist(reopened.page);
+          const { main, match, absent, open, copy, subject, outcome } = await checklist(reopened.page);
           expect(await main.locator("#reserved").textContent()).toBe(stamp.format(new Date(at)));
           expect(await main.locator("#fingerprint").textContent()).toBe(key.fingerprint);
           await match.check();
-          await expect.poll(() => reopened.page.getByRole("status").innerText()).toContain("Do not repeat");
+          await reopened.page.getByRole("alert").waitFor();
+          expect(await reopened.page.getByRole("alert").innerText()).toContain("Do not send it again");
+          await recorded(outcome, key.id, "pnpm -s gtm --live --db '" + db + "' reconcile " + product, "confirmed", "uncertain");
           for (const field of [absent, open, copy, subject]) expect(await field.isDisabled()).toBe(true);
           expect(reopened.page.url()).toBe("https://handoff.invalid/review");
         } finally { await reopened.page.close(); }

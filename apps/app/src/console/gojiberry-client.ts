@@ -8,6 +8,11 @@ import {
   type ActivityDirection,
   type ActivitySource,
   type ActivityStatus,
+  type CloudSyncEnvelope,
+  type CloudSyncInitResponse,
+  type CloudSyncOpenResponse,
+  type CloudSyncSealResponse,
+  type CloudSyncSummary,
   type CrmSummaryResponse,
   type DomainAuditItem,
   type DomainCheckResponse,
@@ -1362,5 +1367,172 @@ export function decodeLiveActivityMutationResponse(raw: unknown): LiveActivityMu
     ...(typeof doc.dedupedCount === "number" ? { dedupedCount: doc.dedupedCount } : {}),
     summary: decodeActivitySummary(doc.summary, items),
     items,
+  };
+}
+
+function decodeBase64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
+  const clean = value.trim();
+  if (!/^[A-Za-z0-9_-]{43,44}$/u.test(clean)) {
+    throw new Error("secretKey must be a valid 32-byte base64url key");
+  }
+  const rem = clean.length % 4;
+  const padded = clean.replaceAll("-", "+").replaceAll("_", "/") + (rem === 0 ? "" : "=".repeat(4 - rem));
+  const binary = atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  if (bytes.byteLength !== 32) {
+    throw new Error("secretKey must decode to exactly 32 bytes");
+  }
+  return bytes;
+}
+
+function encodeBytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i] ?? 0);
+  }
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+}
+
+export async function deriveCloudSyncAuthToken(projectId: string, secretKey: string): Promise<string> {
+  const cleanId = projectId.trim();
+  if (!cleanId || /^nubs[-_.]?personal$/iu.test(cleanId)) {
+    throw new Error("nubs-personal is permanently excluded from encrypted cloud sync");
+  }
+  const keyBytes = decodeBase64UrlToBytes(secretKey);
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey("raw", keyBytes, "HKDF", false, ["deriveBits"]);
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: encoder.encode(`autogtm-cf-e2e/v1:${cleanId}`),
+      info: encoder.encode("auth-token"),
+    },
+    baseKey,
+    256,
+  );
+  return encodeBytesToBase64Url(new Uint8Array(derived));
+}
+
+function decodeCloudSyncSummary(raw: unknown): CloudSyncSummary {
+  const doc = isRec(raw) ? raw : {};
+  return {
+    projectsTotal: num(doc.projectsTotal),
+    projectName: str(doc.projectName),
+    signalsCount: num(doc.signalsCount),
+    enrichmentsCount: num(doc.enrichmentsCount),
+    wavesCount: num(doc.wavesCount),
+    warmTouchesCount: num(doc.warmTouchesCount),
+    contentQueueCount: num(doc.contentQueueCount),
+    accountRosterCount: num(doc.accountRosterCount),
+    suppressionsCount: num(doc.suppressionsCount),
+  };
+}
+
+export function decodeCloudSyncEnvelope(raw: unknown): CloudSyncEnvelope {
+  const doc = isRec(raw) ? raw : {};
+  return {
+    format: "autogtm-cf-e2e/v1",
+    projectId: str(doc.projectId),
+    schemaVersion: "autogtm-shared-state/v2",
+    version: num(doc.version, 1),
+    iv: str(doc.iv),
+    ciphertext: str(doc.ciphertext),
+    tag: str(doc.tag),
+    sealedAt: num(doc.sealedAt),
+    envelopeSha256: str(doc.envelopeSha256),
+  };
+}
+
+export function decodeCloudSyncInitResponse(raw: unknown): CloudSyncInitResponse {
+  const doc = isRec(raw) ? raw : {};
+  return {
+    op: "init",
+    ok: true,
+    format: "autogtm-cf-e2e/v1",
+    projectId: str(doc.projectId),
+    secretKey: str(doc.secretKey),
+    authToken: str(doc.authToken),
+    authTokenHash: str(doc.authTokenHash),
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    zeroKnowledgeVerified: true,
+    zeroSecretsVerified: true,
+    nubsPersonalExcluded: true,
+    warning: str(doc.warning),
+  };
+}
+
+export function decodeCloudSyncSealResponse(raw: unknown): CloudSyncSealResponse {
+  const doc = isRec(raw) ? raw : {};
+  return {
+    op: "seal",
+    ok: true,
+    format: "autogtm-cf-e2e/v1",
+    projectId: str(doc.projectId),
+    version: num(doc.version, 1),
+    simulated: bool(doc.simulated),
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    zeroKnowledgeVerified: true,
+    zeroSecretsVerified: true,
+    nubsPersonalExcluded: true,
+    authToken: str(doc.authToken),
+    authTokenHash: str(doc.authTokenHash),
+    snapshotDigest: str(doc.snapshotDigest),
+    plaintextBytes: num(doc.plaintextBytes),
+    envelopeBytes: num(doc.envelopeBytes),
+    envelope: decodeCloudSyncEnvelope(doc.envelope),
+  };
+}
+
+export function decodeCloudSyncOpenResponse(raw: unknown): CloudSyncOpenResponse {
+  const doc = isRec(raw) ? raw : {};
+  const importRes = isRec(doc.importResult) ? doc.importResult : null;
+  return {
+    op: "open",
+    ok: true,
+    dryRun: bool(doc.dryRun),
+    imported: bool(doc.imported),
+    format: "autogtm-cf-e2e/v1",
+    projectId: str(doc.projectId),
+    schemaVersion: "autogtm-shared-state/v2",
+    version: num(doc.version, 1),
+    sealedAt: num(doc.sealedAt),
+    exportedAt: num(doc.exportedAt),
+    simulated: bool(doc.simulated),
+    envelopeSha256: str(doc.envelopeSha256),
+    snapshotDigest: str(doc.snapshotDigest),
+    authTokenHash: str(doc.authTokenHash),
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
+    zeroKnowledgeVerified: true,
+    zeroSecretsVerified: true,
+    nubsPersonalExcluded: true,
+    summary: decodeCloudSyncSummary(doc.summary),
+    ...(importRes
+      ? {
+          importResult: {
+            projectsTotal: num(importRes.projectsTotal),
+            projectsCreated: num(importRes.projectsCreated),
+            signalsImported: num(importRes.signalsImported),
+            enrichmentsImported: num(importRes.enrichmentsImported),
+            wavesImported: num(importRes.wavesImported),
+            warmTouchesImported: num(importRes.warmTouchesImported),
+            contentImported: num(importRes.contentImported),
+            suppressionsImported: num(importRes.suppressionsImported),
+          },
+        }
+      : {}),
   };
 }

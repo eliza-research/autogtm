@@ -1137,7 +1137,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     pathname: string,
   ): Promise<boolean> => {
     const maxBytes =
-      pathname === "/api/console/gojiberry/import"
+      pathname === "/api/console/gojiberry/import" || pathname === "/api/console/cloud-sync/open"
         ? MAX_IMPORT_BODY_BYTES
         : pathname === "/api/console/activity"
           ? MAX_ACTIVITY_BODY_BYTES

@@ -874,3 +874,102 @@ export interface CrmSummaryResponse {
     };
   };
 }
+
+export interface CloudSyncEnvelope {
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  schemaVersion: "autogtm-shared-state/v2";
+  version: number;
+  iv: string;
+  ciphertext: string;
+  tag: string;
+  sealedAt: number;
+  envelopeSha256: string;
+}
+
+export interface CloudSyncSummary {
+  projectsTotal: number;
+  projectName: string;
+  signalsCount: number;
+  enrichmentsCount: number;
+  wavesCount: number;
+  warmTouchesCount: number;
+  contentQueueCount: number;
+  accountRosterCount: number;
+  suppressionsCount: number;
+}
+
+export interface CloudSyncInitResponse {
+  op: "init";
+  ok: true;
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  secretKey: string;
+  authToken: string;
+  authTokenHash: string;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroKnowledgeVerified: true;
+  zeroSecretsVerified: true;
+  nubsPersonalExcluded: true;
+  warning: string;
+}
+
+export interface CloudSyncSealResponse {
+  op: "seal";
+  ok: true;
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  version: number;
+  simulated: boolean;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroKnowledgeVerified: true;
+  zeroSecretsVerified: true;
+  nubsPersonalExcluded: true;
+  authToken: string;
+  authTokenHash: string;
+  snapshotDigest: string;
+  plaintextBytes: number;
+  envelopeBytes: number;
+  envelope: CloudSyncEnvelope;
+}
+
+export interface CloudSyncOpenResponse {
+  op: "open";
+  ok: true;
+  dryRun: boolean;
+  imported: boolean;
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  schemaVersion: "autogtm-shared-state/v2";
+  version: number;
+  sealedAt: number;
+  exportedAt: number;
+  simulated: boolean;
+  envelopeSha256: string;
+  snapshotDigest: string;
+  authTokenHash: string;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroKnowledgeVerified: true;
+  zeroSecretsVerified: true;
+  nubsPersonalExcluded: true;
+  summary: CloudSyncSummary;
+  importResult?: {
+    projectsTotal: number;
+    projectsCreated: number;
+    signalsImported: number;
+    enrichmentsImported: number;
+    wavesImported: number;
+    warmTouchesImported: number;
+    contentImported: number;
+    suppressionsImported: number;
+  };
+}

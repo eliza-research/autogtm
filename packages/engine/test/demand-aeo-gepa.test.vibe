@@ -711,10 +711,11 @@ module t {
 
         const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
         expect(list.result.tools.map(t => t.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(18);
+        expect(list.result.tools).toHaveLength(19);
         expect(list.result.tools.map(t => t.name)).toContain("gtm_demand_check");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_aeo_audit");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_gepa_evolve");
+        expect(list.result.tools.map(t => t.name)).toContain("gtm_cloud_sync");
 
         const demandReply = decodeText(await request("tools/call", {
           name: "gtm_demand_check",

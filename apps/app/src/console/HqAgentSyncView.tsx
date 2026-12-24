@@ -1,6 +1,10 @@
 import { CopyLinkButton } from "./CopyLinkButton.tsx";
 import { type ChangeEvent, useState } from "react";
+import { deriveCloudSyncAuthToken } from "./gojiberry-client.ts";
 import {
+  type CloudSyncInitResponse,
+  type CloudSyncOpenResponse,
+  type CloudSyncSealResponse,
   type CrmSummaryResponse,
   type HqPlaybooksSnapshot,
   type SyncedFounderMeeting,
@@ -20,6 +24,19 @@ export interface HqAgentSyncViewProps {
   busyKey: string | null;
   onExportJson: () => Promise<string | null>;
   onImportJson: (rawJson: string) => Promise<boolean>;
+  onInitCloudSync?: (targetProjectId?: string) => Promise<CloudSyncInitResponse | null>;
+  onSealCloudSync?: (input: {
+    projectId: string;
+    secretKey: string;
+    version?: number;
+  }) => Promise<CloudSyncSealResponse | null>;
+  onOpenCloudSync?: (input: {
+    secretKey: string;
+    envelope: unknown;
+    dryRun?: boolean;
+    expectedProjectId?: string;
+  }) => Promise<CloudSyncOpenResponse | null>;
+  onNotify?: (notice: { tone: "ok" | "error"; text: string } | null) => void;
 }
 
 function formatMeetingMeta(started: string | null, duration: string | null): string {
@@ -140,6 +157,513 @@ function CanonicalCrmSummarySection({
   );
 }
 
+const PERSONAL_PROJECT_PATTERN = /^nubs[-_.]?personal$/iu;
+
+function normalizeWorkerUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/u, "");
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("Worker URL must start with https:// or http://");
+  }
+  return trimmed;
+}
+
+function parseVersionInput(raw: string): number {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 1;
+}
+
+interface CloudEncryptedSyncSectionProps {
+  readonly projectId: string;
+  readonly busyKey: string | null;
+  readonly onInitCloudSync?: HqAgentSyncViewProps["onInitCloudSync"];
+  readonly onSealCloudSync?: HqAgentSyncViewProps["onSealCloudSync"];
+  readonly onOpenCloudSync?: HqAgentSyncViewProps["onOpenCloudSync"];
+  readonly onNotify?: HqAgentSyncViewProps["onNotify"];
+}
+
+interface CloudSyncWorkerResult {
+  readonly pushToWorker: (args: {
+    workerUrl: string;
+    projectId: string;
+    secretKey: string;
+    version: number;
+  }) => Promise<{ authTokenHash: string; envelopeText: string; summary: string; nextVersion: number } | null>;
+  readonly pullFromWorker: (args: {
+    workerUrl: string;
+    projectId: string;
+    secretKey: string;
+  }) => Promise<{ envelopeText: string; status: string } | null>;
+}
+
+function createCloudSyncWorkerActions(options: {
+  readonly onSealCloudSync?: HqAgentSyncViewProps["onSealCloudSync"];
+  readonly onOpenCloudSync?: HqAgentSyncViewProps["onOpenCloudSync"];
+}): CloudSyncWorkerResult {
+  return {
+    async pushToWorker({ workerUrl, projectId, secretKey, version }) {
+      if (!options.onSealCloudSync) return null;
+      const base = normalizeWorkerUrl(workerUrl);
+      const sealed = await options.onSealCloudSync({ projectId, secretKey, version });
+      if (!sealed) return null;
+      const endpoint = `${base}/v1/projects/${encodeURIComponent(sealed.projectId)}/snapshot`;
+      const response = await fetch(endpoint, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${sealed.authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(sealed.envelope),
+      });
+      const body: unknown = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const msg =
+          typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
+            ? body.error
+            : `Worker push failed (${response.status})`;
+        throw new Error(msg);
+      }
+      return {
+        authTokenHash: sealed.authTokenHash,
+        envelopeText: JSON.stringify(sealed.envelope, null, 2),
+        summary: `Pushed v${sealed.version} · ${sealed.envelopeBytes} bytes`,
+        nextVersion: version + 1,
+      };
+    },
+    async pullFromWorker({ workerUrl, projectId, secretKey }) {
+      const base = normalizeWorkerUrl(workerUrl);
+      const authToken = await deriveCloudSyncAuthToken(projectId, secretKey);
+      const endpoint = `${base}/v1/projects/${encodeURIComponent(projectId)}/snapshot`;
+      const response = await fetch(endpoint, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const body: unknown = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const msg =
+          typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
+            ? body.error
+            : `Worker pull failed (${response.status})`;
+        throw new Error(msg);
+      }
+      const envelope = typeof body === "object" && body !== null && "envelope" in body ? body.envelope : body;
+      const envelopeText = JSON.stringify(envelope, null, 2);
+      if (options.onOpenCloudSync) {
+        const preview = await options.onOpenCloudSync({
+          secretKey,
+          envelope,
+          dryRun: true,
+          expectedProjectId: projectId,
+        });
+        if (preview) {
+          return {
+            envelopeText,
+            status: `Pulled & verified ${preview.projectId} v${preview.version} (${preview.summary.signalsCount} signals · ready to import)`,
+          };
+        }
+      }
+      return { envelopeText, status: `Pulled encrypted envelope for ${projectId} from Worker` };
+    },
+  };
+}
+
+interface CloudSyncOpenFormProps {
+  readonly incomingEnvelopeText: string;
+  readonly onChangeEnvelopeText: (value: string) => void;
+  readonly disabled: boolean;
+  readonly personalBlocked: boolean;
+  readonly busyKey: string | null;
+  readonly canOpen: boolean;
+  readonly onOpenEnvelope: (dryRun: boolean) => void;
+}
+
+function CloudSyncOpenForm({
+  incomingEnvelopeText,
+  onChangeEnvelopeText,
+  disabled,
+  personalBlocked,
+  busyKey,
+  canOpen,
+  onOpenEnvelope,
+}: CloudSyncOpenFormProps) {
+  const actionDisabled = disabled || personalBlocked || !canOpen || !incomingEnvelopeText.trim();
+  return (
+    <div className="space-y-2 pt-1">
+      <div className="text-xs font-medium text-foreground">Open Encrypted Envelope (autogtm-cf-e2e/v1)</div>
+      <Textarea
+        aria-label="Encrypted sync envelope payload"
+        rows={3}
+        value={incomingEnvelopeText}
+        onChange={(event) => onChangeEnvelopeText(event.target.value)}
+        placeholder="Paste autogtm-cf-e2e/v1 ciphertext envelope or pull from your Worker..."
+        className="w-full rounded-md border border-input bg-card p-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground"
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={actionDisabled}
+          onClick={() => onOpenEnvelope(true)}
+          className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-45"
+        >
+          {busyKey === "cloud-sync-verify" ? "Verifying..." : "Verify Envelope (Dry-Run)"}
+        </button>
+        <button
+          type="button"
+          disabled={actionDisabled}
+          onClick={() => onOpenEnvelope(false)}
+          className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-45"
+        >
+          {busyKey === "cloud-sync-open" ? "Opening..." : "Open & Import Encrypted"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface CloudSyncCredentialsFieldsProps {
+  readonly syncProjectId: string;
+  readonly onChangeProjectId: (value: string) => void;
+  readonly versionText: string;
+  readonly onChangeVersionText: (value: string) => void;
+  readonly secretKey: string;
+  readonly onChangeSecretKey: (value: string) => void;
+  readonly authTokenHash: string | null;
+  readonly workerUrl: string;
+  readonly onChangeWorkerUrl: (value: string) => void;
+  readonly disabled: boolean;
+  readonly personalBlocked: boolean;
+  readonly busyKey: string | null;
+  readonly canGenerate: boolean;
+  readonly onGenerateKey: () => void;
+}
+
+function CloudSyncCredentialsFields({
+  syncProjectId,
+  onChangeProjectId,
+  versionText,
+  onChangeVersionText,
+  secretKey,
+  onChangeSecretKey,
+  authTokenHash,
+  workerUrl,
+  onChangeWorkerUrl,
+  disabled,
+  personalBlocked,
+  busyKey,
+  canGenerate,
+  onGenerateKey,
+}: CloudSyncCredentialsFieldsProps) {
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="space-y-1">
+          <label htmlFor="cf-sync-project-id" className="block text-[11px] font-medium text-muted-foreground">
+            Project ID
+          </label>
+          <Input
+            id="cf-sync-project-id"
+            aria-label="Encrypted sync Project ID"
+            value={syncProjectId}
+            onChange={(event) => onChangeProjectId(event.target.value)}
+            placeholder="alpha-phone"
+            className="w-full rounded-md border border-input bg-card px-2.5 py-1.5 font-mono text-xs text-foreground"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="cf-sync-version" className="block text-[11px] font-medium text-muted-foreground">
+            Envelope Version
+          </label>
+          <Input
+            id="cf-sync-version"
+            aria-label="Encrypted sync version"
+            value={versionText}
+            onChange={(event) => onChangeVersionText(event.target.value)}
+            placeholder="1"
+            className="w-full rounded-md border border-input bg-card px-2.5 py-1.5 font-mono text-xs text-foreground"
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="cf-sync-secret-key" className="block text-[11px] font-medium text-muted-foreground">
+            Shareable Secret Key (never saved in SQLite or git)
+          </label>
+          <div className="flex items-center gap-1.5">
+            {secretKey.trim() ? (
+              <CopyLinkButton
+                value={secretKey.trim()}
+                label="Copy Key"
+                className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] text-foreground hover:bg-secondary"
+              />
+            ) : null}
+            <button
+              type="button"
+              disabled={disabled || personalBlocked || !canGenerate}
+              onClick={onGenerateKey}
+              className="rounded-md border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-secondary disabled:opacity-45"
+            >
+              {busyKey === "cloud-sync-init" ? "Generating..." : "Generate Share Key"}
+            </button>
+          </div>
+        </div>
+        <Input
+          id="cf-sync-secret-key"
+          aria-label="Encrypted sync Secret Key"
+          type="password"
+          value={secretKey}
+          onChange={(event) => onChangeSecretKey(event.target.value)}
+          placeholder="Generate or paste 32-byte base64url Secret Key..."
+          className="w-full rounded-md border border-input bg-card px-2.5 py-1.5 font-mono text-xs text-foreground"
+        />
+        {authTokenHash ? (
+          <div className="font-mono text-[11px] text-muted-foreground">
+            Auth Token SHA-256: {authTokenHash}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="space-y-1">
+        <label htmlFor="cf-sync-worker-url" className="block text-[11px] font-medium text-muted-foreground">
+          Self-Hosted Cloudflare Worker URL (optional)
+        </label>
+        <Input
+          id="cf-sync-worker-url"
+          aria-label="Self-hosted Worker URL"
+          value={workerUrl}
+          onChange={(event) => onChangeWorkerUrl(event.target.value)}
+          placeholder="https://sync.example.com"
+          className="w-full rounded-md border border-input bg-card px-2.5 py-1.5 font-mono text-xs text-foreground"
+        />
+      </div>
+    </>
+  );
+}
+
+function CloudEncryptedSyncSection({
+  projectId,
+  busyKey,
+  onInitCloudSync,
+  onSealCloudSync,
+  onOpenCloudSync,
+  onNotify,
+}: CloudEncryptedSyncSectionProps) {
+  const initialProject = PERSONAL_PROJECT_PATTERN.test(projectId) ? "" : projectId;
+  const [syncProjectId, setSyncProjectId] = useState(initialProject);
+  const [secretKey, setSecretKey] = useState("");
+  const [authTokenHash, setAuthTokenHash] = useState<string | null>(null);
+  const [versionText, setVersionText] = useState("1");
+  const [workerUrl, setWorkerUrl] = useState("");
+  const [sealedEnvelopeText, setSealedEnvelopeText] = useState<string | null>(null);
+  const [sealedSummary, setSealedSummary] = useState<string | null>(null);
+  const [incomingEnvelopeText, setIncomingEnvelopeText] = useState("");
+  const [workerBusy, setWorkerBusy] = useState<"push" | "pull" | null>(null);
+  const [syncStatus, setSyncStatus] = useState<string | null>(null);
+
+  const personalBlocked =
+    PERSONAL_PROJECT_PATTERN.test(projectId) || PERSONAL_PROJECT_PATTERN.test(syncProjectId);
+  const disabled = busyKey !== null || workerBusy !== null;
+  const workerActions = createCloudSyncWorkerActions({ onSealCloudSync, onOpenCloudSync });
+
+  const handleGenerateKey = async () => {
+    if (!onInitCloudSync || personalBlocked) return;
+    const res = await onInitCloudSync(syncProjectId.trim() || undefined);
+    if (!res) return;
+    setSyncProjectId(res.projectId);
+    setSecretKey(res.secretKey);
+    setAuthTokenHash(res.authTokenHash);
+    setSyncStatus(`Key ready for ${res.projectId} · auth hash ${res.authTokenHash.slice(0, 12)}...`);
+  };
+
+  const handleSeal = async () => {
+    if (!onSealCloudSync || personalBlocked || !syncProjectId.trim() || !secretKey.trim()) return;
+    const res = await onSealCloudSync({
+      projectId: syncProjectId.trim(),
+      secretKey: secretKey.trim(),
+      version: parseVersionInput(versionText),
+    });
+    if (!res) return;
+    setAuthTokenHash(res.authTokenHash);
+    setSealedEnvelopeText(JSON.stringify(res.envelope, null, 2));
+    setSealedSummary(
+      `v${res.version} · ${res.envelopeBytes} bytes · sha256 ${res.envelope.envelopeSha256.slice(0, 12)}...`,
+    );
+    setSyncStatus(`Sealed ${res.projectId} v${res.version} locally (AES-256-GCM + HKDF-SHA256)`);
+  };
+
+  const handlePushWorker = async () => {
+    if (personalBlocked || !syncProjectId.trim() || !secretKey.trim() || !workerUrl.trim()) return;
+    setWorkerBusy("push");
+    try {
+      const pushed = await workerActions.pushToWorker({
+        workerUrl,
+        projectId: syncProjectId.trim(),
+        secretKey: secretKey.trim(),
+        version: parseVersionInput(versionText),
+      });
+      if (!pushed) return;
+      setAuthTokenHash(pushed.authTokenHash);
+      setSealedEnvelopeText(pushed.envelopeText);
+      setSealedSummary(pushed.summary);
+      setVersionText(String(pushed.nextVersion));
+      setSyncStatus(`Pushed encrypted envelope for ${syncProjectId.trim()} to Worker (zero-knowledge)`);
+      onNotify?.({ tone: "ok", text: `Pushed encrypted ${syncProjectId.trim()} snapshot to Worker` });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Worker push failed";
+      setSyncStatus(message);
+      onNotify?.({ tone: "error", text: message });
+    } finally {
+      setWorkerBusy(null);
+    }
+  };
+
+  const handlePullWorker = async () => {
+    if (personalBlocked || !syncProjectId.trim() || !secretKey.trim() || !workerUrl.trim()) return;
+    setWorkerBusy("pull");
+    try {
+      const pulled = await workerActions.pullFromWorker({
+        workerUrl,
+        projectId: syncProjectId.trim(),
+        secretKey: secretKey.trim(),
+      });
+      if (!pulled) return;
+      setIncomingEnvelopeText(pulled.envelopeText);
+      setSyncStatus(pulled.status);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Worker pull failed";
+      setSyncStatus(message);
+      onNotify?.({ tone: "error", text: message });
+    } finally {
+      setWorkerBusy(null);
+    }
+  };
+
+  const handleOpenEnvelope = async (dryRun: boolean) => {
+    if (!onOpenCloudSync || personalBlocked || !secretKey.trim() || !incomingEnvelopeText.trim()) return;
+    let parsedEnvelope: unknown;
+    try {
+      parsedEnvelope = JSON.parse(incomingEnvelopeText);
+    } catch {
+      onNotify?.({ tone: "error", text: "Invalid encrypted envelope JSON" });
+      return;
+    }
+    const res = await onOpenCloudSync({
+      secretKey: secretKey.trim(),
+      envelope: parsedEnvelope,
+      dryRun,
+      ...(syncProjectId.trim() ? { expectedProjectId: syncProjectId.trim() } : {}),
+    });
+    if (!res) return;
+    setSyncStatus(
+      res.dryRun
+        ? `Dry-run verified ${res.projectId} v${res.version} (${res.summary.signalsCount} signals · SQLite unchanged)`
+        : `Opened & imported ${res.projectId} v${res.version} (paused · 0 live sends)`,
+    );
+    if (!res.dryRun) setIncomingEnvelopeText("");
+  };
+
+  return (
+    <section
+      aria-label="Permissionless Encrypted Team Sync"
+      className="space-y-4 border-b border-border pb-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+          Permissionless Encrypted Team Sync (Project ID + Secret Key)
+        </h2>
+        <span className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          nubs-personal is permanently excluded
+        </span>
+      </div>
+
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Zero-knowledge AES-256-GCM + HKDF-SHA256 client-side sync for non-dev sales stakeholders.
+        Share only Project ID + Secret Key via 1Password or encrypted messaging; the Cloudflare Worker sees only ciphertext.
+      </p>
+
+      {personalBlocked ? (
+        <div role="alert" className="rounded-md border border-border bg-card px-3 py-2 text-xs text-destructive">
+          nubs-personal is permanently excluded from encrypted team sync. Switch to a shared business project to seal or sync.
+        </div>
+      ) : null}
+
+      <CloudSyncCredentialsFields
+        syncProjectId={syncProjectId}
+        onChangeProjectId={setSyncProjectId}
+        versionText={versionText}
+        onChangeVersionText={setVersionText}
+        secretKey={secretKey}
+        onChangeSecretKey={setSecretKey}
+        authTokenHash={authTokenHash}
+        workerUrl={workerUrl}
+        onChangeWorkerUrl={setWorkerUrl}
+        disabled={disabled}
+        personalBlocked={personalBlocked}
+        busyKey={busyKey}
+        canGenerate={Boolean(onInitCloudSync)}
+        onGenerateKey={() => void handleGenerateKey()}
+      />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={disabled || personalBlocked || !onSealCloudSync || !syncProjectId.trim() || !secretKey.trim()}
+          onClick={() => void handleSeal()}
+          className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-45"
+        >
+          {busyKey === "cloud-sync-seal" ? "Sealing..." : "Seal Encrypted Envelope"}
+        </button>
+        <button
+          type="button"
+          disabled={
+            disabled
+            || personalBlocked
+            || !onSealCloudSync
+            || !syncProjectId.trim()
+            || !secretKey.trim()
+            || !workerUrl.trim()
+          }
+          onClick={() => void handlePushWorker()}
+          className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-45"
+        >
+          {workerBusy === "push" ? "Pushing..." : "Push to Worker"}
+        </button>
+        <button
+          type="button"
+          disabled={disabled || personalBlocked || !syncProjectId.trim() || !secretKey.trim() || !workerUrl.trim()}
+          onClick={() => void handlePullWorker()}
+          className="rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-45"
+        >
+          {workerBusy === "pull" ? "Pulling..." : "Pull from Worker"}
+        </button>
+        {sealedEnvelopeText ? (
+          <CopyLinkButton
+            value={sealedEnvelopeText}
+            label="Copy Envelope"
+            className="rounded-md border border-border bg-card px-3 py-1.5 text-xs text-foreground hover:bg-secondary"
+          />
+        ) : null}
+      </div>
+
+      {sealedSummary || syncStatus ? (
+        <div role="status" className="rounded-md border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground">
+          {syncStatus ?? sealedSummary}
+        </div>
+      ) : null}
+
+      <CloudSyncOpenForm
+        incomingEnvelopeText={incomingEnvelopeText}
+        onChangeEnvelopeText={setIncomingEnvelopeText}
+        disabled={disabled}
+        personalBlocked={personalBlocked}
+        busyKey={busyKey}
+        canOpen={Boolean(onOpenCloudSync && secretKey.trim())}
+        onOpenEnvelope={(dryRun) => void handleOpenEnvelope(dryRun)}
+      />
+    </section>
+  );
+}
+
 export function HqAgentSyncView({
   projectId,
   dbPath,
@@ -153,6 +677,10 @@ export function HqAgentSyncView({
   busyKey,
   onExportJson,
   onImportJson,
+  onInitCloudSync,
+  onSealCloudSync,
+  onOpenCloudSync,
+  onNotify,
 }: HqAgentSyncViewProps) {
   const [exportedText, setExportedText] = useState<string | null>(null);
   const [importText, setImportText] = useState("");
@@ -301,6 +829,15 @@ export function HqAgentSyncView({
             })}
           </div>
         </div>
+
+        <CloudEncryptedSyncSection
+          projectId={projectId}
+          busyKey={busyKey}
+          onInitCloudSync={onInitCloudSync}
+          onSealCloudSync={onSealCloudSync}
+          onOpenCloudSync={onOpenCloudSync}
+          onNotify={onNotify}
+        />
 
         <div className="space-y-5">
           <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">

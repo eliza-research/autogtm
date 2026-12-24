@@ -8,6 +8,7 @@ module impl {
   import { wavesCommand } from "./company-waves.vibe";
   import { extendedInitialize } from "./assistant-tools.vibe";
   import { CUA_OUTCOME_STATUSES, nextActionCommand, recordOutcomeCommand } from "./cua-next-action.vibe";
+  import { cloudSyncCommand } from "./cf-e2e-sync.vibe";
   import { crmSummaryCommand } from "./crm-summary.vibe";
   import {
     DEMAND_VERDICTS,
@@ -67,6 +68,7 @@ module impl {
     "gtm_demand_check",
     "gtm_aeo_audit",
     "gtm_gepa_evolve",
+    "gtm_cloud_sync",
   ] as const;
 
   const toolNameSchema = S.Literals(GOJIBERRY_MCP_TOOLS);
@@ -522,6 +524,26 @@ module impl {
         additionalProperties: false,
       },
     },
+    {
+      name: "gtm_cloud_sync",
+      description: "Client-side zero-knowledge E2E encrypted sync (AES-256-GCM + HKDF-SHA256) for sharing a single non-personal business project via Cloudflare Worker (init, seal, open, verify). Permanently refuses nubs-personal, personal_gmail, proton_mail, and raw secrets (armed: false, autoSend: false, 0 live sends).",
+      annotations: mutationAnnotations,
+      inputSchema: {
+        type: "object",
+        required: ["op"],
+        properties: {
+          op: { type: "string", enum: ["init", "seal", "open", "verify"] },
+          projectId: { type: "string" },
+          productId: { type: "string" },
+          secretKey: { type: "string" },
+          version: { type: "integer" },
+          envelope: { type: "object" },
+          expectedProjectId: { type: "string" },
+          dryRun: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
+    },
   ];
 
   // spec/engine/index.md, "Story: Freeze and isolate products"
@@ -541,6 +563,11 @@ module impl {
     }
     if (name === "gtm_projects") {
       return await projectsCommand(workspace, args);
+    }
+    if (name === "gtm_cloud_sync") {
+      const { projectId: _project, productId: _product, ...restArgs } = args;
+      const request = scope === undefined ? restArgs : { ...restArgs, projectId: scope };
+      return cloudSyncCommand(workspace, request);
     }
     if (name === "gtm_simulate_e2e") {
       return await runGojiberryE2E(workspace, args);

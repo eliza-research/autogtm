@@ -543,7 +543,7 @@ module t {
       expect(w.tables("alpha-phone").suppressed.list().length).toBe(suppressionsBeforeInternal);
     });
 
-    test("exposes 18 MCP tools (including gtm_triage, gtm_activity, gtm_crm_summary, demand/aeo/gepa, and gtm_verify_email infer-pattern) and CLI triage command", async () => {
+    test("exposes 19 MCP tools (including gtm_triage, gtm_activity, gtm_crm_summary, demand/aeo/gepa, gtm_cloud_sync, and gtm_verify_email infer-pattern) and CLI triage command", async () => {
       const { db, w } = makeWorkspace();
       await projectsCommand(w, { op: "seed-v2" });
 
@@ -578,10 +578,11 @@ module t {
 
         const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
         expect(list.result.tools.map(t => t.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(18);
+        expect(list.result.tools).toHaveLength(19);
         expect(list.result.tools.map(t => t.name)).toContain("gtm_triage");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_activity");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_crm_summary");
+        expect(list.result.tools.map(t => t.name)).toContain("gtm_cloud_sync");
 
         const upsertRes = await request("tools/call", {
           name: "gtm_triage",

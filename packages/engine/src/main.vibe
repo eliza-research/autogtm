@@ -39,7 +39,7 @@ module impl {
     "            create",
     "  Operator  projects  mcp",
     "  Simulation only     simulate-e2e",
-    "  Setup     agent-skill  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
+    "  Setup     agent-skill  auth-status  connect  connections  channels  interfaces  plan-tools  plan-tools-http",
     "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
     "  Targets   plays  qualify  target-test  examples  board  jobs  social-examples",
     "  Creative  creative  video-create  video-edit  video-render  video-mix  video-montage",
@@ -314,6 +314,12 @@ module impl {
     } finally { workspace.close(); }
   }
 
+  async function connectCliCommand(first: string | undefined, second: string | undefined, db: string | undefined, out: string | undefined, live?: boolean) {
+    requireThat(!out && second === undefined, "Use connect [JSON | @file | -] without --out");
+    const { connectCommand } = await import("./connect.vibe");
+    return connectCommand(first === undefined ? {} : json(first), { dbPath: db, live });
+  }
+
   function isRehearsalCommand(command: string): command is keyof typeof rehearsalTools | "mcp" {
     return command === "mcp" || Object.hasOwn(rehearsalTools, command);
   }
@@ -404,6 +410,7 @@ module impl {
       }
       // spec/engine/index.md, "Story: Coordinate parallel agents"
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
+      case "connect": return connectCliCommand(first, second, db, out, live);
       case "connections": {
         const { connections } = await import("./connections.vibe");
         return connections(positionals.slice(1), db !== undefined, !!live, out !== undefined);

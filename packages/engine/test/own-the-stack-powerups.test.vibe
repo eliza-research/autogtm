@@ -478,13 +478,14 @@ module t {
 
         const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
         expect(list.result.tools.map(t => t.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(15);
+        expect(list.result.tools).toHaveLength(20);
         expect(list.result.tools.map(t => t.name)).toContain("gtm_accounts");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_verify_email");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_research_account");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_triage");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_activity");
         expect(list.result.tools.map(t => t.name)).toContain("gtm_crm_summary");
+        expect(list.result.tools.map(t => t.name)).toContain("gtm_cloud_sync");
 
         const verifyRes = await request("tools/call", {
           name: "gtm_verify_email",

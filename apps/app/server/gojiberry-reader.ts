@@ -2,7 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import {
   type CrmDirectoryContact,
   type GojiberryApprovalItem,
+  type GojiberryClipCampaign,
   type GojiberryCompanyWave,
+  type GojiberryContentFormat,
   type GojiberryContentItem,
   type GojiberryCuaAction,
   type GojiberryPixelAlert,
@@ -198,6 +200,32 @@ function parseWarmTouches(docs: readonly Record<string, unknown>[]): GojiberryWa
   }));
 }
 
+const CONTENT_FORMAT_SET = new Set<GojiberryContentFormat>([
+  "spoof",
+  "reaction_6s",
+  "crt_demo",
+  "ugc_pov",
+  "whop_clip",
+  "short_email",
+  "reply_suggest",
+]);
+
+function parseContentFormat(raw: unknown): GojiberryContentFormat | null {
+  return typeof raw === "string" && CONTENT_FORMAT_SET.has(raw as GojiberryContentFormat)
+    ? (raw as GojiberryContentFormat)
+    : null;
+}
+
+function parseClipCampaign(raw: unknown): GojiberryClipCampaign | null {
+  if (!isRecord(raw)) return null;
+  return {
+    cpmCents: num(raw.cpmCents),
+    minViews: num(raw.minViews),
+    maxPayoutPerClipCents: num(raw.maxPayoutPerClipCents),
+    budgetCapCents: num(raw.budgetCapCents),
+  };
+}
+
 function parseContentQueue(docs: readonly Record<string, unknown>[]): GojiberryContentItem[] {
   return docs
     .map((doc): GojiberryContentItem => ({
@@ -217,6 +245,8 @@ function parseContentQueue(docs: readonly Record<string, unknown>[]): GojiberryC
       ...(doc.subject !== undefined ? { subject: optStr(doc.subject) } : {}),
       ...(doc.mediaPath !== undefined ? { mediaPath: optStr(doc.mediaPath) } : {}),
       ...(doc.firstReply !== undefined ? { firstReply: optStr(doc.firstReply) } : {}),
+      ...(doc.contentFormat !== undefined ? { contentFormat: parseContentFormat(doc.contentFormat) } : {}),
+      ...(doc.clipCampaign !== undefined ? { clipCampaign: parseClipCampaign(doc.clipCampaign) } : {}),
       aiDisclosed: bool(doc.aiDisclosed),
       complianceChecked: bool(doc.complianceChecked),
       status:

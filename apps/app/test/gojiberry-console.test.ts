@@ -15,9 +15,16 @@ import {
 } from "../server/console-bridge.ts";
 import { readSyncedFounderMeetings } from "../server/hq-domains-meetings.ts";
 import { loadHqPlaybooksForMode } from "../server/hq-roster.ts";
-import { decodeGojiberrySnapshot } from "../src/console/gojiberry-client.ts";
+import {
+  decodeGojiberrySnapshot,
+  decodeOutboundScorecardResponse,
+  deriveCloudSyncAuthToken,
+} from "../src/console/gojiberry-client.ts";
 import { buildPostDeskCuts, splitPostAndFirstReply } from "../src/console/post-desk-helpers.ts";
 import {
+  type CloudSyncInitResponse,
+  type CloudSyncOpenResponse,
+  type CloudSyncSealResponse,
   type ConsoleBootstrap,
   type ConsoleMutationResponse,
   type CrmSummaryResponse,
@@ -267,6 +274,79 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(crm.liveSends).toBe(0);
     expect(crm.prospecting.wavesCompatible).toBe(true);
     expect(crm.reconciled.approvalQueue.total).toBeGreaterThanOrEqual(1);
+
+    const demandAeoRes = await fetch(`${server.origin}/api/console/products/alpha-phone/demand-aeo`);
+    expect(demandAeoRes.status).toBe(200);
+    const demandAeo = (await demandAeoRes.json()) as {
+      ok: boolean;
+      productId: string;
+      armed: boolean;
+      autoSend: boolean;
+      liveSends: number;
+      demand: { op: string; total: number };
+      aeo: { op: string; auditedDomains: number };
+    };
+    expect(demandAeo).toMatchObject({
+      ok: true,
+      productId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      demand: { op: "list", total: 0 },
+      aeo: { op: "summary", auditedDomains: 0 },
+    });
+
+    const gepaRes = await fetch(`${server.origin}/api/console/products/alpha-phone/gepa?minSample=10`);
+    expect(gepaRes.status).toBe(200);
+
+    const scorecardRes = await fetch(`${server.origin}/api/console/products/alpha-phone/scorecard`);
+    expect(scorecardRes.status).toBe(200);
+    const scorecardRaw: unknown = await scorecardRes.json();
+    const scorecard = decodeOutboundScorecardResponse(scorecardRaw);
+    expect(scorecard).toMatchObject({
+      op: "scorecard",
+      ok: true,
+      productId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      sends: 0,
+    });
+    expect(scorecard.listQuality.totalLeads).toBeGreaterThanOrEqual(1);
+    expect(["green", "watch", "burning"]).toContain(scorecard.watchStatus);
+    expect((await fetch(`${server.origin}/api/console/products/missing-product/scorecard`)).status).toBe(404);
+    expect((await fetch(`${server.origin}/api/console/products/bad%20id/scorecard`)).status).toBe(400);
+    const gepa = (await gepaRes.json()) as {
+      ok: boolean;
+      op: string;
+      productId: string;
+      armed: boolean;
+      autoSend: boolean;
+      liveSends: number;
+      minSample: number;
+      status: string;
+      paretoWinners: unknown[];
+      killedLosers: unknown[];
+      adapterPlan: { preview: { freeFirstVerified: boolean; freeRoutesCostCents: number } };
+    };
+    expect(gepa).toMatchObject({
+      ok: true,
+      op: "evolve",
+      productId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      minSample: 10,
+      status: "insufficient_sample",
+      paretoWinners: [],
+      killedLosers: [],
+      adapterPlan: { preview: { freeFirstVerified: true, freeRoutesCostCents: 0 } },
+    });
+
+    const badGepaRes = await fetch(`${server.origin}/api/console/products/alpha-phone/gepa?minSample=0`);
+    expect(badGepaRes.status).toBe(400);
+    const unknownDemandRes = await fetch(`${server.origin}/api/console/products/no-such-product/demand-aeo`);
+    expect(unknownDemandRes.status).toBe(404);
 
     const bootRes = await fetch(`${server.origin}/api/console/bootstrap`);
     expect(bootRes.status).toBe(200);
@@ -1165,5 +1245,150 @@ describe("Gojiberry v2 operator console bridge", () => {
     const removed = (await removeRes.json()) as LiveActivityMutationResponse;
     expect(removed.removedId).toBe(xItem.id);
     expect(removed.items).toHaveLength(4);
+  }, 60_000);
+
+  it("handles zero-knowledge encrypted cloud-sync init, seal, and open over loopback endpoints while rejecting nubs-personal", async () => {
+    if (!server) throw new Error("Bridge server not started");
+
+    const personalInit = await fetch(`${server.origin}/api/console/cloud-sync/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: "nubs-personal" }),
+    });
+    expect(personalInit.status).toBe(403);
+
+    const initRes = await fetch(`${server.origin}/api/console/cloud-sync/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: "alpha-phone" }),
+    });
+    expect(initRes.status).toBe(200);
+    const initialized = (await initRes.json()) as CloudSyncInitResponse;
+    expect(initialized).toMatchObject({
+      op: "init",
+      ok: true,
+      format: "autogtm-cf-e2e/v1",
+      projectId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      zeroKnowledgeVerified: true,
+      zeroSecretsVerified: true,
+      nubsPersonalExcluded: true,
+    });
+    expect(await deriveCloudSyncAuthToken("alpha-phone", initialized.secretKey)).toBe(initialized.authToken);
+
+    const personalSeal = await fetch(`${server.origin}/api/console/cloud-sync/seal`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: "nubs-personal", secretKey: initialized.secretKey }),
+    });
+    expect(personalSeal.status).toBe(403);
+
+    const badKeySeal = await fetch(`${server.origin}/api/console/cloud-sync/seal`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: "alpha-phone", secretKey: "short" }),
+    });
+    expect(badKeySeal.status).toBe(400);
+
+    const sealRes = await fetch(`${server.origin}/api/console/cloud-sync/seal`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: "alpha-phone", secretKey: initialized.secretKey, version: 1 }),
+    });
+    expect(sealRes.status).toBe(200);
+    const sealed = (await sealRes.json()) as CloudSyncSealResponse;
+    expect(sealed).toMatchObject({
+      op: "seal",
+      ok: true,
+      projectId: "alpha-phone",
+      version: 1,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      authTokenHash: initialized.authTokenHash,
+      nubsPersonalExcluded: true,
+    });
+    expect(JSON.stringify(sealed)).not.toContain(initialized.secretKey);
+    expect(JSON.stringify(sealed.envelope)).not.toContain("Alpha Phone");
+
+    const personalOpen = await fetch(`${server.origin}/api/console/cloud-sync/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        secretKey: initialized.secretKey,
+        envelope: { ...sealed.envelope, projectId: "nubs-personal" },
+        dryRun: true,
+      }),
+    });
+    expect(personalOpen.status).toBe(403);
+
+    const otherInit = (await (
+      await fetch(`${server.origin}/api/console/cloud-sync/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: "alpha-phone" }),
+      })
+    ).json()) as CloudSyncInitResponse;
+
+    const wrongKeyOpen = await fetch(`${server.origin}/api/console/cloud-sync/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        secretKey: otherInit.secretKey,
+        envelope: sealed.envelope,
+        dryRun: true,
+      }),
+    });
+    expect(wrongKeyOpen.status).toBe(400);
+
+    const dryOpenRes = await fetch(`${server.origin}/api/console/cloud-sync/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        secretKey: initialized.secretKey,
+        envelope: sealed.envelope,
+        dryRun: true,
+        expectedProjectId: "alpha-phone",
+      }),
+    });
+    expect(dryOpenRes.status).toBe(200);
+    const dryOpened = (await dryOpenRes.json()) as CloudSyncOpenResponse;
+    expect(dryOpened).toMatchObject({
+      op: "open",
+      ok: true,
+      dryRun: true,
+      imported: false,
+      projectId: "alpha-phone",
+      version: 1,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      nubsPersonalExcluded: true,
+    });
+    expect(dryOpened.summary.signalsCount).toBeGreaterThan(0);
+
+    const idempotentOpenRes = await fetch(`${server.origin}/api/console/cloud-sync/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        secretKey: initialized.secretKey,
+        envelope: sealed.envelope,
+        expectedProjectId: "alpha-phone",
+      }),
+    });
+    expect(idempotentOpenRes.status).toBe(200);
+    const idempotentOpened = (await idempotentOpenRes.json()) as CloudSyncOpenResponse;
+    expect(idempotentOpened).toMatchObject({
+      op: "open",
+      ok: true,
+      dryRun: false,
+      imported: true,
+      projectId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+    });
   }, 60_000);
 });

@@ -29,6 +29,9 @@ import {
 import {
   decodeAccountRosterEntry,
   decodeAccountRosterResponse,
+  decodeCloudSyncInitResponse,
+  decodeCloudSyncOpenResponse,
+  decodeCloudSyncSealResponse,
   decodeCrmSummaryResponse,
   decodeDomainCheckResponse,
   decodeDomainsAuditResponse,
@@ -695,6 +698,27 @@ export function createHttpConsoleClient(baseUrl = ""): ConsoleClient {
         signalsImported: num(doc.signalsImported),
         portfolio: decodePortfolio(doc.portfolio),
       };
+    },
+    async initCloudSync(input) {
+      const payload: Record<string, unknown> = input?.projectId ? { projectId: input.projectId } : {};
+      return decodeCloudSyncInitResponse(await post("/api/console/cloud-sync/init", payload));
+    },
+    async sealCloudSync(input) {
+      const payload: Record<string, unknown> = {
+        projectId: input.projectId,
+        secretKey: input.secretKey,
+        ...(input.version !== undefined ? { version: input.version } : {}),
+      };
+      return decodeCloudSyncSealResponse(await post("/api/console/cloud-sync/seal", payload));
+    },
+    async openCloudSync(input) {
+      const payload: Record<string, unknown> = {
+        secretKey: input.secretKey,
+        envelope: input.envelope,
+        ...(input.dryRun !== undefined ? { dryRun: input.dryRun } : {}),
+        ...(input.expectedProjectId ? { expectedProjectId: input.expectedProjectId } : {}),
+      };
+      return decodeCloudSyncOpenResponse(await post("/api/console/cloud-sync/open", payload));
     },
   };
 }

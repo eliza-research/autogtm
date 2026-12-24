@@ -75,6 +75,9 @@ const decodeTriageDoc = S.decodeUnknownOption(S.Struct({
   suggestedReply: S.NullOr(S.String),
   notes: S.NullOr(S.String),
   stopFenceHint: S.optionalKey(S.NullOr(stopFenceHintSchema)),
+  replyBucket: S.optionalKey(S.NullOr(S.String)),
+  oooResumeHint: S.optionalKey(S.NullOr(S.String)),
+  crossChannelPausedDomain: S.optionalKey(S.NullOr(S.String)),
   updatedAt: S.Int,
 }));
 
@@ -204,6 +207,9 @@ export function readTriageFromDb(dbPath: string, projectId?: string): InboxTriag
             suggestedReply: v.suggestedReply,
             notes: v.notes,
             stopFenceHint,
+            ...(v.replyBucket !== undefined ? { replyBucket: v.replyBucket } : {}),
+            ...(v.oooResumeHint !== undefined ? { oooResumeHint: v.oooResumeHint } : {}),
+            ...(v.crossChannelPausedDomain !== undefined ? { crossChannelPausedDomain: v.crossChannelPausedDomain } : {}),
             updatedAt: v.updatedAt,
           });
         } catch {

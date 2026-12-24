@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Qualify contacts"
 // spec/engine/index.md, "Story: Research markets"
 module impl {
-  import { Resolver as NodeDnsResolver } from "node:dns/promises";
+  import * as dnsPromises from "node:dns/promises";
   import { Schema as S } from "effect";
   import { employerDomain } from "./contacts.vibe";
   import { parse, requireThat } from "./ledger.vibe";
@@ -397,12 +397,18 @@ module impl {
   const SURNAME_SUFFIX_RE = /(?:son|sen|berg|stein|witz|owski|escu|iguez|ez)$/u;
   const VOWEL_RE = /[aeiouy]/u;
 
-  const boundedDns = new NodeDnsResolver({ timeout: 2500, tries: 1 });
+  let cachedBoundedDns: InstanceType<typeof dnsPromises.Resolver> | null = null;
+  function getBoundedDns() {
+    if (!cachedBoundedDns) {
+      cachedBoundedDns = new dnsPromises.Resolver({ timeout: 2500, tries: 1 });
+    }
+    return cachedBoundedDns;
+  }
 
   export const defaultDnsResolver: DnsResolver = {
     async resolveMx(domain: string): Promise<DnsMxRecord[]> {
       try {
-        const records = await boundedDns.resolveMx(domain);
+        const records = await getBoundedDns().resolveMx(domain);
         return records.map(row => ({ exchange: row.exchange, priority: row.priority }));
       } catch {
         return [];
@@ -410,7 +416,7 @@ module impl {
     },
     async resolveTxt(domain: string): Promise<string[][]> {
       try {
-        return await boundedDns.resolveTxt(domain);
+        return await getBoundedDns().resolveTxt(domain);
       } catch {
         return [];
       }

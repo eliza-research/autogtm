@@ -6,8 +6,16 @@ module impl {
   import { companyWaveSchema, recordWaveEvent } from "./company-waves.vibe";
   import { block, employerDomain } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { normalizeDomainValue } from "./gojiberry-signals.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { amount, id, label, product as productRecord, text } from "./records.vibe";
+  import {
+    OUTBOUND_REPLY_BUCKETS,
+    classifyOutboundReplyBucket,
+    type OutboundReplyBucket,
+    type OutboundReplyClassification,
+  } from "./reply-method.vibe";
+  import { enrichedLeadSchema } from "./waterfall-enrich.vibe";
 
   const opt = S.optionalKey;
 
@@ -57,6 +65,11 @@ module impl {
 
   export type StopFenceHint = typeof stopFenceHintSchema.Type;
 
+  export const referralHintSchema = S.Struct({
+    name: S.NullOr(label),
+    email: S.NullOr(label),
+  });
+
   export const triageItemSchema = S.Struct({
     id,
     projectId: id,
@@ -72,6 +85,10 @@ module impl {
     suggestedReply: S.NullOr(text),
     notes: S.NullOr(text),
     stopFenceHint: opt(S.NullOr(stopFenceHintSchema)),
+    replyBucket: opt(S.NullOr(S.Literals(OUTBOUND_REPLY_BUCKETS))),
+    oooResumeHint: opt(S.NullOr(label)),
+    referralHint: opt(S.NullOr(referralHintSchema)),
+    crossChannelPausedDomain: opt(S.NullOr(label)),
     updatedAt: amount,
   });
 
@@ -296,6 +313,128 @@ module impl {
     }
 
     return { suppressed, fencedDomain };
+  }
+
+  const ACTIVE_REPLY_PAUSE_STATUSES: ReadonlySet<TriageStatus> = new Set([
+    "needs_reply",
+    "open",
+    "hot_update",
+    "waiting_on_them",
+  ]);
+
+  function normalizeLinkedInSlug(raw: string): string {
+    const lower = raw.trim().toLowerCase().replace(/\/+$/u, "");
+    const match = /linkedin\.com\/in\/([^/?#]+)/u.exec(lower);
+    return match?.[1] ?? lower.replace(/^@+/u, "");
+  }
+
+  function resolveCompanyDomainForTriage(
+    workspace: Workspace,
+    projectId: string,
+    platform: TriagePlatform,
+    senderHandle: string,
+    senderName: string,
+  ): string | null {
+    const raw = senderHandle.trim().toLowerCase();
+    const bare = normalizeHandleToken(raw);
+    const normalizedLinkedIn = normalizeLinkedInSlug(raw);
+    const normalizedName = senderName.trim().toLowerCase().replace(/\s+/gu, " ");
+
+    if (raw.includes("@") && !raw.startsWith("@")) {
+      const domainPart = raw.split("@")[1]?.trim() ?? "";
+      if (domainPart && domainPart !== "autogtm.local" && !domainPart.endsWith(".local") && employerDomain.test(domainPart)) {
+        return domainPart;
+      }
+    }
+
+    const leads = workspace.store.collection(projectId, "gojiberry-enrichment", enrichedLeadSchema).list();
+    for (const lead of leads) {
+      if (lead.email && lead.email.trim().toLowerCase() === raw) return lead.companyDomain;
+      if (lead.xHandle && bare.length > 0 && normalizeHandleToken(lead.xHandle) === bare) return lead.companyDomain;
+      if (lead.linkedin && normalizedLinkedIn.length > 0 && normalizeLinkedInSlug(lead.linkedin) === normalizedLinkedIn) {
+        return lead.companyDomain;
+      }
+    }
+
+    const waves = workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema).list();
+    for (const wave of waves) {
+      for (const slot of wave.slots) {
+        if (slot.email && slot.email.trim().toLowerCase() === raw) return wave.companyDomain;
+        if (slot.xHandle && bare.length > 0 && normalizeHandleToken(slot.xHandle) === bare) return wave.companyDomain;
+        if (slot.linkedin && normalizedLinkedIn.length > 0 && normalizeLinkedInSlug(slot.linkedin) === normalizedLinkedIn) {
+          return wave.companyDomain;
+        }
+      }
+    }
+
+    const contacts = workspace.tables(projectId).contacts.list();
+    for (const contact of contacts) {
+      const profileVal = contact.profiles[platform];
+      const matchedProfile = profileVal !== undefined && (
+        profileVal.trim().toLowerCase() === raw
+        || (bare.length > 0 && normalizeHandleToken(profileVal) === bare)
+        || (platform === "linkedin" && normalizedLinkedIn.length > 0 && normalizeLinkedInSlug(profileVal) === normalizedLinkedIn)
+      );
+      if (matchedProfile) {
+        const emailDomain = contact.profiles.email?.split("@")[1]?.toLowerCase();
+        if (emailDomain && employerDomain.test(emailDomain)) return emailDomain;
+        const siteDomain = normalizeDomainValue(contact.profiles.website);
+        if (siteDomain && employerDomain.test(siteDomain)) return siteDomain;
+      }
+    }
+
+    if (normalizedName.length >= 3) {
+      const matchingWaveDomains = new Set<string>();
+      for (const wave of waves) {
+        if (wave.slots.some(slot => slot.name.trim().toLowerCase().replace(/\s+/gu, " ") === normalizedName)) {
+          matchingWaveDomains.add(wave.companyDomain);
+        }
+      }
+      if (matchingWaveDomains.size === 1) {
+        return [...matchingWaveDomains][0] ?? null;
+      }
+      const matchingLeadDomains = new Set<string>();
+      for (const lead of leads) {
+        if (lead.name.trim().toLowerCase().replace(/\s+/gu, " ") === normalizedName) {
+          matchingLeadDomains.add(lead.companyDomain);
+        }
+      }
+      if (matchingLeadDomains.size === 1) {
+        return [...matchingLeadDomains][0] ?? null;
+      }
+    }
+
+    return null;
+  }
+
+  function enforceCrossChannelReplyPause(
+    workspace: Workspace,
+    projectId: string,
+    platform: TriagePlatform,
+    senderHandle: string,
+    senderName: string,
+    status: TriageStatus,
+    classification: OutboundReplyClassification | null,
+  ): string | null {
+    if (!classification) return null;
+    if (isOwnerOrInternalSender(workspace, senderHandle)) return null;
+    if (status === "closed_stop" || !ACTIVE_REPLY_PAUSE_STATUSES.has(status)) return null;
+    if (classification.bucket === "ooo_away" || !classification.shouldPauseWave) return null;
+
+    const domain = resolveCompanyDomainForTriage(workspace, projectId, platform, senderHandle, senderName);
+    if (!domain) return null;
+
+    const wavesCol = workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema);
+    const wave = wavesCol.find(domain);
+    if (!wave || wave.status !== "active" || wave.slots.length === 0) return null;
+
+    recordWaveEvent(workspace, projectId, {
+      op: "record-event",
+      companyDomain: domain,
+      event: "reply",
+      reason: `Cross-channel human reply on ${platform} (${senderHandle}) [${classification.bucket}]`,
+    });
+    return domain;
   }
 
   export function buildStopFenceHint(
@@ -605,9 +744,17 @@ module impl {
     },
     now: number,
     reason: string,
-  ): { item: TriageItem; created: boolean; deduped: boolean } {
+    options?: { skipWaveAutoPause?: boolean },
+  ): {
+    item: TriageItem;
+    created: boolean;
+    deduped: boolean;
+    replyBucket: OutboundReplyBucket | null;
+    oooResumeHint: string | null;
+    crossChannelPausedDomain: string | null;
+  } {
     const products = workspace.store.collection("workspace", "product", productRecord);
-    products.get(input.projectId);
+    const prod = products.get(input.projectId);
     const col = triageCollection(workspace, input.projectId);
     const threadKey = cleanRequiredLabel(input.threadKey, "threadKey");
     const senderName = cleanRequiredLabel(input.senderName, "senderName");
@@ -648,17 +795,45 @@ module impl {
     const lastMessageAt = existing
       ? Math.max(existing.lastMessageAt, input.lastMessageAt ?? existing.lastMessageAt)
       : (input.lastMessageAt ?? now);
+
+    const isExternal = !isOwnerOrInternalSender(workspace, senderHandle);
+    const classification = isExternal
+      ? classifyOutboundReplyBucket({
+          text: snippet,
+          channel: input.platform,
+          subject,
+          from: senderHandle,
+          productName: prod.brief.name,
+          senderName,
+          claimsGuardrails: prod.brief.exclusions ?? [],
+        })
+      : null;
+
     const cleanedReply = cleanOptionalText(input.suggestedReply);
     const cleanedNotes = cleanOptionalText(input.notes);
     const suggestedReply =
       cleanedReply !== undefined && cleanedReply !== null
         ? cleanedReply
-        : (existing?.suggestedReply ?? null);
+        : (existing?.suggestedReply ?? classification?.suggestedReply ?? null);
     const notes =
       cleanedNotes !== undefined && cleanedNotes !== null
         ? cleanedNotes
         : (existing?.notes ?? null);
     const stopFenceHint = buildStopFenceHint(status, senderHandle, input.projectId);
+    const crossChannelPausedDomain = options?.skipWaveAutoPause
+      ? (existing?.crossChannelPausedDomain ?? null)
+      : (enforceCrossChannelReplyPause(
+          workspace,
+          input.projectId,
+          input.platform,
+          senderHandle,
+          senderName,
+          status,
+          classification,
+        ) ?? existing?.crossChannelPausedDomain ?? null);
+    const replyBucket = classification?.bucket ?? existing?.replyBucket ?? null;
+    const oooResumeHint = classification?.oooResumeHint ?? null;
+    const referralHint = classification?.referralHint ?? existing?.referralHint ?? null;
 
     const record: TriageItem = {
       id: itemId,
@@ -675,6 +850,10 @@ module impl {
       suggestedReply,
       notes,
       stopFenceHint,
+      replyBucket,
+      oooResumeHint,
+      referralHint,
+      crossChannelPausedDomain,
       updatedAt: now,
     };
 
@@ -684,6 +863,9 @@ module impl {
       item: normalizeTriageItem(saved),
       created: !existing,
       deduped: Boolean(matchedByThread),
+      replyBucket,
+      oooResumeHint,
+      crossChannelPausedDomain,
     };
   }
 
@@ -704,6 +886,130 @@ module impl {
       if (found) return normalizeTriageItem(found);
     }
     requireThat(false, `Inbox triage item not found: ${itemId}`);
+  }
+
+  function executeTriageUpdate(
+    workspace: Workspace,
+    input: typeof updateTriageSchema.Type,
+  ) {
+    const hasChange = input.status !== undefined
+      || input.priority !== undefined
+      || input.senderName !== undefined
+      || input.senderHandle !== undefined
+      || input.subject !== undefined
+      || input.snippet !== undefined
+      || input.lastMessageAt !== undefined
+      || input.suggestedReply !== undefined
+      || input.notes !== undefined;
+    requireThat(hasChange, "Provide at least one field to update on the triage thread");
+
+    const now = workspace.now();
+    const updated = workspace.store.transaction(() => {
+      const existing = findTriageItem(workspace, input.id, input.projectId);
+      const senderName = input.senderName !== undefined
+        ? cleanRequiredLabel(input.senderName, "senderName")
+        : existing.senderName;
+      const senderHandle = input.senderHandle !== undefined
+        ? cleanRequiredLabel(input.senderHandle, "senderHandle")
+        : existing.senderHandle;
+      const subject = input.subject !== undefined
+        ? cleanRequiredLabel(input.subject, "subject")
+        : existing.subject;
+      const snippet = input.snippet !== undefined
+        ? cleanRequiredText(input.snippet, "snippet")
+        : existing.snippet;
+      const nextStatus = input.status ?? existing.status;
+      const nextPriority = input.priority ?? existing.priority;
+      const cleanedReply = cleanOptionalText(input.suggestedReply);
+      const cleanedNotes = cleanOptionalText(input.notes);
+      const stopFenceHint = buildStopFenceHint(nextStatus, senderHandle, existing.projectId);
+      const prod = workspace.store.collection("workspace", "product", productRecord).get(existing.projectId);
+      const isExternal = !isOwnerOrInternalSender(workspace, senderHandle);
+      const classification = isExternal
+        ? classifyOutboundReplyBucket({
+            text: snippet,
+            channel: existing.platform,
+            subject,
+            from: senderHandle,
+            productName: prod.brief.name,
+            senderName,
+            claimsGuardrails: prod.brief.exclusions ?? [],
+          })
+        : null;
+      const resolvedSuggestedReply = cleanedReply !== undefined
+        ? cleanedReply
+        : (existing.suggestedReply ?? classification?.suggestedReply ?? null);
+      const crossChannelPausedDomain = nextStatus === "closed_stop"
+        ? existing.crossChannelPausedDomain ?? null
+        : (enforceCrossChannelReplyPause(
+            workspace,
+            existing.projectId,
+            existing.platform,
+            senderHandle,
+            senderName,
+            nextStatus,
+            classification,
+          ) ?? existing.crossChannelPausedDomain ?? null);
+
+      const nextRecord: TriageItem = {
+        ...existing,
+        senderName,
+        senderHandle,
+        subject,
+        snippet,
+        status: nextStatus,
+        priority: nextPriority,
+        lastMessageAt: input.lastMessageAt ?? existing.lastMessageAt,
+        suggestedReply: resolvedSuggestedReply,
+        notes: cleanedNotes !== undefined ? cleanedNotes : existing.notes,
+        stopFenceHint,
+        replyBucket: classification?.bucket ?? existing.replyBucket ?? null,
+        oooResumeHint: classification?.oooResumeHint ?? null,
+        referralHint: classification?.referralHint ?? existing.referralHint ?? null,
+        crossChannelPausedDomain,
+        updatedAt: now,
+      };
+      assertNoTriageSecrets(nextRecord);
+      const saved = triageCollection(workspace, existing.projectId).put(
+        existing.id,
+        nextRecord,
+        now,
+        `inbox triage updated (${nextStatus})`,
+      );
+      const stopEffect = nextStatus === "closed_stop"
+        ? enforceClosedStopSuppression(workspace, existing.projectId, existing.platform, senderHandle, now)
+        : { suppressed: false, fencedDomain: null };
+      return {
+        previousStatus: existing.status,
+        suppressed: stopEffect.suppressed,
+        fencedDomain: stopEffect.fencedDomain,
+        replyBucket: nextRecord.replyBucket ?? null,
+        oooResumeHint: nextRecord.oooResumeHint ?? null,
+        crossChannelPausedDomain,
+        item: normalizeTriageItem(saved),
+      };
+    });
+
+    return {
+      op: "update" as const,
+      ok: true as const,
+      projectId: updated.item.projectId,
+      previousStatus: updated.previousStatus,
+      status: updated.item.status,
+      transitionedToStop: updated.previousStatus !== "closed_stop" && updated.item.status === "closed_stop",
+      suppressed: updated.suppressed,
+      fencedDomain: updated.fencedDomain,
+      stopFenceHint: updated.item.stopFenceHint ?? null,
+      replyBucket: updated.replyBucket,
+      oooResumeHint: updated.oooResumeHint,
+      crossChannelPausedDomain: updated.crossChannelPausedDomain,
+      armed: false as const,
+      autoSend: false as const,
+      liveSends: 0 as const,
+      sends: 0 as const,
+      zeroSecretsVerified: true as const,
+      item: updated.item,
+    };
   }
 
   export function triageCommand(workspace: Workspace, value: unknown) {
@@ -739,7 +1045,7 @@ module impl {
             lastMessageAt: Math.max(0, now - seed.offsetMs),
             suggestedReply: seed.suggestedReply,
             notes: seed.notes,
-          }, now, "inbox triage demo seeded");
+          }, now, "inbox triage demo seeded", { skipWaveAutoPause: true });
           seededCount += 1;
         }
 
@@ -761,7 +1067,7 @@ module impl {
             lastMessageAt: Math.max(0, now - 20 * 60_000),
             suggestedReply: `Hi Alex — thanks for reaching out about ${prod.brief.name}. Happy to share a 3-bullet summary and set up a quick call this week.`,
             notes: "Starter demo thread for operator triage.",
-          }, now, "inbox triage starter seeded");
+          }, now, "inbox triage starter seeded", { skipWaveAutoPause: true });
           seededCount += 1;
         }
       });
@@ -809,6 +1115,9 @@ module impl {
         created: result.created,
         deduped: result.deduped,
         stopFenceHint: result.item.stopFenceHint ?? null,
+        replyBucket: result.replyBucket,
+        oooResumeHint: result.oooResumeHint,
+        crossChannelPausedDomain: result.crossChannelPausedDomain,
         armed: false as const,
         autoSend: false as const,
         liveSends: 0 as const,
@@ -819,87 +1128,7 @@ module impl {
     }
 
     if (input.op === "update") {
-      const hasChange = input.status !== undefined
-        || input.priority !== undefined
-        || input.senderName !== undefined
-        || input.senderHandle !== undefined
-        || input.subject !== undefined
-        || input.snippet !== undefined
-        || input.lastMessageAt !== undefined
-        || input.suggestedReply !== undefined
-        || input.notes !== undefined;
-      requireThat(hasChange, "Provide at least one field to update on the triage thread");
-
-      const now = workspace.now();
-      const updated = workspace.store.transaction(() => {
-        const existing = findTriageItem(workspace, input.id, input.projectId);
-        const senderName = input.senderName !== undefined
-          ? cleanRequiredLabel(input.senderName, "senderName")
-          : existing.senderName;
-        const senderHandle = input.senderHandle !== undefined
-          ? cleanRequiredLabel(input.senderHandle, "senderHandle")
-          : existing.senderHandle;
-        const subject = input.subject !== undefined
-          ? cleanRequiredLabel(input.subject, "subject")
-          : existing.subject;
-        const snippet = input.snippet !== undefined
-          ? cleanRequiredText(input.snippet, "snippet")
-          : existing.snippet;
-        const nextStatus = input.status ?? existing.status;
-        const nextPriority = input.priority ?? existing.priority;
-        const cleanedReply = cleanOptionalText(input.suggestedReply);
-        const cleanedNotes = cleanOptionalText(input.notes);
-        const stopFenceHint = buildStopFenceHint(nextStatus, senderHandle, existing.projectId);
-
-        const nextRecord: TriageItem = {
-          ...existing,
-          senderName,
-          senderHandle,
-          subject,
-          snippet,
-          status: nextStatus,
-          priority: nextPriority,
-          lastMessageAt: input.lastMessageAt ?? existing.lastMessageAt,
-          suggestedReply: cleanedReply !== undefined ? cleanedReply : existing.suggestedReply,
-          notes: cleanedNotes !== undefined ? cleanedNotes : existing.notes,
-          stopFenceHint,
-          updatedAt: now,
-        };
-        assertNoTriageSecrets(nextRecord);
-        const saved = triageCollection(workspace, existing.projectId).put(
-          existing.id,
-          nextRecord,
-          now,
-          `inbox triage updated (${nextStatus})`,
-        );
-        const stopEffect = nextStatus === "closed_stop"
-          ? enforceClosedStopSuppression(workspace, existing.projectId, existing.platform, senderHandle, now)
-          : { suppressed: false, fencedDomain: null };
-        return {
-          previousStatus: existing.status,
-          suppressed: stopEffect.suppressed,
-          fencedDomain: stopEffect.fencedDomain,
-          item: normalizeTriageItem(saved),
-        };
-      });
-
-      return {
-        op: "update" as const,
-        ok: true as const,
-        projectId: updated.item.projectId,
-        previousStatus: updated.previousStatus,
-        status: updated.item.status,
-        transitionedToStop: updated.previousStatus !== "closed_stop" && updated.item.status === "closed_stop",
-        suppressed: updated.suppressed,
-        fencedDomain: updated.fencedDomain,
-        stopFenceHint: updated.item.stopFenceHint ?? null,
-        armed: false as const,
-        autoSend: false as const,
-        liveSends: 0 as const,
-        sends: 0 as const,
-        zeroSecretsVerified: true as const,
-        item: updated.item,
-      };
+      return executeTriageUpdate(workspace, input);
     }
 
     if (input.op === "summary") {

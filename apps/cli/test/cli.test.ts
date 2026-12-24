@@ -318,7 +318,7 @@ describe("project CLI", () => {
     expect(parsed.command).toBe("status");
     expect(parsed.data.specs).toContain("spec/index.md");
     expect(parsed.data.specs).toEqual(expect.arrayContaining(["spec/app/index.md", "spec/engine/index.md"]));
-    expect(parsed.data.packages.map((pkg) => pkg.name)).toEqual(["@autogtm/app", "@autogtm/cli", "@autogtm/design-system", "@autogtm/engine"]);
+    expect(parsed.data.packages.map((pkg) => pkg.name)).toEqual(["@autogtm/app", "@autogtm/cli", "@autogtm/sync-worker", "@autogtm/design-system", "@autogtm/engine"]);
 
     const filtered = createRecorder();
     expect(await runCli({ argv: ["status", "-p", "@autogtm/cli", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: filtered.io })).toBe(0);

@@ -1,6 +1,9 @@
 import { useState } from "react";
 import {
   type AccountRosterEntry,
+  type CloudSyncInitResponse,
+  type CloudSyncOpenResponse,
+  type CloudSyncSealResponse,
   type ConsoleBootstrap,
   type ConsoleClient,
   type CreativeAsset,
@@ -23,7 +26,8 @@ import { HqBoardView } from "./HqBoardView.tsx";
 import { HqCampaignsView } from "./HqCampaignsView.tsx";
 import { HqInboxView } from "./HqInboxView.tsx";
 import { HqNavRail } from "./HqNavRail.tsx";
-import { HqPeopleView } from "./HqPeopleView.tsx";
+import { HqPeopleView, type PeopleViewMode } from "./HqPeopleView.tsx";
+import { HqTodayView } from "./HqTodayView.tsx";
 import { HqTriageView } from "./HqTriageView.tsx";
 import { buildBoardCards } from "./board-helpers.ts";
 import {
@@ -94,52 +98,10 @@ function computeChannelCounts(
   };
 }
 
-function CleanHqMainContent({
-  selection,
-  projectId,
-  dbPath,
-  simulated,
-  messages,
-  liveActivity,
-  liveActivitySummary,
-  referenceTime,
-  boardActivityItems,
-  liveActivityLoading,
-  accounts,
-  assets,
-  snapshot,
-  resolvedPlaybooks,
-  domains,
-  domainsLoading,
-  meetings,
-  meetingsLoading,
-  crmSummary,
-  crmLoading,
-  onRefreshCrm,
-  triageItems,
-  triageLoading,
-  triageScope,
-  busyKey,
-  onApproveGojiberryItem,
-  onSkipGojiberryItem,
-  onOpenAccounts,
-  onNavigate,
-  onRefreshLiveActivity,
-  onMoveToNeedsReply,
-  onChangeBoardScope,
-  onRefreshBoard,
-  onSaveAccount,
-  onRefreshDomains,
-  onCheckDomain,
-  onChangeTriageScope,
-  onRefreshTriage,
-  onSeedTriageDemo,
-  onUpdateTriageItem,
-  onExportJson,
-  onImportJson,
-}: {
+interface CleanHqMainContentProps {
   selection: NavSelection;
   projectId: string;
+  projectName: string;
   dbPath: string;
   simulated: boolean;
   messages: ReturnType<typeof buildInboxMessages>;
@@ -150,6 +112,9 @@ function CleanHqMainContent({
   liveActivityLoading: boolean;
   accounts: AccountRosterEntry[];
   assets: readonly CreativeAsset[];
+  totals: { sent: number; delivered: number; replies: number };
+  portfolioPipeline: { open: number; achieved: number } | null;
+  peopleInitialMode: PeopleViewMode;
   snapshot: GojiberrySnapshot;
   resolvedPlaybooks: HqPlaybooksSnapshot;
   domains: DomainAuditItem[] | null;
@@ -159,7 +124,10 @@ function CleanHqMainContent({
   crmSummary: CrmSummaryResponse | null;
   crmLoading: boolean;
   onRefreshCrm: () => void;
+  onRefreshToday: () => void;
+  onOpenDeals: () => void;
   triageItems: InboxTriageItem[];
+  todayTriageItems: InboxTriageItem[];
   triageLoading: boolean;
   triageScope: "project" | "all";
   busyKey: string | null;
@@ -183,7 +151,72 @@ function CleanHqMainContent({
   ) => Promise<boolean>;
   onExportJson: () => Promise<string | null>;
   onImportJson: (rawJson: string) => Promise<boolean>;
-}) {
+  onInitCloudSync?: (targetProjectId?: string) => Promise<CloudSyncInitResponse | null>;
+  onSealCloudSync?: (input: { projectId: string; secretKey: string; version?: number }) => Promise<CloudSyncSealResponse | null>;
+  onOpenCloudSync?: (input: {
+    secretKey: string;
+    envelope: unknown;
+    dryRun?: boolean;
+    expectedProjectId?: string;
+  }) => Promise<CloudSyncOpenResponse | null>;
+  onSetNotice?: (notice: { tone: "ok" | "error"; text: string } | null) => void;
+}
+
+function CleanHqMainContent({
+  selection,
+  projectId,
+  projectName,
+  dbPath,
+  simulated,
+  messages,
+  liveActivity,
+  liveActivitySummary,
+  referenceTime,
+  boardActivityItems,
+  liveActivityLoading,
+  accounts,
+  assets,
+  totals,
+  portfolioPipeline,
+  peopleInitialMode,
+  snapshot,
+  resolvedPlaybooks,
+  domains,
+  domainsLoading,
+  meetings,
+  meetingsLoading,
+  crmSummary,
+  crmLoading,
+  onRefreshCrm,
+  onRefreshToday,
+  onOpenDeals,
+  triageItems,
+  todayTriageItems,
+  triageLoading,
+  triageScope,
+  busyKey,
+  onApproveGojiberryItem,
+  onSkipGojiberryItem,
+  onOpenAccounts,
+  onNavigate,
+  onRefreshLiveActivity,
+  onMoveToNeedsReply,
+  onChangeBoardScope,
+  onRefreshBoard,
+  onSaveAccount,
+  onRefreshDomains,
+  onCheckDomain,
+  onChangeTriageScope,
+  onRefreshTriage,
+  onSeedTriageDemo,
+  onUpdateTriageItem,
+  onExportJson,
+  onImportJson,
+  onInitCloudSync,
+  onSealCloudSync,
+  onOpenCloudSync,
+  onSetNotice,
+}: CleanHqMainContentProps) {
   if (selection.kind === "channel") {
     return (
       <HqInboxView
@@ -206,6 +239,30 @@ function CleanHqMainContent({
       />
     );
   }
+  if (selection.section === "today") {
+    return (
+      <HqTodayView
+        key={projectId}
+        projectId={projectId}
+        projectName={projectName}
+        simulated={simulated}
+        snapshot={snapshot}
+        crmSummary={crmSummary}
+        crmLoading={crmLoading}
+        messages={messages}
+        triageItems={todayTriageItems}
+        liveActivity={liveActivity}
+        totals={totals}
+        portfolioPipeline={portfolioPipeline}
+        busyKey={busyKey}
+        onApproveItem={onApproveGojiberryItem}
+        onSkipItem={onSkipGojiberryItem}
+        onNavigate={onNavigate}
+        onOpenDeals={onOpenDeals}
+        onRefresh={onRefreshToday}
+      />
+    );
+  }
   if (selection.section === "triage") {
     return (
       <HqTriageView
@@ -224,7 +281,16 @@ function CleanHqMainContent({
     );
   }
   if (selection.section === "people") {
-    return <HqPeopleView key={projectId} snapshot={snapshot} />;
+    return (
+      <HqPeopleView
+        key={`${projectId}:${peopleInitialMode}`}
+        snapshot={snapshot}
+        crmSummary={crmSummary}
+        crmLoading={crmLoading}
+        initialMode={peopleInitialMode}
+        onRefreshCrm={onRefreshCrm}
+      />
+    );
   }
   if (selection.section === "board") {
     return (
@@ -293,6 +359,10 @@ function CleanHqMainContent({
       busyKey={busyKey}
       onExportJson={onExportJson}
       onImportJson={onImportJson}
+      onInitCloudSync={onInitCloudSync}
+      onSealCloudSync={onSealCloudSync}
+      onOpenCloudSync={onOpenCloudSync}
+      onNotify={onSetNotice}
     />
   );
 }
@@ -467,7 +537,102 @@ function createHqAccountAndSyncActions({
     }
   };
 
-  return { handleSaveAccount, handleExportJson, handleImportJson };
+  const handleInitCloudSync = async (targetProjectId?: string): Promise<CloudSyncInitResponse | null> => {
+    if (!client.initCloudSync) {
+      onSetNotice({ tone: "error", text: "Encrypted cloud sync API is unavailable" });
+      return null;
+    }
+    onSetBusyKey("cloud-sync-init");
+    onSetNotice(null);
+    try {
+      const res = await client.initCloudSync(targetProjectId ? { projectId: targetProjectId } : undefined);
+      onSetNotice({
+        tone: "ok",
+        text: `Generated zero-knowledge sync key for ${res.projectId} (store secretKey in 1Password; nubs-personal excluded)`,
+      });
+      return res;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to initialize sync key" });
+      return null;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const handleSealCloudSync = async (input: {
+    projectId: string;
+    secretKey: string;
+    version?: number;
+  }): Promise<CloudSyncSealResponse | null> => {
+    if (!client.sealCloudSync) {
+      onSetNotice({ tone: "error", text: "Encrypted cloud sync API is unavailable" });
+      return null;
+    }
+    onSetBusyKey("cloud-sync-seal");
+    onSetNotice(null);
+    try {
+      const res = await client.sealCloudSync(input);
+      onSetNotice({
+        tone: "ok",
+        text: `Sealed encrypted envelope v${res.version} for ${res.projectId} (${res.envelopeBytes} bytes · 0 live sends)`,
+      });
+      return res;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to seal encrypted envelope" });
+      return null;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const handleOpenCloudSync = async (input: {
+    secretKey: string;
+    envelope: unknown;
+    dryRun?: boolean;
+    expectedProjectId?: string;
+  }): Promise<CloudSyncOpenResponse | null> => {
+    if (!client.openCloudSync) {
+      onSetNotice({ tone: "error", text: "Encrypted cloud sync API is unavailable" });
+      return null;
+    }
+    onSetBusyKey(input.dryRun ? "cloud-sync-verify" : "cloud-sync-open");
+    onSetNotice(null);
+    try {
+      const res = await client.openCloudSync(input);
+      if (res.dryRun) {
+        onSetNotice({
+          tone: "ok",
+          text: `Verified encrypted envelope v${res.version} for ${res.projectId} (${res.summary.signalsCount} signals · dry-run only)`,
+        });
+        return res;
+      }
+      const created = res.importResult?.projectsCreated ?? 0;
+      const summary =
+        created === 0
+          ? `Verified encrypted envelope v${res.version} for ${res.projectId}; local ledger already matches.`
+          : `Imported encrypted project ${res.projectId} v${res.version} (${res.importResult?.signalsImported ?? 0} signals · paused, 0 live sends).`;
+      if (await onRefresh()) {
+        onSetNotice({ tone: "ok", text: summary });
+      } else {
+        onSetNotice({ tone: "error", text: summary + " Reload the console to refresh the ledger." });
+      }
+      return res;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to open encrypted envelope" });
+      return null;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  return {
+    handleSaveAccount,
+    handleExportJson,
+    handleImportJson,
+    handleInitCloudSync,
+    handleSealCloudSync,
+    handleOpenCloudSync,
+  };
 }
 
 function useHqTriage({
@@ -702,6 +867,7 @@ export function CleanHqConsole({
   onOpenClassic,
 }: CleanHqConsoleProps) {
   const [selection, setSelection] = useState<NavSelection>({ kind: "channel", channel: "all" });
+  const [peopleInitialMode, setPeopleInitialMode] = useState<PeopleViewMode>("contacts");
   const [theme, setTheme] = useState<HqThemeSetting>(() => readInitialTheme());
 
   const simulated = bootstrap.mode.simulated;
@@ -741,7 +907,10 @@ export function CleanHqConsole({
   });
   const triageNeedsReplyCount = projectTriageItems.filter((item) => item.status === "needs_reply").length;
   const messages = buildInboxMessages(snapshot, resolvedPlaybooks, simulated);
+  const pendingApprovalCount = messages.filter((msg) => msg.approvalItem?.status === "pending").length;
+  const todayCount = pendingApprovalCount + triageNeedsReplyCount;
   const peopleCount = buildPipelineRows(snapshot).length;
+  const portfolioRow = bootstrap.portfolio.rows.find((row) => row.product === projectId) ?? null;
   const boardActivityItems = liveActivityState.itemsForScope(triage.scope);
   const boardCount = buildBoardCards({
     projectId,
@@ -763,20 +932,41 @@ export function CleanHqConsole({
   };
 
   const handleSelectNav = (next: NavSelection) => {
+    if (next.kind === "workspace" && next.section === "people") {
+      setPeopleInitialMode("contacts");
+    }
     setSelection(next);
     if (next.kind === "workspace" && next.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
       void aux.loadDomains(false);
     }
-    if (next.kind === "workspace" && next.section === "agent") {
-      if (aux.meetings === null && !aux.meetingsLoading) void aux.loadMeetings();
+    if (next.kind === "workspace" && (next.section === "today" || next.section === "people" || next.section === "agent")) {
+      if (next.section === "agent" && aux.meetings === null && !aux.meetingsLoading) void aux.loadMeetings();
       if (!aux.crmByProject[projectId] && !aux.crmLoading) void aux.loadCrm(projectId);
     }
-    if (next.kind === "workspace" && (next.section === "triage" || next.section === "board") && !triage.loading) {
-      void triage.load(triage.scope, projectId);
+    if (
+      next.kind === "workspace" &&
+      (next.section === "today" || next.section === "triage" || next.section === "board") &&
+      !triage.loading
+    ) {
+      void triage.load(next.section === "today" ? "project" : triage.scope, projectId);
     }
-    if (next.kind === "workspace" && next.section === "board" && !liveActivityState.loading) {
-      void liveActivityState.refresh(triage.scope, projectId);
+    if (next.kind === "workspace" && (next.section === "today" || next.section === "board") && !liveActivityState.loading) {
+      void liveActivityState.refresh(next.section === "today" ? "project" : triage.scope, projectId);
     }
+  };
+
+  const handleOpenDeals = () => {
+    setPeopleInitialMode("deals");
+    setSelection({ kind: "workspace", section: "people" });
+    if (!aux.crmByProject[projectId] && !aux.crmLoading) {
+      void aux.loadCrm(projectId);
+    }
+  };
+
+  const handleRefreshToday = () => {
+    void aux.loadCrm(projectId);
+    void triage.load("project", projectId);
+    void liveActivityState.refresh("project", projectId);
   };
 
   const handleChangeBoardScope = (nextScope: "project" | "all") => {
@@ -803,6 +993,7 @@ export function CleanHqConsole({
         selectedProjectName={detail.name}
         selection={selection}
         channelCounts={channelCounts}
+        todayCount={todayCount}
         triageNeedsReplyCount={triageNeedsReplyCount}
         peopleCount={peopleCount}
         boardCount={boardCount}
@@ -819,8 +1010,17 @@ export function CleanHqConsole({
           if (selection.kind === "workspace" && selection.section === "accounts" && aux.domains === null && !aux.domainsLoading) {
             void aux.loadDomains(false);
           }
-          if (selection.kind === "workspace" && selection.section === "agent" && !aux.crmByProject[pid] && !aux.crmLoading) {
+          if (
+            selection.kind === "workspace" &&
+            (selection.section === "today" || selection.section === "people" || selection.section === "agent") &&
+            !aux.crmByProject[pid] &&
+            !aux.crmLoading
+          ) {
             void aux.loadCrm(pid);
+          }
+          if (selection.kind === "workspace" && selection.section === "today") {
+            if (!triage.loading) void triage.load("project", pid);
+            if (!liveActivityState.loading) void liveActivityState.refresh("project", pid);
           }
         }}
         onSelectNav={handleSelectNav}
@@ -850,6 +1050,7 @@ export function CleanHqConsole({
         <CleanHqMainContent
           selection={selection}
           projectId={projectId}
+          projectName={detail.name}
           dbPath={bootstrap.dbPath}
           simulated={simulated}
           messages={messages}
@@ -860,6 +1061,9 @@ export function CleanHqConsole({
           liveActivityLoading={liveActivityState.loading}
           accounts={accounts}
           assets={detail.assets}
+          totals={detail.totals}
+          portfolioPipeline={portfolioRow ? portfolioRow.pipeline : null}
+          peopleInitialMode={peopleInitialMode}
           snapshot={snapshot}
           resolvedPlaybooks={resolvedPlaybooks}
           domains={aux.domains}
@@ -869,7 +1073,10 @@ export function CleanHqConsole({
           crmSummary={aux.crmByProject[projectId] ?? null}
           crmLoading={aux.crmLoading}
           onRefreshCrm={() => void aux.loadCrm(projectId)}
+          onRefreshToday={handleRefreshToday}
+          onOpenDeals={handleOpenDeals}
           triageItems={triage.items}
+          todayTriageItems={projectTriageItems}
           triageLoading={triage.loading}
           triageScope={triage.scope}
           busyKey={busyKey}
@@ -890,6 +1097,10 @@ export function CleanHqConsole({
           onUpdateTriageItem={triage.updateItem}
           onExportJson={syncActions.handleExportJson}
           onImportJson={syncActions.handleImportJson}
+          onInitCloudSync={syncActions.handleInitCloudSync}
+          onSealCloudSync={syncActions.handleSealCloudSync}
+          onOpenCloudSync={syncActions.handleOpenCloudSync}
+          onSetNotice={onSetNotice}
         />
       </main>
     </div>

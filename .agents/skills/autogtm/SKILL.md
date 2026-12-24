@@ -1,15 +1,34 @@
 ---
 name: autogtm
-description: Resume an AutoGTM project, run daily or weekly reviews, or work on its local sales pipeline. Use for audience research, company and buyer selection, social suggestions, outreach waves, inbox review and private handoffs.
+description: Front-door GTM router and operator skill for AutoGTM. Start with a 5-question founder interview, route to Demand Check, AEO/ACO Audit, Shaw's 5-Step Segment Outbound, Off-X Content/Spoofs, Inbox Triage, or 1-command agent setup (`pnpm gtm connect`), and run daily/weekly reviews safely with zero autonomous sends.
 ---
 
-# AutoGTM operator
+# AutoGTM GTM Router & Operator Skill
 
-> **Live HQ & 15-Tool MCP Operator Pointer:** For live multi-project operations, connect via `pnpm -s gtm --live --db ~/.autogtm/live.sqlite mcp` (15 MCP tools; `armed: false`, `autoSend: false`, `0` autonomous sends), use `autogtm-hq` for local HQ/CLI operations, and see `~/.agents/skills/autogtm/SKILL.md` for your local personal/workspace operating contract.
+> **Live HQ & 20-Tool MCP Safety Contract:** Connect via `pnpm -s gtm connect` (dry-run by default; `{"apply":true}` wires Codex, Claude Code, Claude Desktop, and Antigravity to `pnpm -s gtm --live --db ~/.autogtm/live.sqlite mcp`). Always keep `armed: false`, `autoSend: false`, `liveSends: 0` — never click `Send`, `Post`, `Publish`, or `Follow` autonomously. Skills are for the humans: surface real evidence and suggest the next step; never silently execute outreach.
 
-## Choose the task
+## Front-door router
 
-For a daily or weekly review, go directly to **Resume a project**. A routine review has no outbound authority. For a separate pipeline assignment, use the same project checks and select the smallest relevant stage. For a new product start with `resume`. For an isolated rehearsal start with `rehearsal`.
+Start every new product or open-ended GTM request by routing to the smallest matching playbook below. Never jump straight to cold outreach before confirming offer proof, audience fit, and active holds.
+
+| What the founder or operator needs | Playbook / Route | Primary CLI / MCP tools |
+| --- | --- | --- |
+| New product, unclear ICP, or first session | [5-Question Founder Interview](../gtm-router/interview.md) | `launch-kit`, `create`, `gtm_projects` |
+| "What should I do today?" / daily standup | [Surface & Suggest Loop](../gtm-router/surface-and-suggest.md) | Clean HQ **Today**, `gtm_crm_summary`, `gtm_approval_queue`, `gtm_triage` |
+| Demand Check (Stage 0 off-X pain & demand gate) | [Surface & Suggest Loop](../gtm-router/surface-and-suggest.md) + `discovery` | `gtm_demand_check`, `gtm_signals`, `problem-study`, `discovery`, `search-performance` |
+| AEO / ACO Audit (AI search & agent discovery) | `robots-audit` + `visibility` | `gtm_aeo_audit`, `robots-audit`, `discovery`, `visibility`, `search-performance` |
+| Shaw's 5-Step Segment Outbound | [Shaw's 5-Step Outbound](../gtm-router/shaw-5step.md) | `prospecting`, `gtm_signals`, `gtm_enrich`, `gtm_waves`, `gtm_approval_queue` |
+| Reply Method, KISS Cadence & Outbound Scorecard | [Reply Method & Outbound Scorecard](../gtm-router/reply-method.md) | `gtm_outbound_scorecard`, `gtm_gepa_evolve`, `gtm_waves`, `gtm_triage`, `gtm_verify_email` |
+| GEPA Copy Evolution & Free-First Discovery Planner | [Reply Method & Outbound Scorecard](../gtm-router/reply-method.md) | `gtm_gepa_evolve`, `gtm_pixel_events`, `gtm_enrich` |
+| Zero-Knowledge Encrypted Team Sync (Cloudflare E2E) | Encrypted Project Sync | `gtm_cloud_sync` (`init`/`seal`/`open`/`verify`, never `nubs-personal`) |
+| Off-X Content & Spoofs (YT, TikTok, Reels, Reddit, Whop, viral cuts) | `publishing` + [Video Upload CUA](../cua/video-upload.md) | Clean HQ **Post Desk**, `cut-plan`, `video-produce`, `gtm_projects` |
+| Inbox Triage & Deals Pipeline | `inbox` + `sales` | Clean HQ **Replies & Triage** & **People → Deals Pipeline**, `gtm_triage`, `gtm_crm_summary` |
+| Wire Codex / Claude Code / Claude Desktop / Antigravity | 1-Command Agent Connect | `pnpm -s gtm connect` (dry-run), `pnpm -s gtm connect '{"apply":true}'` |
+| Daily or weekly project review | **Resume a project** below | `scripts/brief.mjs`, `autogtm/projects/ID.json` |
+
+## Choose a pipeline stage
+
+For a daily or weekly review, go directly to **Resume a project**. A routine review has no outbound authority. For a separate pipeline assignment, use the same project checks and select the smallest relevant stage. For a new product start with the [5-Question Founder Interview](../gtm-router/interview.md) and `resume`. For an isolated rehearsal start with `rehearsal`.
 
 | What the operator asks | Stage |
 | --- | --- |

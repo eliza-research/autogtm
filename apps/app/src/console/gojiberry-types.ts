@@ -38,6 +38,7 @@ export interface GojiberryWaveSlot {
   linkedin: string | null;
   xHandle: string | null;
   waveTier: 1 | 2 | 3;
+  lineLevel?: "atl" | "btl";
   status: string;
   warmTouchId: string | null;
   warmCompletedAt: number | null;
@@ -46,12 +47,18 @@ export interface GojiberryWaveSlot {
   actionId: string | null;
   copyVariant: string | null;
   signalScore: number;
+  touchCount?: number;
+  maxTouches?: number;
+  nextTouchAt?: number | null;
+  threadSubject?: string | null;
+  lastTouchKind?: "initial" | "nudge_bump" | "proof_value_bump" | "breakup" | null;
 }
 
 export interface GojiberryCompanyWave {
   companyDomain: string;
   companyName: string;
   status: "active" | "paused_replied" | "fenced_stopped" | "fenced_bounced";
+  cadenceMode?: "single_touch" | "kiss_3touch";
   waveWindowDays: number;
   minPersonCooldownDays: number;
   requireWarmTouch: boolean;
@@ -122,6 +129,22 @@ export interface GojiberryPixelTotals {
   highIntentAlerts: number;
 }
 
+export type GojiberryContentFormat =
+  | "spoof"
+  | "reaction_6s"
+  | "crt_demo"
+  | "ugc_pov"
+  | "whop_clip"
+  | "short_email"
+  | "reply_suggest";
+
+export interface GojiberryClipCampaign {
+  cpmCents: number;
+  minViews: number;
+  maxPayoutPerClipCents: number;
+  budgetCapCents: number;
+}
+
 export interface GojiberryContentItem {
   id: string;
   persona: "official" | "cami-ai" | "astro-video" | "technical-blog";
@@ -132,6 +155,8 @@ export interface GojiberryContentItem {
   subject?: string | null;
   mediaPath?: string | null;
   firstReply?: string | null;
+  contentFormat?: GojiberryContentFormat | null;
+  clipCampaign?: GojiberryClipCampaign | null;
   aiDisclosed: boolean;
   complianceChecked: boolean;
   status: "pending_approval" | "approved" | "completed_by_human" | "skipped";
@@ -517,6 +542,9 @@ export interface InboxTriageItem {
   suggestedReply: string | null;
   notes: string | null;
   stopFenceHint: TriageStopFenceHint | null;
+  replyBucket?: string | null;
+  oooResumeHint?: string | null;
+  crossChannelPausedDomain?: string | null;
   updatedAt: number;
 }
 
@@ -855,4 +883,193 @@ export interface CrmSummaryResponse {
       fencedBounced: number;
     };
   };
+}
+
+export interface CloudSyncEnvelope {
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  schemaVersion: "autogtm-shared-state/v2";
+  version: number;
+  iv: string;
+  ciphertext: string;
+  tag: string;
+  sealedAt: number;
+  envelopeSha256: string;
+}
+
+export interface CloudSyncSummary {
+  projectsTotal: number;
+  projectName: string;
+  signalsCount: number;
+  enrichmentsCount: number;
+  wavesCount: number;
+  warmTouchesCount: number;
+  contentQueueCount: number;
+  accountRosterCount: number;
+  suppressionsCount: number;
+}
+
+export interface CloudSyncInitResponse {
+  op: "init";
+  ok: true;
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  secretKey: string;
+  authToken: string;
+  authTokenHash: string;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroKnowledgeVerified: true;
+  zeroSecretsVerified: true;
+  nubsPersonalExcluded: true;
+  warning: string;
+}
+
+export interface CloudSyncSealResponse {
+  op: "seal";
+  ok: true;
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  version: number;
+  simulated: boolean;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroKnowledgeVerified: true;
+  zeroSecretsVerified: true;
+  nubsPersonalExcluded: true;
+  authToken: string;
+  authTokenHash: string;
+  snapshotDigest: string;
+  plaintextBytes: number;
+  envelopeBytes: number;
+  envelope: CloudSyncEnvelope;
+}
+
+export interface CloudSyncOpenResponse {
+  op: "open";
+  ok: true;
+  dryRun: boolean;
+  imported: boolean;
+  format: "autogtm-cf-e2e/v1";
+  projectId: string;
+  schemaVersion: "autogtm-shared-state/v2";
+  version: number;
+  sealedAt: number;
+  exportedAt: number;
+  simulated: boolean;
+  envelopeSha256: string;
+  snapshotDigest: string;
+  authTokenHash: string;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
+  zeroKnowledgeVerified: true;
+  zeroSecretsVerified: true;
+  nubsPersonalExcluded: true;
+  summary: CloudSyncSummary;
+  importResult?: {
+    projectsTotal: number;
+    projectsCreated: number;
+    signalsImported: number;
+    enrichmentsImported: number;
+    wavesImported: number;
+    warmTouchesImported: number;
+    contentImported: number;
+    suppressionsImported: number;
+  };
+}
+
+export type OutboundWatchState = "green" | "watch" | "burning";
+export type OutboundScorecardStatus = "healthy" | "watch" | "pause_recommended";
+
+export interface OutboundScorecardResponse {
+  op: "scorecard";
+  ok: true;
+  productId: string;
+  productName: string;
+  simulated?: boolean;
+  evaluatedAt: number;
+  status: OutboundScorecardStatus;
+  watchStatus: OutboundWatchState;
+  pauseReasons: string[];
+  warnings: string[];
+  recommendedActions: string[];
+  listQuality: {
+    score: number;
+    grade: "A" | "B" | "C" | "D" | "F";
+    verifyGatePassed: boolean;
+    verifyGateReasons: string[];
+    totalLeads: number;
+    eligibleLeads: number;
+    withValidBusinessEmail: number;
+    riskyRoleOrDisposableCount: number;
+    invalidSyntaxCount: number;
+    suppressedOrExcludedCount: number;
+    atlCount: number;
+    btlCount: number;
+    signalBackedCompanyPct: number;
+    warmRouteCoveragePct: number;
+    breakdown: {
+      verificationScore: number;
+      authorityFitScore: number;
+      signalCoverageScore: number;
+      waveHygieneScore: number;
+    };
+  };
+  deliverabilityWatch: {
+    watchStatus: OutboundWatchState;
+    domainsTracked: number;
+    regressedDomains: string[];
+    mailboxes: Array<{
+      id: string;
+      label: string;
+      handleOrEmail: string;
+      loginStatus: AccountRosterStatus;
+      dailyCap: number;
+      sentLast24h: number;
+      utilizationPct: number;
+      capExceeded: boolean;
+      watchState: OutboundWatchState;
+    }>;
+  };
+  funnel: {
+    sent: number;
+    delivered: number;
+    bounced: number;
+    bounceRateBps: number;
+    stopped: number;
+    stopRateBps: number;
+    genuineOpens: number;
+    genuineClicks: number;
+    filteredBotClicks: number;
+    humanReplies: number;
+    positiveReplies: number;
+    oooReplies: number;
+    meetings: number;
+    fencedDomains: string[];
+    pausedRepliedDomains: string[];
+  };
+  copyLint: {
+    auditedDrafts: number;
+    avgScore: number | null;
+    passingCount: number;
+    failingCount: number;
+  };
+  gepaLeader: {
+    variant: string;
+    copyStyle: "segment_3line" | "reply_method_4step";
+    sampleSize: number;
+    clickRateBps: number | null;
+    replyRateBps: number | null;
+    meetingRateBps: number | null;
+  } | null;
+  armed: false;
+  autoSend: false;
+  liveSends: 0;
+  sends: 0;
 }

@@ -623,7 +623,9 @@ module impl {
   }
 
   const MARKETING = /\b(marketing|newsletter|promotion\w*|future (job )?(opportunit\w*|openings|roles|positions)|talent (community|network|pool|pipeline)|keep (me )?(informed|in touch)|job alerts)\b/u;
-  const ACCOUNT = /\b(create (an |my )?account|sign me up|register (an |my )?account|save my (profile|information|details))\b/u;
+  const OPENS = "creat\\w*|open(ed|ing)?|set(ting)? up|register\\w*|registration|sign(ing)? up";
+  const LOGIN = "accounts?|profile|login";
+  const ACCOUNT = new RegExp("\\b(" + OPENS + ")( \\w+){0,5} (" + LOGIN + ")\\b|\\b(" + LOGIN + ")( \\w+){0,4} (" + OPENS + ")\\b|\\bsign me up\\b|\\bsave my (profile|information|details)\\b", "u");
   const SMS = /\bsms\b|\btext messag/u;
   const ACKNOWLEDGE = /\b(certif\w*|attest|acknowledg\w*|agree|accept|consent|confirm|understand|have read)\b/u;
   const PASSWORD = /password|passcode|pass code/u;
@@ -813,7 +815,7 @@ module impl {
       for (const field of page.fields) {
         const n = norm(field.label);
         if (field.kind === "password" || (PASSWORD.test(n) && field.kind === "text")) {
-          if (field.required) ownerOnly ??= "a password field";
+          if (field.required || page.account) ownerOnly ??= "a password field";
           continue;
         }
         if (field.kind === "file") {

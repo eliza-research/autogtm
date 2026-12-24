@@ -1,14 +1,19 @@
 // spec/engine/applications.md, "Story: Prepare an application"
 module impl {
-  import { basename } from "node:path";
+  import { lstatSync, mkdirSync } from "node:fs";
+  import { basename, resolve } from "node:path";
   import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
   import { norm, optionFor, payUnit } from "./answers.vibe";
-  import { realSiteClickAllowed, submitOutcome } from "../gen/engine__applications.ts";
-  import { noApplicationForm, type FieldKind, type Filled, type FilledValue, type FormField, type FormPage, type FormSite, type Prepared, type SubmitResult } from "./form-site.vibe";
+  import { realSiteClickAllowed, signInShows, submitOutcome } from "../gen/engine__applications.ts";
+  import {
+    AccountBrowserUnavailable, accountWall, noApplicationForm, siteKind, type AccountBrowser, type FieldKind, type Filled, type FilledValue,
+    type FormField, type FormPage, type FormSite, type Prepared, type SiteKind, type SubmitResult,
+  } from "./form-site.vibe";
 
   type RawField = { idx: number; kind: string; label: string; required: boolean; options: string[]; name: string; id: string; type?: string };
   type Extracted = { fields: RawField[]; hasSubmit: boolean; url: string };
   type Shown = string | string[] | null;
+  type Seen = Pick<FormPage, "account" | "signIn" | "ownerOnly">;
 
   export function loopbackHttp(url: string): boolean {
     const parsed = URL.parse(url);
@@ -179,7 +184,7 @@ module impl {
     });
     const isSubmit = (b: Element) => {
       const t = ((b.textContent ?? "") || (b as HTMLInputElement).value || "").trim();
-      return /submit|send application|apply now|^apply$/i.test(t) && !/upload|autofill/i.test(t);
+      return /submit|send application|apply now|^apply$/i.test(t) && !/upload|autofill|\b(with|via|using) (my |your )?(linkedin|indeed|google|facebook|seek)\b/i.test(t);
     };
     const submit = [...root.querySelectorAll('button[type="submit"], input[type="submit"], button')].find(isSubmit) ??
       [...document.querySelectorAll('button, input[type="submit"]')].find(isSubmit);
@@ -301,6 +306,32 @@ module impl {
     return false;
   }
 
+
+  const passwordShowing = (page: Page) => page.locator('input[type="password"]').evaluateAll(nodes => nodes.some(n => {
+    const r = n.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== "hidden";
+  }));
+
+  // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+  async function ownApplyLink(page: Page, here: string) {
+    if (await passwordShowing(page) || await page.locator('input[type="file"]').count()) return undefined;
+    const links = await page.locator("a[href]").evaluateAll(nodes => nodes.flatMap(n =>
+      n instanceof HTMLAnchorElement && /^apply( now| here| manually| for this (job|position|role))?$/i.test((n.textContent ?? "").replace(/\s+/g, " ").trim()) ? [n.href] : []));
+    const [only, ...others] = new Set(links.filter(link => link !== here));
+    return only && !others.length && URL.parse(only)?.host === new URL(here).host ? only : undefined;
+  }
+
+  // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+  function privateFolder(path: string) {
+    const folder = resolve(path);
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const info = lstatSync(folder);
+    if (!info.isDirectory() || (info.mode & 0o077) !== 0 || (process.getuid && process.getuid() !== info.uid)) {
+      throw new Error("Keep the workspace's browser folder open only to you (chmod 700): " + folder);
+    }
+    return folder;
+  }
+
   async function declineCookies(page: Page) {
     for (const name of ["Deny", "Reject all", "Reject All", "Decline", "Only necessary", "Necessary only", "Reject"]) {
       const button = page.getByRole("button", { name, exact: true });
@@ -322,7 +353,7 @@ module impl {
 
   const kinds: readonly FieldKind[] = ["text", "textarea", "select", "radio", "checkbox", "file", "password", "combobox"];
 
-  function kindOf(raw: RawField): FieldKind {
+  function fieldKind(raw: RawField): FieldKind {
     if (raw.kind === "buttons") return "radio";
     if (raw.kind === "checkbox_group") return "checkbox";
     return kinds.find(k => k === raw.kind) ?? "text";
@@ -338,178 +369,268 @@ module impl {
     });
   }
 
-  export function browserFormSite(options: { live: boolean; timeoutMs?: number; headless?: boolean }): FormSite {
+  function matches(raw: RawField, value: FilledValue, got: Shown): boolean {
+    if (got === null) return false;
+    if (raw.kind === "file") return typeof value === "string" && got === basename(value);
+    if (raw.kind === "checkbox") return (Array.isArray(got) && got.length > 0) === (value === true);
+    if (["radio", "checkbox_group", "buttons"].includes(raw.kind)) {
+      const wanted = (typeof value === "string" ? [value] : Array.isArray(value) ? [...value] : []).map(t => raw.idx + ":" + raw.options.indexOf(t)).sort();
+      return Array.isArray(got) && JSON.stringify([...got].sort()) === JSON.stringify(wanted);
+    }
+    if (raw.kind === "combobox") return typeof got === "string" && typeof value === "string" && got.replace(/\s+/gu, " ").trim() === value;
+    return typeof got === "string" && typeof value === "string" && got.trim() === value.trim();
+  }
+
+  // spec/engine/applications.md, "The click is made only on a prepared application that may be sent now, and nothing else is asked"
+  async function refusal(page: Page): Promise<string | undefined> {
+    const button = page.locator('[data-js-submit="1"]');
+    if (!await button.count()) return "the form has no submit button";
+    const blocked = await button.first().evaluate(b => {
+      const form = b instanceof HTMLButtonElement || b instanceof HTMLInputElement ? b.form : null;
+      return !!form && !form.noValidate && !form.checkValidity();
+    });
+    return blocked ? "the form's own checks refuse it" : undefined;
+  }
+
+  // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+  const WHO = "(e-?mail( address| id)?|user ?name|user ?id|login( id| name)?)";
+  const ASKS_WHO = new RegExp("^((enter )?your |work |personal )?" + WHO + "(( ?/ ?| or )" + WHO + ")*\\W*$", "iu");
+
+  function onlyAsksWho(found: Extracted) {
+    const asked = found.fields.filter(field => field.kind !== "checkbox");
+    return asked.length === 1 && asked[0].kind === "text" && ASKS_WHO.test(asked[0].label.trim());
+  }
+
+  // spec/engine/applications.md, "The workspace's browser is open in one window or run at a time"
+  function notStarted(error: unknown) {
+    const why = error instanceof Error ? error.message : String(error);
+    return new AccountBrowserUnavailable(/ProcessSingleton|already in use/iu.test(why)
+      ? "The workspace's browser is in use by another window: try again once that is closed" : "The workspace's browser did not start: " + why);
+  }
+
+  const formOf = (found: Extracted, seen: Seen): FormPage => ({
+    url: found.url, ...seen, hasSubmit: found.hasSubmit,
+    fields: keyed(found.fields).map(({ raw, key }) => {
+      const kind = fieldKind(raw);
+      return { key, label: raw.label, kind, required: raw.required, options: raw.options,
+        ...(kind === "file" ? { upload: uploadOf(raw) } : {}) };
+    }),
+  });
+
+  const ownerOnly = async (page: Page, found: Extracted) => {
+    if (await captchaShowing(page)) return "a captcha";
+    const body = await page.locator("body").innerText().catch(() => "");
+    if (asksForCode(body)) return "an emailed code";
+    const password = await passwordShowing(page);
+    const application = found.fields.some(f => f.kind === "file" || /resume|cv/i.test(f.label));
+    if (password && WALL.test(body) && !application) return accountWall;
+    if (!found.hasSubmit || !found.fields.length) return noApplicationForm;
+    return undefined;
+  };
+
+  // spec/engine/applications.md, "An option is chosen only by a clear match"
+  async function choose(page: Page, raw: RawField, value: string): Promise<string | undefined> {
+    const field = page.locator(`[data-js-f="${raw.idx}"]`);
+    const pick = async (tries: number, wanted: (texts: string[]) => boolean) => {
+      let texts = await page.evaluate(listed, raw.idx);
+      for (let i = 0; i < tries && !wanted(texts); i++) {
+        await page.waitForTimeout(100);
+        texts = await page.evaluate(listed, raw.idx);
+      }
+      return texts.includes(value) ? { choice: value, best: 10000, texts } : { ...optionFor(raw.label, value, texts), texts };
+    };
+    await field.click();
+    let found = await pick(10, texts => texts.length > 0);
+    if (found.choice === undefined && found.best < 9000) {
+      await field.fill(value);
+      found = await pick(30, texts => texts.includes(value) || optionFor(raw.label, value, texts).best >= 9000);
+    }
+    if (found.choice === undefined) {
+      await field.fill("");
+      await field.blur();
+      return undefined;
+    }
+    await page.locator(`[data-js-c="${found.texts.indexOf(found.choice)}"]`).click();
+    return found.choice;
+  }
+
+  const typedInputs = ["number", "date", "month", "week", "time", "datetime-local", "range", "color"];
+
+  const otherPeriod = /\b(day|daily|week|weekly|month|monthly)\b/u;
+
+  // spec/engine/applications.md, "Pay is quoted from the posted range by the owner's strategy and never below the floor"
+  function plainFigure(value: string, label: string): string | undefined {
+    if (/^\d+$/u.test(value.trim())) return value.trim();
+    const hit = /^\$?\s?(\d[\d,]*(?:\.\d+)?)\s?(k)?\+?\s?(?:(\/|per |an? )?(year|yr|hour|hr)s?)?$/iu.exec(value.trim());
+    const asked = otherPeriod.test(norm(label)) ? "other" : payUnit(norm(label)).unit;
+    if (hit?.[3] && asked && asked !== (/^h/iu.test(hit[4]) ? "hour" : "year")) return undefined;
+    return hit ? String(Number(hit[1].replaceAll(",", "")) * (hit[2] ? 1000 : 1)) : undefined;
+  }
+
+  async function tick(box: Locator, on: boolean) {
+    if (await box.isVisible()) return box.setChecked(on);
+    await box.evaluate((el, wanted) => { if (el instanceof HTMLInputElement && el.checked !== wanted) el.click(); }, on);
+  }
+
+  async function place(page: Page, raw: RawField, value: FilledValue): Promise<FilledValue | undefined> {
+    const field = page.locator(`[data-js-f="${raw.idx}"]`);
+    const option = (text: string) => raw.options.indexOf(text);
+    if (raw.kind === "file" && typeof value === "string") await field.setInputFiles(value);
+    else if (raw.kind === "select" && typeof value === "string") await field.selectOption({ label: value });
+    else if (raw.kind === "combobox" && typeof value === "string") return choose(page, raw, value);
+    else if (raw.kind === "checkbox" && typeof value === "boolean") await tick(field, value);
+    else if (["radio", "checkbox_group", "buttons"].includes(raw.kind)) {
+      const wanted = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+      for (const text of wanted) {
+        const j = option(text);
+        if (j < 0) throw new Error("Option is not on the form");
+        const target = page.locator(`[data-js-o="${raw.idx}:${j}"]`);
+        if (raw.kind === "buttons") await target.click();
+        else await tick(target, true);
+      }
+    } else if (typeof value === "string" && typedInputs.includes(raw.type ?? "")) {
+      const plain = raw.type === "number" || raw.type === "range" ? plainFigure(value, raw.label) : value;
+      if (plain === undefined) return undefined;
+      await field.fill(plain).catch(() => undefined);
+      return await field.inputValue() === plain ? plain : undefined;
+    } else if (typeof value === "string") {
+      const text = raw.kind === "textarea" ? value.replace(/\r\n?/gu, "\n") : value;
+      await field.fill(text);
+      return text;
+    }
+    return value;
+  }
+
+  async function fillPage(page: Page, values: Filled) {
+    const found = await page.evaluate(extract);
+    const fields = keyed(found.fields);
+    const unknown = Object.keys(values).filter(key => !fields.some(f => f.key === key));
+    if (unknown.length) throw new Error("The form no longer has " + unknown.join(", "));
+    const chosen = fields.filter(f => values[f.key] !== undefined && f.raw.kind !== "password");
+    const placed: Record<string, FilledValue | undefined> = {};
+    for (const { raw, key } of chosen) placed[key] = await place(page, raw, values[key]);
+    const kept = chosen.filter(f => placed[f.key] !== undefined || f.raw.required);
+    const unplaced = kept.filter(f => placed[f.key] === undefined).map(f => JSON.stringify(f.raw.label));
+    const got = await page.evaluate(shown, kept.map(f => f.raw.idx));
+    const view: Record<string, FilledValue | null> = {};
+    let readBack = true;
+    for (const { raw, key } of kept) {
+      const seen = got[raw.idx];
+      const texts = Array.isArray(seen) ? seen.map(code => raw.options[Number(code.split(":")[1])] ?? code) : seen;
+      view[key] = raw.kind === "checkbox" ? Array.isArray(seen) && seen.length > 0 :
+        ["radio", "buttons"].includes(raw.kind) && Array.isArray(texts) ? texts[0] ?? "" : texts;
+      const wanted = placed[key];
+      if (wanted === undefined || !matches(raw, wanted, seen)) readBack = false;
+    }
+    return { found, readBack, shown: view, ...(unplaced.length ? { unplaced: "no clear answer the form accepts for " + unplaced.join(", ") } : {}) };
+  }
+
+  export function browserFormSite(options: {
+    live: boolean; timeoutMs?: number; headless?: boolean; accounts?: AccountBrowser;
+    kindOf?: (url: string) => SiteKind | undefined; attend?: (page: Page) => Promise<void>;
+  }): FormSite {
     const timeout = options.timeoutMs ?? 45_000;
+    const kindOf = options.kindOf ?? siteKind;
     let browser: Promise<Browser> | undefined;
     let context: Promise<BrowserContext> | undefined;
+    let profile: Promise<BrowserContext> | undefined;
 
     const guard = (url: string) => {
       if (!siteAllowed(url, options.live)) throw new Error("A rehearsal reads and sends only to a loopback look-alike form");
     };
 
+    const limited = async (made: BrowserContext) => {
+      await made.route("**/*", route => siteAllowed(route.request().url(), options.live) || /^(data|blob|about):/.test(route.request().url())
+        ? route.continue() : route.abort("blockedbyclient"));
+      return made;
+    };
+
+    // spec/engine/applications.md, "The workspace's browser is open in one window or run at a time"
+    const ownBrowser = () => {
+      const accounts = options.accounts;
+      if (!accounts) throw new Error("Only a workspace's own command opens its browser");
+      const folder = accounts.profile();
+      accounts.claim();
+      profile ??= (async () => limited(await chromium.launchPersistentContext(privateFolder(folder),
+        { channel: "chromium", headless: options.headless ?? true, acceptDownloads: false, serviceWorkers: "block" })))()
+        .catch((error: unknown) => {
+          profile = undefined;
+          throw notStarted(error);
+        });
+      return profile;
+    };
+
+    const renew = () => {
+      try { if (profile) options.accounts?.claim(); } catch (error) { if (!(error instanceof AccountBrowserUnavailable)) throw error; }
+    };
+
+    const freshBrowser = () => {
+      browser ??= chromium.launch({ headless: options.headless ?? true });
+      context ??= browser.then(async b => limited(await b.newContext({ acceptDownloads: false, serviceWorkers: "block" })));
+      return context;
+    };
+
+    const signedInto = (kind: SiteKind | undefined) => kind !== undefined && !!options.accounts?.open(kind);
+
+    const visit = async (url: string, kind: SiteKind | undefined) => {
+      const own = signedInto(kind);
+      renew();
+      const page = await (await (own ? ownBrowser() : freshBrowser())).newPage();
+      try {
+        await page.goto(url, { waitUntil: "domcontentloaded" });
+        await page.waitForLoadState("load").catch(() => undefined);
+        guard(page.url());
+        if (!own && !kindOf(page.url())) await declineCookies(page);
+        return page;
+      } catch (error) {
+        await page.close();
+        throw error;
+      }
+    };
+
+    // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+    // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
     const open = async (url: string) => {
       guard(url);
-      browser ??= chromium.launch({ headless: options.headless ?? true });
-      context ??= browser.then(async b => {
-        const made = await b.newContext({ acceptDownloads: false, serviceWorkers: "block" });
-        await made.route("**/*", route => siteAllowed(route.request().url(), options.live) || /^(data|blob|about):/.test(route.request().url())
-          ? route.continue() : route.abort("blockedbyclient"));
-        return made;
-      });
-      const page = await (await context).newPage();
-      await page.goto(url, { waitUntil: "domcontentloaded" });
-      await page.waitForLoadState("load").catch(() => undefined);
-      guard(page.url());
-      await declineCookies(page);
-      return page;
+      let own = signedInto(kindOf(url));
+      let page = await visit(url, kindOf(url));
+      for (let hops = 0; ; hops++) {
+        const here = page.url();
+        const account = kindOf(here);
+        const moved = signedInto(account) !== own;
+        const next = moved ? here : own && hops < 3 ? await ownApplyLink(page, here) : undefined;
+        if (!next) return { page, account, own };
+        await page.close();
+        if (hops >= 3) throw new Error("The form keeps moving between sites");
+        own = signedInto(account);
+        page = await visit(next, account);
+      }
     };
 
-    const ownerOnly = async (page: Page, found: Extracted) => {
-      if (await captchaShowing(page)) return "a captcha";
-      const body = await page.locator("body").innerText().catch(() => "");
-      if (asksForCode(body)) return "an emailed code";
-      const password = await page.locator('input[type="password"]').evaluateAll(nodes => nodes.some(n => {
-        const r = n.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-      }));
-      const application = found.fields.some(f => f.kind === "file" || /resume|cv/i.test(f.label));
-      if (password && WALL.test(body) && !application) return "a sign-in or account wall";
-      if (!found.hasSubmit || !found.fields.length) return noApplicationForm;
-      return undefined;
+    // spec/engine/applications.md, "The workspace's browser is open in one window or run at a time"
+    const untilClosed = async (page: Page, own: boolean) => {
+      while (!page.isClosed()) {
+        await page.waitForEvent("close", { timeout: 60_000 }).catch(() => undefined);
+        if (own && !page.isClosed()) options.accounts?.claim();
+        else renew();
+      }
     };
 
-    const formOf = (found: Extracted, wall?: string): FormPage => ({
-      url: found.url, ...(wall ? { ownerOnly: wall } : {}), hasSubmit: found.hasSubmit,
-      fields: keyed(found.fields).map(({ raw, key }) => {
-        const kind = kindOf(raw);
-        return { key, label: raw.label, kind, required: raw.required, options: raw.options,
-          ...(kind === "file" ? { upload: uploadOf(raw) } : {}) };
-      }),
-    });
-
-    // spec/engine/applications.md, "An option is chosen only by a clear match"
-    async function choose(page: Page, raw: RawField, value: string): Promise<string | undefined> {
-      const field = page.locator(`[data-js-f="${raw.idx}"]`);
-      const pick = async (tries: number, wanted: (texts: string[]) => boolean) => {
-        let texts = await page.evaluate(listed, raw.idx);
-        for (let i = 0; i < tries && !wanted(texts); i++) {
-          await page.waitForTimeout(100);
-          texts = await page.evaluate(listed, raw.idx);
-        }
-        return texts.includes(value) ? { choice: value, best: 10000, texts } : { ...optionFor(raw.label, value, texts), texts };
-      };
-      await field.click();
-      let found = await pick(10, texts => texts.length > 0);
-      if (found.choice === undefined && found.best < 9000) {
-        await field.fill(value);
-        found = await pick(30, texts => texts.includes(value) || optionFor(raw.label, value, texts).best >= 9000);
-      }
-      if (found.choice === undefined) {
-        await field.fill("");
-        await field.blur();
-        return undefined;
-      }
-      await page.locator(`[data-js-c="${found.texts.indexOf(found.choice)}"]`).click();
-      return found.choice;
-    }
-
-    const typedInputs = ["number", "date", "month", "week", "time", "datetime-local", "range", "color"];
-
-    const otherPeriod = /\b(day|daily|week|weekly|month|monthly)\b/u;
-
-    // spec/engine/applications.md, "Pay is quoted from the posted range by the owner's strategy and never below the floor"
-    function plainFigure(value: string, label: string): string | undefined {
-      if (/^\d+$/u.test(value.trim())) return value.trim();
-      const hit = /^\$?\s?(\d[\d,]*(?:\.\d+)?)\s?(k)?\+?\s?(?:(\/|per |an? )?(year|yr|hour|hr)s?)?$/iu.exec(value.trim());
-      const asked = otherPeriod.test(norm(label)) ? "other" : payUnit(norm(label)).unit;
-      if (hit?.[3] && asked && asked !== (/^h/iu.test(hit[4]) ? "hour" : "year")) return undefined;
-      return hit ? String(Number(hit[1].replaceAll(",", "")) * (hit[2] ? 1000 : 1)) : undefined;
-    }
-
-    async function tick(box: Locator, on: boolean) {
-      if (await box.isVisible()) return box.setChecked(on);
-      await box.evaluate((el, wanted) => { if (el instanceof HTMLInputElement && el.checked !== wanted) el.click(); }, on);
-    }
-
-    async function place(page: Page, raw: RawField, value: FilledValue): Promise<FilledValue | undefined> {
-      const field = page.locator(`[data-js-f="${raw.idx}"]`);
-      const option = (text: string) => raw.options.indexOf(text);
-      if (raw.kind === "file" && typeof value === "string") await field.setInputFiles(value);
-      else if (raw.kind === "select" && typeof value === "string") await field.selectOption({ label: value });
-      else if (raw.kind === "combobox" && typeof value === "string") return choose(page, raw, value);
-      else if (raw.kind === "checkbox" && typeof value === "boolean") await tick(field, value);
-      else if (["radio", "checkbox_group", "buttons"].includes(raw.kind)) {
-        const wanted = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
-        for (const text of wanted) {
-          const j = option(text);
-          if (j < 0) throw new Error("Option is not on the form");
-          const target = page.locator(`[data-js-o="${raw.idx}:${j}"]`);
-          if (raw.kind === "buttons") await target.click();
-          else await tick(target, true);
-        }
-      } else if (typeof value === "string" && typedInputs.includes(raw.type ?? "")) {
-        const plain = raw.type === "number" || raw.type === "range" ? plainFigure(value, raw.label) : value;
-        if (plain === undefined) return undefined;
-        await field.fill(plain).catch(() => undefined);
-        return await field.inputValue() === plain ? plain : undefined;
-      } else if (typeof value === "string") {
-        const text = raw.kind === "textarea" ? value.replace(/\r\n?/gu, "\n") : value;
-        await field.fill(text);
-        return text;
-      }
-      return value;
-    }
-
-    function matches(raw: RawField, value: FilledValue, got: Shown): boolean {
-      if (got === null) return false;
-      if (raw.kind === "file") return typeof value === "string" && got === basename(value);
-      if (raw.kind === "checkbox") return (Array.isArray(got) && got.length > 0) === (value === true);
-      if (["radio", "checkbox_group", "buttons"].includes(raw.kind)) {
-        const wanted = (typeof value === "string" ? [value] : Array.isArray(value) ? [...value] : []).map(t => raw.idx + ":" + raw.options.indexOf(t)).sort();
-        return Array.isArray(got) && JSON.stringify([...got].sort()) === JSON.stringify(wanted);
-      }
-      if (raw.kind === "combobox") return typeof got === "string" && typeof value === "string" && got.replace(/\s+/gu, " ").trim() === value;
-      return typeof got === "string" && typeof value === "string" && got.trim() === value.trim();
-    }
-
-    async function fillPage(page: Page, values: Filled) {
-      const found = await page.evaluate(extract);
-      const fields = keyed(found.fields);
-      const unknown = Object.keys(values).filter(key => !fields.some(f => f.key === key));
-      if (unknown.length) throw new Error("The form no longer has " + unknown.join(", "));
-      const chosen = fields.filter(f => values[f.key] !== undefined && f.raw.kind !== "password");
-      const placed: Record<string, FilledValue | undefined> = {};
-      for (const { raw, key } of chosen) placed[key] = await place(page, raw, values[key]);
-      const kept = chosen.filter(f => placed[f.key] !== undefined || f.raw.required);
-      const unplaced = kept.filter(f => placed[f.key] === undefined).map(f => JSON.stringify(f.raw.label));
-      const got = await page.evaluate(shown, kept.map(f => f.raw.idx));
-      const view: Record<string, FilledValue | null> = {};
-      let readBack = true;
-      for (const { raw, key } of kept) {
-        const seen = got[raw.idx];
-        const texts = Array.isArray(seen) ? seen.map(code => raw.options[Number(code.split(":")[1])] ?? code) : seen;
-        view[key] = raw.kind === "checkbox" ? Array.isArray(seen) && seen.length > 0 :
-          ["radio", "buttons"].includes(raw.kind) && Array.isArray(texts) ? texts[0] ?? "" : texts;
-        const wanted = placed[key];
-        if (wanted === undefined || !matches(raw, wanted, seen)) readBack = false;
-      }
-      return { found, readBack, shown: view, ...(unplaced.length ? { unplaced: "no clear answer the form accepts for " + unplaced.join(", ") } : {}) };
-    }
-
-    // spec/engine/applications.md, "The click is made only on a prepared application that may be sent now, and nothing else is asked"
-    async function refusal(page: Page): Promise<string | undefined> {
-      const button = page.locator('[data-js-submit="1"]');
-      if (!await button.count()) return "the form has no submit button";
-      const blocked = await button.first().evaluate(b => {
-        const form = b instanceof HTMLButtonElement || b instanceof HTMLInputElement ? b.form : null;
-        return !!form && !form.noValidate && !form.checkValidity();
-      });
-      return blocked ? "the form's own checks refuse it" : undefined;
-    }
+    // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+    const facing = async (page: Page, found: Extracted, account: SiteKind | undefined): Promise<Seen> => {
+      const wall = await ownerOnly(page, found);
+      const signIn = account !== undefined && (!wall || wall === accountWall || wall === noApplicationForm) &&
+        signInShows(await passwordShowing(page), onlyAsksWho(found), found.fields.some(raw => raw.kind === "file" && uploadOf(raw) === "resume"));
+      return { ...(account ? { account } : {}), ...(signIn ? { signIn } : wall ? { ownerOnly: wall } : {}) };
+    };
 
     async function classify(page: Page): Promise<SubmitResult> {
       const none: SubmitResult = { confirmed: false, captcha: false, code: false, invalid: false };
       const button = page.locator('[data-js-submit="1"]');
+      const where = () => {
+        const at = new URL(page.url());
+        return (at.origin + at.pathname.replaceAll(/;[^/]*/gu, "")).slice(0, 300);
+      };
       const start = page.url();
       const before = new Set(sentences(await page.locator("body").innerText()));
       await button.first().click({ timeout: 5000 }).catch(() => undefined);
@@ -518,9 +639,9 @@ module impl {
       while (Date.now() - began < timeout) {
         await page.waitForTimeout(250);
         const seen = await look().catch(() => undefined);
-        if (seen) return { ...seen, page: page.url().slice(0, 300) };
+        if (seen) return { ...seen, page: where() };
       }
-      return { ...none, page: page.url().slice(0, 300) };
+      return { ...none, page: where() };
 
       async function look(): Promise<SubmitResult | undefined> {
         const body = await page.locator("body").innerText().catch(() => "");
@@ -541,32 +662,37 @@ module impl {
     }
 
     return {
+      kindOf,
       async read(url) {
-        const page = await open(url);
+        const { page, account } = await open(url);
         try {
           const found = await page.evaluate(extract);
-          return formOf(found, await ownerOnly(page, found));
+          return formOf(found, await facing(page, found, account));
         } finally { await page.close(); }
       },
       // spec/engine/applications.md, "The click is made only on a prepared application that may be sent now, and nothing else is asked"
       // spec/engine/applications.md, "Only the site's confirmation makes it submitted, and the other side's word is a further step"
-      async fill(url, values): Promise<Prepared> {
-        const page = await open(url);
+      async fill(url, values, mayType = () => true): Promise<Prepared> {
+        const { page, account, own } = await open(url);
         try {
-          const { found, readBack, shown: view, unplaced } = await fillPage(page, values);
-          const wall = await ownerOnly(page, found) ?? unplaced;
-          const problem = unplaced ?? (!readBack ? "the fields did not keep their values" : await refusal(page));
+          const before: Seen = account ? await facing(page, await page.evaluate(extract), account) : {};
+          const untyped = !!before.signIn || (account !== undefined && !mayType(account));
+          const { found, readBack, shown: view, unplaced } = untyped ? { found: undefined, readBack: false, shown: {}, unplaced: undefined } : await fillPage(page, values);
+          const faced = found ? await facing(page, found, account) : before;
+          const late = account !== undefined && found !== undefined && await passwordShowing(page) ? "a password field" : unplaced;
+          const seen: Seen = late && !faced.ownerOnly && !faced.signIn ? { ...faced, ownerOnly: late } : faced;
+          const problem = untyped ? "nothing was typed into this page" : unplaced ?? (!readBack ? "the fields did not keep their values" : await refusal(page));
           let clicked = false;
           return {
-            readBack, shown: view, ...(wall ? { ownerOnly: wall } : {}), ...(problem ? { problem } : {}),
+            readBack, shown: view, url: page.url(), ...seen, ...(problem ? { problem } : {}),
             click: async () => {
-              if (clicked || wall || problem) throw new Error("Nothing may be clicked on this form");
+              if (clicked || seen.ownerOnly || seen.signIn || problem || kindOf(page.url()) !== account) throw new Error("Nothing may be clicked on this form");
               clicked = true;
               guard(page.url());
               return await classify(page);
             },
             // spec/engine/applications.md, "What only the owner can send is reserved for the owner and never clicked"
-            hold: async () => { if (options.headless === false && !page.isClosed()) await page.waitForEvent("close", { timeout: 0 }); },
+            hold: async () => { if (options.headless === false) await untilClosed(page, own); },
             close: async () => { if (!page.isClosed()) await page.close(); },
           };
         } catch (error) {
@@ -574,11 +700,45 @@ module impl {
           throw error;
         }
       },
+      // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+      async signIn(url, kind) {
+        guard(url);
+        const page = await (await ownBrowser()).newPage();
+        try {
+          await page.goto(url, { waitUntil: "domcontentloaded" }).catch((error: unknown) => { if (!page.isClosed()) throw error; });
+          await page.waitForLoadState("load").catch(() => undefined);
+          if (!page.isClosed() && kindOf(page.url()) !== kind) {
+            throw new Error("The link led to " + new URL(page.url()).hostname + ", which is no " + kind + " site: do not sign in there");
+          }
+          await options.attend?.(page);
+          await untilClosed(page, true);
+        } finally { if (!page.isClosed()) await page.close(); }
+      },
+      // spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+      async look(url, see, enough) {
+        guard(url);
+        const page = await (await ownBrowser()).newPage();
+        try {
+          await page.goto(url, { waitUntil: "domcontentloaded" });
+          await page.waitForLoadState("load").catch(() => undefined);
+          guard(page.url());
+          let seen = await page.evaluate(see);
+          for (let n = 0; n < 4 && !enough(seen, page.url()); n++) {
+            await page.mouse.wheel(0, 2500);
+            await page.waitForTimeout(600);
+            seen = await page.evaluate(see);
+          }
+          return { at: page.url(), seen };
+        } finally { await page.close(); }
+      },
       async close() {
         const running = browser;
+        const signed = profile;
         browser = undefined;
         context = undefined;
-        if (running) await (await running).close();
+        profile = undefined;
+        try { if (running) await (await running).close(); }
+        finally { try { if (signed) await (await signed).close(); } finally { options.accounts?.release(); } }
       },
     };
   }

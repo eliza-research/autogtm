@@ -21,6 +21,7 @@ const reaches = Object.keys(reachNames).filter((key): key is Reach => Object.has
 export const ownerSteps = {
   answer: ["Answer the open question", "Prepare an application", "answered"],
   requeue: ["Clear or keep the hold", "Never apply twice", "requeue"],
+  signedIn: ["Sign in, then queue it again", "Prepare an application", "signed-in"],
   finishByHand: ["Finish by hand", "Submit only when everything allows it", "finish"],
   ownerSaysItWentThrough: ["Say whether it went out", "Submit only when everything allows it", "settle"],
 } as const;
@@ -31,6 +32,7 @@ const beforeCommand: Record<OwnerStep, readonly [when: string, first: string]> =
   finishByHand: ["After you apply", "Submit it on the employer's site first. This records it as sent."],
   answer: ["After you answer", "Save the answer with setup or answers first."],
   ownerSaysItWentThrough: ["Record the outcome", "Check the employer's mail or site first."],
+  signedIn: ["After you sign in", "Close the sign-in window first. This puts the application back in the queue."],
   requeue: ["If it is a different job", "Run this only if the two jobs differ. Otherwise leave it held."],
 };
 

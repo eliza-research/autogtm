@@ -2267,7 +2267,8 @@ Check lawNoRestrictedFollowUp(authorized of boolean, busy of boolean, dated of b
 An application waits on the owner exactly when the owner has a move on it: finish one only the owner can
 send, answer a missing fact, settle a click with no answer, or clear or keep a possible duplicate.
 Openings queued or prepared show once, as work for the owner's next run. A drafted answer, letter or reply
-waits until the owner approves its current version. A gig waits while a package
+waits until the owner approves its current version. A LinkedIn reading that a sign-in page or a human check
+ended waits until a later one gets further. A gig waits while a package
 change awaits approval, a proposal is drafted and unsent, or a received payment lacks proof. A gig the
 owner has not skipped also waits before its contract while its low profit is not accepted, and before its
 proposal while red flags other than low profit put it up for review. Brand work

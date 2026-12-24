@@ -99,7 +99,7 @@ module t {
         expect(html).not.toMatch(/<script|<iframe|<form|\ssrc=|\sstyle=|url\(/iu);
         const links = [...html.matchAll(/href="([^"]*)"/gu)].map(match => match[1]);
         const pages = html === prototypeHtml ? ["campaign.html", "growth.html", "research.html", "buyers.html", "drafts.html"] : [];
-        const postings = html === prototypeHtml ? ["harbor-guide", "civic-sound", "river-walks", "larkspur-host"].map(id => "https://jobs.example/" + id) : [];
+        const postings = html === prototypeHtml ? ["harbor-guide", "civic-sound", "river-walks", "orchard-tours", "larkspur-host"].map(id => "https://jobs.example/" + id) : [];
         expect(links).toEqual(["index.html", ...pages, ...postings]);
       }
       expect(new Map(demoPages(prototypeFile)).get("campaign.html")).toBe(prototypeHtml);
@@ -603,6 +603,10 @@ module t {
         expect(markup).toContain(`id="applications" aria-labelledby="applications-title" data-story='spec/engine/applications.md, "Story: Submit only when everything allows it"' data-quint="reachOf"`);
         expect(markup).toContain(`id="gigs" aria-labelledby="gigs-title" data-story='spec/engine/gigs.md, "Story: Count money received"' data-quint="revenueCents"`);
       }
+      const signedIn = /<li class="step">(?:(?!<\/li>).)*Orchard Tours.*?<\/li>/su.exec(prototypeHtml)?.[0] ?? "";
+      expect(signedIn).toContain(`data-story='spec/engine/applications.md, "Story: Prepare an application"' data-quint="signedIn">Sign in, then queue it again</span>`);
+      expect(signedIn).toContain("Close the sign-in window first. This puts the application back in the queue.");
+      expect(signedIn).toContain("pnpm -s gtm apply field-notes &#39;{&quot;op&quot;:&quot;signed-in&quot;,&quot;id&quot;:&quot;orchard-tours&quot;}&#39;</code>");
       const browser = await chromium.launch({ headless: true });
       const applicationsBoard = async (markup: string) => {
         const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block", offline: true });

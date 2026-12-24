@@ -8,7 +8,7 @@ module t {
   import { listenFixture } from "../../emulators/.shared/emulators/data/fixture-server.vibe";
   import { answersCommand, planner } from "../src/answers.vibe";
   import { Workspace } from "../src/engine.vibe";
-  import type { Filled, FormPage, FormSite } from "../src/form-site.vibe";
+  import { siteKind, type Filled, type FormPage, type FormSite } from "../src/form-site.vibe";
   import { browserFormSite, outcomeOf, siteAllowed } from "../src/forms.vibe";
 
   export function register(__metaUrl: string) {
@@ -141,9 +141,49 @@ module t {
         expect(f.get("Site PIN")).toMatchObject({ kind: "password", required: false });
         expect(planner(w, productId)(account, opening(account.url)).ownerOnly).toBe("a password field");
         expect((await site.read(origin + "/noform.html")).ownerOnly).toBe("no application form found");
+        expect((await site.read(origin + "/network-only.html")).ownerOnly).toBe("no application form found");
         expect((await site.read(origin + "/signin.html")).ownerOnly).toBe("a sign-in or account wall");
         expect((await site.read(origin + "/emailed.html")).ownerOnly).toBe("an emailed code");
       });
+    });
+
+    // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+    it.each([
+      ["https://acme.wd5.myworkdayjobs.com/en-US/jobs/1", "workday"], ["https://careers-acme.icims.com/jobs/1", "icims"], ["https://acme.taleo.net/1", "taleo"],
+      ["https://career5.successfactors.eu/1", "successfactors"], ["https://recruiting.ultipro.com/1", "ukg"], ["https://workforcenow.adp.com/1", "adp"],
+      ["https://recruiting.paylocity.com/1", "paylocity"], ["https://acme.fa.us2.oraclecloud.com/1", "oracle"],
+      ["https://www.linkedin.com./jobs/view/1", "linkedin"], ["https://ICIMS.com/1", "icims"],
+      ["https://myworkdayjobs.com.example/1", undefined], ["https://notadp.com/1", undefined],
+      ["https://objectstorage.us-ashburn-1.oraclecloud.com/n/x/b/y/o/apply.html", undefined], ["https://notfa.us2.oraclecloud.com/1", undefined], ["https://boards.example/?site=icims.com", undefined], ["not a link", undefined],
+    ])("names the kind of %s by its exact host or a subdomain only", (url, kind) => {
+      expect(siteKind(url)).toBe(kind);
+    });
+
+    // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+    it("tells an account site's sign-in page from its form and types nothing into either until its kind is handed over", async () => {
+      const own = browserFormSite({ live: false, timeoutMs: 4000, kindOf: () => "workday" });
+      try {
+        const wall = await own.read(origin + "/signin.html");
+        expect(wall).toMatchObject({ account: "workday", signIn: true });
+        expect(wall.ownerOnly).toBeUndefined();
+        expect((await own.read(origin + "/account.html")).signIn).toBeUndefined();
+        expect(await own.read(origin + "/email-first.html")).toMatchObject({ account: "workday", signIn: true });
+        for (const asks of ["Username or Email", "Email address or username", "Email ID", "User ID / Email"]) {
+          expect(await own.read(origin + "/email-first.html?asks=" + encodeURIComponent(asks))).toMatchObject({ signIn: true });
+        }
+        expect((await own.read(origin + "/email-first.html?asks=Portfolio+email+link")).signIn).toBeUndefined();
+        expect((await site.read(origin + "/email-first.html")).ownerOnly).toBe("no application form found");
+        expect((await own.read(origin + "/emailed.html"))).toMatchObject({ account: "workday", ownerOnly: "an emailed code" });
+        const page = await own.read(origin + "/greenhouse.html");
+        const email = page.fields.find(field => field.label === "Email")?.key ?? "";
+        const kept = await own.fill(origin + "/greenhouse.html", { [email]: "maya@example.test" }, () => false);
+        try {
+          expect(kept).toMatchObject({ account: "workday", readBack: false, shown: {}, problem: "nothing was typed into this page" });
+          await expect(kept.click()).rejects.toThrow("Nothing may be clicked on this form");
+        } finally { await kept.close(); }
+        await expect(own.signIn?.(origin + "/signin.html", "workday")).rejects.toThrow("Only a workspace's own command opens its browser");
+        await expect(own.signIn?.("https://jobs.example.com/apply", "workday")).rejects.toThrow(/loopback/);
+      } finally { await own.close(); }
     });
 
     describe("filling and submitting", () => {

@@ -90,6 +90,12 @@ module impl {
 
     close(): void { this.db.close(); }
 
+    // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
+    beside(name: string) {
+      requireThat(this.file !== ":memory:", "Use a workspace saved on disk");
+      return this.file + "-" + name;
+    }
+
     // spec/engine/index.md, "Story: Coordinate parallel agents"
     private journal(attempts: number): void {
       try { this.db.exec("PRAGMA journal_mode=WAL"); } catch (error) {

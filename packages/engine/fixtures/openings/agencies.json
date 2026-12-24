@@ -1,0 +1,212 @@
+{
+  "aquent": {
+    "228117": {
+      "title": "Graphic Designer",
+      "datePosted": "2026-12-16",
+      "description": "&lt;p&gt;Layouts for a fictional client &amp;amp; its shop.&lt;/p&gt;",
+      "hiringOrganization": {
+        "@type": "Organization",
+        "name": "Aquent"
+      },
+      "employmentType": [
+        "CONTRACTOR",
+        "TEMPORARY"
+      ],
+      "jobLocationType": "TELECOMMUTE",
+      "identifier": {
+        "@type": "PropertyValue",
+        "value": "228117"
+      },
+      "jobLocation": [
+        {
+          "@type": "Place",
+          "address": {
+            "addressLocality": "Austin",
+            "addressRegion": "TX"
+          }
+        }
+      ],
+      "baseSalary": {
+        "@type": "MonetaryAmount",
+        "currency": "USD",
+        "value": {
+          "minValue": "40",
+          "maxValue": 50,
+          "unitText": "HOUR"
+        }
+      }
+    },
+    "228116": {
+      "title": "Graphic Designer",
+      "datePosted": "2026-12-16",
+      "description": "<p>Graphic Designer for a fictional client, number 228116.</p>"
+    },
+    "228115": {
+      "title": "Production Artist",
+      "datePosted": "2026-12-15",
+      "description": "<p>Production Artist for a fictional client, number 228115.</p>"
+    },
+    "228114": {
+      "title": "Copywriter",
+      "datePosted": "2026-12-15",
+      "description": "<p>Copywriter for a fictional client, number 228114.</p>"
+    },
+    "228113": {
+      "title": "Web Producer",
+      "datePosted": "2026-12-14",
+      "description": "<p>Web Producer for a fictional client, number 228113.</p>"
+    },
+    "228112": {
+      "title": "Art Director",
+      "datePosted": "2026-12-14",
+      "description": "<p>Art Director for a fictional client, number 228112.</p>"
+    },
+    "228111": {
+      "title": "Motion Designer",
+      "datePosted": "2026-12-13",
+      "description": "<p>Motion Designer for a fictional client, number 228111.</p>"
+    },
+    "228110": {
+      "title": "UX Writer",
+      "datePosted": "2026-12-13",
+      "description": "<p>UX Writer for a fictional client, number 228110.</p>"
+    },
+    "228109": {
+      "title": "Presentation Designer",
+      "datePosted": "2026-12-12",
+      "description": "<p>Presentation Designer for a fictional client, number 228109.</p>"
+    },
+    "228108": {
+      "title": "Content Strategist",
+      "datePosted": "2026-12-12",
+      "description": "<p>Content Strategist for a fictional client, number 228108.</p>"
+    },
+    "228107": {
+      "title": "Email Designer",
+      "datePosted": "2026-12-11",
+      "description": "<p>Email Designer for a fictional client, number 228107.</p>"
+    },
+    "228106": {
+      "title": "Packaging Designer",
+      "datePosted": "2026-12-11",
+      "description": "<p>Packaging Designer for a fictional client, number 228106.</p>"
+    },
+    "228105": {
+      "title": "Studio Manager",
+      "datePosted": "2026-12-10",
+      "description": "<p>Studio Manager for a fictional client, number 228105.</p>"
+    },
+    "228104": {
+      "title": "Photo Editor",
+      "datePosted": "2026-12-10",
+      "description": "<p>Photo Editor for a fictional client, number 228104.</p>"
+    },
+    "228103": {
+      "title": "Proofreader",
+      "datePosted": "2026-12-09",
+      "description": "<p>Proofreader for a fictional client, number 228103.</p>"
+    },
+    "228102": {
+      "title": "Brand Designer",
+      "datePosted": "2026-12-09",
+      "description": "<p>Brand Designer for a fictional client, number 228102.</p>"
+    },
+    "228101": {
+      "title": "Illustrator",
+      "datePosted": "2026-12-08",
+      "description": "<p>Illustrator for a fictional client, number 228101.</p>"
+    }
+  },
+  "artisan": {
+    "service": {
+      "swimlane": "32",
+      "port": 443,
+      "corpToken": "1abcd2"
+    },
+    "orders": [
+      {
+        "id": 50001,
+        "title": "Production Designer",
+        "address": {
+          "city": "Chicago",
+          "state": "IL",
+          "countryName": "United States"
+        },
+        "employmentType": "Contract",
+        "dateLastPublished": 1797415200000,
+        "publicDescription": "<p>Retouching for a placeholder.</p>",
+        "isOpen": true,
+        "salary": 45,
+        "salaryUnit": "Per Hour"
+      },
+      {
+        "id": 50002,
+        "title": "Production Designer",
+        "address": {
+          "city": "Chicago",
+          "state": "IL",
+          "countryName": "United States"
+        },
+        "employmentType": "Temp to Perm",
+        "dateLastPublished": 1797328800000,
+        "publicDescription": "<p>Templates for another placeholder.</p>",
+        "isOpen": true
+      },
+      {
+        "id": 50003,
+        "title": "Social Designer",
+        "address": {},
+        "employmentType": "Direct Hire",
+        "dateLastPublished": 1797242400000,
+        "publicDescription": "<p>Social posts.</p>",
+        "isOpen": true,
+        "salary": 80000,
+        "salaryUnit": "Yearly"
+      }
+    ]
+  },
+  "24seven": {
+    "listings": {
+      "creative": "<nav><a href=\"/jobs/\">Jobs</a></nav><a href=\"https://www.24seventalent.com/job/motion-designer-9001/\">Motion Designer</a><a href='/job/art-director-9002/?from=list'>Art Director</a><a href=\"/job/motion-designer-9001/#apply\">Apply</a>",
+      "trouble": "<a href=\"/job/refused-9101/\">1</a><a href=\"/job/no-posting-9102/\">2</a><a href=\"/job/moved-9103/\">3</a><a href=\"http://www.24seventalent.com/job/plain-9104/\">4</a><a href=\"https://jobs.elsewhere.example/job/foreign-9105/\">5</a><a href=\"/job/copywriter-9106/\">6</a>"
+    },
+    "pages": {
+      "/job/motion-designer-9001/": {
+        "html": "<!doctype html><html><head><title>Job</title><script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@graph\": [{\"@type\": \"WebPage\"}, {\"@type\": \"JobPosting\", \"title\": \"Motion Designer\", \"datePosted\": \"2026-12-15\", \"description\": \"<p>Motion for a placeholder.</p>\", \"employmentType\": \"FULL_TIME\", \"jobLocation\": {\"address\": \"Brooklyn, NY\"}, \"baseSalary\": {\"currency\": \"USD\", \"value\": {\"value\": 95000, \"unitText\": \"YEAR\"}}}]}</script></head><body><main>Job</main></body></html>"
+      },
+      "/job/art-director-9002/": {
+        "html": "<!doctype html><html><head><title>Art Director | Local look-alike</title><script type=\"application/ld+json\">{\"@type\":\"WebPage\",\"datePublished\":\"2026-12-10T09:00:00+00:00\"}</script></head><body><header>Menu</header><main><h1>Art Director</h1><dl><dt>Location</dt><dd>New York, NY</dd><dt>Remote</dt><dd>Yes</dd></dl><p>Campaign work at $45 - $55 an hour.</p></main></body></html>"
+      },
+      "/job/refused-9101/": {
+        "status": 403
+      },
+      "/job/no-posting-9102/": {
+        "html": "<!doctype html><html><head><title>Job &#x110000; closed</title></head><body>Nothing here</body></html>"
+      },
+      "/job/moved-9103/": {
+        "redirect": "/24seven/job/copywriter-9106/"
+      },
+      "/job/copywriter-9106/": {
+        "html": "<!doctype html><html><head><title>Copywriter | Local look-alike</title><script type=\"application/ld+json\">{\"@type\":\"WebPage\",\"datePublished\":\"2026-12-10T09:00:00+00:00\"}</script></head><body><header>Menu</header><main><h1>Copywriter</h1><dl><dt>Location</dt><dd>New York, NY</dd><dt>Remote</dt><dd>Yes</dd></dl><p>Campaign work at $45 - $55 an hour.</p></main></body></html>"
+      }
+    }
+  },
+  "onwardsearch": {
+    "listings": [
+      "<a href=\"/jobs/senior-designer-13327\">Senior Designer</a><script>window.jobs=[{\"url\":\"https:\\/\\/jobs.onwardsearch.com\\/jobs\\/senior-designer-15059\"}]</script>",
+      "<a href=\"https://jobs.onwardsearch.com/jobs/ux-designer-15060?ref=list\">UX Designer</a>",
+      "<a href=\"/jobs/ux-designer-15060\">UX Designer</a>"
+    ],
+    "pages": {
+      "/jobs/senior-designer-13327": {
+        "html": "<!doctype html><html><head><title>Job</title><script type=\"application/ld+json\">{\"@type\": \"JobPosting\", \"title\": \"Senior Designer\", \"datePosted\": \"2026-12-14\", \"description\": \"<p>Senior Designer for a placeholder.</p>\", \"employmentType\": \"CONTRACTOR\", \"hiringOrganization\": {\"name\": \"Onward Search\"}}</script></head><body><main>Job</main></body></html>"
+      },
+      "/jobs/senior-designer-15059": {
+        "html": "<!doctype html><html><head><title>Job</title><script type=\"application/ld+json\">{\"@type\": \"JobPosting\", \"title\": \"Senior Designer\", \"datePosted\": \"2026-12-14\", \"description\": \"<p>Senior Designer for a placeholder.</p>\", \"employmentType\": \"CONTRACTOR\", \"hiringOrganization\": {\"name\": \"Onward Search\"}}</script></head><body><main>Job</main></body></html>"
+      },
+      "/jobs/ux-designer-15060": {
+        "html": "<!doctype html><html><head><title>Job</title><script type=\"application/ld+json\">{\"@type\": \"JobPosting\", \"title\": \"UX Designer\", \"datePosted\": \"2026-12-14\", \"description\": \"<p>UX Designer for a placeholder.</p>\", \"employmentType\": \"CONTRACTOR\", \"hiringOrganization\": {\"name\": \"Onward Search\"}}</script></head><body><main>Job</main></body></html>"
+      }
+    }
+  }
+}

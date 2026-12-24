@@ -1,6 +1,6 @@
 module impl {
   import {
-    canAnswer, canFinishByHand, canOwnerSaysItWentThrough, canRequeue, reachOf, realSiteClickAllowed, type Opening, type Reach,
+    canAnswer, canFinishByHand, canOwnerSaysItWentThrough, canRequeue, canSignedIn, reachOf, realSiteClickAllowed, type Opening, type Reach,
   } from "../gen/engine__applications.store.ts";
   import { gigStage } from "../gen/engine__gigs.ts";
   import { paidChecks } from "./ad-results.vibe";
@@ -9,17 +9,19 @@ module impl {
   import type { Workspace } from "./engine.vibe";
   import { revenue } from "./gig-money.vibe";
   import { gigStore, stage } from "./gig-store.vibe";
-  import { machineState, openingStore, sentToday } from "./opening-store.vibe";
+  import { accountOpen, machineState, openingStore, sentToday } from "./opening-store.vibe";
   import { closeoutChecks } from "./paid-close.vibe";
 
   // spec/engine/applications.md, "Story: Prepare an application"
   // spec/engine/applications.md, "Story: Never apply twice"
   const ownerMoves: readonly (readonly [OwnerStep, (w: Opening) => boolean])[] = [
-    ["answer", canAnswer], ["requeue", canRequeue], ["finishByHand", canFinishByHand], ["ownerSaysItWentThrough", canOwnerSaysItWentThrough],
+    ["answer", canAnswer], ["requeue", canRequeue], ["signedIn", canSignedIn], ["finishByHand", canFinishByHand],
+    ["ownerSaysItWentThrough", canOwnerSaysItWentThrough],
   ];
 
   // spec/engine/index.md, "The queue shows every application, gig and brand item waiting on the owner"
-  export const ownerStep = (state: Opening): OwnerStep | undefined => ownerMoves.find(([, can]) => can(state))?.[0];
+  export const ownerStep = (state: Opening, open: boolean): OwnerStep | undefined =>
+    ownerMoves.find(([step, can]) => can(state) && (open || step !== "signedIn"))?.[0];
 
   export const sends = new Set(["in-flight", "expired-flight", "provider-pending", "mail-direct", "mail-handoff", "manual-handoff", "receipt-missing"]);
 
@@ -72,7 +74,7 @@ module impl {
     for (const row of rows) {
       const state = machineState(row, s);
       reach[reachOf(state)]++;
-      const step = ownerStep(state);
+      const step = ownerStep(state, accountOpen(row, s));
       if (step) waiting.push({ id: row.id, employer: row.employer, role: row.role, url: row.url, stage: state.stage, step, reason: row.reason ?? null });
     }
     return {

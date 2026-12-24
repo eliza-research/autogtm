@@ -11,10 +11,36 @@ export type FormField = {
 };
 
 export const noApplicationForm = "no application form found";
+export const accountWall = "a sign-in or account wall";
+
+// spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+export const accountKinds = ["workday", "icims", "taleo", "successfactors", "ukg", "adp", "paylocity", "oracle"] as const;
+export type SiteKind = typeof accountKinds[number] | "linkedin";
+
+const accountHosts: Readonly<Record<SiteKind, RegExp>> = {
+  workday: /(^|\.)(myworkdayjobs|myworkdaysite|myworkday|workday)\.com$/u, icims: /(^|\.)icims\.com$/u, taleo: /(^|\.)taleo\.net$/u,
+  successfactors: /(^|\.)successfactors\.(com|eu)$/u, ukg: /(^|\.)(ultipro\.com|ukg\.net)$/u, adp: /(^|\.)adp\.com$/u,
+  paylocity: /(^|\.)paylocity\.com$/u, oracle: /(^|\.)fa\.([a-z0-9-]+\.)*oraclecloud\.com$/u, linkedin: /(^|\.)(linkedin\.com|lnkd\.in)$/u,
+};
+
+// spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"
+export function siteKind(url: string): SiteKind | undefined {
+  const host = URL.parse(url)?.hostname.toLowerCase().replace(/\.$/u, "") ?? "";
+  return ([...accountKinds, "linkedin"] as const).find(kind => accountHosts[kind].test(host));
+}
+
+export type AccountBrowser = { profile(): string; open(kind: SiteKind): boolean; claim(): void; release(): void };
+
+module impl {
+  export class AccountBrowserUnavailable extends Error {}
+}
+export { AccountBrowserUnavailable } from impl;
 
 export type FormPage = {
   url: string;
   ownerOnly?: string;
+  account?: SiteKind;
+  signIn?: boolean;
   fields: readonly FormField[];
   hasSubmit: boolean;
 };
@@ -29,16 +55,25 @@ export type Shown = Readonly<Record<string, FilledValue | null>>;
 export type Prepared = {
   readBack: boolean;
   shown: Shown;
+  url?: string;
   ownerOnly?: string;
+  account?: SiteKind;
+  signIn?: boolean;
   problem?: string;
   click(): Promise<SubmitResult>;
   hold(): Promise<void>;
   close(): Promise<void>;
 };
 
+// spec/engine/applications.md, "LinkedIn is read only once the owner takes the risk, a few pages at a time, and nothing there is clicked"
+export type Look = <T>(url: string, see: () => T, enough: (seen: T, at: string) => boolean) => Promise<{ at: string; seen: T }>;
+
 export type FormSite = {
   read(url: string): Promise<FormPage>;
-  fill(url: string, values: Filled): Promise<Prepared>;
+  fill(url: string, values: Filled, mayType?: (account: SiteKind) => boolean): Promise<Prepared>;
+  signIn?(url: string, kind: SiteKind): Promise<void>;
+  look?: Look;
+  kindOf?(url: string): SiteKind | undefined;
   close(): Promise<void>;
 };
 

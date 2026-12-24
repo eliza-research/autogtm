@@ -1,13 +1,15 @@
 // spec/engine/sync.md, "Story: Share a project between computers"
 module t {
-  import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+  import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join } from "node:path";
   import { expect, onTestFinished, test, vi } from "vitest";
+  import { Schema as S } from "effect";
+  import { open, proof, seal } from "../src/cloud-code.vibe";
   import { joinProject, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from "../src/cloud-sync.vibe";
   import { kindOf, mergeCopies, mergeValue, type Row } from "../src/cloud-records.vibe";
   import { isSuppressed } from "../src/contacts.vibe";
-  import { reserve } from "../src/dispatch.vibe";
+  import { reserve, settle } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { prospecting } from "../src/prospecting.vibe";
   import { testUrl } from "./cli-paths.vibe";
@@ -206,6 +208,9 @@ module t {
     expect(server.db.prepare("SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM chunks) AS held").get()?.held).toBe(0);
     await expect(laptop.on(w => syncProject(w, brief.id))).rejects.toThrow("no shared project");
     await laptop.on(w => syncCommand(w, brief.id, { op: "leave" }));
+    expect(laptop.on(w => syncStatus(w, brief.id))).toEqual({ productId: brief.id, shared: false });
+    expect(laptop.w.tables(brief.id).sendsElsewhere()).toBe(true);
+    await expect(laptop.on(w => syncCommand(w, brief.id, { op: "share", server: server.origin }))).rejects.toThrow("shared before");
     expect(readdirSync(join(laptop.home, "shared"))).toEqual([]);
     for (const { w } of [office, laptop]) expect(w.tables(brief.id).contacts.get("ada").company).toBe("Example Employer");
   });
@@ -231,6 +236,148 @@ module t {
     const stop = (value: Row[3]): Row => ["workspace", "suppression", "k", value];
     expect(mergeCopies(false, [stop({ at: 1, reason: "stop" })], [stop({ at: 5, reason: "minor" })], [stop({ at: 1, reason: "stop", personalOnly: true })]).writes)
       .toEqual([stop({ at: 1, reason: "minor" })]);
+  });
+
+  const approved = (m: Machine, id: string) => {
+    const { fingerprint } = m.w.run(brief.id, "draft", message(id, "ada")) as { fingerprint: string };
+    m.w.run(brief.id, "approve", { id, fingerprint, reviewer: "sam" });
+    return fingerprint;
+  };
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("a restored or copied database does not send again until its owner takes the newer deliveries", async () => {
+    const { office, laptop, root } = await sharedSetting();
+    const fingerprint = approved(office, "invite");
+    await office.on(w => syncProject(w, brief.id));
+    office.w.store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const backup = join(root, "backup.sqlite");
+    copyFileSync(join(office.home, "simulation.sqlite"), backup);
+    const claim = (w: Workspace) => w.store.transaction(() => reserve(w.tables(brief.id), brief.id, "invite", w.now(), fingerprint));
+    const copied = new Workspace(backup);
+    onTestFinished(() => { copied.close(); });
+    expect(() => claim(copied)).toThrow("Only the computer that shared this project sends");
+    expect(claim(office.w).state.phase).toBe("Reserved");
+    office.w.run(brief.id, "contact", person("grace", "grace@employer.example"));
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    vi.stubEnv("AUTOGTM_HOME", office.home);
+    expect(await syncCommand(copied, brief.id, { op: "send-here", confirm: true })).toMatchObject({ sends: true, sent: true });
+    expect(copied.tables(brief.id).actions.get("invite").state.phase).toBe("Uncertain");
+    expect(() => claim(copied)).toThrow();
+    await expect(office.on(w => syncProject(w, brief.id))).rejects.toThrow("no longer match");
+    await expect(office.on(w => syncBeforeSending(w, brief.id))).rejects.toThrow("no longer match");
+    await laptop.on(w => syncProject(w, brief.id));
+    const theirs = laptop.w.tables(brief.id);
+    expect(theirs.actions.get("invite").state.phase).toBe("Uncertain");
+    expect(() => laptop.w.store.transaction(() => settle(theirs, { id: "invite", outcome: "cancelled", evidence: "Not in Sent", reviewer: "sam" }, laptop.w.now())))
+      .toThrow("records its deliveries");
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("an upload whose answer was lost is recognised, and someone forgotten before the next sync stays forgotten", async () => {
+    const { office, laptop } = await sharedSetting();
+    laptop.w.run(brief.id, "contact", person("linus", "linus@employer.example"));
+    const real = globalThis.fetch;
+    const lossy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const answer = await real(input, init);
+      if (init?.method === "PUT") throw new TypeError("connection reset");
+      return answer;
+    });
+    await expect(laptop.on(w => syncProject(w, brief.id))).rejects.toThrow("may have received");
+    office.w.run(brief.id, "contact", person("grace", "grace@employer.example"));
+    await expect(office.on(w => syncProject(w, brief.id))).rejects.toThrow("may have received");
+    lossy.mockRestore();
+    laptop.w.run(brief.id, "forget", { id: "linus" });
+    await laptop.on(w => syncProject(w, brief.id));
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ removed: 1 });
+    await laptop.on(w => syncProject(w, brief.id));
+    for (const { w } of [office, laptop]) expect(w.tables(brief.id).contacts.list().map(row => row.id).sort()).toEqual(["ada", "grace"]);
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  test("a person with an unresolved delivery waits while new opt-outs arrive, and a refused draft keeps its reason", async () => {
+    const { office, laptop } = await sharedSetting();
+    const fingerprint = approved(office, "invite");
+    office.w.run(brief.id, "account", { id: "second", channel: "email", sender: "second@shared.example", dailyCap: 4, warmupDay: 10, risk: 0,
+      suspended: false, linkFree: true, postalAddress: "1 Example Street" });
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    office.w.store.transaction(() => { office.w.tables(brief.id).accounts.erase("second", start); });
+    office.w.store.transaction(() => reserve(office.w.tables(brief.id), brief.id, "invite", office.w.now(), fingerprint));
+    laptop.w.run(brief.id, "forget", { id: "ada" });
+    laptop.w.run(brief.id, "contact", person("linus", "linus@employer.example"));
+    laptop.w.run(brief.id, "draft", { ...message("later", "linus"), accountId: "second" });
+    office.w.run(brief.id, "contact", person("linus", "linus@employer.example"));
+    office.w.run(brief.id, "stop", { contactId: "linus", reason: "STOP" });
+    await laptop.on(w => syncProject(w, brief.id));
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ reconcileBeforeForgetting: ["ada"], refusedDrafts: [{ id: "later" }] });
+    const tables = office.w.tables(brief.id);
+    expect(isSuppressed(tables, { email: "ada@employer.example" })).toBe(true);
+    expect(tables.contacts.find("ada")).toBeDefined();
+    expect(await laptop.on(w => syncProject(w, brief.id))).toMatchObject({ refusedDrafts: [{ id: "later" }] });
+    expect(laptop.w.tables(brief.id).actions.get("later").state.phase).toBe("Draft");
+    expect(laptop.w.tables(brief.id).contacts.find("ada")).toBeUndefined();
+    office.w.store.transaction(() => settle(tables, { id: "invite", outcome: "confirmed", evidence: "In Sent", reviewer: "sam" }, office.w.now()));
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ synced: true });
+    expect(tables.contacts.find("ada")).toBeUndefined();
+  });
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  // spec/engine/sync.md, "Only the owner can change the key or delete the shared copy"
+  test("a key holder cannot reach another project, loosen permission or block the owner from replacing the key", async () => {
+    const { office, laptop, server, code } = await sharedSetting();
+    office.w.create({ brief: { ...brief, id: "private-lab", name: "Private Studio" } });
+    const put = async (rows: readonly Row[] | undefined) => {
+      const address = server.origin + "/api/sync/" + code.id;
+      const authorization = "Bearer " + proof(code.key, server.origin, code.id);
+      const current = await fetch(address, { headers: { authorization } });
+      const held = open(code.key, code.id, Buffer.from(await current.arrayBuffer())) as { rows: Row[]; marks: string[]; sequence: number };
+      const body = rows ? seal(code.key, code.id, { ...held, sequence: held.sequence + 1, marks: ["f".repeat(32), ...held.marks],
+        rows: [...held.rows.filter(item => !rows.some(next => next[1] === item[1] && next[2] === item[2])), ...rows] }) : Buffer.from("not a shared copy at all, only noise");
+      const answer = await fetch(address, { method: "PUT", headers: { authorization, "if-match": current.headers.get("etag") ?? "" }, body: new Uint8Array(body) });
+      expect(answer.status).toBe(200);
+    };
+    office.w.store.transaction(() => office.w.tables(brief.id).permissions.put("ada", { contactId: "ada", reviewer: "sam", digest: "a".repeat(64), at: start }, start, "test"));
+    const ada = laptop.w.tables(brief.id).contacts.get("ada");
+    const other = office.w.store.collection("workspace", "product", S.Json).get("private-lab");
+    await put([["workspace", "product", "private-lab", { ...(other as object), paused: true }],
+      ["project", "contact", "ada", { ...ada, name: "Ada Changed", permission: "Anything goes", profiles: { email: "other@employer.example" } }]]);
+    await office.on(w => syncProject(w, brief.id));
+    expect(office.w.tables("private-lab").products.get("private-lab").paused).toBe(false);
+    expect(office.w.tables(brief.id).contacts.get("ada")).toMatchObject({ name: "Ada Changed", permission: "Requested a demo", profiles: { email: "ada@employer.example" } });
+    await put(undefined);
+    await expect(office.on(w => syncProject(w, brief.id))).rejects.toThrow("different version of AutoGTM");
+    const renewed = await office.on(w => syncCommand(w, brief.id, { op: "new-key" }));
+    if (!("key" in renewed)) throw new Error("Expected a key");
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ synced: true });
+    expect(await laptop.on(w => joinProject(w, { ...code, key: renewed.key }))).toMatchObject({ synced: true });
+    expect(await office.on(w => syncCommand(w, brief.id, { op: "delete", confirm: true }))).toMatchObject({ deleted: true });
+    const again = await fetch(server.origin + "/api/sync/" + code.id, { method: "PUT", body: "x", headers: { "if-none-match": "*",
+      authorization: "Bearer " + "0".repeat(64), "autogtm-owner": "0".repeat(64) } });
+    expect(again.status).toBe(404);
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("different people, opportunities and ruled-out employers are not mixed", () => {
+    const at = (collection: string, key: string, value: Row[3]): Row => ["project", collection, key, value];
+    const jane = (name: string, email: string) => at("contact", "jane", { name, profiles: { email } });
+    expect(mergeCopies(true, [], [jane("Jane Doe", "jane@a.example")], [jane("Jane Roe", "jane@b.example")]))
+      .toMatchObject({ writes: [], conflicts: ["contact jane"], upload: [jane("Jane Doe", "jane@a.example")] });
+    const deal = (stage: string, cents: number, revision: number) => at("opportunity", "deal", { id: "deal", contactId: "ada", stage, cents, revision });
+    const past = (revision: number, stage: string) => at("qualification", "r" + String(revision), { id: "deal", contactId: "ada", stage, revision });
+    const ada = at("contact", "ada", { name: "Ada" });
+    const merged = mergeCopies(true, [ada, deal("open", 0, 3)], [ada, deal("lost", 0, 4), past(4, "lost")], [ada, deal("won", 500, 5), past(4, "won"), past(5, "won")]);
+    expect(merged.upload).toEqual([ada, deal("lost", 0, 4), past(4, "lost")]);
+    const orphaned = mergeCopies(false, [ada], [ada, at("prospect-followup", "ada", { contactId: "ada" }), deal("open", 0, 1)], []);
+    expect(orphaned.upload).toEqual([]);
+    expect(orphaned.removals.map(item => item[1]).sort()).toEqual(["contact", "opportunity", "prospect-followup"]);
+    const firm = (status: string) => at("prospect-company", "firm.example", { name: "Firm", status });
+    expect(mergeCopies(true, [], [firm("prospect")], [firm("excluded")]).writes).toEqual([firm("excluded")]);
+    expect(mergeCopies(true, [firm("excluded")], [firm("excluded")], [firm("prospect")]).upload).toEqual([firm("excluded")]);
+    expect(mergeCopies(true, [firm("excluded")], [firm("excluded")], []).upload).toEqual([firm("excluded")]);
+    expect(mergeCopies(true, [firm("excluded")], [firm("prospect")], [firm("excluded")]).upload).toEqual([firm("prospect")]);
   });
 
   // spec/engine/sync.md, "The records of a project are shared and private machine state is not"

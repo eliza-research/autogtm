@@ -163,13 +163,14 @@ pnpm -s gtm --live --db "$DB" sync-status                                     # 
 printf '{"op":"key"}' | pnpm -s gtm --live --db "$DB" sync "$PRODUCT" -      # show the ID and key again
 ```
 
-Anyone with the ID and key can read and change the project, so send them privately. Records are encrypted on your computer. The server sees only the project ID, the size and the times. Projects also sync when the console opens and before a message is sent.
+Anyone with the ID and key can read and change the project, so send them privately. Records are encrypted on your computer. The server sees the project ID, the size, the times and the network address you connect from. To limit new projects it keeps a digest of that address for a day. Projects also sync when the console opens and before a message is sent.
 
-- **Sending.** The computer that shared the project approves and sends its messages. The others edit records and suggest messages.
+- **Sending.** The computer that shared the project approves and sends its messages, submits its applications and spends its credits. The others edit records and suggest messages. A message it cannot accept stays with whoever suggested it, with the reason.
+- **Restored or moved databases.** If you copy, move or restore the sending database, it stops sending and says so at the next sync. Check your sent mail, then run `sync` with `{"op":"send-here","confirm":true}` on the computer that has the owner code.
 - **Opt-outs.** A stop recorded on any computer holds everywhere. Your whole do-not-contact list goes with each project you share, so everyone in the project can read it.
 - **What stays local.** Account logins, browser profiles and the files in the project library are not synced.
-- **Large removals.** A sync that would remove more than 20 records and a tenth of the project waits until you confirm the number.
-- **Leaving.** `{"op":"leave"}` stops syncing on this computer. The owner can replace the key with `{"op":"new-key"}` or delete the shared copy with `{"op":"delete","confirm":true}`. Nobody's local records are removed.
+- **Large removals.** A sync that would remove more than 20 records and a tenth of the project waits. Confirm the number with `{"removals":24}`, or put the records back with `{"removals":"keep"}`. New opt-outs arrive either way.
+- **Leaving.** `{"op":"leave"}` stops syncing on this computer, and a joined computer still does not send. Join again with the same ID and key to resume. The owner can replace the key with `{"op":"new-key"}` or delete the shared copy with `{"op":"delete","confirm":true}`. Nobody's local records are removed.
 
 The server is free and holds up to 16 MiB for each project. [The rules](spec/engine/sync.md) say exactly how changes are merged.
 

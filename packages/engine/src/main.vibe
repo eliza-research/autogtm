@@ -308,6 +308,9 @@ module impl {
       workspace.tables(key);
       if (tools) return await (await import("./prospecting-tools.vibe")).serveProspecting(workspace, key);
       if (command === "prospect-sync") return (await import("./prospect-sync.vibe")).prospectSync(workspace, key, value);
+      if (command === "prospect-social" && S.is(S.Struct({ op: S.Literal("review") }))(value)) {
+        await (await import("./cloud-sync.vibe")).syncBeforeSending(workspace, key);
+      }
       if (command === "prospect-social") return await (await import("./prospect-social.vibe")).prospectSocial(workspace, key, value);
       if (command === "instantly") return await (await import("./instantly.vibe")).instantly(workspace, key, value);
       if (command === "apollo-companies") return await (await import("./apollo-companies.vibe")).apolloCompanies(workspace, key, value);
@@ -322,7 +325,11 @@ module impl {
     const joining = command === "sync-join";
     requireThat(out === undefined && (!joining || second === undefined), "Use " + command + " without --out");
     requireThat(joining || existsSync(file), "No ledger at " + resolve(file) + ". Check --db and --live");
-    const value = joining ? json(first) : second === undefined ? {} : json(second);
+    requireThat(!joining || first === "-" || first?.startsWith("@"),
+      "Keep the secret key private: save the JSON in an owner-only file (chmod 600) and pass @file, or pipe it on stdin with -");
+    const { privateJson } = await import("./private-input.vibe");
+    const value = joining && first?.startsWith("@") ? privateJson(first.slice(1), 4096, "Use an owner-only file (chmod 600) of at most 4 KiB for sync-join") :
+      joining ? json(first) : second === undefined ? {} : json(second);
     const { joinProject, syncAll, syncCommand, syncStatusAll } = await import("./cloud-sync.vibe");
     const w = new Workspace(file, !live);
     try {
@@ -333,7 +340,11 @@ module impl {
   }
 
   const sendingCommands = new Set(["mail-send", "mail-draft", "deliver", "run-due", "member-share", "community-release", "community-broadcast",
-    "reddit", "cua-handoff", "continue-reel"]);
+    "reddit", "cua-handoff", "continue-reel", "mail-confirm", "review-handoff", "simulate-publish"]);
+  const sendsNothing = S.is(S.Union([S.Struct({ op: S.Literals(["record", "scan", "metrics"]) }), S.Struct({ previewOnly: S.Literal(true) }),
+    S.Struct({ intent: S.Literal("recover") })]));
+  const sending = (command: string, input?: string) =>
+    sendingCommands.has(command) && (input === undefined || input === "-" || !sendsNothing(json(input)));
 
   function isRehearsalCommand(command: string): command is keyof typeof rehearsalTools | "mcp" {
     return command === "mcp" || Object.hasOwn(rehearsalTools, command);
@@ -978,6 +989,8 @@ module impl {
     const snapshot = S.is(S.Struct({ op: S.Literals(["profiles", "skills", "history", "handoff-link", "triage-queue"]) }))(value);
     const w = new Workspace(file, simulated, undefined, snapshot ? "snapshot" : undefined);
     try {
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      if (S.is(S.Struct({ dryRun: S.Literal(false) }))(value)) await (await import("./cloud-sync.vibe")).syncBeforeSending(w, key);
       const run = runner ? (await import("./cua-runner.vibe")).cuaRunnerCommand
         : (await import("./meta-network.vibe")).metaNetworkCommand;
       return privateResult(out, publish => {
@@ -1018,7 +1031,7 @@ module impl {
       if (project) return addProject(w, file, project);
       const key = productOf(command, first);
       // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
-      if (sendingCommands.has(command)) await (await import("./cloud-sync.vibe")).syncBeforeSending(w, key);
+      if (sending(command, second)) await (await import("./cloud-sync.vibe")).syncBeforeSending(w, key);
       if (command === "tools") return await assistantCommand(w, key, second, out);
       // spec/engine/index.md, "Story: Find openings"
       if (command === "role-review") {

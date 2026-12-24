@@ -3,7 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { listAccountRoster } from "./account-roster.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireSendingCopy } from "./authority.vibe";
   import { classifyReply } from "./inbound.vibe";
   import {
     companyWaveSchema,
@@ -251,7 +251,8 @@ module impl {
   ): CuaNextActionRecord[] {
     const tables = workspace.tables(productId);
     const prod = tables.products.get(productId);
-    if (!active(tables, productId)) return [];
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    if (!active(tables, productId) || tables.sendsElsewhere()) return [];
     const postalAddress = tables.accounts.list().find(account => account.channel === "email")?.postalAddress;
     const nextWaves = computeNextWaves(workspace, productId);
     const waveMap = new Map(
@@ -406,6 +407,7 @@ module impl {
           (!input.actionType || candidate.actionType === input.actionType) &&
           (!input.actionId || candidate.actionId === input.actionId),
         );
+        if (candidates.length) requireSendingCopy(workspace.tables(pid), now);
         for (const candidate of candidates) {
           const prior = actions.find(candidate.actionId);
           if (!prior) {

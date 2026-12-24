@@ -57,8 +57,12 @@ Check lawAnUnknownRecordStaysHere(privateState of boolean) when not(recordShared
 
 Records are compared with the copy both sides last agreed on. A record changed on one side is taken from
 that side; a record changed on both is merged field by field, and where the same field differs the sending
-copy wins. A record removed on either side is removed on both, so a forgotten person does not come back. A
-server that offers an older copy than one already seen removes nothing.
+copy wins. An opportunity is taken whole from one side, so its stage, amount and history stay together. Two
+different people saved under the same ID are not mixed: the sending copy's is kept and the other is reported. A
+record removed on either side is removed on both, together with the follow-ups and opportunities of a removed
+person, so a forgotten person does not come back. A person with an unresolved delivery is forgotten once the
+delivery is reconciled. What both sides last agreed on is trusted only when the shared copy still descends from
+it. Otherwise a joined copy removes nothing, and the sending copy stops and asks.
 
 ```rules
 Compute mergedRecord(agreed of boolean, here of boolean, there of boolean) returning string using
@@ -69,15 +73,17 @@ Check lawARemovedRecordStaysRemoved(here of boolean) when mergedRecord(true, her
 Check lawANewRecordIsNeverDropped(here of boolean, there of boolean) when
   (here or there) implies mergedRecord(false, here, there) is not "remove".
 
-Check agreementHolds(seen of integer, offered of integer) when offered is at least seen.
+Check agreementHolds(descends of boolean, seen of integer, offered of integer) when descends and offered is at least seen.
 
-Check lawAnOlderCopyIsNotTrusted(seen of integer) when not(agreementHolds(seen, seen minus 1)).
+Check lawAnOlderCopyIsNotTrusted(descends of boolean, seen of integer) when not(agreementHolds(descends, seen, seen minus 1)).
+
+Check lawAForkedCopyIsNotTrusted(seen of integer, offered of integer) when not(agreementHolds(false, seen, offered)).
 ```
 
 ### A stop is never lifted by a merge
 
-An opt-out is added everywhere and never removed. A do-not-contact mark, a minor, a ban or a pause set on
-any copy reaches every copy. Only the sending copy can lift a mark, and only one that is not newly set
+An opt-out is added everywhere and never removed, and it is kept even when the rest of a sync stops. A
+do-not-contact mark, a minor, a ban, an employer ruled out or a pause set on any copy reaches every copy. Only the sending copy can lift a mark, and only one that is not newly set
 elsewhere. Every opt-out in the workspace travels with every shared project, as a digest, so that a person
 who opted out of one project is not contacted from another. Someone who holds a project's key could
 therefore test whether an address they already know has opted out.
@@ -95,10 +101,17 @@ Check lawAnotherCopyCannotLiftAStop(otherCopy of boolean, agreed of boolean) whe
 ### Only the copy that shared a project sends its messages
 
 The computer that shared a project is its sending copy. A joined copy may change contacts, prospects and
-sales records and suggest drafts. It cannot approve or send, connect an account, or change the brief or the
-limits. The sending copy accepts only those records and drafts from the others, checks every suggested
-draft as if it were written there, and never accepts an approval. Before a shared project sends, it must have
-received the latest opt-outs within ten minutes.
+sales records, add new evidence and suggest drafts. It cannot approve or send, record permission to contact
+someone, prepare a campaign, submit an application, spend credits, connect an account, or change the brief or
+the limits. Leaving does not change that. The sending copy accepts only those records and drafts from the others,
+checks every suggested draft as if it were written there, and never accepts an approval or a change to the
+permission it recorded. A draft it refuses stays with the copy that suggested it, with the reason. Before a shared
+project sends, it must have received the latest opt-outs within ten minutes.
+
+Sending belongs to one database file. A copy of that file does not send, and a restored one stops at its next
+sync, so nothing already sent goes out twice. The computer with the owner code can choose to send from the file it
+has: it first takes the newer deliveries from the shared copy, marks a claimed one as uncertain and turns an
+approval it did not make back into a suggestion.
 
 ```rules
 Check acceptedFrom(sendingCopy of boolean, workingRecord of boolean) when not(sendingCopy) or workingRecord.
@@ -117,16 +130,21 @@ Check lawAStaleCopyWaits(sendingCopy of boolean, sinceSync of integer) when
 
 ### A large removal waits for the operator
 
-When a sync would remove more than twenty records and more than a tenth of the project, it changes nothing
-and says how many. The operator confirms that exact number to go on.
+When a sync would remove more than twenty records and more than a tenth of the project, counting what earlier
+syncs removed since the operator last confirmed, it adds the new opt-outs, changes nothing else and says how many.
+The operator confirms that exact number to go on, or puts the records back. A forgotten person stays forgotten.
 
 ```rules
-Check removalHeld(removed of integer, total of integer, confirmed of integer) when
-  removed is greater than 20 and removed times 10 is greater than total and confirmed is not removed.
+Check removalHeld(removed of integer, earlier of integer, total of integer, confirmed of integer) when
+  removed is greater than 0 and removed plus earlier is greater than 20 and (removed plus earlier) times 10 is greater than total
+  and confirmed is not removed.
 
-Check lawAConfirmedRemovalGoesOn(removed of integer, total of integer) when not(removalHeld(removed, total, removed)).
+Check lawAConfirmedRemovalGoesOn(removed of integer, earlier of integer, total of integer) when
+  not(removalHeld(removed, earlier, total, removed)).
 
-Check lawASmallRemovalGoesOn(total of integer, confirmed of integer) when not(removalHeld(20, total, confirmed)).
+Check lawASmallRemovalGoesOn(total of integer, confirmed of integer) when not(removalHeld(20, 0, total, confirmed)).
+
+Check lawSmallRemovalsAddUp(total of integer) when total is less than 210 implies removalHeld(1, 20, total, 0).
 ```
 
 ### Only the owner can change the key or delete the shared copy

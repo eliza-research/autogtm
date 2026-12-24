@@ -8,7 +8,7 @@ module impl {
   import { handoffAvailable, handoffCopy, handoffProceed, sameAccount, outreachSendable, contactSafetyEligible } from "../gen/engine.ts";
   import { requireCampaignEvidence } from "./agents.vibe";
   import { checkAsset } from "./assets.vibe";
-  import { active, identity } from "./authority.vibe";
+  import { active, identity, requireSendingCopy } from "./authority.vibe";
   import { handoff, surfaces } from "./browser-surfaces.vibe";
   import { checkRecipient, counted, day } from "./contacts.vibe";
   import { replyIsCurrent } from "./dispatch.vibe";
@@ -85,6 +85,8 @@ module impl {
     return () => workspace.store.transaction(() => {
       safe("Campaign ledger changed outside the engine", () => workspace.store.verify());
       const at = workspace.now();
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      requireSendingCopy(tables, at);
       const row = safe("No reserved action in this product", () => tables.actions.get(key.id));
       const { packet } = row;
       const product = tables.products.get(productId);

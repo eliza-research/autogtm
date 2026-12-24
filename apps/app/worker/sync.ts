@@ -1,5 +1,5 @@
 // spec/app/sync.md, "Story: Keep shared projects on a server"
-import { copyFits, mayGrow, mayStart, ownerOnly, readAnswer, uploadAnswer } from "../gen/app__sync.ts";
+import { copyFits, mayGrow, mayStart, mayUpload, ownerOnly, readAnswer, uploadAnswer } from "../gen/app__sync.ts";
 
 interface Statement {
   bind(...values: (string | number | ArrayBuffer)[]): Statement;
@@ -38,7 +38,7 @@ async function find(db: Database, id: string): Promise<Project | undefined> {
 }
 
 async function held(db: Database) {
-  const row = await db.prepare("SELECT coalesce(sum(bytes), 0) AS bytes FROM projects").first();
+  const row = await db.prepare("SELECT (SELECT coalesce(sum(bytes), 0) FROM projects) + (SELECT coalesce(sum(bytes), 0) FROM uploads) AS bytes").first();
   return Number(row?.bytes ?? 0);
 }
 
@@ -46,7 +46,10 @@ const sizeOf = (request: Request) => Number(request.headers.get("content-length"
 
 function source(request: Request) {
   const address = request.headers.get("cf-connecting-ip") ?? "local";
-  return address.includes(":") ? address.split(":").slice(0, 4).join(":") : address;
+  if (!address.includes(":")) return address;
+  const [head, tail] = address.split("::").map(part => part.split(":").filter(Boolean));
+  const groups = tail ? [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail] : head;
+  return groups.slice(0, 4).join(":");
 }
 
 async function sweep(db: Database, now: number) {
@@ -57,15 +60,17 @@ async function sweep(db: Database, now: number) {
   ]);
 }
 
+async function counted(db: Database, day: number, key: string, allowed: (total: number) => boolean) {
+  const row = await db.prepare("INSERT INTO starts(day, source, total) VALUES(?, ?, 1) ON CONFLICT(day, source) DO UPDATE SET total=total+1 RETURNING total")
+    .bind(day, key).first();
+  return allowed(Number(row?.total ?? 0) - 1);
+}
+
 async function begin(db: Database, request: Request, now: number) {
-  await sweep(db, now);
   const day = Math.floor(now / DAY);
   const key = await sha256(`${String(day)} ${source(request)}`);
-  const row = await db.prepare("SELECT total FROM starts WHERE day=? AND source=?").bind(day, key).first();
-  if (!mayStart(Number(row?.total ?? 0), await held(db))) return false;
-  await db.prepare("INSERT INTO starts(day, source, total) VALUES(?, ?, 1) ON CONFLICT(day, source) DO UPDATE SET total=total+1")
-    .bind(day, key).run();
-  return true;
+  const stored = await held(db);
+  return await counted(db, day, key, total => mayStart(total, stored));
 }
 
 async function receive(db: Database, body: ReadableStream<Uint8Array>, upload: string, expected: number) {
@@ -113,7 +118,9 @@ async function put(db: Database, id: string, proof: string, request: Request) {
   const bytes = sizeOf(request);
   if (!first && !base) return reply(428, "Name the version this copy was made from");
   if (!request.body || !Number.isSafeInteger(bytes) || !copyFits(bytes)) return reply(413, "A shared copy can hold 16 MiB");
+  await sweep(db, now);
   const project = await find(db, id);
+  if (!project && await db.prepare("SELECT 1 AS removed FROM removed WHERE id=?").bind(id).first()) return missing();
   const answer = uploadAnswer(!!project, project?.access === proof, first, project?.version === base);
   if (answer === 404) return missing();
   if (answer === 412) return changed();
@@ -122,8 +129,11 @@ async function put(db: Database, id: string, proof: string, request: Request) {
   if (project ? !mayGrow(project.bytes, bytes, bytes > project.bytes + PART ? await held(db) : 0) : !await begin(db, request, now)) {
     return reply(507, "This server is not taking more right now. Try tomorrow or use your own server");
   }
+  if (project && !await counted(db, Math.floor(now / DAY), id, mayUpload)) return reply(429, "This project synced too often today");
   const version = crypto.randomUUID();
-  await db.prepare("INSERT INTO uploads(id, started) VALUES(?, ?)").bind(version, now).run();
+  const { meta } = await db.prepare("INSERT INTO uploads(id, project, bytes, started) SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM uploads WHERE project=?)<4")
+    .bind(version, id, bytes, now, id).run();
+  if (!meta.changes) return changed();
   try {
     if (!await receive(db, request.body, version, bytes)) {
       await discard(db, version);
@@ -179,6 +189,7 @@ async function remove(db: Database, id: string, proof: string) {
   if (!project || !ownerOnly(true, project.owner === proof)) return missing();
   await db.batch([
     db.prepare("DELETE FROM chunks WHERE upload=(SELECT version FROM projects WHERE id=?)").bind(id),
+    db.prepare("INSERT INTO removed(id) SELECT id FROM projects WHERE id=? AND owner=?").bind(id, proof),
     db.prepare("DELETE FROM projects WHERE id=? AND owner=?").bind(id, proof),
   ]);
   return Response.json({ deleted: true }, { headers });

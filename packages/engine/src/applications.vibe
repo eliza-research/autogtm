@@ -15,7 +15,7 @@ module impl {
     worthQueueing, type Event, type Opening, type Reach, type Stage,
   } from "../gen/engine__applications.store.ts";
   import { planner, turnAway } from "./answers.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import type { Workspace } from "./engine.vibe";
   import {
     AccountBrowserUnavailable, noApplicationForm, siteKind, type AccountBrowser, type FormPage, type FormSite, type Plan, type Planner, type Prepared, type Shown,
@@ -1197,6 +1197,8 @@ module impl {
     const owner = actorIsOwner(true, !!operator && operator === w.store.principal, deps?.terminal ?? false);
     if (input.op === "sign-in" || input.op === "signed-in") requireThat(owner, "Only the owner, at a terminal, signs in at a site");
     write(at => rollDay(store, at));
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    const own = () => requireOwnWork(w.tables(productId), "fills and submits its applications");
     switch (input.op) {
       case "add": return add(w, productId, store, input, deps);
       case "switch": return write(at => switches(w, store, input, at, owner));
@@ -1204,7 +1206,7 @@ module impl {
       case "report": return write(at => {
         return { op: "report" as const, ...record(store, at, input, input.by === "browser" ? "a browser session" : "by the owner") };
       });
-      case "run": return run(w, store, input.limit ?? 25, deps);
+      case "run": own(); return run(w, store, input.limit ?? 25, deps);
       // spec/engine/applications.md, "Story: Run on the owner's schedule"
       case "schedule": return write(at => {
         const timeZone = input.timeZone ?? "UTC";
@@ -1219,7 +1221,7 @@ module impl {
         requireThat(next.fromHour < next.toHour, "Start the hours before they end");
         return { op: "schedule" as const, schedule: store.setSchedule(next, at, "schedule") };
       });
-      case "tick": return tick(w, productId, store, input.limit ?? 25, deps);
+      case "tick": own(); return tick(w, productId, store, input.limit ?? 25, deps);
       case "export": return { op: "export" as const, ...tracker(store) };
       case "settle": return write(at => {
         const row = move(store, input.id, { type: input.went ? "ownerSaysItWentThrough" : "ownerSaysItDidNot" }, at,
@@ -1242,7 +1244,7 @@ module impl {
         const row = move(store, input.id, { type: "reopenPosting" }, at, { failures: 0, reason: null });
         return { op: "reopen" as const, id: row.id, stage: row.state.stage };
       });
-      case "prefill": return prefill(store, input.id, owner, account => {
+      case "prefill": own(); return prefill(store, input.id, owner, account => {
         write(at => store.rows.put(input.id, { ...store.rows.get(input.id), account }, at, "account site"));
       }, deps);
       // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"

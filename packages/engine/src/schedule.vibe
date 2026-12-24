@@ -3,6 +3,7 @@ import { execution } from "./execution.vibe";
 import { Schema as S } from "effect";
 import { selectedPost } from "../gen/engine.ts";
 import { active, reading } from "./authority.vibe";
+import { syncBeforeSending } from "./cloud-sync.vibe";
 import { deliver, type Services } from "./delivery.vibe";
 import type { Workspace } from "./engine.vibe";
 import { parse, requireThat } from "./ledger.vibe";
@@ -56,6 +57,8 @@ export async function runDue(workspace:Workspace, productId:string, value:unknow
       continue;
     }
     try {
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      await syncBeforeSending(workspace, productId, 300_000);
       const result = await deliver(workspace,productId,item,services);
       results.push({ id:item.id, status:result.action.state.phase,
         ...("handoff" in result && result.handoff ? {handoff:result.handoff} : {}) });

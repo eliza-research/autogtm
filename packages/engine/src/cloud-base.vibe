@@ -1,0 +1,44 @@
+// spec/engine/sync.md, "Changes made on both sides are merged"
+module impl {
+  import { Schema as S } from "effect";
+  import { pack, unpack } from "./cloud-code.vibe";
+  import { kindOf, row, type Row } from "./cloud-records.vibe";
+  import { type Ledger, parse } from "./ledger.vibe";
+
+  const rows = S.Array(row);
+  const held = S.Struct({ packed: S.NonEmptyString, mark: S.NonEmptyString, seen: S.Int });
+  const names = ["copy", "pending"] as const;
+  type Name = typeof names[number];
+  export interface Base { rows: readonly Row[]; mark: string; seen: number }
+
+  const bases = (store: Ledger, scope: string) => store.collection(scope, "cloud-base", held);
+  const compared = ([place, collection, key, value]: Row): Row[] => {
+    const kind = kindOf(place, collection);
+    return kind === "kept" || kind === "unknown" ? [] : [[place, collection, key, kind === "working" || kind === "product" ? value : null]];
+  };
+
+  export function baseOf(store: Ledger, scope: string, name: Name): Base | undefined {
+    const found = bases(store, scope).find(name);
+    return found && { rows: parse(rows, unpack(Buffer.from(found.packed, "base64"))), mark: found.mark, seen: found.seen };
+  }
+
+  export function setBase(store: Ledger, scope: string, name: Name, value: Base, at: number) {
+    bases(store, scope).put(name, { packed: pack(value.rows.flatMap(compared)), mark: value.mark, seen: value.seen }, at, "synced copy");
+  }
+
+  export function dropBase(store: Ledger, scope: string, at: number, which: readonly Name[] = names) {
+    for (const name of which) if (bases(store, scope).find(name)) bases(store, scope).erase(name, at);
+  }
+
+  const about = S.Struct({ contactId: S.String });
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  export function forgetInBase(store: Ledger, scope: string, contactId: string, at: number) {
+    for (const name of names) {
+      const base = baseOf(store, scope, name);
+      if (!base) continue;
+      setBase(store, scope, name, { ...base, rows: base.rows.map(([place, collection, key, value]): Row =>
+        [place, collection, key, key === contactId || S.is(about)(value) && value.contactId === contactId ? null : value]) }, at);
+    }
+  }
+}
+export { baseOf, dropBase, forgetInBase, setBase, type Base } from impl;

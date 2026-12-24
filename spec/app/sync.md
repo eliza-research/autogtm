@@ -12,7 +12,8 @@ accounts and cannot read what it keeps. Anyone can run the same server on their 
 ### A copy is opened only with proof of its key
 
 The server keeps a digest of the proof and compares digests. An unknown project and a wrong key get the same
-answer, so nobody can find out which projects exist.
+answer. Someone who already has a project ID can find out whether it is taken by trying to start a project with
+it, and learns nothing else.
 
 ```rules
 Compute readAnswer(known of boolean, proven of boolean) returning integer using if (known and proven) 200 else 404.
@@ -41,7 +42,8 @@ Check lawAnUnprovenUploadIsRefused(known of boolean, latest of boolean) when upl
 
 ### The free server has limits
 
-A copy can hold 16 MiB. One network address can start ten projects a day. When the database holds 8 GB, new
+A copy can hold 16 MiB. One network address can start ten projects a day, and one project can be uploaded two
+thousand times a day. Uploads still arriving count towards what the database holds. When it holds 8 GB, new
 projects and growing ones are refused, and existing projects keep syncing.
 
 ```rules
@@ -49,12 +51,16 @@ Check copyFits(bytes of integer) when bytes is greater than 0 and bytes is at mo
 
 Check mayStart(startedToday of integer, held of integer) when startedToday is less than 10 and held is less than 8000000000.
 
+Check mayUpload(uploadedToday of integer) when uploadedToday is less than 2000.
+
 Check mayGrow(before of integer, after of integer, held of integer) when after is at most before plus 1048576 or held is less than 8000000000.
 
 Check lawAFullServerKeepsSyncing(before of integer, held of integer) when mayGrow(before, before, held).
 ```
 
 ### Only the owner code deletes a copy or replaces its key
+
+A deleted project's ID is not used again, so nobody can put another copy in its place.
 
 ```rules
 Check ownerOnly(known of boolean, owner of boolean) when known and owner.

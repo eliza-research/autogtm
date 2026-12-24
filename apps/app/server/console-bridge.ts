@@ -961,6 +961,15 @@ function sharePendingReads(runEngine: EngineRunner["run"]) {
   return { readEngine, clearReads: () => pendingReads.clear() };
 }
 
+function inOrder() {
+  let chain: Promise<unknown> = Promise.resolve();
+  return <T>(work: () => Promise<T>): Promise<T> => {
+    const next = chain.then(work, work);
+    chain = next.then(() => undefined, () => undefined);
+    return next;
+  };
+}
+
 export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridge {
   const dbPath = resolveConsoleDbPath(options.dbPath);
   const mediaDir = options.mediaDir ? resolve(options.mediaDir) : null;
@@ -984,13 +993,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     return auditor;
   };
   let cachedChannelRules: Promise<Record<string, string>> | undefined;
-  let mutationChain: Promise<unknown> = Promise.resolve();
-
-  const enqueueMutation = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = mutationChain.then(work, work);
-    mutationChain = next.then(() => undefined, () => undefined);
-    return next;
-  };
+  const [enqueueMutation, enqueueSync] = [inOrder(), inOrder()];
 
   const getChannelRules = (): Promise<Record<string, string>> => {
     cachedChannelRules ??= runEngine(["channels"]).then(parseChannelRules).catch((error: unknown) => {
@@ -1087,7 +1090,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
 
   // spec/engine/sync.md, "Story: Share a project between computers"
   if (hasSharedProjects(dbPath)) {
-    void enqueueMutation(() => runEngine([...dbArgs(readWorkspaceMeta(dbPath).mode.simulated), "sync"])).catch(() => undefined);
+    void enqueueSync(() => runEngine([...dbArgs(readWorkspaceMeta(dbPath).mode.simulated), "sync"])).catch(() => undefined);
   }
 
   const handleGet = async (
@@ -1159,7 +1162,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
       return true;
     }
     if (pathname === sharingPath) {
-      sendJson(res, 200, await sharingOperation(metaContext, readWorkspaceMeta(dbPath).mode.simulated, body,
+      sendJson(res, 200, await sharingOperation({ ...metaContext, enqueueMutation: enqueueSync }, readWorkspaceMeta(dbPath).mode.simulated, body,
         (args, input) => runEngineOneShot(engineMainPath, args, input)));
       return true;
     }

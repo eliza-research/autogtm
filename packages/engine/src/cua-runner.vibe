@@ -11,7 +11,7 @@ module impl {
   import { fileURLToPath } from "node:url";
   import { Schema as S } from "effect";
   import { checkAsset, media as inspectMedia } from "./assets.vibe";
-  import { active, invalidateDevice } from "./authority.vibe";
+  import { active, invalidateDevice, requireSendingCopy } from "./authority.vibe";
   import {
     checkCommentTarget,
     checkRelease,
@@ -1300,6 +1300,8 @@ module impl {
     verifyPacketIntegrity(productId, packet, row);
     checkSafetyFences(tables, productId, row, at);
 
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    if (!dryRun) requireSendingCopy(tables, at);
     const isEligibleApproved = row.state.phase === "Approved";
     const isActiveReserved = row.state.phase === "Reserved" && !row.flight && !row.receipt;
     requireThat(

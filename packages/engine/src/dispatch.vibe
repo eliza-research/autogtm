@@ -288,6 +288,8 @@ module impl {
 
   // spec/engine/index.md, "Each product's Gmail runs in its own signed-in browser profile"
   export function recheckSend(tables: Tables, productId: string, row: Action, at: number) {
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireSendingCopy(tables, at);
     const { account, product, verifiedUnsubscribe } = requireCurrent(tables, productId, row, at, row.fingerprint);
     const used = usedToday(tables, at, row.packet.id);
     const social = socialCapacity(tables, at, account.id);
@@ -351,6 +353,8 @@ module impl {
     const disposition = parse(S.Struct({ id, outcome: S.Literals(["confirmed","cancelled","uncertain","takeover"]), evidence: text,
       reviewer:S.optionalKey(label), fingerprint:S.optionalKey(id), nonSubmission: S.optionalKey(nonSubmission) }), input);
     const answer = { ...disposition };
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireThat(tables.cloud()?.role !== "member", "Only the computer that shared this project records its deliveries");
     const row = tables.actions.get(answer.id);
     const owned = !!token && row.flight?.tokenHash === fingerprint(token);
     requireThat(!row.erased && mayReconcile(row.flight?.until ?? 0, at, owned, !!answer.reviewer),

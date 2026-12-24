@@ -4,7 +4,7 @@ module impl {
   import { Schema as S } from "effect";
   import { freshObservation, matchAllowed, matchEmployer } from "../gen/engine.ts";
   import { apolloEnrich, apolloFilters, apolloSearch, startApolloEmulator, validApolloId, type ApolloCandidate } from "./apollo.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import { canonical, day, excluded, isSuppressed, linkAliases, restrictedEmployerSite } from "./contacts.vibe";
   import { fingerprint, type Ledger, parse, requireThat } from "./ledger.vibe";
   import { companyActive, firmName as company, prospectingEnabled } from "./prospecting-gates.vibe";
@@ -179,6 +179,8 @@ module impl {
         const at = now();
         const reservation = store.transaction(() => {
           const { limits, paused } = getProduct();
+          // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+          requireOwnWork(tables, "spends its Apollo credits");
           const prior = find(searches, choice.id);
           requireThat(prior && freshObservation(prior.at, at, day) && prior.fingerprint === choice.fingerprint,
             "Select a fresh exact search result");

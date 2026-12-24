@@ -27,6 +27,7 @@ module impl {
   import { forgetInstantReplies } from "./instantly.vibe";
   import { forgetMetaTriage } from "./meta-network.vibe";
   import { campaign } from "./campaign.vibe";
+  import { forgetInBase } from "./cloud-base.vibe";
   import { chatReview, purgeReviewSelections } from "./chat-review.vibe";
   import { reviewAsset } from "./assets.vibe";
   import { forgetUnsubscribe, registerList } from "./unsubscribe.vibe";
@@ -44,6 +45,7 @@ module impl {
   import { advance, forgetQualifications, listOpportunities, qualify, stageSource } from "./opportunities.vibe";
 
   const key = S.Struct({ id });
+  const commits = S.is(S.Struct({ preview: S.String, permission: S.String }));
   const withEvidence = S.Struct({ id, evidence: text });
 
   // spec/engine/index.md, "Story: Qualify contacts"
@@ -329,13 +331,15 @@ module impl {
 
     run(productId: string, command: string, value: unknown = {}) {
       const tables = this.tables(productId);
-      return this.store.transaction(() => {
+      const work = () => {
         const product = tables.products.get(productId);
         const at = this.now();
         // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
         requireThat(tables.cloud()?.role !== "member" ||
-          !["resume", "limits", "brief-review", "replan", "account-release", "reconcile"].includes(command),
-        "Only the computer that shared this project changes its brief, limits, accounts and deliveries");
+          !["resume", "limits", "brief-review", "replan", "account-release", "reconcile", "campaign-draft"].includes(command),
+        "Only the computer that shared this project changes its brief, limits, accounts, campaigns and deliveries");
+        requireThat(command !== "contact-review" || tables.cloud()?.role !== "member" || !commits(value),
+          "Only the computer that shared this project records permission to contact someone");
         switch (command) {
           case "advance": {
             requireThat(this.simulated, "The live clock cannot be changed");
@@ -415,6 +419,8 @@ module impl {
           case "forget": {
             const { id: contactId } = parse(key, value);
             const network = tables.contacts.find(contactId) ? undefined : networkProfiles(this, productId, contactId);
+            requireThat(!network || tables.cloud()?.role !== "member", "Forget this person on the computer that shared the project");
+            forgetInBase(this.store, productId, contactId, at);
             const profiles = network ?? tables.contacts.get(contactId).profiles;
             const remaining = this.store.collection("workspace", "product", productRecord).list().flatMap(({ brief: { id: other } }) => [
               ...sameRecipient(this.tables(other), profiles).filter(row => network || other !== productId || row.id !== contactId)
@@ -528,7 +534,8 @@ module impl {
             ...snapshot(tables, productId, at, this.simulated) };
           default: throw new Error("Unknown workspace command " + command);
         }
-      });
+      };
+      return this.store.db.isTransaction ? work() : this.store.transaction(work);
     }
   }
 

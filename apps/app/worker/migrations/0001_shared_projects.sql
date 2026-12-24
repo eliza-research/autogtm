@@ -6,6 +6,9 @@ CREATE TABLE projects (
   bytes INTEGER NOT NULL,
   updated INTEGER NOT NULL
 ) STRICT;
+CREATE TABLE removed (
+  id TEXT PRIMARY KEY
+) STRICT;
 CREATE TABLE chunks (
   upload TEXT NOT NULL,
   part INTEGER NOT NULL,
@@ -14,6 +17,8 @@ CREATE TABLE chunks (
 ) STRICT;
 CREATE TABLE uploads (
   id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
   started INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE starts (

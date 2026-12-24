@@ -106,20 +106,83 @@ module impl {
       ...(erased ? { erased: true } : {}) };
   }
 
-  export interface Plan { writes: Row[]; removals: Row[]; drafts: Row[]; upload: Row[] }
+  export interface Plan { writes: Row[]; removals: Row[]; drafts: Row[]; upload: Row[]; conflicts: string[] }
 
-  const phaseOf = (value: S.Json) => fields(fields(value)?.state ?? null)?.phase;
+  const phaseOf = (value: Value) => fields(fields(value)?.state)?.phase;
+  const progress = ["Draft", "Approved", "Reserved", "Uncertain", "Cancelled", "Confirmed"];
+  const further = (own: Value, offered: Value) => progress.indexOf(String(phaseOf(offered))) > progress.indexOf(String(phaseOf(own)));
+  const evidence = new Set(["attestation", "capture", "research"]);
+  const whole = new Set(["opportunity", "qualification"]);
+  const guarded = new Set(["account", "permission"]);
+
+  function samePerson(a: S.Json, b: S.Json) {
+    const [first, second] = [fields(a), fields(b)];
+    const routes = (value: Value) => Object.entries(fields(value) ?? {}).map(([name, route]) => name + " " + String(route).trim().toLowerCase());
+    const known = new Set(routes(first?.profiles));
+    return String(first?.name).trim().toLowerCase() === String(second?.name).trim().toLowerCase() || routes(second?.profiles).some(item => known.has(item));
+  }
+
+  const statusOf = (value: Value) => fields(value)?.status;
+  const refused = (value: Value) => statusOf(value) !== undefined && statusOf(value) !== "prospect";
+
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  function ruledOut(merged: S.Json, prior: Value, sending: Value, other: Value): S.Json {
+    const next = fields(merged);
+    if (!next || refused(merged) || !stopHolds(refused(sending), refused(other), refused(prior))) return merged;
+    return { ...next, status: statusOf(refused(sending) ? sending : other) ?? null };
+  }
+
+  function mergeWorking(collection: string, prior: Value, sending: S.Json, other: S.Json): S.Json {
+    if (whole.has(collection)) return same(sending, prior) ? other : sending;
+    const merged = mergeValue("", prior, sending, other) ?? sending;
+    return collection === "prospect-company" ? ruledOut(merged, prior, sending, other) : merged;
+  }
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  function dropOrphans(plan: Plan, base: readonly Row[], here: readonly Row[]) {
+    const project = (rows: readonly Row[], name: string) => rows.filter(item => item[0] === "project" && item[1] === name);
+    const people = new Set(project(plan.upload, "contact").map(item => item[2]));
+    const gone = new Set([...project(base, "contact"), ...project(plan.removals, "contact")].map(item => item[2]).filter(key => !people.has(key)));
+    const revisions = new Map(project(plan.upload, "opportunity").map(item => [item[2], Number(fields(item[3])?.revision ?? 0)]));
+    const orphan = ([place, collection, key, value]: Row) => {
+      if (place !== "project") return false;
+      if (collection === "prospect-buyer" || collection === "prospect-followup") return gone.has(key);
+      const { contactId, id, revision } = fields(value) ?? {};
+      return whole.has(collection) && typeof contactId === "string" && gone.has(contactId) ||
+        collection === "qualification" && typeof id === "string" && Number(revision ?? 0) > (revisions.get(id) ?? Infinity);
+    };
+    const lost = new Set([...plan.upload, ...plan.removals].filter(orphan).map(address));
+    const held = here.filter(item => lost.has(address(item)) && !plan.removals.some(other => address(other) === address(item)));
+    const keep = (item: Row) => !lost.has(address(item));
+    return { ...plan, writes: plan.writes.filter(keep), upload: plan.upload.filter(keep), removals: [...plan.removals, ...held] };
+  }
 
   // spec/engine/sync.md, "Changes made on both sides are merged"
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
-  export function mergeCopies(sender: boolean, base: readonly Row[], here: readonly Row[], there: readonly Row[]): Plan {
-    const plan: Plan = { writes: [], removals: [], drafts: [], upload: [] };
+  export function mergeCopies(sender: boolean, base: readonly Row[], here: readonly Row[], there: readonly Row[],
+    recover?: (at: Row) => boolean): Plan {
+    const plan: Plan = { writes: [], removals: [], drafts: [], upload: [], conflicts: [] };
     const index = (rows: readonly Row[]) => new Map(rows.map(item => [address(item), item]));
     const [agreed, local, remote] = [index(base), index(here), index(there)];
     const settle = (at: Row, value: S.Json, held: Value) => {
       const next: Row = [at[0], at[1], at[2], value];
       if (!same(value, held)) plan.writes.push(next);
       plan.upload.push(next);
+    };
+    const working = (at: Row, prior: Value, own: Value, offered: Value) => {
+      if (own === undefined || offered === undefined) {
+        const only = own ?? offered;
+        if (only !== undefined) settle(at, sender && at[1] === "contact" ? ownReviews(only, own, false) : only, own);
+        return;
+      }
+      const [sending, other] = sender ? [own, offered] : [offered, own];
+      if (at[1] === "contact" && prior === undefined && !samePerson(sending, other)) {
+        plan.conflicts.push("contact " + at[2]);
+        settle(at, sending, own);
+        return;
+      }
+      const merged = mergeWorking(at[1], prior, sending, other);
+      settle(at, sender && at[1] === "contact" ? ownReviews(merged, own, local.has(address(["project", "permission", at[2], null]))) : merged, own);
     };
     for (const [key, at] of new Map([...local, ...remote])) {
       const [prior, own, offered] = [agreed.get(key)?.[3], local.get(key)?.[3], remote.get(key)?.[3]];
@@ -131,35 +194,50 @@ module impl {
       } else if (kind === "working" || kind === "product" && own !== undefined && offered !== undefined) {
         const outcome = mergedRecord(prior !== undefined, own !== undefined, offered !== undefined);
         if (outcome === "remove") {
-          if (own !== undefined) plan.removals.push(at);
+          if (own === undefined) continue;
+          if (sender && at[1] === "prospect-company" && refused(own)) settle(at, own, own);
+          else plan.removals.push(at);
         } else if (kind === "product") {
           const [first, second] = [fields(sender ? own : offered), fields(sender ? offered : own)];
           if (first) settle(at, { ...first, paused: mergeValue("paused", fields(prior)?.paused, first.paused, second?.paused) ?? false }, own);
-        } else {
-          const merged = own === undefined || offered === undefined ? own ?? offered :
-            mergeValue("", prior, sender ? own : offered, sender ? offered : own);
-          if (merged !== undefined) settle(at, sender && at[1] === "contact" ? ownReviews(merged, own) : merged, own);
-        }
+        } else working(at, prior, own, offered);
       } else if (kind !== "kept") {
-        const suggested = kind === "draft" && prior === undefined && phaseOf(own ?? offered ?? null) === "Draft";
+        const draft = kind === "draft" && phaseOf(own ?? offered) === "Draft";
+        const fresh = prior === undefined && evidence.has(at[1]);
         if (sender) {
+          if (recover?.(at) && offered !== undefined && !guarded.has(at[1])) {
+            if (kind === "draft" ? further(own, offered) && phaseOf(offered) !== "Approved" && phaseOf(offered) !== "Draft" : own === undefined) {
+              settle(at, phaseOf(offered) === "Reserved" ? uncertain(offered) : offered, own);
+              continue;
+            }
+          }
           if (own !== undefined) settle(at, own, own);
-          else if (suggested) plan.drafts.push(at);
-        } else if (offered !== undefined) settle(at, offered, own);
-        else if (prior !== undefined) plan.removals.push(at);
-        else if (suggested) plan.upload.push(at);
+          else if (draft || recover?.(at) && kind === "draft" && phaseOf(offered) === "Approved") plan.drafts.push(at);
+          else if (fresh && offered !== undefined) settle(at, offered, own);
+        } else if (offered !== undefined) {
+          if (draft && own !== undefined && prior === undefined && !same(own, offered)) plan.conflicts.push("draft " + at[2]);
+          settle(at, offered, own);
+        } else if (prior !== undefined) plan.removals.push(at);
+        else if (draft || fresh) plan.upload.push(at);
       }
     }
-    return plan;
+    return dropOrphans(plan, base, here);
+  }
+
+  function uncertain(value: S.Json): S.Json {
+    const next = fields(value);
+    return next ? { ...next, state: { ...fields(next.state), phase: "Uncertain" } } : value;
   }
 
   const reviews = ["fitReview", "employerReview", "audienceRepair"];
-  function ownReviews(merged: S.Json, own: Value): S.Json {
+  const consent = ["basis", "permission", "scope", "introduction", "profiles", "csvOrigin", "apolloOrigin"];
+  function ownReviews(merged: S.Json, own: Value, permitted: boolean): S.Json {
     const next = fields(merged);
     if (!next) return merged;
     const held = fields(own) ?? {};
-    return Object.fromEntries([...Object.entries(next).filter(([name]) => !reviews.includes(name)),
-      ...reviews.flatMap(name => held[name] === undefined ? [] : [[name, held[name]] as const])]);
+    const kept = permitted ? [...reviews, ...consent] : reviews;
+    return Object.fromEntries([...Object.entries(next).filter(([name]) => !kept.includes(name)),
+      ...kept.flatMap(name => held[name] === undefined ? [] : [[name, held[name]] as const])]);
   }
 }
 export { address, kindOf, mergeCopies, mergeValue, row, same, shared, type Kind, type Plan, type Row } from impl;

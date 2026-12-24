@@ -20,7 +20,7 @@ module impl {
   export type Access = typeof access.Type;
 
   const mark = Buffer.from("AUTOGTM1");
-  const unpackedLimit = 512 * 1024 * 1024;
+  const unpackedLimit = 96 * 1024 * 1024;
 
   export const newId = () => randomBytes(16).toString("hex");
   export const newKey = () => "gtm_" + randomBytes(32).toString("hex");

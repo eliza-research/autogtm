@@ -285,8 +285,35 @@ describe("Local ledger API bridge", () => {
       return response.json();
     };
     expect(await read(api)).toEqual({ projects: [] });
+    expect(await read(api + "?scope=workspace")).toMatchObject({ hasImports: false, projects: [
+      { product: "pilot-alpha", total: 0 }, { product: "pilot-beta", total: 0 },
+    ] });
+    expect(await read(beta + "?step=fit")).toMatchObject({ product: "pilot-beta", dashboard: { angles: [] } });
+    expect(await read(beta + "?step=outreach")).toMatchObject({ total: 0, items: [], dashboard: { owners: [] } });
     const db = new DatabaseSync(dbPath);
     onTestFinished(() => db.close());
+    const put = db.prepare("INSERT INTO documents(scope,collection,key,version,data) VALUES('pilot-beta',?,?,1,?)");
+    put.run("target-list", "sample", JSON.stringify({ id: "sample", rowKind: "target", name: "Local rooms", why: "Weekly screening", angle: "cinema", priorityTier: "P0", unverified: "Confirm date" }));
+    put.run("prospect-followup", "sample", JSON.stringify({ next: "Confirm slot", owner: "Producer", status: "open", due: "2026-07-02" }));
+    try {
+      expect(await read(api + "?scope=workspace")).toMatchObject({ hasImports: false, projects: [
+        { product: "pilot-alpha", total: 0 }, { product: "pilot-beta", total: 2 },
+      ] });
+      expect(await read(beta + "?step=targets&angle=cinema&priority=P0&verification=flagged&q=SCREENING")).toMatchObject({
+        total: 1, items: [{ title: "Local rooms", detail: { priority: "P0", flagged: 1 } }],
+      });
+      expect(await read(beta + "?step=outreach&owner=Producer")).toMatchObject({
+        total: 1, items: [{ title: "Confirm slot", detail: { owner: "Producer", status: "open" } }],
+      });
+      expect(await read(beta + "?step=files&section=Follow-ups")).toMatchObject({ total: 1 });
+      expect(await read(alpha + "?step=files&q=screening")).toMatchObject({ total: 0, items: [] });
+      expect(await read(beta + "?step=targets&segment=research-cinema&group=targets")).toMatchObject({
+        total: 1, items: [{ title: "Local rooms" }], scope: { slug: "research-cinema", counts: { targets: 1, next: 0 } },
+      });
+      expect(await read(beta + "?step=outreach&segment=research-cinema&group=next")).toMatchObject({ total: 0, items: [] });
+    } finally {
+      db.exec("DELETE FROM documents WHERE scope='pilot-beta' AND key='sample' AND collection IN ('prospect-followup','target-list')");
+    }
     db.exec(readFileSync(new URL("../server/project-library.sql", import.meta.url), "utf8"));
     const add = db.prepare(`INSERT INTO project_library
       (id, product, section, source, path, title, digest, format, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -300,6 +327,7 @@ describe("Local ledger API bridge", () => {
       add.run(id, "pilot-alpha", "Rows", "Directory", "items.json", "Entry", digest(content), "json", content);
     }
     add.run(43, "orphan", "Unknown", "Missing", "unknown", "Out of scope", digest(binary), "binary", binary);
+    expect(await read(api + "?scope=workspace")).toMatchObject({ hasImports: true });
     expect(await read(api)).toMatchObject({ projects: [
       { product: "pilot-alpha", name: "Pilot Alpha", url: "https://pilot.example.com",
         description: "Opt-in local console test campaign.", total: 41,
@@ -332,6 +360,173 @@ describe("Local ledger API bridge", () => {
     }
     expect((await fetch(alpha + "?page=-1")).status).toBe(400);
     expect((await fetch(alpha + "/2", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status).toBe(404);
+
+    const segment = {
+      slug: "studios", name: "Editing studios", angle: "video", fit: "Proposed", rationale: "Frequent cuts",
+      gap: "Repeat use unknown", experiment: "Save a preset", measure: "Weekly returns", target: "Editors",
+      query: "Weekly trailer", owner: "Producer", sources: ["brief.txt"],
+    };
+    const config = {
+      segments: [segment, { ...segment, slug: "press", name: "Daily press", query: "Daily trailer" },
+        { ...segment, slug: "clubs", name: "Film clubs", query: "Member screenings" },
+        { ...segment, slug: "unassigned", name: "Unassigned", query: "" }],
+      asOf: "2026-06-18", resources: { fit: ["brief.txt"], targets: [], outreach: [] },
+      notes: { fit: "Check the brief", targets: "Research only", outreach: "Planning only" },
+    };
+    const brief = Buffer.from('Save "draft" OR wait');
+    add.run(44, "pilot-alpha", "Start here", "Studio", "brief.txt", "Brief", digest(brief), "text", brief);
+    for (const [id, title, fields] of [
+      [45, "Hill Studio", { why: "Weekly trailer reviews", company_id: "scope-firm", contact_ids: ["scope-crm", "scope-wrong"], source_file: "Member screenings", extra: "Watch out: W1-015 | Already listed: W1-014", outreach_hold: "Research only" }],
+      [46, "Peak Studio", { segment_id: "press", why: "Daily trailer reviews", extra: "Weekly trailer comparison", engage: "Check route", outreach_hold: "Verify route" }],
+      [47, "First review", { id: "W1-014", ask: "Review a cut", next_step: "Book a screening", depends_on: "Owner review", template: "first.txt", outreach_hold: "Planning only" }],
+      [48, "Later review", { id: "W1-015", ask: "Review the preset", why_now: "Weekly trailer reviews", outreach_hold: "Parked" }],
+    ] as const) {
+      const bytes = Buffer.from(JSON.stringify(fields));
+      add.run(id, "pilot-alpha", id < 47 ? "Targets" : "Outreach", "Studio", "plan.json", title, digest(bytes), "json", bytes);
+    }
+    db.prepare("ATTACH DATABASE ? AS idx").run(dbPath + ".pilot-alpha.workspace.sqlite");
+    db.exec(`CREATE TABLE idx.workspace(product TEXT PRIMARY KEY, config TEXT NOT NULL);
+      CREATE TABLE idx.records AS SELECT id, digest, section, source, path, title,
+        'file' AS kind, '' AS angle, '' AS priority, 0 AS flagged, '' AS status, '' AS owner, '' AS due, 0 AS ir
+        FROM project_library WHERE product='pilot-alpha';
+      UPDATE idx.records SET kind='target', angle='video', priority='P1' WHERE id=45;
+      UPDATE idx.records SET kind='target', angle='video', priority='P2', flagged=1 WHERE id=46;
+      UPDATE idx.records SET kind='outreach', angle='video', owner='Producer', status='proposed', due='2026-06-25', ir=1 WHERE id=47;
+      UPDATE idx.records SET kind='outreach', angle='video', owner='Editor', status='parked' WHERE id=48;
+      CREATE VIRTUAL TABLE idx.search USING fts5(body, content='', tokenize='trigram');
+      INSERT INTO idx.search(rowid,body) SELECT id, section || char(10) || source || char(10) || path || char(10)
+        || title || char(10) || CAST(content AS TEXT) FROM project_library WHERE product='pilot-alpha';`);
+    db.prepare("INSERT INTO idx.workspace VALUES (?,?)").run("pilot-alpha", JSON.stringify(config));
+    db.exec("DETACH DATABASE idx");
+    expect(await read(alpha + "?step=fit")).toMatchObject({
+      product: "pilot-alpha", total: 46,
+      dashboard: { ...config, sources: [{ id: 44, path: "brief.txt" }], flagged: 1, parked: 1, ir: 1,
+        angles: [{ angle: "video", targets: 2, outreach: 2 }], owners: ["Editor", "Producer"],
+        statuses: ["parked", "proposed"], priorities: ["P1", "P2"] },
+    });
+    const independent = await read(beta + "?step=fit");
+    expect(independent).toMatchObject({ product: "pilot-beta", dashboard: { angles: [], sources: [] } });
+    expect(JSON.stringify(independent)).not.toContain("Editing studios");
+    expect(await read(alpha + "?step=targets&angle=video&priority=P1&verification=clear&q=RAILE")).toMatchObject({
+      total: 1, items: [{ id: 45, detail: { summary: "Weekly trailer reviews", priority: "P1", flagged: 0, hold: "Research only" } }],
+    });
+    expect(await read(alpha + "?step=targets&verification=flagged")).toMatchObject({ total: 1, items: [{ id: 46 }] });
+    expect(await read(alpha + "?step=targets&priority=P1&verification=flagged")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + "?step=targets&angle=other")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + "?step=outreach&owner=Producer&review=ir")).toMatchObject({
+      total: 1, items: [{ id: 47, detail: { owner: "Producer", due: "2026-06-25", ir: 1, summary: "Review a cut",
+        dependency: "Owner review", template: "first.txt", hold: "Planning only" } }],
+    });
+    expect(await read(alpha + "?step=outreach&owner=Editor&review=ir")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + "?step=outreach&owner=Producer&review=other")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + "?step=outreach&status=parked&review=other")).toMatchObject({
+      total: 1, items: [{ id: 48, detail: { status: "parked", hold: "Parked" } }],
+    });
+    const selected = "?step=targets&segment=studios&group=targets";
+    const outreach = alpha + "?step=outreach&segment=studios&group=";
+    expect(await read(alpha + selected + "&q=Peak")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + selected + "&priority=P2")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + selected + "&page=2")).toMatchObject({ total: 1, items: [] });
+    expect(await read(alpha + selected)).toMatchObject({
+      product: "pilot-alpha", total: 1, items: [{ id: 45, title: "Hill Studio" }],
+      scope: { slug: "studios", group: "targets", counts: { targets: 1, plans: 1, drafts: 1 }, templates: 1 },
+    });
+    expect(await read(alpha + "?step=targets&group=targets&segment=press")).toMatchObject({
+      items: [{ id: 46 }], scope: { slug: "press", counts: { targets: 1, plans: 0, next: 1 }, suggestions: 1 },
+    });
+    expect(await read(alpha + "?step=targets&segment=clubs&group=targets")).toMatchObject({
+      total: 0, items: [], scope: { slug: "clubs", counts: { targets: 0, plans: 0 } },
+    });
+    expect(await read(alpha + "?step=targets&segment=unassigned")).toMatchObject({ total: 0, items: [] });
+    for (const url of [beta + selected, alpha + "?step=outreach&segment=missing&group=plans"]) {
+      expect(await read(url)).toMatchObject({ total: 0, items: [], segmentMissing: true });
+    }
+    expect(await read(outreach + "plans")).toMatchObject({
+      total: 1, items: [{ title: "First review", detail: { ir: 1, dependency: "Owner review", hold: "Planning only" } }],
+    });
+    expect(await read(outreach + "plans&q=preset")).toMatchObject({ total: 0, items: [] });
+    expect(await read(outreach + "drafts")).toMatchObject({
+      total: 1, items: [{ source: "Template", detail: { summary: "first.txt" } }], scope: { templates: 1 },
+    });
+    expect(await read(outreach + "replies")).toMatchObject({ total: 0, items: [] });
+    expect(await read(outreach + "next")).toMatchObject({ total: 1, items: [{ detail: { summary: "Book a screening" } }] });
+    const putAlpha = db.prepare("INSERT INTO documents(scope,collection,key,version,data) VALUES('pilot-alpha',?,?,1,?)");
+    const contactId = "scope-producer";
+    try {
+      putAlpha.run("contact", contactId, JSON.stringify({ id: contactId, segment: "studios", name: "Studio producer" }));
+      for (const [id, phase] of [["scope-copy", "Draft"], ["scope-sent", "Confirmed"]] as const) {
+        const packet = { id, productId: "pilot-alpha", contactId, kind: "message", subject: "Screening", body: "Review on Friday" };
+        putAlpha.run("action", id, JSON.stringify({ id, state: { phase }, packet }));
+      }
+      putAlpha.run("reply", "scope-answer", JSON.stringify({
+        id: "scope-answer", actionId: "scope-sent", human: true, type: "positive", nextStep: "Arrange a demo", at: 4,
+      }));
+      putAlpha.run("prospect-followup", contactId, JSON.stringify({ contactId, next: "Confirm Friday", status: "open", owner: "Producer", due: "2026-07-10" }));
+      expect(await read(outreach + "drafts&q=Friday")).toMatchObject({
+        total: 1, scope: { counts: { people: 1, drafts: 2, replies: 1 }, templates: 1 },
+        items: [{ title: "Screening", detail: { summary: "Review on Friday", status: "Draft" } }],
+      });
+      expect(await read(outreach + "replies")).toMatchObject({
+        total: 1, scope: { group: "replies" }, items: [{ title: "Screening", detail: { summary: "positive", status: "Human" } }],
+      });
+      expect(await read(outreach + "next&q=Confirm%20Friday")).toMatchObject({
+        total: 1, items: [{ title: "Confirm Friday", detail: { summary: "Studio producer", owner: "Producer", due: "2026-07-10" } }],
+      });
+      expect(await read(alpha + "?step=outreach&segment=press&group=replies")).toMatchObject({ total: 0, items: [] });
+      putAlpha.run("crm-company", "scope-firm", JSON.stringify({ id: "scope-firm", data: { id: "scope-firm", name: "Hill Studio" } }));
+      for (const [id, company] of [["scope-crm", "scope-firm"], ["scope-wrong", "scope-other"]]) {
+        putAlpha.run("crm-contact", id, JSON.stringify({ id, data: { id, name: "Studio lead", company_id: company, call_status: "do_not_call" } }));
+      }
+      const people = alpha + "?step=targets&segment=studios&group=people&q=lead";
+      const leads = await read(people);
+      expect(leads).toMatchObject({
+        total: 1, items: [{ title: "Studio lead" }],
+        scope: { counts: { companies: 1, people: 2 } },
+      });
+      expect(leads).toHaveProperty("items.0.detail.hold", expect.stringContaining("Do not call"));
+      putAlpha.run("crm-route", "scope-route", JSON.stringify({ contactId: "scope-crm" }));
+      db.prepare("INSERT INTO documents(scope,collection,key,version,data) VALUES('workspace','suppression','scope-route',1,?)")
+        .run(JSON.stringify({ reason: "STOP", erased: true }));
+      expect(await read(people)).toMatchObject({ total: 0, items: [] });
+      db.prepare("UPDATE documents SET data=? WHERE scope='pilot-alpha' AND collection='crm-route' AND key='scope-route'")
+        .run(JSON.stringify({ contactId }));
+      expect(await read(outreach + "drafts&q=Friday")).toMatchObject({ total: 0, items: [] });
+      db.prepare("UPDATE documents SET data=? WHERE scope='workspace' AND collection='suppression' AND key='scope-route'")
+        .run(JSON.stringify({ reason: "STOP" }));
+      expect(await read(outreach + "drafts&q=Friday")).toMatchObject({ total: 1, items: [{ detail: { hold: "Suppressed" } }] });
+      expect(await read(outreach + "next&q=Arrange")).toMatchObject({ total: 0, items: [] });
+      db.exec("DELETE FROM documents WHERE scope='workspace' AND collection='suppression' AND key='scope-route'");
+      expect(await read(people)).toMatchObject({ total: 1 });
+      putAlpha.run("crm-forgotten", "scope-crm", "{}");
+      expect(await read(people)).toMatchObject({ total: 0, items: [] });
+    } finally {
+      db.exec("DELETE FROM documents WHERE scope='workspace' AND collection='suppression' AND key='scope-route'");
+      db.exec("DELETE FROM documents WHERE scope='pilot-alpha' AND collection='crm-route' AND key='scope-route'");
+      db.exec("DELETE FROM documents WHERE scope='pilot-alpha' AND key IN ('scope-producer','scope-copy','scope-sent','scope-answer','scope-firm','scope-crm','scope-wrong')");
+    }
+    for (const q of ["25%_off", "ÉTÉ", "25"]) {
+      expect(await read(alpha + "?step=files&section=Research&q=" + encodeURIComponent(q))).toMatchObject({ total: 1, items: [entry] });
+    }
+    expect(await read(alpha + "?step=files&q=" + encodeURIComponent('"draft" OR'))).toMatchObject({ total: 1, items: [{ id: 44 }] });
+    db.exec("UPDATE project_library SET format='binary' WHERE id=2");
+    expect(await read(alpha + "?step=files&q=25%25_off")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + "?step=files&q=Highlights")).toMatchObject({ total: 1, items: [{ id: 2 }] });
+    db.exec("UPDATE project_library SET format='text' WHERE id=2; UPDATE project_library SET format='text' WHERE id=45");
+    expect(await read(alpha + "?step=fit")).toMatchObject({ indexStale: true });
+    db.exec("UPDATE project_library SET format='json' WHERE id=45");
+    db.prepare("ATTACH DATABASE ? AS idx").run(dbPath + ".pilot-alpha.workspace.sqlite");
+    db.exec(`ALTER TABLE idx.records ADD COLUMN format TEXT;
+      UPDATE idx.records SET format=(SELECT format FROM project_library l WHERE l.id=records.id);
+      DETACH DATABASE idx`);
+    expect(await read(alpha + "?step=files&q=Highlights")).toMatchObject({ dashboard: config, total: 1 });
+    db.exec("UPDATE project_library SET format='binary' WHERE id=2");
+    expect(await read(alpha + "?step=files&q=25%25_off")).toMatchObject({ indexStale: true, total: 0, items: [] });
+    db.exec("UPDATE project_library SET format='text' WHERE id=2; UPDATE project_library SET title='New brief' WHERE id=44");
+    const stale = await read(alpha + "?step=fit&q=New%20brief");
+    expect(stale).toMatchObject({ indexStale: true, total: 1, items: [{ id: 44, title: "New brief" }] });
+    expect(stale).toMatchObject({ dashboard: { asOf: "" } });
+    expect(JSON.stringify(stale)).not.toContain("Editing studios");
+
     db.exec("UPDATE project_library SET content=X'00' WHERE id=2");
     expect((await fetch(alpha + "/2")).status).toBe(409);
     expect((await fetch(alpha + "/2/download")).status).toBe(409);

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { dashboardLink, projectLink } from "./library.ts";
 import { ApprovalQueuePanel } from "./ApprovalQueuePanel.tsx";
 import { CleanHqConsole, type HqProduct } from "./CleanHqConsole.tsx";
 import { ConnectionsDrawer } from "./ConnectionsDrawer.tsx";
@@ -200,7 +201,7 @@ function ConsoleHeader({
           <div className="flex flex-wrap items-center gap-2">
             <a data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"
               className="rounded-md border border-input px-3 py-1.5 text-xs font-medium hover:bg-secondary"
-              href={"?library=" + encodeURIComponent(activeProductId ?? "")}>Project library</a>
+              href={dashboardLink(activeProductId ?? "")}>Project library</a>
             <select
               aria-label="Operator reviewer"
               value={reviewer}
@@ -899,6 +900,9 @@ export function OperatorConsole({
     setNotice(null);
     try {
       const nextDetail = await loadDetail(productId, bootstrap);
+      if (productId !== detail?.productId && new URLSearchParams(location.search).has("hq")) {
+        history.replaceState(history.state, "", projectLink(productId, {}, true));
+      }
       setDetail(nextDetail);
       setSelectedDraftId(nextDetail.drafts[0]?.id ?? null);
       setHighlightedAssetId(null);

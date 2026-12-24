@@ -42,19 +42,26 @@ function readCollectionDocs(db: DatabaseSync, scope: string, collection: string)
 }
 
 // spec/app/index.md, "Story: Browse the workspace"
-function readCrmPeople(db: DatabaseSync, productId: string): CrmDirectoryContact[] {
+export function readCrmStops(db: DatabaseSync, productId: string) {
   const erased = new Set<string>();
   const suppressed = new Set<string>();
   for (const row of db.prepare(`
-    SELECT json_extract(r.data, '$.contactId') AS id, f.key AS forgotten, json_extract(s.data, '$.reason') AS reason
+    SELECT json_extract(r.data, '$.contactId') AS id, f.key AS forgotten,
+      json_extract(s.data, '$.reason') AS reason, json_extract(s.data, '$.erased') AS erased
     FROM documents r
     LEFT JOIN documents f ON f.scope=r.scope AND f.collection='crm-forgotten' AND f.key=r.key
     LEFT JOIN documents s ON s.scope='workspace' AND s.collection='suppression' AND s.key=r.key
     WHERE r.scope=? AND r.collection='crm-route' AND r.version=1 AND (f.key IS NOT NULL OR s.key IS NOT NULL)
   `).iterate(productId)) {
-    if (row.forgotten || row.reason === "erased") erased.add(str(row.id));
+    if (row.forgotten || row.erased || row.reason === "erased") erased.add(str(row.id));
     else suppressed.add(str(row.id));
   }
+  return { erased, suppressed };
+}
+
+// spec/app/index.md, "Story: Browse the workspace"
+function readCrmPeople(db: DatabaseSync, productId: string): CrmDirectoryContact[] {
+  const { erased, suppressed } = readCrmStops(db, productId);
   const people: CrmDirectoryContact[] = [];
   for (const row of db.prepare(`
     SELECT p.data, json_extract(c.data, '$.data.name') AS company

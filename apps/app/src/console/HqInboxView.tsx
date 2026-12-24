@@ -1,4 +1,6 @@
+// spec/app/index.md, "Story: Browse the workspace"
 import { type KeyboardEvent, useRef, useState } from "react";
+import { HqFilter } from "./HqNavRail.tsx";
 import { CloseIcon, LinkedText } from "./LinkedText.tsx";
 import {
   type AccountRosterEntry,
@@ -345,49 +347,6 @@ function InboxDraftList({
   );
 }
 
-function InboxTabBar({
-  tabs,
-  bucket,
-  onSelect,
-}: {
-  tabs: ReadonlyArray<{ key: InboxBucket; label: string; count: number }>;
-  bucket: InboxBucket;
-  onSelect: (next: InboxBucket) => void;
-}) {
-  return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-      <div role="tablist" aria-label="Inbox folders" className="flex items-center gap-3.5 overflow-x-auto whitespace-nowrap">
-        {tabs.map((tab) => {
-          const selected = bucket === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              data-hq-tab=""
-              aria-selected={selected}
-              onClick={() => onSelect(tab.key)}
-              className={
-                selected
-                  ? "shrink-0 py-2.5 text-xs font-medium text-foreground"
-                  : "shrink-0 py-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-              }
-            >
-              {tab.label}
-              {tab.count > 0 ? (
-                <>
-                  {" "}
-                  <span className="ml-1 tabular-nums text-muted-foreground">{tab.count}</span>
-                </>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function InboxChannelAccountBar({
   channelLabel,
   account,
@@ -599,20 +558,20 @@ export function HqInboxView({
     }
   };
 
-  const baseTabs: ReadonlyArray<{ key: InboxBucket; label: string; count: number }> = [
+  const baseFolders: ReadonlyArray<{ key: InboxBucket; label: string; count: number }> = [
     { key: "review", label: "Review", count: reviewList.length },
     { key: "staged", label: "Staged", count: stagedList.length },
     { key: "approved", label: "Approved", count: approvedList.length },
     { key: "skipped", label: "Skipped", count: skippedList.length },
   ];
-  const liveTab: { key: InboxBucket; label: string; count: number } = {
+  const liveFolder: { key: InboxBucket; label: string; count: number } = {
     key: "live",
     label: "Live Feed",
     count: channelLiveItems.length,
   };
-  const tabs: ReadonlyArray<{ key: InboxBucket; label: string; count: number }> = !simulated
-    ? [liveTab, ...baseTabs]
-    : [...baseTabs, liveTab];
+  const folders: ReadonlyArray<{ key: InboxBucket; label: string; count: number }> = !simulated
+    ? [liveFolder, ...baseFolders]
+    : [...baseFolders, liveFolder];
 
   return (
     <div
@@ -637,9 +596,10 @@ export function HqInboxView({
           onRefreshLiveActivity={onRefreshLiveActivity}
         />
 
-        <InboxTabBar
-          tabs={tabs}
-          bucket={bucket}
+        <HqFilter
+          label="Inbox folder"
+          options={folders}
+          value={bucket}
           onSelect={(next) => {
             setBucket(next);
             setSelectedId(null);
@@ -693,7 +653,7 @@ export function HqInboxView({
           />
         </div>
 
-        <div className="flex-1 divide-y divide-border overflow-y-auto">
+        <div className="max-h-80 flex-1 divide-y divide-border overflow-y-auto lg:max-h-none">
           {bucket === "live" ? (
             <LiveFeedList
               items={visibleLive}

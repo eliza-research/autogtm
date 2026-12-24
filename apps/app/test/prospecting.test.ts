@@ -1,4 +1,3 @@
-// spec/engine/index.md, "Story: Run a local prospecting pipeline"
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,8 +15,8 @@ const story = 'spec/engine/index.md, "Story: Run a local prospecting pipeline"';
 const product = "fleet-sales";
 const revisedPitch = "Keep inspection notes with each vehicle.";
 
-async function bound(locator: Locator, quint = "prospectDecision") {
-  expect(await locator.getAttribute("data-story")).toBe(story);
+async function bound(locator: Locator, quint = "prospectDecision", expectedStory = story) {
+  expect(await locator.getAttribute("data-story")).toBe(expectedStory);
   expect(await locator.getAttribute("data-quint")).toBe(quint);
   return locator;
 }
@@ -44,6 +43,126 @@ async function socialQueue(page: Page) {
   await page.getByText("No social suggestions yet.", { exact: true }).waitFor();
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
+it("follows a market through research and outreach, then searches the prototype's files", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+    await page.goto(new URL("../../../prototype/workspace.html", import.meta.url).href);
+    const workspace = (locator: Locator) => bound(locator, "open", 'spec/app/index.md, "Story: Browse the workspace"');
+    const button = (name: string) => workspace(page.getByRole("button", { name, exact: true }));
+    const checkStep = async (name: string) => {
+      expect(await (await button(name)).getAttribute("aria-current")).toBe("page");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    };
+    const readSource = async (name: string, finding: string) => {
+      const summary = await workspace(page.getByText(name, { exact: true }));
+      await summary.click();
+      expect(await page.locator("details[open]:visible").innerText()).toContain(finding);
+    };
+    await checkStep("1 · Market fit");
+    const project = await workspace(page.getByRole("combobox", { name: "Project", exact: true }));
+    await project.selectOption("New studio");
+    for (const name of ["1 · Market fit", "2 · Find customers", "3 · Outreach", "All files"]) {
+      await (await button(name)).click();
+      await checkStep(name);
+      expect(await page.getByRole("heading", { name, exact: true }).isVisible()).toBe(true);
+      expect(await page.getByRole("heading", { name: "Hill Works" }).count()).toBe(0);
+    }
+    await project.selectOption("Field Notes");
+    const markets = page.getByRole("group", { name: "Market segments", exact: true });
+    await (await workspace(markets.getByRole("button", { name: /^Yard managers/u }))).click();
+    expect(await page.getByRole("article").evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await page.getByText(/Measure how many managers reopen/u).isVisible()).toBe(true);
+    await (await button("Find yard managers")).click();
+    await checkStep("2 · Find customers");
+    expect(await page.getByText("Yard managers · Research only").isVisible()).toBe(true);
+    const segment = () => workspace(page.getByRole("combobox", { name: "Market segment", exact: true }));
+    const company = (name: string) => page.getByRole("heading", { name, exact: true });
+    expect(await (await segment()).inputValue()).toBe("yard-managers");
+    expect(await company("Depot North").isVisible()).toBe(true);
+    expect(await company("Hill Works").count()).toBe(0);
+    await (await button("3 · Outreach")).click();
+    await checkStep("3 · Outreach");
+    expect(await (await segment()).inputValue()).toBe("yard-managers");
+    expect(await company("Depot North").isVisible()).toBe(true);
+    expect(await company("Hill Works").count()).toBe(0);
+    const show = async (name: string, expected: string) => {
+      const tab = await button(name);
+      await tab.click();
+      expect(await tab.getAttribute("aria-pressed")).toBe("true");
+      expect(await page.getByRole("article").innerText()).toContain(expected);
+    };
+    await show("Plans", "Observe morning dispatch");
+    await show("Drafts", "No drafts recorded.");
+    await show("Replies", "Could we meet at seven?");
+    await page.reload();
+    await checkStep("3 · Outreach");
+    expect(await (await segment()).inputValue()).toBe("yard-managers");
+    expect(await company("Reply received").isVisible()).toBe(true);
+    await show("Next steps", "Check the proposed time");
+    await (await segment()).selectOption("All segments");
+    expect(await company("Depot North").isVisible()).toBe(true);
+    expect(await company("Hill Works").isVisible()).toBe(true);
+    await (await segment()).selectOption("Yard managers");
+    await (await button("1 · Market fit")).click();
+    const market = await workspace(page.getByRole("combobox", { name: "Market segment", exact: true }));
+    expect(await market.inputValue()).toBe("yard-managers");
+    await market.selectOption("Field teams");
+    expect(await page.getByText(/Measure how many crews use the checklist/u).isVisible()).toBe(true);
+    await readSource("Fleet brief", "paper inspection logs");
+    await (await button("Find field teams")).click();
+    await checkStep("2 · Find customers");
+    const priority = await workspace(page.getByRole("combobox", { name: "Priority", exact: true }));
+    await priority.selectOption("P2");
+    expect(await page.getByText("No matching candidates.").isVisible()).toBe(true);
+    expect(await page.getByRole("heading", { name: "Hill Works" }).count()).toBe(0);
+    await priority.selectOption("P1");
+    expect(await page.getByRole("heading", { name: "Hill Works" }).isVisible()).toBe(true);
+    await readSource("Target research", "Fleet operations");
+    await (await button("Review outreach")).click();
+    await checkStep("3 · Outreach");
+    expect(await page.getByText("On hold · Sales lead · 15 January").isVisible()).toBe(true);
+    await readSource("Outreach plan", "No delivery recorded.");
+    expect(await company("Depot North").count()).toBe(0);
+    await show("Drafts", "Could you show us");
+    await show("Replies", "No replies recorded.");
+    await show("Next steps", "Confirm the public route");
+    await (await button("All files")).click();
+    await checkStep("All files");
+    const search = await workspace(page.getByRole("searchbox", { name: "Search this project", exact: true }));
+    const collection = await workspace(page.getByRole("combobox", { name: "Collection", exact: true }));
+    const files = page.getByRole("article");
+    expect(await files.count()).toBe(3);
+    await search.fill("HANDOFFS");
+    expect(await files.count()).toBe(2);
+    await collection.selectOption("Targets");
+    expect(await files.innerText()).toContain("Target research");
+    await collection.selectOption("Outreach");
+    expect(await page.getByText("No matching files.").isVisible()).toBe(true);
+    await search.clear();
+    expect(await files.innerText()).toContain("Outreach plan");
+    await collection.selectOption("Research");
+    expect(await files.innerText()).toContain("Fleet brief");
+    await collection.selectOption("All collections");
+    expect(await files.count()).toBe(3);
+    await (await button("1 · Market fit")).click();
+    await checkStep("1 · Market fit");
+    expect(await (await segment()).inputValue()).toBe("field-teams");
+    await project.selectOption("New studio");
+    await project.selectOption("Field Notes");
+    expect(await (await segment()).inputValue()).toBe("");
+    await page.goto(new URL("../../../prototype/workspace.html#project=field-notes&step=targets&segment=missing", import.meta.url).href);
+    await page.reload();
+    expect(await page.getByText(/Unknown segment/u).isVisible()).toBe(true);
+    expect(await company("Depot North").count()).toBe(0);
+    expect(await company("Hill Works").count()).toBe(0);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
+
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
 it("reviews a segment, holds a company and assigns a next step in the standalone prototype", async () => {
   const browser = await chromium.launch();
   try {
@@ -217,6 +336,7 @@ async function reviewCompanies(page: Page) {
   expect(await page.getByText("Existing relationship. Check with the account owner.").isVisible()).toBe(true);
 }
 
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
 it("persists console decisions and refuses an operator who submits a stale revision", async () => {
   await withConsole(async origin => {
     const browser = await chromium.launch();

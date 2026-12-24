@@ -805,9 +805,16 @@ it("renders operator safety banner, switches products, approves/rejects drafts, 
   await page.getByRole("button", { name: "waiting (63)" }).click();
   await expect.element(page.getByText("Task Queue (63 of 64)")).toBeVisible();
 
-  await page.getByRole("button", { name: /alpha-enterprise-binary-test/u }).click();
   const alphaHeading = page.getByRole("heading", { name: "Alpha Phone Enterprise Binary Test" });
-  await expect.element(alphaHeading).toBeVisible();
+  const original = location.href;
+  try {
+    history.replaceState(history.state, "", "?hq=the-network-nyc-pilot&step=targets&segment=nyc-short-form-video");
+    await page.getByRole("button", { name: /alpha-enterprise-binary-test/u }).click();
+    await expect.element(alphaHeading).toBeVisible();
+    expect(location.search).toBe("?hq=alpha-enterprise-binary-test");
+  } finally {
+    history.replaceState(history.state, "", original);
+  }
   await expect.element(page.getByText("Task Queue (55 of 55)")).toBeVisible();
   await expect.element(page.getByLabelText("Filter tasks by audience")).toHaveValue("all");
 
@@ -1024,8 +1031,8 @@ it("opens the local library by product and keeps the previous project out of its
   await expect.element(shortcut).toHaveAttribute("data-quint", "open");
   root.render(<OpeningHq projects={projects} product="press" />);
   await expect.element(page.getByRole("status")).toHaveTextContent("Loading PRESS activity and approvals…");
-  root.render(<ProjectLibrary projects={projects} />);
   for (const item of projects) {
+    root.render(<ProjectLibrary projects={projects} />);
     const link = page.getByRole("link", { name: item.name, exact: true });
     await expect.element(link).toHaveAttribute("href", "?library=" + item.product);
     await expect.element(link).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
@@ -1033,14 +1040,99 @@ it("opens the local library by product and keeps the previous project out of its
     root.render(<ProjectLibrary projects={projects} selected={item} initial={{
       product: item.product, total: 1, items: [{
         id: 1, section: "Research", source: "Notebook", title: item.product + " report", path: "intro.txt",
-        format: "text", digest: "a".repeat(64), bytes: 42,
+        format: "text", digest: "a".repeat(64), bytes: 42, inline: "Research notes",
+        detail: {
+          angle: "media", priority: "P1", flagged: 0, status: "", owner: "", due: "", ir: 0,
+          summary: "Weekly reviews", template: "", hold: "Verify route", dependency: "",
+        },
       }],
     }} />);
     await expect.element(page.getByRole("heading", { level: 1, name: item.name })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: new RegExp(item.product + " report", "u") })).toBeVisible();
+    const selector = page.getByRole("combobox", { name: "Project", exact: true });
+    await expect.element(selector).toHaveValue(item.product);
+    await expect.element(selector).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+    await expect.element(selector).toHaveAttribute("data-quint", "open");
+    for (const candidate of projects) {
+      await expect.element(selector.getByRole("option", { name: candidate.name })).toHaveAttribute("value", candidate.product);
+    }
+    const report = page.getByRole("button", { name: new RegExp(item.product + " report", "u") });
+    await expect.element(report).toBeVisible();
+    await expect.element(report.getByText("Verify route")).toBeVisible();
+    await report.click();
+    const download = page.getByRole("link", { name: "Download" });
+    await expect.element(download).toHaveAttribute("href", "/api/console/library/" + item.product + "/1/download");
+    await expect.element(download).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+    await expect.element(download).toHaveAttribute("data-quint", "open");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect.element(page.getByRole("button", { name: "Previous" })).toBeDisabled();
     await expect.element(page.getByRole("button", { name: "Next" })).toBeDisabled();
     await expect.element(page.getByRole("link", { name: "All projects" })).toHaveAttribute("data-quint", "home");
     expect(container.textContent).not.toContain(item === projects[0] ? "press report" : "studio report");
+  }
+  const dashboard = {
+    asOf: "2026-06-18", notes: { fit: "Proposals", targets: "Research", outreach: "Planning" },
+    resources: { fit: ["brief.txt"], targets: [], outreach: [] }, sources: [{ id: 1, path: "brief.txt" }],
+    angles: [{ angle: "media", targets: 7, outreach: 2 }], flagged: 3, ir: 1, parked: 1,
+    priorities: ["P1", "P2"], statuses: ["parked", "proposed"], owners: ["Producer"],
+    segments: ["Editors", "Reviewers"].map(name => ({
+      slug: name.toLowerCase(), name, angle: "media", fit: "Hypothesis", rationale: "Repeat work", gap: "Prove weekly use",
+      experiment: "Test presets for " + name, measure: "Second visit in a week", target: "Studio teams",
+      query: name, sources: ["brief.txt"], owner: "Producer",
+    })),
+  };
+  const initial = { product: "studio", items: [], total: 0, dashboard };
+  const renderStep = (step: "fit" | "targets" | "outreach" | "files") => root.render(
+    <ProjectLibrary key={step} projects={projects} selected={projects[0]} initial={initial} filters={{ step }} />,
+  );
+  const bound = async (locator: ReturnType<typeof page.getByRole>) => {
+    await expect.element(locator).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+    await expect.element(locator).toHaveAttribute("data-quint", "open");
+    return locator;
+  };
+  renderStep("fit");
+  await expect.element(page.getByText("Test presets for Editors")).toBeVisible();
+  const cards = page.getByRole("group", { name: "Market segments" });
+  await expect.element(await bound(cards.getByRole("button", { name: /Editors/u }))).toHaveAttribute("aria-pressed", "true");
+  await (await bound(cards.getByRole("button", { name: /Reviewers/u }))).click();
+  await expect.element(cards.getByRole("button", { name: /Reviewers/u })).toHaveAttribute("aria-pressed", "true");
+  await expect.element(page.getByText("Test presets for Reviewers")).toBeVisible();
+  await expect.element(page.getByRole("article")).toHaveFocus();
+  const segment = await bound(page.getByRole("combobox", { name: "Market segment", exact: true }));
+  await segment.selectOptions("editors");
+  await expect.element(page.getByText("Test presets for Editors")).toBeVisible();
+  await segment.selectOptions("reviewers");
+  const next = await bound(page.getByRole("link", { name: "Find customers →", exact: true }));
+  await expect.element(next).toHaveAttribute("href", "?library=studio&step=targets&segment=reviewers");
+  const views = page.getByRole("navigation", { name: "Project views" });
+  const outreach = await bound(views.getByRole("link", { name: /Outreach/u }));
+  await expect.element(outreach).toHaveAttribute("href", "?library=studio&step=outreach&segment=reviewers");
+  await expect.element(await bound(page.getByRole("link", { name: "Open HQ" }))).toHaveAttribute("href", "?hq=studio&step=fit&segment=reviewers");
+  const scope = {
+    slug: "reviewers", group: "drafts" as const, templates: 1, references: 1, suggestions: 0,
+    counts: { targets: 3, companies: 1, people: 1, plans: 2, drafts: 3, replies: 0, next: 1 },
+  };
+  root.render(<ProjectLibrary key="scope" projects={projects} selected={projects[0]} initial={{ ...initial, scope }}
+    filters={{ step: "outreach", segment: "reviewers", group: "drafts" }} />);
+  await expect.element(await bound(page.getByRole("combobox", { name: "Market segment", exact: true }))).toHaveValue("reviewers");
+  await expect.element(page.getByText("Saved drafts 1 · Templates 1 · Draft references 1")).toBeVisible();
+  const groups = page.getByRole("navigation", { name: "Segment records" });
+  for (const [name, group] of [["Plans 2", "plans"], ["Drafts 3", "drafts"], ["Replies 0", "replies"], ["Next steps 1", "next"]]) {
+    const tab = await bound(groups.getByRole("link", { name }));
+    await expect.element(tab).toHaveAttribute("href", "?library=studio&step=outreach&segment=reviewers&group=" + group);
+  }
+  await expect.element(await bound(views.getByRole("link", { name: /Find customers/u })))
+    .toHaveAttribute("href", "?library=studio&step=targets&segment=reviewers");
+  await expect.element(await bound(views.getByRole("link", { name: /All files/u })))
+    .toHaveAttribute("href", "?library=studio&step=files&segment=reviewers");
+  for (const step of ["targets", "outreach", "files"] as const) {
+    renderStep(step);
+    const options = step === "targets" ? ["Market", "Priority", "Verification"]
+      : step === "outreach" ? ["Market", "Owner", "Status", "Review"] : ["Collection"];
+    for (const name of options) await bound(page.getByRole("combobox", { name, exact: true }));
+    if (step !== "files") {
+      const target = step === "targets";
+      const link = await bound(page.getByRole("link", { name: target ? /People in HQ/u : /Review replies in HQ/u }));
+      await expect.element(link).toHaveAttribute("href", "?hq=studio&view=" + (target ? "people" : "triage"));
+    }
   }
 });

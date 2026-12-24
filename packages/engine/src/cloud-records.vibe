@@ -27,11 +27,11 @@ module impl {
     "triage-erased", "triage-link", "venue-audit", "video", "video-generation", "video-insight", "video-production", "video-reading-origin",
     "visibility-observation", "visibility-query"]);
   const stops = new Set(["suppression", "suppression-bridge", "alias"]);
-  const kept = new Set(["ad-claim", "ad-receipt", "agent-invocation", "agent-proof", "analytics-seen", "answer-profile", "apollo-company-page",
+  const kept = new Set(["account-browser", "ad-claim", "ad-receipt", "agent-invocation", "agent-proof", "analytics-seen", "answer-profile", "apollo-company-page",
     "asset-owner", "cloud-base", "cloud-link", "community-reservation", "community-usage", "control", "coverage-claim", "credit", "cua-plan",
     "cua-receipt", "cua-run", "device", "employer-form-lookup", "field-claim", "gmail-read", "gojiberry-account-roster", "gojiberry-cua-action",
-    "gojiberry-live-activity", "handset", "hq-import-receipt", "inbox-proof", "inquiry-claim", "instantly-scan", "mail-list",
-    "mail-verification", "meeting-claim", "mode", "network-attribution", "network-deficits", "network-sync-state", "opening-switches",
+    "gojiberry-live-activity", "handset", "hq-import-receipt", "inbox-proof", "inquiry-claim", "instantly-scan", "linkedin-reading", "mail-list",
+    "mail-verification", "meeting-claim", "mode", "network-attribution", "network-deficits", "network-sync-state", "opening-page", "opening-switches",
     "outcome-key", "prior-stops", "private-review-proof", "prospect-social", "prospect-sync-head", "prospect-sync-history",
     "prospect-sync-role", "reel-processing", "retention-proof", "search-reference", "sender", "setup", "setup-finish", "social-rehearsal",
     "social-upload", "task", "triage-claim", "unsubscribe-token", "usage", "video-insight-claim"]);

@@ -15,8 +15,13 @@ const consoleModeFallback: Plugin = {
   },
   load(source) {
     if (source !== RESOLVED_CONSOLE_MODE_ID) return undefined;
-    return "export const consoleEnabled = false;\nexport default { enabled: false };";
+    return `import { App } from "/src/App.tsx";
+import { restore } from "/src/page.ts";
+export const consoleEnabled = false;
+export const loadDemo = async () => ({ App, restore });`;
   },
 };
 
-export default defineConfig({ plugins: [consoleModeFallback, workspace, vibelang(), react(), tailwindcss(), ...vibestackVite()] });
+export default defineConfig({
+  plugins: [consoleModeFallback, workspace, vibelang(), react(), tailwindcss(), ...vibestackVite({ mobile: { warmup: ["./src/main.tsx"] } })],
+});

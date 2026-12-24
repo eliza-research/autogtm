@@ -6,7 +6,7 @@ import { page } from "vitest/browser";
 import { ready } from "../gen/app.react.ts";
 import { view } from "../src/browse.vibe";
 import { ConsoleRoot } from "../src/console/ConsoleRoot.tsx";
-import { ProjectLibrary } from "../src/console/ProjectLibrary.tsx";
+import { OpeningHq, ProjectLibrary } from "../src/console/ProjectLibrary.tsx";
 import { ProjectSharing } from "../src/console/ProjectSharing.tsx";
 import { type SharingProject } from "../src/console/sharing.ts";
 import { OperatorConsole } from "../src/console/OperatorConsole.tsx";
@@ -735,6 +735,21 @@ it("renders operator safety banner, switches products, approves/rejects drafts, 
     <ConsoleRoot
       runtime={runtime}
       client={client}
+      initialBootstrap={null}
+      initialProduct={null}
+      bootError="Cannot read the selected ledger"
+    />,
+  );
+  await expect.element(page.getByRole("alert")).toHaveTextContent("Cannot read the selected ledger");
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect.element(retry).toBeVisible();
+  await expect.element(retry).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+  await expect.element(retry).toHaveAttribute("data-quint", "open");
+  await expect.element(page.getByRole("main", { name: "Workspace overview" })).not.toBeInTheDocument();
+  root.render(
+    <ConsoleRoot
+      runtime={runtime}
+      client={client}
       initialBootstrap={state.bootstrap}
       initialProduct={state.details["the-network-nyc-pilot"]}
       bootError={null}
@@ -984,9 +999,13 @@ it("renders the Meta & CUA tab with 6 CUA skills, isolated Chrome profiles, tria
   await expect.element(page.getByText("https://slop.date/join?utm_source=instagram&city=sf&door=love")).toBeVisible();
   expect(state.calls[2]).toBe("meta-handoff:love:sf:instagram");
   await page.getByRole("button", { name: /alpha-enterprise-binary-test/u }).click();
-  await expect.element(page.getByLabelText("Handoff door")).toHaveValue("ntwrk");
+  await expect.element(page.getByRole("link", { name: "Project library" })).toHaveAttribute("href", "?library=alpha-enterprise-binary-test");
+  await expect.element(page.getByText("0 CUA Skills")).toBeVisible();
+  await expect.element(page.getByLabelText("Handoff door")).not.toBeInTheDocument();
   await expect.element(page.getByText("https://slop.date/join?utm_source=instagram&city=sf&door=love")).not.toBeInTheDocument();
   await expect.element(page.getByText("cua-the-network-nyc-pilot-x-a1b2c3d4e5f6")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: /the-network-nyc-pilot/u }).click();
+  await expect.element(page.getByLabelText("Handoff door")).toHaveValue("ntwrk");
 });
 
 // spec/app/index.md, "Story: Browse the workspace"
@@ -999,6 +1018,14 @@ it("opens the local library by product and keeps the previous project out of its
     product, name: product.toUpperCase(), url: "https://" + product + ".example/", description: "Private notes for " + product,
     total: 1, sections: [{ section: "Research", total: 1 }],
   }));
+  root.render(<OpeningHq projects={projects} />);
+  await expect.element(page.getByRole("status")).toHaveTextContent("Checking the workspace and its audit history…");
+  const shortcut = page.getByRole("link", { name: /STUDIO/u });
+  await expect.element(shortcut).toHaveAttribute("href", "?library=studio");
+  await expect.element(shortcut).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+  await expect.element(shortcut).toHaveAttribute("data-quint", "open");
+  root.render(<OpeningHq projects={projects} product="press" />);
+  await expect.element(page.getByRole("status")).toHaveTextContent("Loading PRESS activity and approvals…");
   root.render(<ProjectLibrary projects={projects} />);
   for (const item of projects) {
     const link = page.getByRole("link", { name: item.name, exact: true });

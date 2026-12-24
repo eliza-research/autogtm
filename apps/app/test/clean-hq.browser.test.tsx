@@ -1071,6 +1071,20 @@ it("falls back to the classic operator console on a mismatched or empty ledger w
   await page.getByRole("button", { name: "Audit", exact: true }).click();
   await expect.element(page.getByRole("button", { name: "Global Lockdown" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Clean HQ" })).toBeVisible();
+  const pipeline = page.getByRole("button", { name: /^GTM Pipeline/u });
+  await expect.element(pipeline).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+  await expect.element(pipeline).toHaveAttribute("data-quint", "open");
+  await pipeline.click();
+  await expect.element(page.getByText("Pending Approvals", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Pending Approvals \(Simulation\)/u)).not.toBeInTheDocument();
+  // spec/engine/index.md, "A site's prepared replies belong to that site's own product"
+  const meta = page.getByRole("button", { name: /^Meta & CUA/u });
+  await expect.element(meta).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+  await expect.element(meta).toHaveAttribute("data-quint", "open");
+  await meta.click();
+  await expect.element(page.getByRole("region", { name: "Meta and CUA summary" })).toBeVisible();
+  await expect.element(page.getByLabelText("Handoff door")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/meta-network/u)).not.toBeInTheDocument();
 });
 
 // spec/app/index.md, "Story: Browse the workspace"

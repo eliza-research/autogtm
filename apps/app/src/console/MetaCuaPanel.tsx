@@ -26,6 +26,7 @@ export interface MetaCuaPanelProps {
   onOpenAction: (actionId: string) => void;
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
 export function MetaCuaPanel({
   snapshot,
   accounts,
@@ -113,14 +114,16 @@ export function MetaCuaPanel({
         profileIsolation={snapshot.profileIsolation}
       />
 
-      <HandoffBuilderSection
-        key={snapshot.defaultHandoffPreview?.linkDigest ?? "no-preview"}
-        defaultPreview={snapshot.defaultHandoffPreview}
-        supplyDeficits={snapshot.supplyDeficits}
-        scoutRuns={snapshot.scoutRuns}
-        busyKey={busyKey}
-        onGenerateHandoffLink={onGenerateHandoffLink}
-      />
+      {snapshot.defaultHandoffPreview ? (
+        <HandoffBuilderSection
+          key={snapshot.defaultHandoffPreview.linkDigest}
+          defaultPreview={snapshot.defaultHandoffPreview}
+          supplyDeficits={snapshot.supplyDeficits}
+          scoutRuns={snapshot.scoutRuns}
+          busyKey={busyKey}
+          onGenerateHandoffLink={onGenerateHandoffLink}
+        />
+      ) : null}
     </div>
   );
 }

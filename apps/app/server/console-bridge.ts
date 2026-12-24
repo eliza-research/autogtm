@@ -110,15 +110,17 @@ function engineChildEnv(): NodeJS.ProcessEnv {
 }
 
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
-export function resolveConsoleDbPath(explicitPath?: string, live = false): string {
+export function resolveConsoleDbPath(explicitPath?: string, requireLive = false): string {
   const home = (process.env.AUTOGTM_HOME?.trim() || "~/.autogtm").replace(/^~(?=\/|$)/u, homedir());
-  const defaultFile = live ? "live.sqlite" : "simulation.sqlite";
-  const candidate = explicitPath ?? process.env.AUTOGTM_DB ?? join(home, defaultFile);
-  const path = resolve(candidate.trim());
+  const selected = explicitPath ?? process.env.AUTOGTM_DB;
+  const path = resolve(selected?.trim() ?? join(home, "live.sqlite"));
   const info = lstatSync(path, { throwIfNoEntry: false });
   if (!info) throw new ConsoleBridgeError(404, "SQLite ledger not found. Check the selected --db PATH or AUTOGTM_DB.");
   if (!info.isFile()) {
     throw new ConsoleBridgeError(400, "AUTOGTM_DB must point to a regular SQLite file");
+  }
+  if ((requireLive || selected === undefined) && readWorkspaceMeta(path).mode.simulated) {
+    throw new ConsoleBridgeError(400, "Expected a live ledger. For a rehearsal, select its database with --db and omit --live.");
   }
   return path;
 }
@@ -943,6 +945,22 @@ async function prospectOperation(
   return result.value;
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
+function sharePendingReads(runEngine: EngineRunner["run"]) {
+  const pendingReads = new Map<string, Promise<unknown>>();
+  const readEngine = (args: readonly string[]): Promise<unknown> => {
+    const key = JSON.stringify(args);
+    const pending = pendingReads.get(key);
+    if (pending) return pending;
+    const request = runEngine(args).finally(() => {
+      if (pendingReads.get(key) === request) pendingReads.delete(key);
+    });
+    pendingReads.set(key, request);
+    return request;
+  };
+  return { readEngine, clearReads: () => pendingReads.clear() };
+}
+
 export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridge {
   const dbPath = resolveConsoleDbPath(options.dbPath);
   const mediaDir = options.mediaDir ? resolve(options.mediaDir) : null;
@@ -951,6 +969,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
   const privateHqDir = options.privateHqDir;
   const engineRunner = createEngineRunner(engineMainPath);
   const runEngine = (args: readonly string[]): Promise<unknown> => engineRunner.run(args);
+  const { readEngine, clearReads } = sharePendingReads(runEngine);
   const domainAuditors = new Map<boolean, ReturnType<typeof createDomainAuditor>>();
   const domainAuditor = (simulated: boolean) => {
     const existing = domainAuditors.get(simulated);
@@ -985,10 +1004,10 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     simulated ? ["--db", dbPath] : ["--live", "--db", dbPath];
 
   const getPortfolio = async (simulated: boolean): Promise<PortfolioSummary> =>
-    parsePortfolio(await runEngine([...dbArgs(simulated), "portfolio"]));
+    parsePortfolio(await readEngine([...dbArgs(simulated), "portfolio"]));
 
   const getConnectionsOnly = async (): Promise<ConnectionsReport> =>
-    parseConnections(await runEngine(["connections"]));
+    parseConnections(await readEngine(["connections"]));
 
   const getBootstrap = async (): Promise<ConsoleBootstrap> => {
     const meta = readWorkspaceMeta(dbPath);
@@ -1016,7 +1035,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
       throw new ConsoleBridgeError(404, `Unknown product: ${productId}`);
     }
     const [detail, channelRules] = await Promise.all([
-      loadConsoleDetail(metaContext, productId, meta.mode.simulated),
+      loadConsoleDetail({ ...metaContext, runEngine: readEngine }, productId, meta.mode.simulated),
       getChannelRules(),
     ]);
     const current = readWorkspaceMeta(dbPath);
@@ -1027,6 +1046,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
   };
 
   const buildMutationResult = async (action: string, productId: string): Promise<ConsoleMutationResponse> => {
+    clearReads();
     const meta = readWorkspaceMeta(dbPath);
     const [detail, portfolio] = await Promise.all([
       getProductDetail(productId),
@@ -1179,7 +1199,12 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
         return await handleGet(req, res, rawUrl);
       }
       if (method === "POST") {
-        return await handlePost(req, res, rawUrl);
+        clearReads();
+        try {
+          return await handlePost(req, res, rawUrl);
+        } finally {
+          clearReads();
+        }
       }
       sendJson(res, 405, { error: "Method not allowed" });
       return true;

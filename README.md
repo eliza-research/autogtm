@@ -8,6 +8,12 @@ Start with the [product overview](spec/index.md), the [campaign rules](spec/engi
 
 [Watch the narrated walkthrough](https://raw.githubusercontent.com/eliza-research/autogtm/archive-2026-12-16/presentation/AutoGTM.mp4) (7:42). The 23 chapters follow a campaign from its first goal through approval, delivery and measurement.
 
+## Open the operator dashboard
+
+Run `pnpm console` to open the live workspace at `~/.autogtm/live.sqlite`. To select another production ledger, run `pnpm console --live --db "/absolute/path/to/ledger.sqlite"`. Open the loopback link printed by the console. The dashboard reads the selected workspace and does not send anything automatically.
+
+An explicit `--db` path takes precedence over `AUTOGTM_DB`. For a rehearsal, select an existing simulation ledger explicitly without `--live`. If the selected database is missing or unreadable, the console stops or displays an error. It never switches to sample data on its own.
+
 ## Try the local prospecting pipeline
 
 Run the [operator skill](.agents/skills/autogtm/SKILL.md) in a private product workspace for actual research. Run the commands below from a prepared AutoGTM checkout for a fictional handset rehearsal. Use Node 26 with the pinned workspace dependencies and the [shared simulator](#emulator-evidence). A new temporary directory keeps the exercise separate from customer data.
@@ -290,11 +296,11 @@ pnpm -s qa:handoff '{"sites":["linkedin","gmail","craigslist"],"run":"pilot","br
 
 `qa:handoff` verifies the shared files and runs `gtm twins` with `VIBESTACK_EMULATORS_DIR` set to the installed `packages/emulators/.shared` directory. The CLI refuses another checkout. Set `VIBESTACK_TWINS_URL` to the loopback origin if the server uses another port. For a self-contained run use `pnpm qa:full`. Its browser journeys exercise search, opening a matching result, reset, confirmation prompts, fictional social comments, a Gmail reply, media playback and read-only Craigslist research on disposable servers.
 
-On boat.dev, pick a port free on both machines. The shared server checks that the browser’s port matches the service port. If the remote runner forwards to a different number, use another free port. For example, start the catalogue with `vsr env PORT=4320 pnpm qa:twins`. In a second terminal in the same checkout, run `vsr env VIBESTACK_TWINS_URL=http://127.0.0.1:4320 pnpm -s qa:handoff`. The campaign directory takes its port directly, as in `pnpm qa:sites 47854`.
+Run the catalogue and browser locally on the same port. Start the catalogue with `PORT=4320 pnpm qa:twins`. In a second terminal in this checkout, run `VIBESTACK_TWINS_URL=http://127.0.0.1:4320 pnpm -s qa:handoff`. The campaign directory takes its port directly, as in `pnpm qa:sites 47854`.
 
 Give a browser agent a returned `url` and the corresponding `tasks[].prompt`. Use a distinct run name for each agent. AutoGTM keeps Craigslist research-only even in rehearsal. Its separate `readOnly` prompt supports reading and search without a publishing task. With `browse`, AutoGTM opens Chromium on a separate run. It tries an unmatched query and a known match on each selected site, opens the matching item or Gmail thread, checks the selection against the shared server and resets the test session. The named run stays available. This command rejects live mode, ledger paths and file outputs. No campaign data, real credentials, provider calls or LLM are needed.
 
-To run the shared browser tasks through AutoGTM with the catalogue open, use either of these commands on the box. With remote shims, prefix a command with `vsr` so the mode is set in the box.
+With the local catalogue open, run either command in a second terminal.
 
 ```sh
 env VIBESTACK_TWINS_PRACTICE=read-only pnpm -s qa:handoff '{"run":"pilot","browse":true}'
@@ -1839,7 +1845,9 @@ pnpm qa:full
 | `pnpm qa:social` | Replays pinned public counters through the Mastodon and Bluesky clients and checks account binding in their local simulators. |
 | `pnpm qa:contracts` | Compares the real clients' loopback HTTP traffic with the recorded examples in `packages/emulators/.shared/emulators/gtm/fixtures/traffic.json`. No provider key or access token is needed. |
 
-On an enabled Vibestack remote, run these commands normally. The setup phase needs package and tool downloads. The offline test phase on Linux starts a network namespace with only loopback, checks its interfaces, then runs the engine tests. If unprivileged namespaces are unavailable it uses noninteractive sudo for network setup and drops privileges before running the tests. The box needs Chromium, ffmpeg with drawtext and x264, DejaVu Sans and iproute2. The [provisioning step](packages/emulators/provision.sh) installs the media and network tools on a Debian-based box. On macOS the launcher uses the system sandbox. An unsupported host fails closed. The interactive directory is separate from the network-isolated test process. Use the local address printed by the remote runner. The server checks the loopback host and port. Use the same free port locally and remotely.
+AutoGTM runs development, builds and QA locally. The wildcard in `vibestack.json` routes every project command to this machine. If `vibestack-remote status` shows this checkout as enabled, run `vibestack-remote disable` once for the clone and its worktrees.
+
+Setup may download packages and tools. On macOS the offline test launcher uses the system sandbox. On Linux it creates a network namespace with only loopback and verifies its interfaces before running tests. If unprivileged namespaces are unavailable, it uses noninteractive sudo for network setup and drops privileges before running the tests. Linux requires Chromium, ffmpeg with drawtext and x264, DejaVu Sans and iproute2. The [provisioning step](packages/emulators/provision.sh) installs the media and network tools on Debian-based systems. Unsupported hosts fail closed. The interactive directory runs separately from the isolated tests and checks the loopback host and port.
 
 To try your own flow, copy [the scenario](packages/emulators/scenarios/qa.json) and run `pnpm qa:offline path/to/scenario.json`. Supply a product ID and up to 80 steps using the [allowed CLI commands](packages/emulators/scenario.mjs). Each step has a unique `id`, a `command` and optional JSON `input`. Use `{"$fixture":"launch/product.json"}` for a checked-in example or `{"$from":"note.fingerprint"}` for a scalar from an earlier result. Set `expect` to a map of dotted paths and literal values, or use `refusal` to require a specific rejection. The runner starts with a new disposable ledger and prints only selected observations. Keep inputs fictional.
 

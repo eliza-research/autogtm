@@ -11,8 +11,8 @@ const USAGE = [
   "Usage: pnpm console [--live] [--db PATH] [--port PORT] [--media-dir PATH]",
   "",
   "Options:",
-  "  --live            Open live zero-mock workspace ledger (defaults to ~/.autogtm/live.sqlite)",
-  "  --db PATH         SQLite ledger path (defaults to AUTOGTM_DB or ~/.autogtm/simulation.sqlite)",
+  "  --live            Require a live ledger even when selecting a database explicitly",
+  "  --db PATH         Select a ledger (defaults to AUTOGTM_DB or ~/.autogtm/live.sqlite)",
   "  --port PORT       Loopback port on 127.0.0.1 (defaults to AUTOGTM_CONSOLE_PORT or 4173)",
   "  --media-dir PATH  Optional media directory for digest-verified MP4 playback",
   "  -h, --help        Show this message",
@@ -49,9 +49,6 @@ async function run() {
   const dbPath = resolveConsoleDbPath(values.db, Boolean(values.live));
   const port = parsePort(values.port);
   const meta = readWorkspaceMeta(dbPath);
-  if (values.live && meta.mode.simulated) {
-    throw new Error("Refused --live on a simulation ledger. Point --db to a live ledger (e.g. ~/.autogtm/live.sqlite).");
-  }
 
   process.env.AUTOGTM_CONSOLE = "1";
   process.env.AUTOGTM_DB = dbPath;

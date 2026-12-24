@@ -8,7 +8,10 @@ declare module "virtual:workspace" {
 
 declare module "virtual:console-mode" {
   export const consoleEnabled: boolean;
-  export interface ConsoleModeConfig { enabled: boolean }
-  const consoleMode: ConsoleModeConfig;
-  export default consoleMode;
+  /* eslint-disable @typescript-eslint/consistent-type-imports -- Relative imports in an ambient module require import types. */
+  export function loadDemo(): Promise<{
+    App: typeof import("./App.tsx").App;
+    restore: typeof import("./page.ts").restore;
+  }>;
+  /* eslint-enable @typescript-eslint/consistent-type-imports */
 }

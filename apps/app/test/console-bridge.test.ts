@@ -475,18 +475,30 @@ describe("Local ledger API bridge", () => {
   }, 90_000);
 
   // spec/engine/index.md, "Story: Run a local prospecting pipeline"
-  it("refuses a missing named project ledger even when another database is available", () => {
+  it("refuses a missing named project ledger even when another database is available", async () => {
     vi.stubEnv("AUTOGTM_DB", dbPath);
     onTestFinished(() => { vi.unstubAllEnvs(); });
     expect(resolveConsoleDbPath()).toBe(dbPath);
     expect(() => resolveConsoleDbPath(join(tempDir, "missing.sqlite"))).toThrow();
-  });
+    expect(() => resolveConsoleDbPath(dbPath, true)).toThrow("Expected a live ledger");
+    vi.stubEnv("AUTOGTM_DB", undefined);
+    const home = mkdtempSync(join(tempDir, "operator-"));
+    vi.stubEnv("AUTOGTM_HOME", home);
+    const rehearsal = join(home, "simulation.sqlite");
+    await seedLedger(rehearsal, sharedNodeCompileCacheDir(), "new Workspace(process.argv[1], true).close();");
+    expect(resolveConsoleDbPath(rehearsal)).toBe(rehearsal);
+    expect(() => resolveConsoleDbPath()).toThrow("SQLite ledger not found");
+    renameSync(rehearsal, join(home, "live.sqlite"));
+    expect(() => resolveConsoleDbPath()).toThrow("Expected a live ledger");
+  }, 90_000);
 
   // spec/engine/index.md, "Story: Freeze and isolate products"
   it("unlocks zero-mock Clean HQ and operator routes on a live ledger while refusing mock seeds and corrupted mode state", async () => {
     vi.stubEnv("AUTOGTM_OPERATOR_KEY_FILE", undefined);
     onTestFinished(() => { vi.unstubAllEnvs(); });
-    const livePath = join(tempDir, "supervised.sqlite");
+    vi.stubEnv("AUTOGTM_DB", undefined);
+    vi.stubEnv("AUTOGTM_HOME", tempDir);
+    const livePath = join(tempDir, "live.sqlite");
     await seedLedger(livePath, sharedNodeCompileCacheDir(), `
       const workspace = new Workspace(process.argv[1], false);
       try {
@@ -495,6 +507,7 @@ describe("Local ledger API bridge", () => {
           goals: ["Review results"], channels: ["email"] } });
       } finally { workspace.close(); }
     `);
+    expect(resolveConsoleDbPath()).toBe(livePath);
     const local = await startConsoleBridgeServer({
       dbPath: livePath,
       port: 0,

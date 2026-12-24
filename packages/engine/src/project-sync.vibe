@@ -2,7 +2,7 @@
 // spec/engine/index.md, "Story: Review an action before release"
 module impl {
   import { Schema as S } from "effect";
-  import { active, enroll } from "./authority.vibe";
+  import { active, enroll, requireOwnWork } from "./authority.vibe";
   import { accountRosterEntrySchema, assertNoRosterSecrets, listAccountRoster, seedAccountRoster } from "./account-roster.vibe";
   import { companyWaveSchema, planCompanyWaves, recordWarmTouch, warmFingerprint, warmTouchSchema } from "./company-waves.vibe";
   import { approve, settle } from "./dispatch.vibe";
@@ -511,6 +511,12 @@ module impl {
     };
   }
 
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export function requireUnshared(workspace: Workspace, productId: string) {
+    requireThat(!workspace.tables(productId).cloud(),
+      `Project ${productId} is already shared. Give the other computer its project ID and secret key from sync instead`);
+  }
+
   export function exportSharedState(
     workspace: Workspace,
     productIds?: readonly string[],
@@ -707,10 +713,15 @@ module impl {
   export async function projectsCommand(workspace: Workspace, value: unknown) {
     const input = parse(projectsCommandSchema, value ?? { op: "list" });
     if (input.op === "seed-v2") return await seedV2Projects(workspace);
-    if (input.op === "export") return exportSharedState(workspace, input.productIds, input.excludeProductIds);
+    if (input.op === "export") {
+      const snapshot = exportSharedState(workspace, input.productIds, input.excludeProductIds);
+      for (const project of snapshot.projects) requireUnshared(workspace, project.productId);
+      return snapshot;
+    }
     if (input.op === "import") return importSharedState(workspace, input.snapshot);
     if (input.op === "wow-update") {
       return workspace.store.transaction(() => {
+        requireOwnWork(workspace.tables(input.productId), "records its growth numbers");
         requireThat(active(workspace.tables(input.productId), input.productId), "Inactive simulation project");
         const now = workspace.now();
         const col = wowCollection(workspace, input.productId);
@@ -753,6 +764,7 @@ module impl {
       if (add) {
         assertNoRosterSecrets(add);
         const created = workspace.store.transaction(() => {
+          requireOwnWork(workspace.tables(input.productId), "queues its content");
           requireThat(active(workspace.tables(input.productId), input.productId), "Inactive simulation project");
           const now = workspace.now();
           const itemId = add.id ?? ("cnt-" + fingerprint([input.productId, add, now]).slice(0, 12));
@@ -788,6 +800,7 @@ module impl {
     const tables = workspace.tables(productId);
     if (input.op === "approve" || input.op === "skip") {
       return workspace.store.transaction(() => {
+        requireOwnWork(tables, "approves its work");
         requireThat(active(tables, productId), "Inactive simulation project");
         const now = workspace.now();
         const status = input.op === "approve" ? "approved" : "skipped";
@@ -912,6 +925,7 @@ export {
   clipCampaignSchema,
   contentItemSchema,
   exportSharedState,
+  requireUnshared,
   importSharedState,
   listProjectsSummary,
   loadV2SeedFixture,

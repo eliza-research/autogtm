@@ -6,12 +6,18 @@ module t {
   import { expect, onTestFinished, test, vi } from "vitest";
   import { Schema as S } from "effect";
   import { open, proof, seal } from "../src/cloud-code.vibe";
+  import { cloudSyncCommand } from "../src/cf-e2e-sync.vibe";
   import { joinProject, syncAfterSending, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from "../src/cloud-sync.vibe";
   import { kindOf, mergeCopies, mergeValue, type Row } from "../src/cloud-records.vibe";
+  import { wavesCommand } from "../src/company-waves.vibe";
   import { isSuppressed } from "../src/contacts.vibe";
   import { reserve, settle } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
+  import { signalsCommand } from "../src/gojiberry-signals.vibe";
+  import { listTriageItems, triageCommand } from "../src/inbox-triage.vibe";
+  import { projectsCommand } from "../src/project-sync.vibe";
   import { prospecting } from "../src/prospecting.vibe";
+  import { enrichCommand } from "../src/waterfall-enrich.vibe";
   import { testUrl } from "./cli-paths.vibe";
   import { startSyncServer } from "./sync-server.vibe";
 
@@ -274,6 +280,68 @@ module t {
     expect(theirs.actions.get("invite").state.phase).toBe("Uncertain");
     expect(() => laptop.w.store.transaction(() => settle(theirs, { id: "invite", outcome: "cancelled", evidence: "Not in Sent", reviewer: "sam" }, laptop.w.now())))
       .toThrow("records its deliveries");
+  });
+
+  const thread = (senderHandle: string) => ({
+    op: "upsert", projectId: brief.id, platform: "email", threadKey: "email:" + senderHandle, senderName: "Contact", senderHandle,
+    subject: "Re: demo", snippet: "Can we talk next week?", status: "needs_reply",
+  });
+  const threads = (w: Workspace) => listTriageItems(w, brief.id);
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("a moved database keeps its own newer records, and a forgotten person's inbox thread leaves every copy", async () => {
+    const { office, laptop, root } = await sharedSetting();
+    triageCommand(office.w, thread("ada@employer.example"));
+    triageCommand(office.w, thread("grace@employer.example"));
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    const [item] = threads(laptop.w).filter(row => row.senderHandle === "grace@employer.example");
+    expect(threads(laptop.w).length).toBe(2);
+    triageCommand(office.w, { op: "update", id: item.id, projectId: brief.id, status: "resolved" });
+    office.w.store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const moved = join(root, "moved.sqlite");
+    copyFileSync(join(office.home, "simulation.sqlite"), moved);
+    const next = new Workspace(moved);
+    onTestFinished(() => { next.close(); });
+    vi.stubEnv("AUTOGTM_HOME", office.home);
+    expect(await syncCommand(next, brief.id, { op: "send-here", confirm: true })).toMatchObject({ sends: true });
+    await laptop.on(w => syncProject(w, brief.id));
+    for (const w of [next, laptop.w]) {
+      expect(threads(w).find(row => row.id === item.id)?.status).toBe("resolved");
+    }
+    laptop.w.run(brief.id, "forget", { id: "ada" });
+    await laptop.on(w => syncProject(w, brief.id));
+    vi.stubEnv("AUTOGTM_HOME", office.home);
+    await syncProject(next, brief.id);
+    await laptop.on(w => syncProject(w, brief.id));
+    for (const w of [next, laptop.w]) {
+      expect(threads(w).map(row => row.senderHandle)).toEqual(["grace@employer.example"]);
+    }
+  });
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  test("a joined copy cannot record work the others would never receive, still records a stop, and is not sealed as a second sender", async () => {
+    const { office, laptop } = await sharedSetting();
+    const own = "Only the computer that shared this project";
+    for (const work of [
+      () => wavesCommand(laptop.w, brief.id, { op: "plan" }),
+      () => wavesCommand(laptop.w, brief.id, { op: "record-send", companyDomain: "employer.example", slotId: "slot-1" }),
+      () => triageCommand(laptop.w, thread("grace@employer.example")),
+      () => signalsCommand(laptop.w, brief.id, { op: "ingest", items: [{ kind: "luma_event", company: "Example Employer", summary: "Hosts a demo night" }] }),
+      () => projectsCommand(laptop.w, { op: "content-queue", productId: brief.id }).then(() => enrichCommand(laptop.w, brief.id,
+        { op: "company", company: "Example Employer", companyDomain: "employer.example" })),
+    ]) await expect((async () => work())()).rejects.toThrow(own);
+    expect(threads(laptop.w).length).toBe(0);
+    triageCommand(laptop.w, { ...thread("grace@employer.example"), status: "closed_stop" });
+    await laptop.on(w => syncProject(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    expect(isSuppressed(office.w.tables(brief.id), { email: "grace@employer.example" })).toBe(true);
+    for (const { w } of [office, laptop]) {
+      const { secretKey } = S.decodeUnknownSync(S.Struct({ secretKey: S.String }))(cloudSyncCommand(w, { op: "init", projectId: brief.id }));
+      expect(() => cloudSyncCommand(w, { op: "seal", projectId: brief.id, secretKey })).toThrow("already shared");
+      await expect(projectsCommand(w, { op: "export", productIds: [brief.id] })).rejects.toThrow("already shared");
+    }
   });
 
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"

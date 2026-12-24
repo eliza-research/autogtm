@@ -7,7 +7,7 @@ module impl {
     listAccountRoster,
     type AccountRosterStatus,
   } from "./account-roster.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import { companyWaveSchema } from "./company-waves.vibe";
   import { address, day, isSuppressed } from "./contacts.vibe";
   import { cuaNextActionRecordSchema } from "./cua-next-action.vibe";
@@ -394,6 +394,7 @@ module impl {
     }
 
     const record = workspace.store.transaction(() => {
+      requireOwnWork(workspace.tables(productId), "records its domain checks");
       const col = watchCollection(workspace, productId);
       const existing = col.find(domain);
       const previous = existing?.latest;

@@ -1,6 +1,7 @@
 // spec/engine/index.md, "Story: Research markets"
 module impl {
   import { Schema as S } from "effect";
+  import { requireOwnWork } from "./authority.vibe";
   import { day, employerDomain, employerSiteStopped, excluded, excludesEmployer, isSuppressed } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { cityMatches } from "./events-bridge.vibe";
@@ -356,6 +357,7 @@ module impl {
 
   export function ingestSignalsInTx(workspace: Workspace, productId: string, items: readonly SignalInput[]) {
     const tables = workspace.tables(productId);
+    requireOwnWork(tables, "records its signals");
     const col = signalCollection(workspace, productId);
     const now = workspace.now();
     const stored: SignalRecord[] = [];

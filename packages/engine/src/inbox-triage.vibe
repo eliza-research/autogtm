@@ -3,12 +3,13 @@
 module impl {
   import { Schema as S } from "effect";
   import { listAccountRoster } from "./account-roster.vibe";
+  import { requireOwnWork } from "./authority.vibe";
   import { companyWaveSchema, recordWaveEvent } from "./company-waves.vibe";
-  import { block, employerDomain } from "./contacts.vibe";
+  import { block, employerDomain, linkedKeys } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { normalizeDomainValue } from "./gojiberry-signals.vibe";
-  import { fingerprint, parse, requireThat } from "./ledger.vibe";
-  import { amount, id, label, product as productRecord, text } from "./records.vibe";
+  import { fingerprint, parse, requireThat, type Ledger } from "./ledger.vibe";
+  import { amount, id, label, product as productRecord, text, type Tables } from "./records.vibe";
   import {
     OUTBOUND_REPLY_BUCKETS,
     classifyOutboundReplyBucket,
@@ -490,6 +491,16 @@ module impl {
     return workspace.store.collection(projectId, "gojiberry-inbox-triage", triageItemSchema);
   }
 
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  export function forgetInboxTriage(store: Ledger, tables: Tables, productId: string, keys: ReadonlySet<string>, at: number) {
+    const threads = store.collection(productId, "gojiberry-inbox-triage", triageItemSchema);
+    for (const row of threads.list()) {
+      const profiles = [{ [row.platform]: row.senderHandle },
+        ...`${row.senderHandle} ${row.threadKey}`.match(/[^\s<>:,;"']+@[^\s<>:,;"']+/gu)?.map(email => ({ email })) ?? []];
+      if (profiles.some(route => [...linkedKeys(tables, route)].some(key => keys.has(key)))) threads.erase(row.id, at);
+    }
+  }
+
   function sortTriageItems(items: readonly TriageItem[]): TriageItem[] {
     return [...items].sort(
       (a, b) =>
@@ -796,6 +807,7 @@ module impl {
       ? Math.max(existing.lastMessageAt, input.lastMessageAt ?? existing.lastMessageAt)
       : (input.lastMessageAt ?? now);
 
+    if (status !== "closed_stop") requireOwnWork(workspace.tables(input.projectId), "records its replies");
     const isExternal = !isOwnerOrInternalSender(workspace, senderHandle);
     const classification = isExternal
       ? classifyOutboundReplyBucket({
@@ -859,6 +871,9 @@ module impl {
 
     assertNoTriageSecrets(record);
     const saved = col.put(record.id, record, now, reason);
+    if (status === "closed_stop" && !options?.skipWaveAutoPause) {
+      enforceClosedStopSuppression(workspace, input.projectId, input.platform, senderHandle, now);
+    }
     return {
       item: normalizeTriageItem(saved),
       created: !existing,
@@ -919,6 +934,7 @@ module impl {
         ? cleanRequiredText(input.snippet, "snippet")
         : existing.snippet;
       const nextStatus = input.status ?? existing.status;
+      if (nextStatus !== "closed_stop") requireOwnWork(workspace.tables(existing.projectId), "records its replies");
       const nextPriority = input.priority ?? existing.priority;
       const cleanedReply = cleanOptionalText(input.suggestedReply);
       const cleanedNotes = cleanOptionalText(input.notes);
@@ -1185,6 +1201,7 @@ export {
   assertNoTriageSecrets,
   buildStopFenceHint,
   computeTriageSummary,
+  forgetInboxTriage,
   listTriageItems,
   stopFenceHintSchema,
   triageCommand,

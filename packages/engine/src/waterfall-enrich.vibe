@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Qualify contacts"
 module impl {
   import { Schema as S } from "effect";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import {
     addContact,
     block,
@@ -407,6 +407,7 @@ module impl {
   ) {
     const tables = workspace.tables(productId);
     const domain = validateCompanyDomain(request.companyDomain);
+    requireOwnWork(tables, "enriches its leads");
     requireThat(active(tables, productId), "Select an active project");
     const segment = request.segment ?? tables.products.get(productId).brief.audiences?.[0]?.id ?? "enterprise";
     const overwriteExisting = Boolean(request.overwriteExisting);
@@ -421,6 +422,7 @@ module impl {
 
     return workspace.store.transaction(() => {
       const txTables = workspace.tables(productId);
+      requireOwnWork(txTables, "enriches its leads");
       requireThat(active(txTables, productId), "Project is on hold");
       const companyFenced = employerSiteStopped(txTables, "https://" + domain);
       const companyExcluded = briefExcludesDomain(txTables, productId, domain);

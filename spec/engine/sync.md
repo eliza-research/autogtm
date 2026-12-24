@@ -61,6 +61,7 @@ wins. An opportunity, a site audit or a demand check is taken whole from one sid
 Two different people saved under the same ID are not mixed: the sending copy's is kept and the other is
 reported. A record removed on either side is removed on both, together with the follow-ups and opportunities
 of a removed person, so a forgotten person does not come back, and their ID is not used again in the project.
+Forgetting someone also erases their inbox threads.
 Someone forgotten only in another project stays in this one, opted out. A person with an unresolved delivery
 is forgotten once the delivery is reconciled. What both sides last agreed on is trusted only when the shared
 copy still descends from it. Otherwise a joined copy removes nothing, and the sending copy stops and asks.
@@ -104,7 +105,10 @@ Check lawAnotherCopyCannotLiftAStop(otherCopy of boolean, agreed of boolean) whe
 The computer that shared a project is its sending copy. A joined copy may change contacts, prospects and sales
 records, add new evidence and suggest drafts. It cannot approve or send, record permission to contact someone,
 prepare a campaign, submit an application, spend credits, record copy results, connect an account, or change
-the brief or the limits. Leaving does not change that. The sending copy accepts only those records and drafts
+the brief or the limits. It cannot record a sent message, a reply or a bounce, plan company waves, enrich leads,
+add signals or domain checks, or queue content either, because the others would not receive them. It can always
+record that someone asked to stop. A shared project is not exported or sealed as a second copy, which could send
+the same messages again. Leaving does not change that. The sending copy accepts only those records and drafts
 from the others, checks every suggested draft as if it were written there, and never accepts an approval or a
 change to the permission it recorded. A draft it refuses stays with the copy that suggested it, with the
 reason. Before a shared project sends, it must have received the latest opt-outs within ten minutes.
@@ -113,6 +117,7 @@ Sending belongs to one database file. The shared copy is marked before each send
 moved or restored file therefore stops at its next sync and changes nothing. The computer with the owner code can
 choose to send from the file it has: it first takes the newer deliveries, applications, social touches and spending
 from the shared copy, marks a claimed one as uncertain and turns an approval it did not make back into a suggestion.
+When no sending copy has written since the file last synced, the file's own newer changes stay.
 What was sent while the server could not be reached is not in the shared copy, so the operator checks sent mail first.
 
 ```rules

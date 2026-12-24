@@ -191,7 +191,7 @@ module impl {
     const present = new Set(here.map(address));
     const erased = w.store.db.prepare("SELECT 1 FROM events WHERE scope=? AND collection=? AND key=? LIMIT 1");
     const merge = (base: readonly Row[]) => mergeCopies(sender, base, here, offered,
-      recover ? { ahead: agreed.trusted, known: at => present.has(address(at)) || !erased.get(productId, at[1], at[2]) } : undefined);
+      recover ? { ahead: agreed.trusted && agreed.stamp !== there.stamp, known: at => present.has(address(at)) || !erased.get(productId, at[1], at[2]) } : undefined);
     let plan = merge(agreed.rows);
     if (choice === "keep" && plan.removals.length) {
       const tables = w.tables(productId);

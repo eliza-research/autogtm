@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Prepare campaign drafts"
 module impl {
   import { Schema as S } from "effect";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import { address, block, canonical, day, employerSiteStopped, isSuppressed } from "./contacts.vibe";
   import { resolveProductBrowserProfile } from "./cua-runner.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -267,6 +267,7 @@ module impl {
 
     return workspace.store.transaction(() => {
       const tables = workspace.tables(productId);
+      requireOwnWork(tables, "plans its company waves");
       requireThat(active(tables, productId) && !prospectingEnabled(tables),
         "Use an active project without a reviewed prospecting pipeline");
       const now = workspace.now();
@@ -508,7 +509,7 @@ module impl {
         continue;
       }
 
-      if (!nextSlot || wave.productId !== productId || !isCurrentWave(workspace, wave, recipients)) continue;
+      if (!nextSlot || tables.sendsElsewhere() || wave.productId !== productId || !isCurrentWave(workspace, wave, recipients)) continue;
 
       const isKissFollowUp = (wave.cadenceMode ?? "single_touch") === "kiss_3touch" && nextSlot.status === "sent";
       if (isKissFollowUp) {
@@ -676,6 +677,7 @@ module impl {
     const domain = normalizeDomainValue(input.companyDomain);
     requireThat(domain, "Provide a valid company domain");
     return atomically(workspace, () => {
+      requireOwnWork(workspace.tables(productId), "records its messages");
       const now = workspace.now();
       const wavesCol = waveCollection(workspace, productId);
       const warmsCol = warmCollection(workspace, productId);
@@ -763,6 +765,7 @@ module impl {
     const domain = normalizeDomainValue(input.companyDomain);
     requireThat(domain, "Provide a valid company domain");
     return atomically(workspace, () => {
+      requireOwnWork(workspace.tables(productId), "records its messages");
       const now = workspace.now();
       const wavesCol = waveCollection(workspace, productId);
       const wave = wavesCol.get(domain);
@@ -871,6 +874,7 @@ module impl {
       requireThat(wave.productId === productId && targetSlot, "Unknown wave slot for this project");
 
       const isStop = input.event === "stop" || input.event === "unsubscribe" || input.event === "decline" || input.event === "minor";
+      if (!isStop) requireOwnWork(tables, "records its replies and bounces");
       const isBounce = input.event === "bounce";
       const nextCompanyStatus: CompanyWaveStatus = isStop || wave.status === "fenced_stopped" ? "fenced_stopped" :
         isBounce || wave.status === "fenced_bounced" ? "fenced_bounced" : "paused_replied";

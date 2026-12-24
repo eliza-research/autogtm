@@ -8,6 +8,7 @@ module impl {
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import {
     exportSharedState,
+    requireUnshared,
     importSharedState,
     sharedStateExportSchema,
     type SharedStateSnapshot,
@@ -456,6 +457,7 @@ module impl {
     }
     if (input.op === "seal") {
       assertNonPersonalProjectId(input.projectId);
+      requireUnshared(workspace, input.projectId);
       const snapshot = exportSharedState(workspace, [input.projectId]);
       return sealCloudSyncSnapshot(snapshot, {
         projectId: input.projectId,

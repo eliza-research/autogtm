@@ -15,6 +15,7 @@ module impl {
   import { companyWaveSchema, isCompanyExternallySuppressed, warmTouchSchema } from "./company-waves.vibe";
   import { cuaNextActionRecordSchema } from "./cua-next-action.vibe";
   import { signalRecordSchema } from "./gojiberry-signals.vibe";
+  import { forgetInboxTriage } from "./inbox-triage.vibe";
   import { forgetPixelEvents } from "./pixel-intent.vibe";
   import { enrichedLeadSchema, profilesOf } from "./waterfall-enrich.vibe";
   import { forgetCoverage } from "./coverage.vibe";
@@ -93,6 +94,7 @@ module impl {
         actions.erase(row.actionId, at);
       }
     }
+    forgetInboxTriage(store, tables, productId, keys, at);
     const repeats = forgetPixelEvents(store, productId, contact.id, actionIds, at);
     const signals = store.collection(productId, "gojiberry-signal", signalRecordSchema);
     for (const row of signals.list()) {
@@ -438,6 +440,7 @@ module impl {
               forgetMetaTriage(this, productId, { id: contactId, profiles: network }, actionIds, at);
               forgetActions(tables, productId, contactId, related, at);
               forgetNetworkContact(this, productId, contactId, at);
+              forgetInboxTriage(this.store, tables, productId, linkedKeys(tables, network), at);
               forgetInstantReplies(tables, at);
               this.purge(at);
               return result;

@@ -143,7 +143,7 @@ module impl {
       } else if (kind !== "kept") {
         const suggested = kind === "draft" && prior === undefined && phaseOf(own ?? offered ?? null) === "Draft";
         if (sender) {
-          if (own !== undefined) plan.upload.push(at);
+          if (own !== undefined) settle(at, own, own);
           else if (suggested) plan.drafts.push(at);
         } else if (offered !== undefined) settle(at, offered, own);
         else if (prior !== undefined) plan.removals.push(at);

@@ -224,6 +224,9 @@ module t {
     expect(mergeCopies(true, [company("a"), company("b")], [company("a"), company("c")], [company("b"), company("d"), later]))
       .toMatchObject({ removals: [company("a")], writes: [company("d")], upload: [company("c"), company("d"), later] });
     expect(mergeCopies(true, [], [company("a")], [company("b")])).toMatchObject({ removals: [], writes: [company("b")] });
+    const reply = (text: string): Row => ["project", "reply", "r", { text }];
+    expect(mergeCopies(true, [reply("old")], [reply("new")], [reply("old")])).toMatchObject({ writes: [], upload: [reply("new")] });
+    expect(mergeCopies(false, [reply("old")], [reply("old")], [reply("new")])).toMatchObject({ writes: [reply("new")], upload: [reply("new")] });
     const stop = (value: Row[3]): Row => ["workspace", "suppression", "k", value];
     expect(mergeCopies(false, [stop({ at: 1, reason: "stop" })], [stop({ at: 5, reason: "minor" })], [stop({ at: 1, reason: "stop", personalOnly: true })]).writes)
       .toEqual([stop({ at: 1, reason: "minor" })]);

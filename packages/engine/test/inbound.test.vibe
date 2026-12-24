@@ -333,6 +333,84 @@ module t {
   });
 
   export const __loaded = true;
+
+  const quoted = "On Tue, Dec 8, 2026 at 9:14 AM Sam Reed <sam@outbound.example> wrote:\n> Hi Dana,\n> Are you free this week?\n> Reply STOP to opt out";
+  const footers = [
+    "This message is confidential. If you are not the intended recipient, please delete this email.",
+    "If you have received this email in error, please notify\nthe sender and delete this email from your system.",
+  ];
+  const guarded: [Kind, string[]][] = [
+    ["stop", ["STOP", "Unsubscribe", "Remove me", "Please remove from your list - we already have a supplier.", "Please remove from your list because I never signed up.",
+      "It was lovely to meet you but I would like to be removed from your list.", "Tom no longer works here and should be removed from your list.",
+      "You must have us removed from your mailing list by Friday.", "Do not email me, this message is confidential.", "Please stop emailing me. I never registered for this.",
+      "Quit", "Cancel", "Ok, stop", "You did not take me off your list. Third time asking.", "If you do not remove me I will complain", "Why have you not removed my name from the mailing list?",
+      "I was not removed when I asked to unsubscribe", "Please never write again."]],
+    ["minor", ["I'm 15", "I'll turn 17 in the summer.", "I'll turn 16 at the end of the month, is that ok?", "16 almost 17", "me and my sister are turning 16",
+      "Is there a spot for a 16 year old rapper?", "My grandson is 14 years old and this is his phone", "My son was born in 2011. This is his phone.",
+      "we are aged 13 to 18", "I'll be 18 in under 18 months"]],
+    ["decline", ["Not interested", "No thanks", "Not a fit for us"]],
+    ["report", ["I will report you to the FTC"]],
+  ];
+  test.each(guarded.flatMap(([kind, wordings]) => wordings.map(wording => [kind, wording] as const)))(
+    "keeps %s for %j in every layout", (kind, wording) => {
+      for (const opening of ["", "Hi Sam,\n\n"]) for (const signature of ["", "\n\nDana Cole", "\nWill Parker", "\n\nThanks,\nDana\nThe Flower Shop", "\n\nSent from my iPhone"]) {
+        const reply = opening + wording + signature;
+        for (const channel of ["email", "sms", "linkedin"]) expect(classifyReply({ channel, text: reply }), reply).toBe(kind);
+        for (const text of [reply, ...footers.map(footer => reply + "\n\n" + footer)]) for (const mail of [text, text + "\n\n" + quoted, quoted + "\n\n" + text]) {
+          expect(classifyReply({ channel: "email", text: mail }), mail).toBe(kind);
+        }
+      }
+    });
+
+  test("reads the person and not the confidentiality notice below them", () => {
+    for (const footer of footers) {
+      for (const [kind, text] of [["positive", "Yes, let's talk Thursday.\n\nDana Reyes"], ["neutral", "Can you do Friday?"], ["decline", "No."], ["report", "Blocked."], ["stop", "Hi Sam,\n\nGo away\n\nDana"], ["stop", "Kindly refrain from emailing"],
+        ["stop", "Dana\n\n" + quoted + "\n\nSTOP"]] as const) expect(classifyReply({ channel: "email", text: text + "\n\n" + footer }), text).toBe(kind);
+    }
+    for (const text of ["I'm not the intended recipient, please delete this email from your system", "If you added me by mistake, please remove this email from your list",
+      "This email needs to be removed from your list\n\nMaria Lopez\nAcme Ltd\n\nCONFIDENTIALITY NOTICE: If you are not the intended recipient, please delete this email.",
+      "This email is confidential. If you are not the intended recipient, please delete this email.\nBlocked.",
+      "Please delete this email\n\nIf you are not the intended recipient, please contact the sender by reply email and destroy all copies.",
+      "I said stop\n\nIf you have received this email in error please notify us immediately and delete this email from your system.",
+      ...["Remove this email.", "Delete this email now!!", "Erase this email from your records please", "Is this a joke? Delete this email.", "Wrong person. Delete this email.",
+        "Please delete this email from your system."].flatMap(own => footers.flatMap(footer => [own + "\n\n" + footer, footer + "\n\n" + own, own + "\n" + footer, own + " " + footer])),
+      "If you are not the intended recipient please delete this email\nSTOP",
+      "This email is confidential. If you are not the intended recipient, please notify the sender and delete this email\nPlease unsubscribe me from these emails",
+      "If you have received this message in error, please delete this message and stop emailing me",
+      "This message may contain confidential information\nPlease remove this email address from your mailing list\nJane"]) expect(classifyReply({ channel: "email", text }), text).toBe("stop");
+    expect(classifyReply({ channel: "email", text: "This message may contain confidential information\nHe is only 12 years old, please ask his mother" })).toBe("minor");
+    expect(classifyReply({ channel: "email", text: "This email is confidential and may be privileged\nNo thanks, we already have a supplier" })).toBe("decline");
+  });
+
+  test.each(["Glad you did not take me off the list", "You haven't removed me from the speaker lineup", "I hope you did not take me off your list",
+    "Please make sure I don't get removed from the list, I want these.", "My son is turning 5 this week", "Our studio is turning 10 in May",
+    "Don't take me off the list", "Do not remove me from the list", "I'm not sure why you removed me from your list, add me back", "If you have not removed me from your list yet, I'm still open to a call.",
+    "Not sure why I'm not getting your emails. Can you check you haven't removed me from your list?", "Why did you never write again? I was waiting for the details.",
+    "You still have not removed our business from the list of closed venues on your website. We are open.", "Why did you not take me as a client last year? What changed?"])(
+    "leaves %j neutral", text => { expect(classifyReply({ channel: "email", text })).toBe("neutral"); });
+
+  test.each(["Our talent agency is 12 years old. Yes, let's talk", "Yes, our company is 12 years old thanks for asking", "This is his number. His rate is 15 an hour. Let's talk",
+    "This is my husband's phone. Our son is 7, so evenings work best. Yes, I'm interested", "Our agency is 9 going on 10, so yes we know the market. Tell me more.",
+    "My daughter is 6 going on 16, so I'd love to hear more about the family plan.", "I own two restaurants, both turning 10 this year. Tell me more.",
+    "I thought you'd never write again! Tell me more.", "Me and my wife are going on 12 August. Can we talk before then?",
+    "Works for me, let's do\nStart: 2pm\nEnd: 3pm\n\nThis email and any attachments are confidential and intended solely for the addressee.",
+    "Works for me, call me Thursday.\n\nJane\n\nOn Mon, Jan 5, 2026 at 9:00 AM Sam <sam@x.example> wrote:\n> Hi Jane,\n> We can help with your site. If you would rather not hear from me just reply\nSTOP.\n", "It's 9 almost 10 here, let's talk tomorrow",
+    "The old reviews were not removed after we asked Google. Can we talk?", "I didn't know you took me off your mailing list, yes sign me up again"])(
+    "keeps %j positive", text => { expect(classifyReply({ channel: "email", text })).toBe("positive"); });
+
+  test("reads a stop command in its own paragraph whatever stands above it", () => {
+    for (const text of ["Sure\n\nstop", "Interested\n\nSTOP", "Sure\n\nPlease unsubscribe", "What is this?\n\nquit\n\nDana"]) {
+      for (const mail of [text, ...footers.map(footer => text + "\n\n" + footer)]) expect(classifyReply({ channel: "email", text: mail }), mail).toBe("stop");
+    }
+    for (const text of ["How do I\n\ncancel?", "Will it ever\n\nstop?"]) expect(classifyReply({ channel: "email", text }), text).toBe("neutral");
+    expect(classifyReply({ channel: "email", text: "Yes, booked.\n\nReschedule\nCancel" })).toBe("positive");
+  });
+
+  test("does not read history or a list footer as the person's request", () => {
+    const yes = "Yes, sounds good.\n\n-- \nBob Smith\nAcme\n\n" + quoted + "\n\n_______________________________________________\nTeam mailing list\nTo unsubscribe send an email to team-leave@acme.example";
+    const history = "Yes, sounds good.\n\nFrom: Ana Reed <ana@northwind.example>\nSent: Tuesday, December 1, 2026 9:00 AM\nTo: Bob <bob@acme.example>\nSubject: Re: demo\n\n> How much is it?\n\nStop";
+    for (const text of [yes, history]) expect(classifyReply({ channel: "email", text }), text).toBe("positive");
+  });
 }
 
 import { __loaded } from t;

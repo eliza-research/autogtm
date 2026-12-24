@@ -14,6 +14,10 @@ for the folder structure and commands.
 
 The engineering procedure below applies when changing AutoGTM itself.
 
+Run AutoGTM development servers, builds, tests, proofs and QA locally. Keep
+Vibestack remote disabled for this repository across all worktrees. Use
+`vibestack-remote status` to verify and `vibestack-remote disable` if enabled.
+
 <!-- vibestack:start -->
 # Operating procedure for agents
 

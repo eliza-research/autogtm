@@ -341,8 +341,7 @@ export function MetaTriageSection({
 
       {filtered.length === 0 ? (
         <div className="rounded-panel border border-border bg-card p-6 text-center text-xs text-muted-foreground shadow-sm">
-          No inbound triage items in this view. Ingest observations via{" "}
-          <span className="font-mono text-foreground">meta-network triage-ingest</span> to review drafted 1-tap replies here.
+          No inbound triage items in this view. Draft replies will appear here for review.
         </div>
       ) : (
         <div className="space-y-3">

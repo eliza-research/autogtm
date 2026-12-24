@@ -1,7 +1,9 @@
 import { type ManagedRuntime } from "effect";
 import { useState } from "react";
+import { loadDemo } from "virtual:console-mode";
 import { type Machine } from "../../gen/app.effect.vibe";
-import { App } from "../App.tsx";
+import { ready } from "../../gen/app.react.ts";
+import type { App } from "../App.tsx";
 import { OperatorConsole } from "./OperatorConsole.tsx";
 import {
   type ConsoleBootstrap,
@@ -19,6 +21,7 @@ export interface ConsoleRootProps {
   bootError: string | null;
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
 export function ConsoleRoot({
   runtime,
   client,
@@ -27,48 +30,63 @@ export function ConsoleRoot({
   initialPlaybooks,
   bootError,
 }: ConsoleRootProps) {
-  const [consoleTitle, setConsoleTitle] = useState<string | null>(null);
+  const [demo, setDemo] = useState<{ title: string; App: typeof App } | null>(null);
+  const [demoError, setDemoError] = useState(false);
+  const openDemo = async () => {
+    const title = document.title;
+    setDemoError(false);
+    try {
+      const sample = await loadDemo();
+      await sample.restore(runtime);
+      await ready(runtime);
+      setDemo({ title, App: sample.App });
+    } catch {
+      document.title = title;
+      setDemoError(true);
+    }
+  };
 
-  if (!initialBootstrap) {
+  if (!initialBootstrap || bootError) {
     return (
-      <div>
-        {bootError ? (
-          <div role="alert" className="border-b border-destructive bg-destructive-wash px-4 py-2 text-xs text-destructive">
-            Local SQLite console unavailable ({bootError}). Falling back to built-in static demo fixtures (0 live sends).
-          </div>
-        ) : null}
-        <App runtime={runtime} />
-      </div>
+      <main className="mx-auto max-w-lg space-y-4 px-4 py-12">
+        <h1 className="text-xl font-semibold">Couldn’t open the workspace</h1>
+        <p role="alert" className="text-sm text-destructive wrap-anywhere">{bootError ?? "The local ledger is unavailable."}</p>
+        <button type="button" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"
+          onClick={() => window.location.reload()} className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground">
+          Try again
+        </button>
+      </main>
     );
   }
 
   return (
     <>
-      <div hidden={consoleTitle !== null}>
+      <div hidden={demo !== null}>
+        {demoError ? <p role="alert">Couldn’t open the demo. Your workspace is still open.</p> : null}
         <OperatorConsole
           initialBootstrap={initialBootstrap}
           initialProduct={initialProduct}
           initialPlaybooks={initialPlaybooks}
           client={client}
-          onShowDemo={() => setConsoleTitle(document.title)}
+          onShowDemo={() => void openDemo()}
         />
       </div>
-      {consoleTitle !== null ? (
+      {demo ? (
         <div>
           <div className="flex items-center justify-between border-b border-border bg-card px-4 py-2 text-xs">
             <span className="font-medium text-muted-foreground">Static demo showcase active (built-in fixture figures only — not your SQLite ledger)</span>
             <button
               type="button"
               onClick={() => {
-                document.title = consoleTitle;
-                setConsoleTitle(null);
+                document.title = demo.title;
+                setDemo(null);
               }}
               className="rounded-md bg-primary px-3 py-1 font-semibold text-primary-foreground"
             >
               Return to Operator Console
             </button>
           </div>
-          <App runtime={runtime} />
+          <demo.App runtime={runtime} />
         </div>
       ) : null}
     </>

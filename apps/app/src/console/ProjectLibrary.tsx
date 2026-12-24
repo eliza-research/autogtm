@@ -8,6 +8,29 @@ const link = (product: string) => "?library=" + encodeURIComponent(product);
 const control = "rounded-md border border-input bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-50";
 const binding = { "data-story": 'spec/app/index.md, "Story: Browse the workspace"', "data-quint": "open" };
 
+export function OpeningHq({ projects, product }: { projects: readonly Project[]; product?: string }) {
+  const name = projects.find(project => project.product === product)?.name ?? product;
+  return (
+    <main data-hq-shell="" className="min-h-dvh bg-background px-5 py-12 text-foreground">
+      <section className="mx-auto max-w-xl">
+        <h1 className="text-2xl font-semibold tracking-tight">AutoGTM HQ</h1>
+        <p role="status" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <span aria-hidden="true" className="size-4 rounded-full border-2 border-current border-t-transparent motion-safe:animate-spin" />
+          {name ? `Loading ${name} activity and approvals…` : "Checking the workspace and its audit history…"}
+        </p>
+        <a className="mt-8 block border-b border-border pb-3 text-sm font-medium hover:underline" href="?library"
+          data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="home">Browse the project library ↗</a>
+        {projects.map(project => (
+          <a key={project.product} {...binding} href={link(project.product)}
+            className="flex justify-between border-b border-border py-3 text-sm hover:underline">
+            {project.name}<span className="tabular-nums text-muted-foreground">{count(project.total)} items</span>
+          </a>
+        ))}
+      </section>
+    </main>
+  );
+}
+
 function Portfolio({ projects }: { projects: readonly Project[] }) {
   return (
     <section className="mx-auto max-w-6xl px-5 py-12">

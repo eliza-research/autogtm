@@ -610,6 +610,7 @@ function CuaStagedOutcomesSection({ actions }: { actions: GojiberryCuaAction[] }
   );
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
 export function GojiberryPipelinePanel({
   snapshot,
   reviewer,
@@ -660,7 +661,7 @@ export function GojiberryPipelinePanel({
         </div>
 
         <div className="rounded-panel border border-border bg-card p-3.5 shadow-sm">
-          <div className="text-xs font-medium text-muted-foreground">Pending Approvals (Simulation)</div>
+          <div className="text-xs font-medium text-muted-foreground">Pending Approvals</div>
           <div className="mt-1 flex items-baseline justify-between gap-2">
             <span className="font-mono text-lg font-bold text-foreground">{pendingApprovals}</span>
             <span className="rounded-full border border-ok/30 bg-ok-wash px-2 py-0.5 font-mono text-xs font-semibold text-ok">

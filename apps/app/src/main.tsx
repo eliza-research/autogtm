@@ -4,15 +4,13 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { consoleEnabled } from "virtual:console-mode";
+import { consoleEnabled, loadDemo } from "virtual:console-mode";
 import { ready } from "../gen/app.react.ts";
-import { App } from "./App.tsx";
 import { view } from "./browse.vibe";
 import { createHttpConsoleClient } from "./console/client.ts";
 import { ConsoleRoot } from "./console/ConsoleRoot.tsx";
-import { libraryPage, libraryProjects } from "./console/library.ts";
-import { ProjectLibrary } from "./console/ProjectLibrary.tsx";
-import { restore } from "./page.ts";
+import { type Project, libraryPage, libraryProjects } from "./console/library.ts";
+import { OpeningHq, ProjectLibrary } from "./console/ProjectLibrary.tsx";
 import "./main.css";
 
 const container = document.getElementById("root");
@@ -50,12 +48,26 @@ async function renderConsole(runtime: Viewer) {
   let initialProduct = null;
   let initialPlaybooks = null;
   let bootError: string | null = null;
+  let projects: readonly Project[] = [];
+  let product: string | undefined;
+  const progress = () => {
+    if (runtime === latest && !showing && !bootError) root.render(<OpeningHq projects={projects} product={product} />);
+  };
+  progress();
+  if (hq !== null && !showing) {
+    void libraryProjects().then(results => {
+      projects = results;
+      progress();
+    }).catch(() => undefined);
+  }
   try {
     initialBootstrap = await client.loadBootstrap();
     const first = hq && initialBootstrap.portfolio.rows.some(row => row.product === hq) ? hq : initialBootstrap.defaultProductId;
     if (first) {
+      product = first;
+      progress();
       initialProduct = await client.loadProduct(first);
-      if (initialBootstrap.mode.simulated === initialProduct.mode.simulated && initialProduct.gojiberry && client.loadPlaybooks) {
+      if (initialBootstrap.mode.simulated && initialProduct.mode.simulated && initialProduct.gojiberry && client.loadPlaybooks) {
         initialPlaybooks = await client.loadPlaybooks().catch(() => null);
       }
     }
@@ -87,9 +99,10 @@ async function renderConsole(runtime: Viewer) {
 }
 
 async function show(runtime: Viewer) {
+  if (consoleEnabled) return renderConsole(runtime);
+  const { App, restore } = await loadDemo();
   await restore(runtime);
   await ready(runtime);
-  if (consoleEnabled) return renderConsole(runtime);
   if (runtime !== latest) return runtime.dispose();
   // eslint-disable-next-line @eslint-react/dom-no-flush-sync -- the previous runtime is disposed only once no mounted component holds it
   flushSync(() => root.render(<StrictMode><App runtime={runtime} /></StrictMode>));

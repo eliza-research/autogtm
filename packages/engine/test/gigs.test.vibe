@@ -110,11 +110,13 @@ module t {
     "Once I joined, we've fixed the checkout.", "The app has been repaired by us.", "Clients had their apps upgraded by us.",
     "Over 40 apps restored.", "Sites repaired for fintech startups.", "Hundreds of sites restored.", "Also upgraded dashboards.",
     "Fixed apps for startups.", "Over 40 apps fixed.", "Successfully resolved DNS problems for a clinic.", "My last client had checkout bugs fixed in a day.",
-    "Have fixed carts for ten clients.", "Logos drawn for cafes.", "Last year negotiated dashboards for clients.",
+    "Have fixed carts for ten clients.", "Dozens of apps customized last year.", "Also customized dashboards.", "Clients had apps rewritten.",
+    "Over 40 apps supervised.", "Clients had apps reviewed.", "Sites repaired.", "Sites customized.", "Logos drawn for cafes.", "Last year negotiated dashboards for clients.",
   ];
   const offers = [
     "Branding, marketing copy and video editing.", "I will be designing the logo first.",
-    "Every bug will be fixed by us within 24 hours.", "Your files are reviewed by our team.", "2 concepts drafted in 3 days.", "Concepts drawn for you from your brief.",
+    "Every bug will be fixed by us within 24 hours.", "Your files are reviewed by our team.", "2 concepts drafted in 3 days.", "Concepts drawn for you from your brief.", "5+ pages rewritten in your brand voice.", "10+ icons drawn for your app.",
+    "Also printed copies on request.", "Already printed labels can be scanned.", "If you had a logo drawn before, send it to me.", "Bugs fixed.", "Your customers had trouble with customized orders.",
     "Thanks!", "You get three logo concepts and the source files.", "I will deliver in 3 days.", "I will deliver the same day.",
     "I'll deliver edited video within 48 hours.", "We can write copy for every page.", "You get layered source files with every package.",
     "I can build it on Shopify, Webflow or Framer.", "We would ship it to you within 2 days.", "Expect the first draft within 3 business days.",

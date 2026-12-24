@@ -21,13 +21,20 @@ export function consolePlugin(): Plugin {
     },
     load(source) {
       if (source !== RESOLVED_ID) return undefined;
-      return `export const consoleEnabled = ${active ? "true" : "false"};\nexport default { enabled: ${active ? "true" : "false"} };`;
+      return `export const consoleEnabled = ${active ? "true" : "false"};
+export async function loadDemo() {
+  const [{ App }, { restore }] = await Promise.all([import("/src/App.tsx"), import("/src/page.ts")]);
+  return { App, restore };
+}`;
     },
     configureServer(server) {
       if (!active) return;
       const dbPath = resolveConsoleDbPath(process.env.AUTOGTM_DB);
       const mediaDir = process.env.AUTOGTM_MEDIA_DIR?.trim() || undefined;
       const bridge = createConsoleBridge({ dbPath, mediaDir });
+      server.httpServer?.once("listening", () => {
+        void bridge.getConnections().catch(() => undefined);
+      });
       server.httpServer?.once("close", () => bridge.close());
       server.middlewares.use((req, res, next) => {
         void bridge

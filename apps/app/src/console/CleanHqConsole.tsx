@@ -41,6 +41,16 @@ import {
   sortProductIds,
 } from "./hq-helpers.ts";
 
+function resolveReferenceTime(modeTime: number, detailAsOf: string, portfolioAsOf: string): number {
+  const detailMs = Date.parse(detailAsOf);
+  const portfolioMs = Date.parse(portfolioAsOf);
+  return Math.max(
+    Number.isFinite(modeTime) ? modeTime : 0,
+    Number.isFinite(detailMs) ? detailMs : 0,
+    Number.isFinite(portfolioMs) ? portfolioMs : 0,
+  );
+}
+
 export type HqProduct = ProductDetail & { gojiberry: GojiberrySnapshot };
 
 export interface CleanHqConsoleProps {
@@ -841,7 +851,7 @@ export function CleanHqConsole({
           messages={messages}
           liveActivity={projectLiveActivity}
           liveActivitySummary={liveActivityState.summary}
-          referenceTime={bootstrap.mode.time}
+          referenceTime={resolveReferenceTime(bootstrap.mode.time, detail.asOf, bootstrap.portfolio.asOf)}
           boardActivityItems={boardActivityItems}
           liveActivityLoading={liveActivityState.loading}
           accounts={accounts}

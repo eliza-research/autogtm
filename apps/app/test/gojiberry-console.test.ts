@@ -777,6 +777,34 @@ describe("Gojiberry v2 operator console bridge", () => {
       snapshot,
     );
     expect(conflicting.map(c => [c.status, c.approvalItem])).toEqual([["held", null], ["held", null]]);
+
+    const subjectCut = buildPostDeskCuts([], {
+      ...snapshot,
+      contentQueue: snapshot.contentQueue.map(item => ({
+        ...item,
+        subject: "Launch Cut Override Subject",
+        mediaPath: "media/real-launch-cut.mp4",
+      })),
+      approvalQueue: snapshot.approvalQueue.map(item => ({
+        ...item,
+        title: "Launch Cut Override Subject",
+      })),
+      cuaActions: [
+        {
+          ...action,
+          actionId: "cua-subject-match",
+          subject: "Launch Cut Override Subject",
+          exactCopy: snapshot.contentQueue[0]?.body ?? "",
+          status: "staged_ready_for_click",
+          mediaPath: "media/real-launch-cut.mp4",
+        },
+      ],
+    });
+    expect(subjectCut.find(c => c.id === "content:ap-viral-cut")).toMatchObject({
+      title: "Launch Cut Override Subject",
+      status: "staged",
+      cuaAction: { actionId: "cua-subject-match" },
+    });
   });
 
   it("manages cross-platform Replies & Triage over GET/POST /api/console/triage with dedup, STOP hints, and secret rejection", async () => {

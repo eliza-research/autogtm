@@ -2039,3 +2039,159 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
   await page.getByRole("button", { name: "Copy", exact: true }).first().click();
   expect(clipboard.mock.lastCall?.[0]).toBe("pnpm -s gtm --live --db '/Users/nubs/.autogtm/live.sqlite' mcp");
 });
+
+// spec/app/index.md, "Story: Browse the workspace"
+it("renders accurate per-channel sync ages in --live mode when bootstrap.mode.time is 0 and channels are stale", async () => {
+  const fixtures = makeCleanHqFixtures();
+  const alphaBase = fixtures.details["alpha-phone"];
+  if (!alphaBase?.gojiberry) throw new Error("Missing alpha-phone fixture");
+
+  const nowMs = Date.UTC(2026, 11, 24, 12, 0, 0);
+  const nowIso = new Date(nowMs).toISOString();
+  const liveModeZeroTime = { simulated: false, principal: "live", time: 0 };
+
+  const staleItems: LiveActivityItem[] = [
+    {
+      id: "act-gh-10m",
+      projectId: "alpha-phone",
+      channel: "github",
+      accountLabel: "GitHub · @AlphaPhone",
+      accountType: "social",
+      direction: "inbound",
+      status: "received",
+      externalKey: "gh:10m-ago",
+      fromAddr: "@contributor",
+      toAddr: null,
+      subject: "PR #12 review",
+      bodyPreview: "Looks good to merge.",
+      permalink: null,
+      metrics: null,
+      occurredAt: nowMs - 10 * 60_000,
+      syncedAt: nowMs - 10 * 60_000,
+      source: "cli",
+      updatedAt: nowMs - 10 * 60_000,
+    },
+    {
+      id: "act-email-8h",
+      projectId: "alpha-phone",
+      channel: "email",
+      accountLabel: "Personal Gmail · nubsontopgang@gmail.com",
+      accountType: "personal_gmail",
+      direction: "inbound",
+      status: "received",
+      externalKey: "gmail:8h-ago",
+      fromAddr: "buyer@fieldops.example",
+      toAddr: "nubsontopgang@gmail.com",
+      subject: "Older pilot email",
+      bodyPreview: "Synced 8 hours ago.",
+      permalink: null,
+      metrics: null,
+      occurredAt: nowMs - 8 * 3_600_000,
+      syncedAt: nowMs - 8 * 3_600_000,
+      source: "chrome-live-sync",
+      updatedAt: nowMs - 8 * 3_600_000,
+    },
+    {
+      id: "act-x-9h",
+      projectId: "alpha-phone",
+      channel: "x",
+      accountLabel: "X · @nubsvault",
+      accountType: "social",
+      direction: "published",
+      status: "published",
+      externalKey: "x:9h-ago",
+      fromAddr: "@nubsvault",
+      toAddr: null,
+      subject: null,
+      bodyPreview: "Older post synced 9 hours ago.",
+      permalink: null,
+      metrics: null,
+      occurredAt: nowMs - 9 * 3_600_000,
+      syncedAt: nowMs - 9 * 3_600_000,
+      source: "chrome-live-sync",
+      updatedAt: nowMs - 9 * 3_600_000,
+    },
+  ];
+
+  const liveDetail: ProductDetail = {
+    ...alphaBase,
+    asOf: nowIso,
+    mode: liveModeZeroTime,
+    gojiberry: {
+      ...alphaBase.gojiberry,
+      signals: [],
+      waves: [],
+      warmTouches: [],
+      contentQueue: [],
+      approvalQueue: [],
+      cuaActions: [],
+      accountRoster: [],
+      triageItems: [],
+      liveActivity: staleItems,
+      hasData: true,
+    },
+  };
+  const liveBootstrap: ConsoleBootstrap = {
+    ...fixtures.bootstrap,
+    mode: liveModeZeroTime,
+    portfolio: { ...fixtures.bootstrap.portfolio, asOf: nowIso },
+  };
+  const client: ConsoleClient = {
+    loadBootstrap: () => Promise.resolve(liveBootstrap),
+    loadProduct: () => Promise.resolve(liveDetail),
+    loadConnections: () => Promise.resolve({ connections: fixtures.bootstrap.connections, suppressions: [] }),
+    approveDraft: () => Promise.reject(new Error("unused")),
+    rejectDraft: () => Promise.reject(new Error("unused")),
+    pauseProduct: () => Promise.reject(new Error("unused")),
+    resumeProduct: () => Promise.reject(new Error("unused")),
+    lockdownWorkspace: () => Promise.reject(new Error("unused")),
+    unlockWorkspace: () => Promise.reject(new Error("unused")),
+    approveMetaTriage: () => Promise.reject(new Error("unused")),
+    dismissMetaTriage: () => Promise.reject(new Error("unused")),
+    generateMetaHandoffLink: () => Promise.reject(new Error("unused")),
+    loadActivity: () =>
+      Promise.resolve({
+        ok: true,
+        simulated: false,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: {
+          ...computeClientActivitySummary(staleItems),
+          staleChannels: [
+            { channel: "email", latestSyncedAt: nowMs - 8 * 3_600_000, ageMs: 8 * 3_600_000, reason: "stale" },
+            { channel: "x", latestSyncedAt: nowMs - 9 * 3_600_000, ageMs: 9 * 3_600_000, reason: "stale" },
+          ],
+        },
+        items: staleItems,
+      }),
+    loadTriage: () =>
+      Promise.resolve({
+        ok: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroSecretsVerified: true,
+        projectId: "alpha-phone",
+        summary: computeClientTriageSummary([]),
+        items: [],
+      }),
+  };
+
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  mounted.push({ container, root });
+  root.render(<OperatorConsole initialBootstrap={liveBootstrap} initialProduct={liveDetail} client={client} />);
+
+  const freshness = page.getByRole("status", { name: "Channel sync freshness" });
+  await expect.element(freshness).toBeVisible();
+  await expect.element(freshness.getByText("10m ago")).toBeVisible();
+  await expect.element(freshness.getByText("8h ago")).toBeVisible();
+  await expect.element(freshness.getByText("9h ago")).toBeVisible();
+  await expect.element(freshness.getByText("Email · X stale")).toBeVisible();
+  expect(freshness.element().textContent).not.toContain("just now");
+});

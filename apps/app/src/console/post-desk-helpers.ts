@@ -154,12 +154,13 @@ function reviewState({ asset, content, approval, action, ambiguous }: CutSources
   if (action && action.status !== "staged_ready_for_click") {
     return { status: "held", statusLabel: "Action on hold · " + action.status.replaceAll("_", " ") };
   }
+  const expectedTitle = content ? (content.subject ?? content.title) : null;
   if ((content && approval && (content.contentFingerprint !== approval.fingerprint ||
-    content.title !== approval.title || content.body !== approval.body)) ||
-    (action && content && (action.exactCopy !== content.body || action.subject !== content.title))) {
+    expectedTitle !== approval.title || content.body !== approval.body)) ||
+    (action && content && (action.exactCopy !== content.body || action.subject !== expectedTitle))) {
     return { status: "held", statusLabel: "Copy changed since review" };
   }
-  if (content?.complianceChecked === false || [content?.title, content?.body, approval?.title, approval?.body,
+  if (content?.complianceChecked === false || [content?.title, content?.subject, content?.body, approval?.title, approval?.body,
     approval?.preview, asset?.description, asset?.firstReplyText, action?.exactCopy, action?.subject]
     .some(value => value && (extractIrStatus(value, null) === "review" || REVIEW_HOLD.test(value)))) {
     return { status: "held", statusLabel: "Compliance review required" };
@@ -181,7 +182,7 @@ function projectCut(sources: CutSources): PostDeskCut {
   const { id, asset, content, approval, action } = sources;
   const rawBody = content?.body ?? approval?.body ?? action?.exactCopy ?? approval?.preview ?? "";
   const { mainPost, firstReply } = splitPostAndFirstReply(rawBody, content?.firstReply ?? asset?.firstReplyText);
-  const title = cleanTitle(content?.title ?? approval?.title ?? asset?.description ?? action?.subject ?? "Video cut");
+  const title = cleanTitle(content?.subject ?? content?.title ?? approval?.title ?? asset?.description ?? action?.subject ?? "Video cut");
   const channel = content?.channel ?? approval?.channel ?? action?.platform;
   const review = reviewState(sources);
   return {
@@ -247,6 +248,8 @@ export function buildPostDeskCuts(
     }
     const postId = cut.content?.id ?? cut.approval?.id;
     if (postId) names.add(postId + ".mp4");
+    const contentFile = pathBasename(cut.content?.mediaPath);
+    if (contentFile) names.add(contentFile);
     for (const name of names) {
       const matches = byFile.get(name) ?? new Set<CutSources>();
       matches.add(cut);

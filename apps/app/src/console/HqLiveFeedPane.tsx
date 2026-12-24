@@ -78,11 +78,11 @@ function mapRosterPlatformToChannel(platform: string): ActivityChannel | null {
   return null;
 }
 
-function formatSyncAge(syncedAt: number | null, referenceNow: number): string {
-  if (!syncedAt || syncedAt <= 0) return "not synced";
-  const ageMs = Math.max(0, referenceNow - syncedAt);
-  if (ageMs < 60_000) return "just now";
-  const mins = Math.floor(ageMs / 60_000);
+function formatSyncAgeMs(ageMs: number | null): string {
+  if (ageMs === null) return "not synced";
+  const clamped = Math.max(0, ageMs);
+  if (clamped < 60_000) return "just now";
+  const mins = Math.floor(clamped / 60_000);
   if (mins < 60) return `${mins}m ago`;
   const hours = Math.floor(mins / 60);
   if (hours < 48) return `${hours}h ago`;
@@ -114,7 +114,14 @@ export function LiveFeedFreshnessStrip({
     }
     if (item.syncedAt > maxSynced) maxSynced = item.syncedAt;
   }
-  const referenceNow = Math.max(referenceTime, maxSynced);
+  let serverReferenceNow = 0;
+  for (const entry of summary?.staleChannels ?? []) {
+    if (entry.latestSyncedAt !== null && entry.ageMs !== null) {
+      const inferredNow = entry.latestSyncedAt + entry.ageMs;
+      if (inferredNow > serverReferenceNow) serverReferenceNow = inferredNow;
+    }
+  }
+  const referenceNow = Math.max(referenceTime, serverReferenceNow, maxSynced);
 
   const boundChannels = new Set<ActivityChannel>();
   for (const account of accounts) {
@@ -144,7 +151,10 @@ export function LiveFeedFreshnessStrip({
     const syncedAt = latestByChannel[ch] ?? null;
     const serverStale = staleMap.get(ch);
     const hasAccount = boundChannels.has(ch);
-    const ageMs = syncedAt !== null ? Math.max(0, referenceNow - syncedAt) : null;
+    const ageMs =
+      syncedAt !== null
+        ? Math.max(0, referenceNow - syncedAt, serverStale?.ageMs ?? 0)
+        : null;
     const stale =
       Boolean(serverStale) ||
       (syncedAt !== null && ageMs !== null && ageMs > STALE_CHANNEL_THRESHOLD_MS) ||
@@ -153,7 +163,7 @@ export function LiveFeedFreshnessStrip({
       channel: ch,
       label: formatChannelName(ch),
       syncedAt,
-      ageLabel: formatSyncAge(syncedAt, referenceNow),
+      ageLabel: formatSyncAgeMs(ageMs),
       stale,
       reason: syncedAt === null ? "not synced" : "stale",
     };

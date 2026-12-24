@@ -1,0 +1,93 @@
+// spec/engine/sync.md, "The server never sees the project"
+module impl {
+  import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
+  import { closeSync, constants, existsSync, fsyncSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
+  import { join } from "node:path";
+  import { gunzipSync, gzipSync } from "node:zlib";
+  import { Schema as S } from "effect";
+  import { serverAllowed } from "../gen/engine__sync.ts";
+  import { parse, requireThat } from "./ledger.vibe";
+  import { privateJson } from "./private-input.vibe";
+  import { dataHome } from "./project.vibe";
+
+  export const defaultServer = "https://autogtm.xyz";
+  export const cloudId = S.String.check(S.isPattern(/^[a-f0-9]{32}$/u));
+  export const secretKey = S.String.check(S.isPattern(/^gtm_[a-f0-9]{64}$/u));
+  const ownerCode = S.String.check(S.isPattern(/^own_[a-f0-9]{64}$/u));
+  const access = S.Struct({
+    server: S.NonEmptyString, key: secretKey, owner: S.optionalKey(ownerCode), next: S.optionalKey(secretKey),
+  });
+  export type Access = typeof access.Type;
+
+  const mark = Buffer.from("AUTOGTM1");
+  const unpackedLimit = 512 * 1024 * 1024;
+
+  export const newId = () => randomBytes(16).toString("hex");
+  export const newKey = () => "gtm_" + randomBytes(32).toString("hex");
+  export const newOwner = () => "own_" + randomBytes(32).toString("hex");
+
+  export function serverOrigin(value: string) {
+    const url = URL.parse(value);
+    requireThat(url && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash &&
+      serverAllowed(url.protocol === "https:", url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)),
+    "Use the server's HTTPS address, such as https://autogtm.xyz");
+    return url.origin;
+  }
+
+  const derived = (secret: string, purpose: string) =>
+    Buffer.from(hkdfSync("sha256", Buffer.from(secret.slice(4), "hex"), Buffer.alloc(0), "autogtm-sync 1 " + purpose, 32));
+
+  export const proof = (secret: string, server: string, id: string) =>
+    derived(secret, ["proof", serverOrigin(server), id].join(" ")).toString("hex");
+  export const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+
+  export function seal(key: string, id: string, value: unknown) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", derived(key, "contents " + id), nonce);
+    cipher.setAAD(Buffer.concat([mark, Buffer.from(id)]));
+    const body = Buffer.concat([cipher.update(gzipSync(JSON.stringify(value))), cipher.final()]);
+    return Buffer.concat([mark, nonce, body, cipher.getAuthTag()]);
+  }
+
+  export function open(key: string, id: string, bytes: Buffer): unknown {
+    requireThat(bytes.length > mark.length + 28 && bytes.subarray(0, mark.length).equals(mark),
+      "This shared copy was made by a different version of AutoGTM. Update AutoGTM, then sync again");
+    const nonce = bytes.subarray(mark.length, mark.length + 12);
+    const decipher = createDecipheriv("aes-256-gcm", derived(key, "contents " + id), nonce);
+    decipher.setAAD(Buffer.concat([mark, Buffer.from(id)]));
+    decipher.setAuthTag(bytes.subarray(-16));
+    let packed: Buffer;
+    try { packed = Buffer.concat([decipher.update(bytes.subarray(mark.length + 12, -16)), decipher.final()]); }
+    catch { throw new Error("The shared copy could not be opened. It is damaged or was changed without this key"); }
+    return unpack(packed);
+  }
+
+  export const pack = (value: unknown) => gzipSync(JSON.stringify(value)).toString("base64");
+  export const unpack = (packed: Buffer): unknown =>
+    JSON.parse(gunzipSync(packed, { maxOutputLength: unpackedLimit }).toString("utf8"));
+
+  const folder = () => join(dataHome(), "shared");
+  const file = (id: string) => join(folder(), parse(cloudId, id) + ".json");
+
+  export function readAccess(id: string): Access {
+    requireThat(existsSync(file(id)), "The secret key for this project is not on this computer. Join it again with its ID and key");
+    return parse(access, privateJson(file(id), 4096, "Keep the shared project's key in an owner-only file"));
+  }
+
+  export function hasAccess(id: string) { return existsSync(file(id)); }
+
+  export function saveAccess(id: string, value: Access) {
+    mkdirSync(folder(), { recursive: true, mode: 0o700 });
+    const draft = file(id) + "." + randomBytes(6).toString("hex");
+    const fd = openSync(draft, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+    try {
+      writeSync(fd, JSON.stringify(parse(access, value)));
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    renameSync(draft, file(id));
+  }
+
+  export function dropAccess(id: string) { rmSync(file(id), { force: true }); }
+}
+export { cloudId, defaultServer, digest, dropAccess, hasAccess, newId, newKey, newOwner, open, pack, proof, readAccess, saveAccess, seal,
+  secretKey, serverOrigin, unpack, type Access } from impl;

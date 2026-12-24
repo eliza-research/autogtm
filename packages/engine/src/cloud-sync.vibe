@@ -1,0 +1,375 @@
+// spec/engine/sync.md, "Story: Share a project between computers"
+module impl {
+  import { Schema as S } from "effect";
+  import { agreementHolds, mayJoin, ownerChange, removalHeld, shownKey } from "../gen/engine__sync.ts";
+  import { cloudId, defaultServer, digest, dropAccess, hasAccess, newId, newKey, newOwner, open, pack, proof, readAccess, saveAccess, seal,
+    secretKey, serverOrigin, unpack, type Access } from "./cloud-code.vibe";
+  import { cloudLink, cloudLinks, type CloudLink } from "./cloud-link.vibe";
+  import { address, mergeCopies, row, shared, type Plan, type Row } from "./cloud-records.vibe";
+  import { knownRoutes } from "./contacts.vibe";
+  import { propose } from "./dispatch.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { fingerprint, parse, requireThat } from "./ledger.vibe";
+  import { amount, draft, id, product as productRecord } from "./records.vibe";
+
+  const copyLimit = 16 * 1024 * 1024;
+  const attempts = 5;
+  const rows = S.Array(row);
+  const snapshot = S.Struct({ format: S.Literal(1), project: id, simulated: S.Boolean, sequence: S.Int, rows });
+  type Snapshot = typeof snapshot.Type;
+  const newer = S.Struct({ format: S.Int.check(S.isGreaterThan(1)) });
+  const baseRecord = S.Struct({ packed: S.NonEmptyString });
+  const joinInput = S.Struct({ id: cloudId, key: secretKey, server: S.optionalKey(S.NonEmptyString) });
+  const request = S.Union([
+    S.Struct({ op: S.optionalKey(S.Literal("sync")), removals: S.optionalKey(amount) }),
+    S.Struct({ op: S.Literal("share"), server: S.optionalKey(S.NonEmptyString) }),
+    S.Struct({ op: S.Literals(["status", "key", "new-key", "leave"]) }),
+    S.Struct({ op: S.Literal("delete"), confirm: S.Literal(true) }),
+  ]);
+
+  const bases = (w: Workspace, productId: string) => w.store.collection(productId, "cloud-base", baseRecord);
+  const linkOf = (w: Workspace, productId: string) => cloudLink(w.store, productId);
+  const gone = "The server has no shared project for this ID and key. It may have been deleted, or its key replaced. Your own records are unchanged";
+
+  async function call(server: string, cloud: string, secret: string, method: "GET" | "PUT" | "DELETE", headers: Record<string, string> = {}, body?: Buffer) {
+    const origin = serverOrigin(server);
+    let response: Response;
+    try {
+      response = await fetch(new URL("/api/sync/" + cloud, origin), { method, redirect: "error", signal: AbortSignal.timeout(60_000),
+        headers: { ...headers, authorization: "Bearer " + proof(secret, origin, cloud) }, ...(body ? { body: new Uint8Array(body) } : {}) });
+    } catch { throw new Error("Could not reach " + origin + ". Check the connection and sync again. Nothing changed"); }
+    requireThat(response.headers.get("autogtm-sync") === "1", origin + " is not running AutoGTM sync");
+    return response;
+  }
+
+  const versionOf = (response: Response) => {
+    const version = /^"([a-f0-9-]{36})"$/u.exec(response.headers.get("etag") ?? "")?.[1];
+    requireThat(version, "The sync server sent no version");
+    return version;
+  };
+
+  async function refusal(response: Response): Promise<never> {
+    const answer: unknown = await response.json().catch(() => undefined);
+    throw new Error(S.is(S.Struct({ message: S.String }))(answer) ? answer.message : "The sync server refused the request");
+  }
+
+  async function bytesOf(response: Response) {
+    const expected = Number(response.headers.get("autogtm-bytes"));
+    requireThat(response.body && Number.isSafeInteger(expected) && expected > 0 && expected <= copyLimit, "The shared copy is too large");
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    for await (const part of response.body) {
+      total += part.byteLength;
+      requireThat(total <= expected, "The shared copy is too large");
+      parts.push(part);
+    }
+    requireThat(total === expected, "The shared copy was cut short. Sync again");
+    return Buffer.concat(parts);
+  }
+
+  async function download(cloud: string, access: Access): Promise<{ version: string; copy: Snapshot } | undefined> {
+    const response = await call(access.server, cloud, access.key, "GET");
+    if (response.status === 404) return;
+    if (!response.ok) return refusal(response);
+    const value = open(access.key, cloud, await bytesOf(response));
+    requireThat(!S.is(newer)(value), "This project was synced by a newer AutoGTM. Update AutoGTM, then sync again");
+    return { version: versionOf(response), copy: parse(snapshot, value) };
+  }
+
+  const upload = (cloud: string, access: Access, copy: Snapshot, headers: Record<string, string>, key = access.key) => {
+    const sealed = seal(key, cloud, copy);
+    requireThat(sealed.byteLength <= copyLimit, "This project is over the 16 MiB a shared copy can hold");
+    return call(access.server, cloud, access.key, "PUT", headers, sealed);
+  };
+
+  // spec/engine/sync.md, "The records of a project are shared and private machine state is not"
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  function localRows(w: Workspace, productId: string): Row[] {
+    const read = (place: Row[0], scope: string, collection?: string) => w.store.db.prepare(
+      "SELECT collection,key,data FROM documents WHERE scope=? AND version=1" + (collection ? " AND collection=?" : "") + " ORDER BY rowid")
+      .all(scope, ...(collection ? [collection] : []))
+      .flatMap((item): Row[] => {
+        const name = parse(S.String, item.collection);
+        return shared(place, name) ? [parse(row, [place, name, item.key, JSON.parse(parse(S.String, item.data))])] : [];
+      });
+    const tables = w.tables(productId);
+    const own = read("project", productId).map((item): Row => {
+      if (item[1] !== "action" || !item[3] || typeof item[3] !== "object" || Array.isArray(item[3])) return item;
+      return [item[0], item[1], item[2], Object.fromEntries(Object.entries(item[3]).filter(([name]) => name !== "flight"))];
+    });
+    const stops = [...read("workspace", "workspace", "suppression"), ...read("workspace", "workspace", "suppression-bridge")];
+    const wanted = new Set([...stops.map(item => item[2]), ...tables.contacts.list().flatMap(item => knownRoutes(item.profiles))]);
+    const aliases = read("workspace", "workspace", "alias").filter(item => wanted.has(item[2]) ||
+      parse(S.Struct({ keys: S.Array(S.String) }), item[3]).keys.some(key => wanted.has(key)));
+    return [...read("workspace", "workspace", "product").filter(item => item[2] === productId), ...own, ...stops, ...aliases];
+  }
+
+  const agreedRows = (w: Workspace, productId: string): readonly Row[] => {
+    const held = bases(w, productId).find("copy");
+    return held ? parse(rows, unpack(Buffer.from(held.packed, "base64"))) : [];
+  };
+
+  const setAgreed = (w: Workspace, productId: string, value: readonly Row[], at: number) =>
+    bases(w, productId).put("copy", { packed: pack(value.filter(item => shared(item[0], item[1]))) }, at, "synced copy");
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  function planFor(w: Workspace, productId: string, link: CloudLink, there: Snapshot): Plan {
+    const here = localRows(w, productId);
+    const agreed = agreementHolds(link.seen, there.sequence);
+    const present = new Set(here.map(address));
+    const erased = w.store.db.prepare("SELECT 1 FROM events WHERE scope=? AND collection=? AND key=? LIMIT 1");
+    const base = agreed ? agreedRows(w, productId) : there.rows.filter(item => !present.has(address(item)) && item[0] === "project" &&
+      !!erased.get(productId, item[1], item[2]));
+    return mergeCopies(link.role === "sender", base, here, there.rows);
+  }
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  function suggest(w: Workspace, productId: string, drafts: readonly Row[], at: number) {
+    const refused: { id: string; reason: string }[] = [];
+    for (const item of drafts) {
+      try {
+        const { packet } = parse(S.Struct({ packet: S.Record(S.String, S.Json), fingerprint: S.Json, state: S.Json, created: S.Json }), item[3]);
+        const fields = Object.fromEntries(Object.entries(packet).filter(([name]) => Object.hasOwn(draft.fields, name) &&
+          !(name === "target" && packet.contactId !== undefined)));
+        requireThat(packet.productId === productId && fields.id === item[2], "The draft belongs to another project");
+        propose(w.tables(productId), productId, fields, at, w.simulated);
+      } catch (error) { refused.push({ id: item[2], reason: error instanceof Error ? error.message : "The draft could not be read" }); }
+    }
+    return refused;
+  }
+
+  function checkReadable(w: Workspace, productId: string) {
+    try {
+      const tables = w.tables(productId);
+      const working = [tables.contacts, tables.prospectSegments, tables.prospectCompanies, tables.prospectBuyers, tables.prospectSignals,
+        tables.prospectFollowups, tables.opportunities, tables.qualifications, tables.actions, tables.accounts, tables.replies,
+        tables.suppressed, tables.suppressionBridges, tables.aliases];
+      for (const table of working) table.list();
+    } catch { throw new Error("The shared copy holds records this version of AutoGTM cannot read. Update AutoGTM, then sync again. Nothing changed"); }
+  }
+
+  function apply(w: Workspace, productId: string, plan: Plan, at: number) {
+    const place = (item: Row) => item[0] === "workspace" ? "workspace" : productId;
+    for (const item of plan.writes) w.store.write(place(item), item[1], item[2], item[3], at, "synced");
+    for (const item of plan.removals) w.store.write(place(item), item[1], item[2], undefined, at, "synced removal");
+    const refused = suggest(w, productId, plan.drafts, at);
+    checkReadable(w, productId);
+    return refused;
+  }
+
+  function saveLink(w: Workspace, productId: string, link: CloudLink, at: number) {
+    cloudLinks(w.store, productId).put("link", { ...link, syncedAt: at }, at, "project synced");
+  }
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  function forgetRemoved(w: Workspace, productId: string, plan: Plan) {
+    const contacts = plan.removals.filter(item => item[1] === "contact");
+    for (const item of contacts) w.run(productId, "forget", { id: item[2] });
+    return contacts.length > 0;
+  }
+
+  async function fetchCopy(cloud: string) {
+    const { next, ...access } = readAccess(cloud);
+    const found = await download(cloud, access);
+    if (found) return { ...found, access };
+    const replaced = { ...access, key: next ?? access.key };
+    const later = next ? await download(cloud, replaced) : undefined;
+    requireThat(later, gone);
+    saveAccess(cloud, replaced);
+    return { ...later, access: replaced };
+  }
+
+  const rowsMatch = (a: readonly Row[], b: readonly Row[]) => {
+    const other = new Map(b.map(item => [address(item), fingerprint(item[3])]));
+    return a.length === b.length && a.every(item => other.get(address(item)) === fingerprint(item[3]));
+  };
+
+  async function syncOnce(w: Workspace, productId: string, removals: number) {
+    const start = linkOf(w, productId);
+    requireThat(start, "This project is not shared. Share it first, or join it with a project ID and secret key");
+    const { version, copy, access } = await fetchCopy(start.cloud);
+    requireThat(copy.project === productId && copy.simulated === w.simulated, "The shared copy belongs to a different project or mode");
+    const preview = w.store.snapshot(() => ({ plan: planFor(w, productId, start, copy), total: localRows(w, productId).length }));
+    requireThat(!removalHeld(preview.plan.removals.length, preview.total, removals), "This sync would remove " +
+      String(preview.plan.removals.length) + " of " + String(preview.total) + " records here. Nothing changed. To go on, sync with removals set to " +
+      String(preview.plan.removals.length));
+    if (start.role === "sender") forgetRemoved(w, productId, preview.plan);
+    const merged = w.store.transaction(() => {
+      const link = linkOf(w, productId);
+      requireThat(link?.cloud === start.cloud, "Sharing changed while syncing. Sync again");
+      const at = w.now();
+      const plan = planFor(w, productId, link, copy);
+      const refused = apply(w, productId, plan, at);
+      const seen = Math.max(link.seen, copy.sequence);
+      setAgreed(w, productId, copy.rows, at);
+      saveLink(w, productId, { ...link, version, seen }, at);
+      const next = plan.drafts.length ? mergeCopies(link.role === "sender", copy.rows, localRows(w, productId), copy.rows).upload : plan.upload;
+      return { link: { ...link, version, seen }, next, refused, received: plan.writes.length + plan.drafts.length - refused.length,
+        removed: plan.removals.length };
+    });
+    const { next, link, ...result } = merged;
+    if (rowsMatch(next, copy.rows)) return { ...result, sent: false };
+    const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: link.seen + 1, rows: next };
+    const response = await upload(link.cloud, access, body, { "if-match": '"' + version + '"' });
+    if (response.status === 412) return;
+    if (!response.ok) return refusal(response);
+    const stored = versionOf(response);
+    w.store.transaction(() => {
+      const at = w.now();
+      setAgreed(w, productId, next, at);
+      saveLink(w, productId, { ...link, version: stored, seen: body.sequence }, at);
+    });
+    return { ...result, sent: true };
+  }
+
+  // spec/engine/sync.md, "Story: Share a project between computers"
+  export async function syncProject(w: Workspace, productId: string, removals = 0) {
+    for (let turn = 0; turn < attempts; turn++) {
+      const result = await syncOnce(w, productId, removals);
+      if (!result) continue;
+      const { refused, ...counts } = result;
+      return { productId, synced: true, ...counts, ...(refused.length ? { refusedDrafts: refused } : {}) };
+    }
+    throw new Error("The project kept changing on the server. Sync again in a moment");
+  }
+
+  const products = (w: Workspace) => w.store.collection("workspace", "product", productRecord).list().map(({ brief }) => brief.id);
+
+  export async function syncAll(w: Workspace) {
+    const results: unknown[] = [];
+    for (const productId of products(w).filter(item => linkOf(w, item))) {
+      try { results.push(await syncProject(w, productId)); }
+      catch (error) { results.push({ productId, synced: false, reason: error instanceof Error ? error.message : "Sync failed" }); }
+    }
+    return { projects: results, notShared: products(w).filter(item => !linkOf(w, item)) };
+  }
+
+  // spec/engine/sync.md, "The server never sees the project"
+  export function syncStatus(w: Workspace, productId: string, asked = false) {
+    const link = linkOf(w, productId);
+    if (!link) return { productId, shared: false as const };
+    const access = hasAccess(link.cloud) ? readAccess(link.cloud) : undefined;
+    return { productId, shared: true as const, id: link.cloud, key: access ? shownKey(asked, access.key) : "missing", server: link.server,
+      sends: link.role === "sender", owner: !!access?.owner, syncedAt: link.syncedAt };
+  }
+
+  const invitation = (w: Workspace, productId: string) => ({ ...syncStatus(w, productId, true),
+    invite: "Anyone with this ID and key can read and change this project. Send them privately." });
+
+  async function share(w: Workspace, productId: string, server = defaultServer) {
+    const access: Access = { server: serverOrigin(server), key: newKey(), owner: newOwner() };
+    requireThat(!linkOf(w, productId), "This project is already shared. Ask for its key instead");
+    requireThat(!w.tables(productId).prospectObserver(), "Share the project from the computer that sends its messages");
+    const cloud = newId();
+    const sent = w.store.snapshot(() => localRows(w, productId));
+    const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: 1, rows: sent };
+    saveAccess(cloud, access);
+    const response = await upload(cloud, access, body, { "if-none-match": "*",
+      "autogtm-owner": digest(proof(access.owner ?? "", access.server, cloud)) });
+    if (!response.ok) {
+      dropAccess(cloud);
+      return refusal(response);
+    }
+    const version = versionOf(response);
+    w.store.transaction(() => {
+      const at = w.now();
+      requireThat(!linkOf(w, productId), "This project was shared twice at once. Ask for its key instead");
+      setAgreed(w, productId, sent, at);
+      saveLink(w, productId, { cloud, server: access.server, role: "sender", version, seen: 1, syncedAt: at }, at);
+    });
+    return invitation(w, productId);
+  }
+
+  // spec/engine/sync.md, "Anyone with the project ID and secret key can join"
+  export async function joinProject(w: Workspace, value: unknown) {
+    const input = parse(joinInput, value);
+    const access: Access = { server: serverOrigin(input.server ?? defaultServer), key: input.key };
+    const found = await download(input.id, access);
+    requireThat(found, "No shared project matches this ID and key. Check both, and the server address if it is not autogtm.xyz");
+    const { copy, version } = found;
+    const productId = copy.project;
+    requireThat(productId !== "workspace", "The shared copy names no project");
+    const result = w.store.transaction(() => {
+      const here = products(w).includes(productId);
+      const link = here ? linkOf(w, productId) : undefined;
+      requireThat(mayJoin(here, link?.cloud === input.id, copy.simulated === w.simulated), copy.simulated === w.simulated
+        ? "A project named " + productId + " is already on this computer and is not this shared copy. Nothing changed"
+        : "This is a " + (copy.simulated ? "simulated" : "live") + " project. Join it " + (copy.simulated ? "without" : "with") + " --live");
+      const known = hasAccess(input.id) ? readAccess(input.id) : undefined;
+      saveAccess(input.id, { ...(known?.server === access.server ? known : {}), ...access });
+      if (link) return { ...link, joined: false };
+      const at = w.now();
+      apply(w, productId, mergeCopies(false, [], stopRows(w), copy.rows), at);
+      requireThat(w.tables(productId).products.get(productId).brief.id === productId, "The shared copy holds no project");
+      setAgreed(w, productId, copy.rows, at);
+      saveLink(w, productId, { cloud: input.id, server: access.server, role: "member", version, seen: copy.sequence, syncedAt: at }, at);
+      return { joined: true };
+    });
+    return { ...syncStatus(w, productId), joined: result.joined, ...await syncProject(w, productId) };
+  }
+
+  const stopRows = (w: Workspace): Row[] => w.store.db.prepare("SELECT collection,key,data FROM documents WHERE scope='workspace' AND version=1 " +
+    "AND collection IN ('suppression','suppression-bridge','alias') ORDER BY rowid").all()
+    .map(item => parse(row, ["workspace", item.collection, item.key, JSON.parse(parse(S.String, item.data))]));
+
+  function unlink(w: Workspace, productId: string) {
+    w.store.transaction(() => {
+      const at = w.now();
+      if (bases(w, productId).find("copy")) bases(w, productId).erase("copy", at);
+      cloudLinks(w.store, productId).erase("link", at);
+    });
+  }
+
+  // spec/engine/sync.md, "Only the owner can change the key or delete the shared copy"
+  async function replaceKey(w: Workspace, productId: string) {
+    await syncProject(w, productId);
+    const link = linkOf(w, productId);
+    requireThat(link, "This project is not shared");
+    const access = readAccess(link.cloud);
+    const { owner, server } = access;
+    requireThat(owner && ownerChange(!!owner, true), "Only the computer that shared this project can change its key");
+    const next = newKey();
+    saveAccess(link.cloud, { ...access, next });
+    const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: link.seen + 1, rows: agreedRows(w, productId) };
+    const response = await upload(link.cloud, access, body, { "if-match": '"' + link.version + '"',
+      "autogtm-owner": proof(owner, server, link.cloud), "autogtm-access": digest(proof(next, server, link.cloud)) }, next);
+    if (!response.ok) return refusal(response);
+    const version = versionOf(response);
+    saveAccess(link.cloud, { server, owner, key: next });
+    w.store.transaction(() => saveLink(w, productId, { ...link, version, seen: body.sequence }, w.now()));
+    return invitation(w, productId);
+  }
+
+  // spec/engine/sync.md, "Only the owner can change the key or delete the shared copy"
+  async function deleteShared(w: Workspace, productId: string, link: CloudLink) {
+    const { owner, server } = readAccess(link.cloud);
+    requireThat(owner && ownerChange(!!owner, true), "Only the computer that shared this project can delete its shared copy");
+    const response = await call(server, link.cloud, owner, "DELETE");
+    requireThat(response.ok, gone);
+    unlink(w, productId);
+    dropAccess(link.cloud);
+    return { productId, deleted: true, kept: "Every computer keeps its own records" };
+  }
+
+  export async function syncCommand(w: Workspace, productId: string, value: unknown) {
+    const input = parse(request, value);
+    w.tables(productId);
+    if (input.op === undefined || input.op === "sync") return syncProject(w, productId, "removals" in input ? input.removals : 0);
+    if (input.op === "share") return share(w, productId, "server" in input ? input.server : undefined);
+    if (input.op === "status") return syncStatus(w, productId);
+    const link = linkOf(w, productId);
+    requireThat(link, "This project is not shared. Share it first");
+    if (input.op === "key") return invitation(w, productId);
+    if (input.op === "new-key") return replaceKey(w, productId);
+    if (input.op === "delete") return deleteShared(w, productId, link);
+    unlink(w, productId);
+    if (hasAccess(link.cloud) && !readAccess(link.cloud).owner) dropAccess(link.cloud);
+    return { productId, shared: false, kept: "This computer keeps its records and no longer syncs" };
+  }
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export async function syncBeforeSending(w: Workspace, productId: string) {
+    if (linkOf(w, productId)?.role === "sender") await syncProject(w, productId);
+  }
+}
+export { joinProject, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from impl;

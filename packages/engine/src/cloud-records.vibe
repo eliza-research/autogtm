@@ -1,0 +1,165 @@
+// spec/engine/sync.md, "The records of a project are shared and private machine state is not"
+module impl {
+  import { Schema as S } from "effect";
+  import { mergedRecord, recordShared, stopHolds } from "../gen/engine__sync.ts";
+  import { fingerprint } from "./ledger.vibe";
+
+  export const row = S.Tuple([S.Literals(["project", "workspace"]), S.NonEmptyString, S.NonEmptyString, S.Json]);
+  export type Row = typeof row.Type;
+  type Value = S.Json | undefined;
+  type Fields = Record<string, S.Json>;
+
+  const working = new Set(["contact", "prospect-company", "prospect-buyer", "prospect-signal", "prospect-followup", "opportunity",
+    "qualification", "crm-company", "crm-contact", "crm-deal", "crm-definition", "crm-event", "crm-forgotten", "crm-import", "crm-route"]);
+  const outward = new Set(["account", "account-dossier", "acquisition-contact", "acquisition-post", "acquisition-resource",
+    "acquisition-settings", "ad-report", "ad-review", "analytics-counts", "analytics-source", "answer", "answer-draft", "answer-question",
+    "apollo-import", "assistant-offer", "attestation", "brief-revision", "candidacy", "capture", "chat-review", "community-comment",
+    "community-link", "community-page", "community-redaction", "cover-letter", "coverage", "creative", "creator-release", "cycle",
+    "experiment", "experiment-export", "field-proof", "gig", "gig-approval", "gig-claim", "gig-evidence", "gig-expense", "gig-listing",
+    "gig-payment", "gig-project", "gig-proposal", "gig-service", "gig-settings", "gig-version", "gojiberry-company-wave",
+    "gojiberry-content", "gojiberry-enrichment", "gojiberry-inbox-triage", "gojiberry-signal", "gojiberry-warm-touch", "gojiberry-wow",
+    "growth", "inbox-message", "inquiry", "irl-attribution", "irl-event", "job-watch", "mail", "mail-review", "market-run", "match", "media",
+    "meeting", "meta-scout", "meta-triage", "opening", "opening-schedule", "opening-schedule-listed", "openings-baseline", "optout",
+    "organization-route-review", "organization-route-source", "outcome-review", "page-reel", "page-reel-plays", "page-reel-sample",
+    "paid-cancellation", "paid-review", "pay-offer", "pay-quote", "performance", "permission", "pixel-event-log", "press-article",
+    "press-observation", "problem-answer", "problem-study", "prospect-import", "prospect-segment", "prospect-social-history", "reply",
+    "research", "result", "retention-coverage", "roster", "sample", "search", "search-performance", "target-list", "triage-comment",
+    "triage-erased", "triage-link", "venue-audit", "video", "video-generation", "video-insight", "video-production", "video-reading-origin",
+    "visibility-observation", "visibility-query"]);
+  const stops = new Set(["suppression", "suppression-bridge", "alias"]);
+  const kept = new Set(["ad-claim", "ad-receipt", "agent-invocation", "agent-proof", "analytics-seen", "answer-profile", "apollo-company-page",
+    "asset-owner", "cloud-base", "cloud-link", "community-reservation", "community-usage", "control", "coverage-claim", "credit", "cua-plan",
+    "cua-receipt", "cua-run", "device", "employer-form-lookup", "field-claim", "gmail-read", "gojiberry-account-roster", "gojiberry-cua-action",
+    "gojiberry-live-activity", "handset", "hq-import-receipt", "inbox-proof", "inquiry-claim", "instantly-scan", "mail-list",
+    "mail-verification", "meeting-claim", "mode", "network-attribution", "network-deficits", "network-sync-state", "opening-switches",
+    "outcome-key", "prior-stops", "private-review-proof", "prospect-social", "prospect-sync-head", "prospect-sync-history",
+    "prospect-sync-role", "reel-processing", "retention-proof", "search-reference", "sender", "setup", "setup-finish", "social-rehearsal",
+    "social-upload", "task", "triage-claim", "unsubscribe-token", "usage", "video-insight-claim"]);
+
+  export type Kind = "working" | "draft" | "outward" | "stop" | "product" | "kept" | "unknown";
+  export function kindOf(place: Row[0], collection: string): Kind {
+    if (kept.has(collection)) return "kept";
+    if (place === "workspace") return stops.has(collection) ? "stop" : collection === "product" ? "product" : "unknown";
+    return collection === "action" ? "draft" : working.has(collection) ? "working" :
+      outward.has(collection) || collection.startsWith("job-events-") ? "outward" : "unknown";
+  }
+  export function shared(place: Row[0], collection: string) {
+    const kind = kindOf(place, collection);
+    return recordShared(kind !== "unknown", kind === "kept");
+  }
+
+  export const address = ([place, collection, key]: Row) => JSON.stringify([place, collection, key]);
+  export const same = (a: Value, b: Value) => a === b || a !== undefined && b !== undefined && fingerprint(a) === fingerprint(b);
+  const fields = (value: Value): Fields | undefined =>
+    value && typeof value === "object" && !Array.isArray(value) ? { ...value } : undefined;
+
+  const marks = new Set(["minor", "banned", "takeover", "suspended", "paused"]);
+  function stopped(name: string, value: Value) {
+    return marks.has(name) ? value === true : name === "restriction" ? value !== undefined && value !== null :
+      name === "call_status" && value === "do_not_call";
+  }
+
+  function mergeList(base: readonly S.Json[], first: readonly S.Json[], second: readonly S.Json[]) {
+    const agreed = new Set(base.map(fingerprint)), other = new Set(second.map(fingerprint)), own = new Set(first.map(fingerprint));
+    return [...first.filter(item => other.has(fingerprint(item)) || !agreed.has(fingerprint(item))),
+      ...second.filter(item => !own.has(fingerprint(item)) && !agreed.has(fingerprint(item)))];
+  }
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  export function mergeValue(name: string, base: Value, sending: Value, other: Value): Value {
+    const [sendingStop, otherStop] = [stopped(name, sending), stopped(name, other)];
+    if (sendingStop || otherStop) {
+      return stopHolds(sendingStop, otherStop, stopped(name, base)) && !sendingStop ? other : sending;
+    }
+    const [a, b] = [fields(sending), fields(other)];
+    if (a && b) {
+      const prior = fields(base) ?? {};
+      const names = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+      return Object.fromEntries(names.flatMap(field => {
+        const value = mergeValue(field, prior[field], a[field], b[field]);
+        return value === undefined ? [] : [[field, value] as const];
+      }));
+    }
+    if (same(sending, other) || same(other, base)) return sending;
+    if (same(sending, base)) return other;
+    return Array.isArray(sending) && Array.isArray(other) ? mergeList(Array.isArray(base) ? base : [], sending, other) : sending;
+  }
+
+  const earliest = (a: Fields, b: Fields) => fingerprint([a.at, a.reason]) === fingerprint([b.at, b.reason]) ? a :
+    Number(a.at) < Number(b.at) || a.at === b.at && String(a.reason) < String(b.reason) ? a : b;
+
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  function mergeStop(collection: string, here: S.Json, there: S.Json): S.Json {
+    const a = fields(here), b = fields(there);
+    if (!a || !b) return here;
+    if (collection === "alias") {
+      const keys = [a.keys, b.keys].flatMap(item => Array.isArray(item) ? item : []);
+      return { keys: [...new Set(keys.map(String))].sort() };
+    }
+    const minor = a.reason === "minor" || b.reason === "minor";
+    const { personalOnly: _personal, erased: _erased, ...first } = earliest(a, b);
+    const reason = minor ? "minor" : a.reason === "erased" || b.reason === "erased" ? "erased" : first.reason;
+    if (collection === "suppression-bridge") return { ...first, reason, permanent: a.permanent === true || b.permanent === true };
+    const erased = reason !== "erased" && [a, b].some(item => item.erased === true || item.reason === "erased");
+    return { ...first, reason, ...(a.personalOnly === true && b.personalOnly === true ? { personalOnly: true } : {}),
+      ...(erased ? { erased: true } : {}) };
+  }
+
+  export interface Plan { writes: Row[]; removals: Row[]; drafts: Row[]; upload: Row[] }
+
+  const phaseOf = (value: S.Json) => fields(fields(value)?.state ?? null)?.phase;
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export function mergeCopies(sender: boolean, base: readonly Row[], here: readonly Row[], there: readonly Row[]): Plan {
+    const plan: Plan = { writes: [], removals: [], drafts: [], upload: [] };
+    const index = (rows: readonly Row[]) => new Map(rows.map(item => [address(item), item]));
+    const [agreed, local, remote] = [index(base), index(here), index(there)];
+    const settle = (at: Row, value: S.Json, held: Value) => {
+      const next: Row = [at[0], at[1], at[2], value];
+      if (!same(value, held)) plan.writes.push(next);
+      plan.upload.push(next);
+    };
+    for (const [key, at] of new Map([...local, ...remote])) {
+      const [prior, own, offered] = [agreed.get(key)?.[3], local.get(key)?.[3], remote.get(key)?.[3]];
+      const kind = kindOf(at[0], at[1]);
+      if (kind === "unknown") {
+        if (offered !== undefined) plan.upload.push(at);
+      } else if (kind === "stop") {
+        settle(at, own !== undefined && offered !== undefined ? mergeStop(at[1], own, offered) : own ?? offered ?? null, own);
+      } else if (kind === "working" || kind === "product" && own !== undefined && offered !== undefined) {
+        const outcome = mergedRecord(prior !== undefined, own !== undefined, offered !== undefined);
+        if (outcome === "remove") {
+          if (own !== undefined) plan.removals.push(at);
+        } else if (kind === "product") {
+          const [first, second] = [fields(sender ? own : offered), fields(sender ? offered : own)];
+          if (first) settle(at, { ...first, paused: mergeValue("paused", fields(prior)?.paused, first.paused, second?.paused) ?? false }, own);
+        } else {
+          const merged = own === undefined || offered === undefined ? own ?? offered :
+            mergeValue("", prior, sender ? own : offered, sender ? offered : own);
+          if (merged !== undefined) settle(at, sender && at[1] === "contact" ? ownReviews(merged, own) : merged, own);
+        }
+      } else if (kind !== "kept") {
+        const suggested = kind === "draft" && prior === undefined && phaseOf(own ?? offered ?? null) === "Draft";
+        if (sender) {
+          if (own !== undefined) plan.upload.push(at);
+          else if (suggested) plan.drafts.push(at);
+        } else if (offered !== undefined) settle(at, offered, own);
+        else if (prior !== undefined) plan.removals.push(at);
+        else if (suggested) plan.upload.push(at);
+      }
+    }
+    return plan;
+  }
+
+  const reviews = ["fitReview", "employerReview", "audienceRepair"];
+  function ownReviews(merged: S.Json, own: Value): S.Json {
+    const next = fields(merged);
+    if (!next) return merged;
+    const held = fields(own) ?? {};
+    return Object.fromEntries([...Object.entries(next).filter(([name]) => !reviews.includes(name)),
+      ...reviews.flatMap(name => held[name] === undefined ? [] : [[name, held[name]] as const])]);
+  }
+}
+export { address, kindOf, mergeCopies, mergeValue, row, same, shared, type Kind, type Plan, type Row } from impl;

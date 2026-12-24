@@ -1,0 +1,24 @@
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY,
+  access TEXT NOT NULL,
+  owner TEXT NOT NULL,
+  version TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  updated INTEGER NOT NULL
+) STRICT;
+CREATE TABLE chunks (
+  upload TEXT NOT NULL,
+  part INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY (upload, part)
+) STRICT;
+CREATE TABLE uploads (
+  id TEXT PRIMARY KEY,
+  started INTEGER NOT NULL
+) STRICT;
+CREATE TABLE starts (
+  day INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  PRIMARY KEY (day, source)
+) STRICT;

@@ -7051,8 +7051,8 @@ Check lawProspectNoPartialInbox(workspaceMatches of boolean, accountMatches of b
 ### Share progress without delegating dispatch
 
 The local prospecting MCP session is pinned to one product. Live sessions read progress and
-simulation sessions can also change local reviews. Share only a redacted checkpoint through the
-project's private Git repository. A second ledger can observe a non-conflicting sequence for
+simulation sessions can also change local reviews. A checkpoint shared through the project's private
+Git repository is redacted. [Cloud sync](./sync.md) shares the records themselves, encrypted. A second ledger can observe a non-conflicting sequence for
 the same product and mode. Receiving a checkpoint never grants permission to send.
 
 ```rules

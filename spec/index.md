@@ -9,4 +9,6 @@ promoting products and brands.
 - [Gigs](./engine/gigs.md)
 - [Client and brand acquisition](./engine/acquisition.md)
 - [Owner setup](./engine/setup.md)
+- [Cloud sync](./engine/sync.md)
 - [App](./app/)
+- [Sync server](./app/sync.md)

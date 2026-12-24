@@ -36,7 +36,7 @@ module impl {
     "Simulated by default. --live uses its own ledger. Private inputs go in an owner-only @file or on stdin (-).",
     "",
     "  Start     demo  demo-launch  demo-job  demo-motions  demo-video  twins  launch-kit  launch-run",
-    "            create",
+    "            create  sync-join (JSON with id, key and optional server)",
     "  Operator  projects  mcp",
     "  Simulation only     simulate-e2e",
     "  Setup     agent-skill  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
@@ -47,6 +47,7 @@ module impl {
     "",
     "With PRODUCT",
     "  Owner     setup  answers",
+    "  Share     sync (op: share, key, status, new-key, leave, delete; without PRODUCT it syncs every shared project)",
     "  Prospects prospecting  prospecting-tools  apollo-companies  prospect-social  instantly  prospect-sync",
     "  Plan      record-plan  audiences  plan  replan  cycle  agenda  outcomes  experiment  allocation",
     "            paid-close  economics  growth",
@@ -314,6 +315,25 @@ module impl {
     } finally { workspace.close(); }
   }
 
+  // spec/engine/sync.md, "Story: Share a project between computers"
+  async function cloudCommand(command: string, first: string | undefined, second: string | undefined,
+    db: string | undefined, out: string | undefined, live: boolean) {
+    const file = ledgerFile(db, live);
+    const joining = command === "sync-join";
+    requireThat(out === undefined && (!joining || second === undefined), "Use " + command + " without --out");
+    requireThat(joining || existsSync(file), "No ledger at " + resolve(file) + ". Check --db and --live");
+    const value = joining ? json(first) : second === undefined ? {} : json(second);
+    const { joinProject, syncAll, syncCommand } = await import("./cloud-sync.vibe");
+    const w = new Workspace(file, !live);
+    try {
+      if (joining) return await joinProject(w, value);
+      return first === undefined ? await syncAll(w) : await syncCommand(w, productOf(command, first), value);
+    } finally { w.close(); }
+  }
+
+  const sendingCommands = new Set(["mail-send", "mail-draft", "deliver", "run-due", "member-share", "community-release", "community-broadcast",
+    "reddit", "cua-handoff", "continue-reel"]);
+
   function isRehearsalCommand(command: string): command is keyof typeof rehearsalTools | "mcp" {
     return command === "mcp" || Object.hasOwn(rehearsalTools, command);
   }
@@ -345,6 +365,7 @@ module impl {
       }
       // spec/engine/index.md, "Story: Coordinate parallel agents"
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
+      case "sync": case "sync-join": return cloudCommand(command, first, second, db, out, !!live);
       case "plan-tools": case "plan-tools-http": {
         const { planningSettings, servePlanTools } = await import("./plan-tools.vibe");
         const settings = planningSettings(command === "plan-tools-http", positionals.slice(1), db !== undefined, !!live, out !== undefined);
@@ -995,6 +1016,8 @@ module impl {
       if (command === "portfolio") return await portfolioCommand(w, first, out);
       if (project) return addProject(w, file, project);
       const key = productOf(command, first);
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      if (sendingCommands.has(command)) await (await import("./cloud-sync.vibe")).syncBeforeSending(w, key);
       if (command === "tools") return await assistantCommand(w, key, second, out);
       // spec/engine/index.md, "Story: Find openings"
       if (command === "role-review") {

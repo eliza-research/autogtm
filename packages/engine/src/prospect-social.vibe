@@ -201,7 +201,7 @@ module impl {
   type Selection = { key:string; digest:string };
 
   function current(w:Workspace, productId:string, selection:Selection) {
-    requireThat(!w.tables(productId).prospectObserver(), "Only the designated dispatch ledger can change social interactions");
+    requireThat(!w.tables(productId).sendsElsewhere(), "Only the designated dispatch ledger can change social interactions");
     const item = history(w,productId).get(selection.key);
     requireThat(fingerprint(item) === selection.digest, "Refresh this social suggestion before acting");
     return item;

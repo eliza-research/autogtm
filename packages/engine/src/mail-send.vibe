@@ -129,7 +129,7 @@ module impl {
   export function pendingMail(w: Workspace, productId: string, input: Request, token?: string) {
     const tables = w.tables(productId);
     // spec/engine/index.md, "Share progress without delegating dispatch"
-    requireThat(!tables.prospectObserver(), "Recover Gmail only on the original dispatch ledger");
+    requireThat(!tables.sendsElsewhere(), "Recover Gmail only on the original dispatch ledger");
     const { action, account } = accountFor(tables, productId, input);
     const mail = tables.mail.get(input.id);
     const owned = !!token && action.flight?.tokenHash === fingerprint(token);

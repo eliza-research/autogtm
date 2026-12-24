@@ -332,6 +332,10 @@ module impl {
       return this.store.transaction(() => {
         const product = tables.products.get(productId);
         const at = this.now();
+        // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+        requireThat(tables.cloud()?.role !== "member" ||
+          !["resume", "limits", "brief-review", "replan", "account-release", "reconcile"].includes(command),
+        "Only the computer that shared this project changes its brief, limits, accounts and deliveries");
         switch (command) {
           case "advance": {
             requireThat(this.simulated, "The live clock cannot be changed");

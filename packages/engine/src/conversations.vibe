@@ -5,7 +5,7 @@ module impl {
   import { randomUUID } from "node:crypto";
   import { Schema as S } from "effect";
   import { communityEligible, communityReadRoom, communityScanStep, suppress, touchAllowed, outreachSendable, contactSafetyEligible, maxPlatformReportRisk } from "../gen/engine.ts";
-  import { active, identity, invalidateDevice, reading } from "./authority.vibe";
+  import { active, identity, invalidateDevice, reading, requireSendingCopy } from "./authority.vibe";
   import { communityReplyFingerprint, pullCommunity, replyCommunity,
     type CommunityComment, type CommunityPage, type CommunityPost, type CommunityTransport } from "./community.vibe";
   import { seedCommunityPost } from "./community-input.vibe";
@@ -305,6 +305,8 @@ module impl {
         packet.accountHash === identity(linked.account) && communityReplyFingerprint(reply, service) === community.fingerprint,
       "Public reply or account changed");
       const at = workspace.now();
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      requireSendingCopy(tables, at);
       const used = tables.actions.list().filter(row => counted(row) &&
         (reserved(row) || Math.floor((row.reservedAt ?? 0) / day) === Math.floor(at / day)));
       const sent = used.filter(row => row.packet.contactId || row.packet.community).length;

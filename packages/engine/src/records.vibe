@@ -1,3 +1,4 @@
+import { cloudLink } from "./cloud-link.vibe";
 import { prospectSyncObserver } from "./prospect-sync-role.vibe";
 import { pageReelStorage } from "./page-reel-store.vibe";
 import { paidReceiptStore } from "./ad-binding.vibe";
@@ -367,6 +368,9 @@ const prospectSegment = S.Struct({
 export function collections(store: Ledger, scope: string) {
   return {
     prospectObserver: () => prospectSyncObserver(store, scope),
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    cloud: () => cloudLink(store, scope),
+    sendsElsewhere: () => prospectSyncObserver(store, scope) || cloudLink(store, scope)?.role === "member",
     prospectSocial: <T>(schema: S.Decoder<T>) => store.collection(scope, "prospect-social", schema),
     prospectSocialHistory: store.collection(scope, "prospect-social-history", S.Struct({ accountId: id, at: amount, receipt: digest })),
     prospectSegments: store.collection(scope, "prospect-segment", prospectSegment),

@@ -39,6 +39,9 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
   const { reviewer } = input;
   const stamp = { reviewer, at };
   requireThat(!tables.prospectObserver(), "Make changes on the designated dispatch ledger");
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  requireThat(!tables.sendsElsewhere() || input.op !== "segment" && input.op !== "decide",
+    "Only the computer that shared this project changes its segments");
   const restricting = input.op === "decide" && input.status === "disabled" ||
     input.op === "company" && input.status !== "prospect" || input.op === "followup";
   requireThat(restricting || active(tables, productId), "Resolve the project hold before prospecting");

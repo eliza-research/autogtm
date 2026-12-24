@@ -14,7 +14,7 @@ module impl {
   const outward = new Set(["account", "account-dossier", "acquisition-contact", "acquisition-post", "acquisition-resource",
     "acquisition-settings", "ad-report", "ad-review", "analytics-counts", "analytics-source", "answer", "answer-draft", "answer-question",
     "apollo-import", "assistant-offer", "attestation", "brief-revision", "candidacy", "capture", "chat-review", "community-comment",
-    "community-link", "community-page", "community-redaction", "cover-letter", "coverage", "creative", "creator-release", "credit", "cycle",
+    "community-link", "community-page", "community-redaction", "cover-letter", "coverage", "creative", "creator-release", "credit", "cycle", "deliverability-watch",
     "experiment", "experiment-export", "field-proof", "gepa-variant", "gig", "gig-approval", "gig-claim", "gig-evidence", "gig-expense", "gig-listing",
     "gig-payment", "gig-project", "gig-proposal", "gig-service", "gig-settings", "gig-version", "gojiberry-company-wave",
     "gojiberry-content", "gojiberry-cua-action", "gojiberry-enrichment", "gojiberry-inbox-triage", "gojiberry-signal", "gojiberry-warm-touch", "gojiberry-wow",

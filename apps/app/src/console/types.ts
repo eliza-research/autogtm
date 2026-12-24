@@ -6,6 +6,9 @@ import {
   type ActivityChannel,
   type ActivityDirection,
   type ActivityStatus,
+  type CloudSyncInitResponse,
+  type CloudSyncOpenResponse,
+  type CloudSyncSealResponse,
   type CrmSummaryResponse,
   type DomainCheckResponse,
   type DomainsAuditResponse,
@@ -713,4 +716,12 @@ export interface ConsoleClient {
     signalsImported: number;
     portfolio: PortfolioSummary;
   }>;
+  initCloudSync?(input?: { projectId?: string }): Promise<CloudSyncInitResponse>;
+  sealCloudSync?(input: { projectId: string; secretKey: string; version?: number }): Promise<CloudSyncSealResponse>;
+  openCloudSync?(input: {
+    secretKey: string;
+    envelope: unknown;
+    dryRun?: boolean;
+    expectedProjectId?: string;
+  }): Promise<CloudSyncOpenResponse>;
 }

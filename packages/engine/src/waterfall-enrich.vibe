@@ -15,19 +15,24 @@ module impl {
     personalMail,
     privateEmployerHost,
   } from "./contacts.vibe";
+  import { inferEmailPattern, type DnsResolver } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
   import { normalizeDomainValue, scoreAuthority } from "./gojiberry-signals.vibe";
   import { decode, fingerprint, parse, requireThat } from "./ledger.vibe";
   import { amount, id, label, role, type Tables } from "./records.vibe";
+  import { LINE_LEVELS, type LineLevel as ReplyLineLevel } from "./reply-method.vibe";
+
+  export type LineLevel = ReplyLineLevel;
 
   const opt = S.optionalKey;
 
-  export const ENRICH_STAGES = ["apollo", "target-list", "public-bundle"] as const;
+  export const ENRICH_STAGES = ["target-list", "public-bundle", "pattern-mx", "apollo"] as const;
   export type EnrichStage = (typeof ENRICH_STAGES)[number];
   export type WaveTier = 1 | 2 | 3;
 
   const waveTierSchema = S.Literals([1, 2, 3]);
   const enrichStageSchema = S.Literals(ENRICH_STAGES);
+  const lineLevelSchema = S.Literals(LINE_LEVELS);
 
   const suppliedContactSchema = S.Struct({
     id: opt(id),
@@ -57,6 +62,7 @@ module impl {
     role,
     segment: label,
     waveTier: waveTierSchema,
+    lineLevel: opt(lineLevelSchema),
     authorityScore: amount,
     email: S.NullOr(label),
     phone: S.NullOr(label),
@@ -101,6 +107,10 @@ module impl {
     activelyHiring: opt(S.Boolean),
     geography: opt(label),
     useApolloEmulator: opt(S.Boolean),
+    forceApollo: opt(S.Boolean),
+    inferPattern: opt(S.Boolean),
+    checkMx: opt(S.Boolean),
+    overwriteExisting: opt(S.Boolean),
     syncContacts: opt(S.Boolean),
     contacts: opt(S.Array(suppliedContactSchema).check(S.isMaxLength(25))),
   });
@@ -151,6 +161,10 @@ module impl {
     if (/\b(?:evp|svp|vp|vice president|head of|director)\b/iu.test(title)) return 1;
     if (/\b(?:ceo|cto|cio|coo|ciso|cfo|cro|chief|founder|co-founder|president|managing partner|general partner|partner)\b/iu.test(title)) return 2;
     return 3;
+  }
+
+  export function classifyLineLevel(waveTier: WaveTier): LineLevel {
+    return waveTier <= 2 ? "atl" : "btl";
   }
 
   function validateCompanyDomain(raw: string): string {
@@ -209,20 +223,27 @@ module impl {
     return out;
   }
 
-  export async function enrichCompany(
+  async function collectFreeFirstWaterfallCandidates(
     workspace: Workspace,
     productId: string,
     request: typeof companyEnrichRequestSchema.Type,
-  ) {
-    const tables = workspace.tables(productId);
-    const domain = validateCompanyDomain(request.companyDomain);
-    requireThat(active(tables, productId), "Select an active project");
-    const segment = request.segment ?? tables.products.get(productId).brief.audiences?.[0]?.id ?? "enterprise";
-
+    domain: string,
+    segment: string,
+    options?: { resolver?: DnsResolver },
+  ): Promise<{ byKey: Map<string, CandidateDraft>; stagesAttempted: EnrichStage[] }> {
     const byKey = new Map<string, CandidateDraft>();
     const addStageCandidate = (stage: EnrichStage, item: Omit<CandidateDraft, "stages" | "provenance">, sourceLabel: string) => {
       const key = mergeKey(item, domain);
-      const existing = byKey.get(key);
+      let existing = byKey.get(key);
+      if (!existing) {
+        const lowerName = item.name.trim().toLowerCase().replace(/\s+/gu, " ");
+        for (const candidate of byKey.values()) {
+          if (candidate.name.trim().toLowerCase().replace(/\s+/gu, " ") === lowerName) {
+            existing = candidate;
+            break;
+          }
+        }
+      }
       if (!existing) {
         const provenance: Record<string, string> = {};
         if (item.email) provenance.email = sourceLabel;
@@ -236,6 +257,7 @@ module impl {
       }
       existing.stages.add(stage);
       if (item.minor) existing.minor = true;
+      if (!existing.id && item.id) existing.id = item.id;
       if (!existing.email && item.email) { existing.email = item.email; existing.provenance.email = sourceLabel; }
       if (!existing.phone && item.phone) { existing.phone = item.phone; existing.provenance.phone = sourceLabel; }
       if (!existing.linkedin && item.linkedin) { existing.linkedin = item.linkedin; existing.provenance.linkedin = sourceLabel; }
@@ -246,51 +268,13 @@ module impl {
     };
 
     const stagesAttempted: EnrichStage[] = [];
-    if (request.useApolloEmulator && workspace.simulated) {
-      stagesAttempted.push("apollo");
-      const searched = await workspace.apollo(productId).search({
-        q_organization_domains_list: [domain],
-        per_page: 10,
-      }).catch(() => []);
-      for (const hit of searched) {
-        addStageCandidate("apollo", {
-          name: hit.row.name,
-          title: hit.row.title || "Decision Maker",
-          role: "buyer",
-          segment,
-          email: hit.row.email,
-          linkedin: hit.row.linkedin,
-          timeZone: "America/Los_Angeles",
-          sourceUrl: "https://" + domain,
-        }, "apollo-emulator");
-      }
-    }
-
-    const cachedMatches = workspace.store.collection(productId, "match", S.Unknown).list()
-      .map(row => decode(apolloMatchReadSchema, row))
-      .filter(entry => normalizeDomainValue(entry.row.domain) === domain);
-    if (cachedMatches.length > 0) {
-      if (!stagesAttempted.includes("apollo")) stagesAttempted.push("apollo");
-      for (const entry of cachedMatches) {
-        addStageCandidate("apollo", {
-          name: entry.row.name,
-          title: entry.row.title || "Decision Maker",
-          role: "buyer",
-          segment,
-          email: entry.row.email,
-          linkedin: entry.row.linkedin,
-          timeZone: "America/Los_Angeles",
-          sourceUrl: "https://" + domain,
-        }, "apollo-cache");
-      }
-    }
 
     const targetRows = workspace.store.collection(productId, "target-list", S.Unknown).list()
       .map(row => decode(targetListReadSchema, row))
       .filter(row => {
-      const needle = request.company.toLowerCase();
-      return row.name.toLowerCase().includes(needle) || row.link.toLowerCase().includes(domain);
-    });
+        const needle = request.company.toLowerCase();
+        return row.name.toLowerCase().includes(needle) || row.link.toLowerCase().includes(domain);
+      });
     if (targetRows.length > 0) {
       stagesAttempted.push("target-list");
       for (const row of targetRows) {
@@ -330,13 +314,125 @@ module impl {
       }
     }
 
+    if (request.inferPattern) {
+      const existingDomainLeads = enrichCollection(workspace, productId).list()
+        .filter(lead => lead.companyDomain === domain && lead.email);
+      const knownEmails = new Set<string>();
+      for (const lead of existingDomainLeads) {
+        if (lead.email) knownEmails.add(`${lead.name} <${lead.email}>`);
+      }
+      for (const candidate of byKey.values()) {
+        if (candidate.email) knownEmails.add(`${candidate.name} <${candidate.email}>`);
+      }
+      const missingEmailCandidates = [...byKey.values()].filter(candidate => !candidate.email);
+      if (knownEmails.size > 0 && missingEmailCandidates.length > 0) {
+        stagesAttempted.push("pattern-mx");
+        const checkMx = request.checkMx ?? true;
+        for (const candidate of missingEmailCandidates) {
+          const nameParts = candidate.name.trim().split(/\s+/u).filter(Boolean);
+          const targetFirstName = nameParts[0] ?? "";
+          const targetLastName = nameParts.length >= 2 ? nameParts[nameParts.length - 1] ?? "" : "";
+          if (!targetFirstName) continue;
+          const inferred = await inferEmailPattern({
+            domain,
+            knownEmails: [...knownEmails],
+            targetFirstName,
+            targetLastName,
+            checkMx,
+          }, { resolver: options?.resolver });
+          const top = inferred.candidates[0];
+          const usable = top && top.syntaxValid && !top.roleAddress && !inferred.disposable && (!checkMx || top.safeToSend);
+          if (usable) {
+            candidate.email = top.email;
+            candidate.stages.add("pattern-mx");
+            candidate.provenance.email = checkMx ? "pattern-mx-verified" : "pattern-inferred";
+          }
+        }
+      }
+    }
+
+    const needsApolloGapFill = Boolean(request.forceApollo)
+      || byKey.size === 0
+      || [...byKey.values()].some(candidate => !candidate.email || !candidate.linkedin);
+
+    if (needsApolloGapFill) {
+      if (request.useApolloEmulator && workspace.simulated) {
+        stagesAttempted.push("apollo");
+        const searched = await workspace.apollo(productId).search({
+          q_organization_domains_list: [domain],
+          per_page: 10,
+        }).catch(() => []);
+        for (const hit of searched) {
+          addStageCandidate("apollo", {
+            name: hit.row.name,
+            title: hit.row.title || "Decision Maker",
+            role: "buyer",
+            segment,
+            email: hit.row.email,
+            linkedin: hit.row.linkedin,
+            timeZone: "America/Los_Angeles",
+            sourceUrl: "https://" + domain,
+          }, "apollo-emulator");
+        }
+      }
+
+      const cachedMatches = workspace.store.collection(productId, "match", S.Unknown).list()
+        .map(row => decode(apolloMatchReadSchema, row))
+        .filter(entry => normalizeDomainValue(entry.row.domain) === domain);
+      if (cachedMatches.length > 0) {
+        if (!stagesAttempted.includes("apollo")) stagesAttempted.push("apollo");
+        for (const entry of cachedMatches) {
+          addStageCandidate("apollo", {
+            name: entry.row.name,
+            title: entry.row.title || "Decision Maker",
+            role: "buyer",
+            segment,
+            email: entry.row.email,
+            linkedin: entry.row.linkedin,
+            timeZone: "America/Los_Angeles",
+            sourceUrl: "https://" + domain,
+          }, "apollo-cache");
+        }
+      }
+    }
+
+    return { byKey, stagesAttempted };
+  }
+
+  export async function enrichCompany(
+    workspace: Workspace,
+    productId: string,
+    request: typeof companyEnrichRequestSchema.Type,
+    options?: { resolver?: DnsResolver },
+  ) {
+    const tables = workspace.tables(productId);
+    const domain = validateCompanyDomain(request.companyDomain);
+    requireThat(active(tables, productId), "Select an active project");
+    const segment = request.segment ?? tables.products.get(productId).brief.audiences?.[0]?.id ?? "enterprise";
+    const overwriteExisting = Boolean(request.overwriteExisting);
+    const { byKey, stagesAttempted } = await collectFreeFirstWaterfallCandidates(
+      workspace,
+      productId,
+      request,
+      domain,
+      segment,
+      options,
+    );
+
     return workspace.store.transaction(() => {
       const txTables = workspace.tables(productId);
       requireThat(active(txTables, productId), "Project is on hold");
       const companyFenced = employerSiteStopped(txTables, "https://" + domain);
       const companyExcluded = briefExcludesDomain(txTables, productId, domain);
       const col = enrichCollection(workspace, productId);
-      const owners = recipientOwners(col.list());
+      const existingLeads = col.list();
+      const owners = recipientOwners(existingLeads);
+      const existingByDomainName = new Map<string, EnrichedLead>();
+      for (const lead of existingLeads) {
+        if (lead.companyDomain !== domain) continue;
+        const nameKey = lead.name.trim().toLowerCase().replace(/\s+/gu, " ");
+        if (!existingByDomainName.has(nameKey)) existingByDomainName.set(nameKey, lead);
+      }
       const now = workspace.now();
       const leads: EnrichedLead[] = [];
 
@@ -344,31 +440,90 @@ module impl {
         if (candidate.minor) block(txTables, profilesOf(candidate), now, "minor");
       }
       for (const candidate of byKey.values()) {
-        const profiles = profilesOf(candidate, domain);
+        const owner = candidate.email ? owners.get(canonical("email", candidate.email)) : undefined;
+        const nameMatch = !candidate.id && owner === undefined
+          ? existingByDomainName.get(candidate.name.trim().toLowerCase().replace(/\s+/gu, " "))
+          : undefined;
+        const leadId = candidate.id ?? owner ?? nameMatch?.id ?? ("lead-" + fingerprint([productId, domain, candidate.email ?? candidate.name.toLowerCase()]).slice(0, 14));
+        requireThat(owner === undefined || owner === leadId, "Review the existing lead for this recipient");
+
+        const prior = col.find(leadId);
+        if (prior) {
+          requireThat(prior.companyDomain === domain, "Lead ID belongs to a different company or recipient");
+          if (overwriteExisting && candidate.email && prior.email && canonical("email", candidate.email) !== canonical("email", prior.email)) {
+            const newOwner = owners.get(canonical("email", candidate.email));
+            requireThat(newOwner === undefined || newOwner === leadId, "Review the existing lead for this recipient");
+          }
+        }
+
+        const isPlaceholderTitle = (value: string) => {
+          const t = value.trim().toLowerCase();
+          return !t || t === "decision maker" || t === "target lead";
+        };
+
+        const finalEmail = prior
+          ? (overwriteExisting ? (candidate.email ?? prior.email) : (prior.email ?? candidate.email ?? null))
+          : (candidate.email ?? null);
+        const finalPhone = prior
+          ? (overwriteExisting ? (candidate.phone ?? prior.phone) : (prior.phone ?? candidate.phone ?? null))
+          : (candidate.phone ?? null);
+        const finalLinkedin = prior
+          ? (overwriteExisting ? (candidate.linkedin ?? prior.linkedin) : (prior.linkedin ?? candidate.linkedin ?? null))
+          : (candidate.linkedin ?? null);
+        const finalXHandle = prior
+          ? (overwriteExisting ? (candidate.xHandle ?? prior.xHandle) : (prior.xHandle ?? candidate.xHandle ?? null))
+          : (candidate.xHandle ?? null);
+        const finalInstagram = prior
+          ? (overwriteExisting ? (candidate.instagram ?? prior.instagram) : (prior.instagram ?? candidate.instagram ?? null))
+          : (candidate.instagram ?? null);
+        const finalTiktok = prior
+          ? (overwriteExisting ? (candidate.tiktok ?? prior.tiktok) : (prior.tiktok ?? candidate.tiktok ?? null))
+          : (candidate.tiktok ?? null);
+        const finalTitle = prior
+          ? (overwriteExisting
+              ? (candidate.title || prior.title)
+              : (!isPlaceholderTitle(prior.title) ? prior.title : candidate.title))
+          : candidate.title;
+
+        const mergedProvenance: Record<string, string> = prior
+          ? (overwriteExisting
+              ? { ...prior.provenance, ...candidate.provenance }
+              : { ...candidate.provenance, ...prior.provenance })
+          : { ...candidate.provenance };
+
+        const mergedStages: EnrichStage[] = [];
+        for (const st of [...(prior?.sourceStages ?? []), ...candidate.stages]) {
+          if (!mergedStages.includes(st)) mergedStages.push(st);
+        }
+
+        const mergedCandidateRoutes = {
+          email: finalEmail,
+          phone: finalPhone,
+          linkedin: finalLinkedin,
+          xHandle: finalXHandle,
+          instagram: finalInstagram,
+          tiktok: finalTiktok,
+        };
+        const profiles = profilesOf(mergedCandidateRoutes, domain);
         const leadSuppressed = companyFenced || Boolean(candidate.minor) || isSuppressed(txTables, profiles);
         const leadExcluded = companyExcluded || excluded(txTables, productId, {
           company: request.company,
           name: candidate.name,
           profiles,
-          title: candidate.title,
+          title: finalTitle,
           segment: candidate.segment,
           domain,
         });
-        const waveTier = candidate.waveTier ?? classifyWaveTier(candidate.title);
-        const authorityScore = scoreAuthority(candidate.title).score;
-        const owner = candidate.email ? owners.get(canonical("email", candidate.email)) : undefined;
-        const leadId = candidate.id ?? owner ?? ("lead-" + fingerprint([productId, domain, candidate.email ?? candidate.name.toLowerCase()]).slice(0, 14));
-        requireThat(owner === undefined || owner === leadId, "Review the existing lead for this recipient");
+        const waveTier = candidate.waveTier ?? (prior && !overwriteExisting ? prior.waveTier : classifyWaveTier(finalTitle));
+        const lineLevel = classifyLineLevel(waveTier);
+        const authorityScore = scoreAuthority(finalTitle).score;
 
-        const prior = col.find(leadId);
-        requireThat(!prior || (prior.companyDomain === domain && prior.email === (candidate.email ?? null)),
-          "Lead ID belongs to a different company or recipient");
         let contactId = prior?.contactId ?? null;
-        if (request.syncContacts && !leadSuppressed && !leadExcluded && candidate.email) {
+        if (request.syncContacts && !leadSuppressed && !leadExcluded && finalEmail) {
           const existingContact = matchingContact(txTables, profiles);
           if (existingContact) {
             requireThat(existingContact.profiles.email &&
-              canonical("email", existingContact.profiles.email) === canonical("email", candidate.email),
+              canonical("email", existingContact.profiles.email) === canonical("email", finalEmail),
               "Review conflicting contact routes before syncing");
             contactId = existingContact.id;
           } else {
@@ -378,7 +533,7 @@ module impl {
               company: request.company,
               segment: candidate.segment,
               role: candidate.role,
-              title: candidate.title,
+              title: finalTitle,
               profiles,
               sources: [candidate.sourceUrl],
               timeZone: candidate.timeZone,
@@ -396,25 +551,26 @@ module impl {
           productId,
           company: request.company,
           companyDomain: domain,
-          name: candidate.name,
-          title: candidate.title,
-          role: candidate.role,
-          segment: candidate.segment,
+          name: prior && !overwriteExisting ? prior.name : candidate.name,
+          title: finalTitle,
+          role: prior && !overwriteExisting ? prior.role : candidate.role,
+          segment: prior && !overwriteExisting ? prior.segment : candidate.segment,
           waveTier,
+          lineLevel,
           authorityScore,
-          email: candidate.email ?? null,
-          phone: candidate.phone ?? null,
-          linkedin: candidate.linkedin ?? null,
-          xHandle: candidate.xHandle ?? null,
-          instagram: candidate.instagram ?? null,
-          tiktok: candidate.tiktok ?? null,
-          timeZone: candidate.timeZone,
-          employeeRange: request.employeeRange ?? null,
-          foundedYear: request.foundedYear ?? null,
-          activelyHiring: request.activelyHiring ?? null,
-          geography: request.geography ?? null,
-          sourceStages: [...candidate.stages],
-          provenance: candidate.provenance,
+          email: finalEmail,
+          phone: finalPhone,
+          linkedin: finalLinkedin,
+          xHandle: finalXHandle,
+          instagram: finalInstagram,
+          tiktok: finalTiktok,
+          timeZone: prior && !overwriteExisting ? prior.timeZone : candidate.timeZone,
+          employeeRange: prior && !overwriteExisting ? (prior.employeeRange ?? request.employeeRange ?? null) : (request.employeeRange ?? prior?.employeeRange ?? null),
+          foundedYear: prior && !overwriteExisting ? (prior.foundedYear ?? request.foundedYear ?? null) : (request.foundedYear ?? prior?.foundedYear ?? null),
+          activelyHiring: prior && !overwriteExisting ? (prior.activelyHiring ?? request.activelyHiring ?? null) : (request.activelyHiring ?? prior?.activelyHiring ?? null),
+          geography: prior && !overwriteExisting ? (prior.geography ?? request.geography ?? null) : (request.geography ?? prior?.geography ?? null),
+          sourceStages: mergedStages,
+          provenance: mergedProvenance,
           contactId,
           suppressed: leadSuppressed,
           excluded: leadExcluded,
@@ -433,6 +589,7 @@ module impl {
         companyFenced,
         companyExcluded,
         stagesAttempted,
+        overwriteExisting,
         count: leads.length,
         eligibleCount: leads.filter(lead => !lead.suppressed && !lead.excluded).length,
         leads,
@@ -478,10 +635,15 @@ module impl {
     };
   }
 
-  export async function enrichCommand(workspace: Workspace, productId: string, value: unknown) {
+  export async function enrichCommand(
+    workspace: Workspace,
+    productId: string,
+    value: unknown,
+    options?: { resolver?: DnsResolver },
+  ) {
     const input = parse(commandSchema, value ?? { op: "list" });
     if (input.op === "company") {
-      return await enrichCompany(workspace, productId, input);
+      return await enrichCompany(workspace, productId, input, options);
     }
     return listEnrichedLeads(workspace, productId, {
       companyDomain: input.companyDomain,
@@ -498,6 +660,7 @@ module impl {
 
 export {
   ENRICH_STAGES,
+  classifyLineLevel,
   classifyWaveTier,
   companyEnrichRequestSchema,
   enrichCommand,
@@ -508,6 +671,7 @@ export {
   recipientOwners,
   type EnrichStage,
   type EnrichedLead,
+  type LineLevel,
   type SuppliedContact,
   type WaveTier,
 } from impl;

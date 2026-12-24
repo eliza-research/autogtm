@@ -9,6 +9,17 @@ module impl {
   import { decode, parse, requireThat } from "./ledger.vibe";
   import { summarizePixelIntent } from "./pixel-intent.vibe";
   import { amount, id, label, text } from "./records.vibe";
+  import {
+    COPY_STYLES,
+    buildSegmentFirstColdEmailCopy as buildSegmentCopyBase,
+    deriveSegmentPhrase,
+    type CopyStyle as ReplyCopyStyle,
+    type SegmentColdEmailInput as ReplySegmentColdEmailInput,
+  } from "./reply-method.vibe";
+
+  export type CopyStyle = ReplyCopyStyle;
+  export type SegmentColdEmailInput = ReplySegmentColdEmailInput;
+  export const buildSegmentFirstColdEmailCopy = buildSegmentCopyBase;
 
   const opt = S.optionalKey;
 
@@ -21,6 +32,7 @@ module impl {
 
   export const BYOK_DISCOVERY_PROVIDERS = [
     "csv",
+    "treg_pay_per_call",
     "apollo",
     "pdl",
     "clay",
@@ -39,7 +51,7 @@ module impl {
   export interface DiscoveryAdapterSpec {
     id: DiscoveryProviderId;
     order: number;
-    tier: "free" | "byok_free_import" | "byok_paid";
+    tier: "free" | "byok_free_import" | "byok_pay_per_call" | "byok_paid";
     requiresByokKey: boolean;
     credentialSlot: string | null;
     estimatedCreditsPerLead: number;
@@ -99,8 +111,18 @@ module impl {
       description: "User-supplied local CSV / target-list import ($0 marginal credits).",
     },
     {
-      id: "apollo",
+      id: "treg_pay_per_call",
       order: 6,
+      tier: "byok_pay_per_call",
+      requiresByokKey: true,
+      credentialSlot: "byok-vault:treg",
+      estimatedCreditsPerLead: 1,
+      estimatedCostCentsPerLead: 4,
+      description: "Optional BYOK pay-per-call discovery adapter slotted strictly after $0 free routes and gated by maxBudgetCents (disabled without BYOK).",
+    },
+    {
+      id: "apollo",
+      order: 7,
       tier: "byok_paid",
       requiresByokKey: true,
       credentialSlot: "byok-vault:apollo",
@@ -110,7 +132,7 @@ module impl {
     },
     {
       id: "pdl",
-      order: 7,
+      order: 8,
       tier: "byok_paid",
       requiresByokKey: true,
       credentialSlot: "byok-vault:pdl",
@@ -120,7 +142,7 @@ module impl {
     },
     {
       id: "clay",
-      order: 8,
+      order: 9,
       tier: "byok_paid",
       requiresByokKey: true,
       credentialSlot: "byok-vault:clay",
@@ -130,7 +152,7 @@ module impl {
     },
     {
       id: "instantly",
-      order: 9,
+      order: 10,
       tier: "byok_paid",
       requiresByokKey: true,
       credentialSlot: "byok-vault:instantly",
@@ -150,105 +172,6 @@ module impl {
     maxBudgetCents: opt(amount),
     freeCoverageEstimatePct: opt(S.Int.check(S.isBetween({ minimum: 0, maximum: 100 }))),
   });
-
-  export interface SegmentColdEmailInput {
-    projectName: string;
-    projectUrl: string;
-    companyName: string;
-    contactName: string;
-    segment?: string | null;
-    valueProp?: string | null;
-    postalAddress?: string;
-    copyVariant: string;
-  }
-
-  function cleanWords(raw: string): string[] {
-    return raw
-      .replace(/[_/-]+/gu, " ")
-      .replace(/[^a-zA-Z0-9&\s]+/gu, " ")
-      .split(/\s+/u)
-      .map(word => word.trim())
-      .filter(Boolean);
-  }
-
-  function deriveSegmentPhrase(segment?: string | null): string {
-    const raw = (segment ?? "").trim();
-    if (!raw) return "ops";
-    const firstClause = raw.split(/[,;(|—]/u)[0] ?? raw;
-    const stripped = firstClause
-      .replace(/\b(?:teams?|leaders?|buyers?|managers?|owners?|companies|orgs?|organizations?|decision[- ]makers?)\b/giu, " ")
-      .trim();
-    const words = cleanWords(stripped || firstClause);
-    if (words.length === 0) return "ops";
-    return words.slice(0, 2).join(" ");
-  }
-
-  function deriveValueProp(projectName: string, rawValueProp?: string | null): string {
-    const trimmed = (rawValueProp ?? "").trim();
-    if (!trimmed) {
-      return `${projectName} replaces manual workflows with a fast local-first setup`;
-    }
-    const firstSentence = trimmed.split(/(?<=[.!?])\s+/u)[0] ?? trimmed;
-    const compact = firstSentence.replace(/[.!?]+$/u, "").replace(/\s+/gu, " ").trim();
-    if (compact.length <= 135) return compact;
-    const sliced = compact.slice(0, 132);
-    const space = sliced.lastIndexOf(" ");
-    return (space > 60 ? sliced.slice(0, space) : sliced).replace(/[,:;\-\s]+$/u, "");
-  }
-
-  function clampSubjectWords(words: readonly string[], maxWords = 4): string {
-    const filtered = words.filter(Boolean).slice(0, maxWords);
-    return filtered.length > 0 ? filtered.join(" ") : "Quick question";
-  }
-
-  export function buildSegmentFirstColdEmailCopy(params: SegmentColdEmailInput): {
-    subject: string;
-    exactCopy: string;
-    segmentLabel: string;
-    subjectWordCount: number;
-  } {
-    const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
-    const segmentLabel = deriveSegmentPhrase(params.segment);
-    const segWords = cleanWords(segmentLabel).slice(0, 2);
-    const projWords = cleanWords(params.projectName).slice(0, 2);
-    const variant = params.copyVariant.trim().toUpperCase();
-
-    let subject: string;
-    if (variant === "B") {
-      subject = clampSubjectWords([...segWords, "workflow"]);
-    } else if (variant === "C") {
-      subject = clampSubjectWords([...segWords, "pilot"]);
-    } else if (projWords.length + segWords.length + 1 <= 4) {
-      subject = clampSubjectWords([...projWords, "for", ...segWords]);
-    } else {
-      subject = clampSubjectWords([projWords[0] ?? params.projectName, "for", ...segWords.slice(0, 2)]);
-    }
-
-    const valueProp = deriveValueProp(params.projectName, params.valueProp);
-    const valueLine = variant === "B"
-      ? `${params.projectName} (${params.projectUrl}) is built for ${segmentLabel} teams: ${valueProp}.`
-      : variant === "C"
-        ? `Built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`
-        : `We built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`;
-
-    const ctaLine = variant === "B"
-      ? `Interested in seeing how it fits ${params.companyName}?`
-      : variant === "C"
-        ? `Open to a 2-minute look for ${params.companyName}?`
-        : `Worth a quick look for ${params.companyName}?`;
-
-    const exactCopy = [
-      `Hi ${firstName},`,
-      valueLine,
-      ctaLine,
-      "",
-      ...(params.postalAddress ? [params.postalAddress] : []),
-      "Reply STOP to opt out.",
-    ].join("\n");
-
-    const subjectWordCount = subject.trim().split(/\s+/u).filter(Boolean).length;
-    return { subject, exactCopy, segmentLabel, subjectWordCount };
-  }
 
   function formatUsdCents(cents: number): string {
     return `$${(cents / 100).toFixed(2)}`;
@@ -319,7 +242,7 @@ module impl {
         };
       }
 
-      if (!isConfigured && !explicitlyRequested) {
+      if (!isConfigured && (spec.tier === "byok_pay_per_call" || !explicitlyRequested)) {
         return {
           order: index + 1,
           provider: spec.id,
@@ -364,7 +287,7 @@ module impl {
       };
     });
 
-    const firstPaidIdx = orderedPlan.findIndex(step => step.tier === "byok_paid");
+    const firstPaidIdx = orderedPlan.findIndex(step => step.tier === "byok_paid" || step.tier === "byok_pay_per_call");
     const lastFreeIdx = orderedPlan.reduce(
       (last, step, idx) => (step.tier === "free" ? idx : last),
       -1,
@@ -402,6 +325,7 @@ module impl {
     id,
     productId: id,
     variant: id,
+    copyStyle: opt(S.Literals(COPY_STYLES)),
     segment: S.NullOr(label),
     subject: S.NullOr(label),
     sent: amount,
@@ -431,6 +355,7 @@ module impl {
   const gepaRecordInputSchema = S.Struct({
     op: S.Literal("record"),
     variant: id,
+    copyStyle: opt(S.Literals(COPY_STYLES)),
     segment: opt(label),
     subject: opt(label),
     sentDelta: opt(amount),
@@ -459,6 +384,7 @@ module impl {
     actionId: id,
     projectId: id,
     copyVariant: S.NullOr(id),
+    copyStyle: opt(S.Literals(COPY_STYLES)),
     subject: S.NullOr(label),
     status: label,
     bounced60sReason: opt(S.NullOr(text)),
@@ -470,6 +396,7 @@ module impl {
 
   interface AggregatedVariant {
     variant: string;
+    copyStyle: CopyStyle;
     segment: string | null;
     subject: string | null;
     sampleSize: number;
@@ -531,6 +458,7 @@ module impl {
 
   function aggregateVariants(workspace: Workspace, productId: string, minSample: number): AggregatedVariant[] {
     const buckets = new Map<string, {
+      copyStyle: CopyStyle;
       segment: string | null;
       subject: string | null;
       sent: number;
@@ -550,6 +478,7 @@ module impl {
       let bucket = buckets.get(key);
       if (!bucket) {
         bucket = {
+          copyStyle: "segment_3line",
           segment: null,
           subject: null,
           sent: 0,
@@ -601,6 +530,7 @@ module impl {
     for (const row of cuaRows) {
       if (!row.copyVariant) continue;
       const bucket = ensureBucket(row.copyVariant);
+      if (row.copyStyle) bucket.copyStyle = row.copyStyle;
       if (!bucket.subject && row.subject) bucket.subject = row.subject;
       if (row.bounced60sReason && row.bounced60sReason.trim()) {
         bucket.reasons.add(row.bounced60sReason.trim());
@@ -622,6 +552,7 @@ module impl {
     const trackedRecords = gepaVariantCollection(workspace, productId).list();
     for (const rec of trackedRecords) {
       const bucket = ensureBucket(rec.variant);
+      if (rec.copyStyle) bucket.copyStyle = rec.copyStyle;
       if (rec.segment) bucket.segment = rec.segment;
       if (rec.subject) bucket.subject = rec.subject;
       bucket.sent += rec.sent;
@@ -649,6 +580,7 @@ module impl {
         const safetyScoreBps = negativeRateBps !== null ? Math.max(0, 10_000 - negativeRateBps) : null;
         return {
           variant,
+          copyStyle: b.copyStyle,
           segment: b.segment,
           subject: b.subject,
           sampleSize,
@@ -799,10 +731,12 @@ module impl {
         if (input.bounced60sReason && input.bounced60sReason.trim()) {
           reasons.add(input.bounced60sReason.trim());
         }
+        const resolvedCopyStyle = input.copyStyle ?? existing?.copyStyle;
         const record: GepaVariantRecord = {
           id: key,
           productId,
           variant: key,
+          ...(resolvedCopyStyle !== undefined ? { copyStyle: resolvedCopyStyle } : {}),
           segment: input.segment?.trim() ?? existing?.segment ?? null,
           subject: input.subject?.trim() ?? existing?.subject ?? null,
           sent: (existing?.sent ?? 0) + (input.sentDelta ?? 0),
@@ -948,6 +882,7 @@ export {
   gepaVariantRecordSchema,
   planDiscoveryAdapters,
   type ByokDiscoveryProvider,
+  type CopyStyle,
   type DiscoveryAdapterSpec,
   type DiscoveryProviderId,
   type FreeDiscoveryProvider,

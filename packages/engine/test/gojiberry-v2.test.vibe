@@ -441,7 +441,9 @@ module t {
 
         const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
         expect(list.result.tools.map(tool => tool.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(18);
+        expect(list.result.tools).toHaveLength(20);
+        expect(list.result.tools.map(tool => tool.name)).toContain("gtm_cloud_sync");
+        expect(list.result.tools.map(tool => tool.name)).toContain("gtm_outbound_scorecard");
 
         const e2eReply = await request("tools/call", { name: "gtm_simulate_e2e", arguments: {} });
         const e2eData = JSON.parse(decodeText(e2eReply).result.content[0].text) as Record<string, unknown>;

@@ -37,7 +37,7 @@ module impl {
     "",
     "  Start     demo  demo-launch  demo-job  demo-motions  demo-video  twins  launch-kit  launch-run",
     "            create  sync-join (JSON with id, key and optional server)  sync-status",
-    "  Operator  projects  mcp",
+    "  Operator  projects  cloud-sync  mcp",
     "  Simulation only     simulate-e2e",
     "  Setup     agent-skill  auth-status  connect  connections  channels  interfaces  plan-tools  plan-tools-http",
     "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
@@ -83,7 +83,7 @@ module impl {
     "  Agents    tools  tools-http  assistant-offer  assistant-offers  assistant-withdraw",
     "  HQ        signals  enrich  waves  pixel-events  approval-queue  next-action  record-outcome",
     "            accounts  research-account  triage  activity  crm-summary  demand-check  aeo-audit",
-    "            gepa-evolve",
+    "            gepa-evolve  cloud-sync  outbound-scorecard",
     "  Safety    stop  forget  lockdown  unlock  pause  resume  limits  lease  account  account-release",
     "            challenge  resolve  advance  audit  status",
     "",
@@ -242,13 +242,15 @@ module impl {
     "demand-check": "gtm_demand_check",
     "aeo-audit": "gtm_aeo_audit",
     "gepa-evolve": "gtm_gepa_evolve",
+    "cloud-sync": "gtm_cloud_sync",
+    "outbound-scorecard": "gtm_outbound_scorecard",
   } as const;
 
   async function rehearsalCommand(command: keyof typeof rehearsalTools | "mcp", first: string | undefined,
     second: string | undefined, db: string | undefined, out: string | undefined, live: boolean) {
     requireThat(!live || command !== "simulate-e2e", "simulate-e2e runs only in simulation mode (never --live)");
     const global = command === "projects" || command === "simulate-e2e" || command === "mcp";
-    const optionalProduct = command === "accounts" || command === "triage" || command === "activity" || command === "next-action" || command === "record-outcome";
+    const optionalProduct = command === "accounts" || command === "triage" || command === "activity" || command === "next-action" || command === "record-outcome" || command === "cloud-sync";
     const product = global || (optionalProduct && !S.is(id)(first)) ? undefined : productOf(command, first);
     requireThat(product || second === undefined, "Pass at most one JSON object or @file for " + command);
     requireThat(command !== "mcp" || (!out && first === undefined), "Start MCP without positional JSON or --out");
@@ -260,7 +262,13 @@ module impl {
       requireThat(!(command === "triage" && payload.op === "seed-demo"), "triage seed-demo runs only in simulation mode (never --live)");
     }
     const file = ledgerFile(db, live);
-    const creates = command === "simulate-e2e" || command === "projects" && (payload.op === "seed-v2" || payload.op === "import");
+    if (command === "cloud-sync" && (payload.op === "init" || payload.op === "verify" || (payload.op === "open" && payload.dryRun === true && !existsSync(file)))) {
+      const { cloudSyncOfflineCommand } = await import("./cf-e2e-sync.vibe");
+      const request = product === undefined ? payload : { ...payload, projectId: product };
+      const result = cloudSyncOfflineCommand(request, !live);
+      return out ? save(output(out, ".json"), JSON.stringify(result, null, 2)) : result;
+    }
+    const creates = command === "simulate-e2e" || command === "projects" && (payload.op === "seed-v2" || payload.op === "import") || command === "cloud-sync" && payload.op === "open";
     requireThat(creates || command === "mcp" || existsSync(file), "No ledger at " + resolve(file) + ". Check --db or seed with projects");
     const { runRehearsalTool, serveGojiberryMcp } = await import("./gojiberry-mcp.vibe");
     const w = new Workspace(file, !live);

@@ -2069,6 +2069,8 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
 
   await workspaceNav.getByRole("button", { name: /^Agent & Sync\b/u }).click();
   await expect.element(page.getByRole("region", { name: "Canonical CRM and pipeline summary" })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Permissionless Encrypted Team Sync" })).toBeVisible();
+  await expect.element(page.getByText("nubs-personal is permanently excluded")).toBeVisible();
   await expect.element(page.getByText("4 (1 STOP)")).toBeVisible();
   await expect.element(page.getByText("2 open · 0 won")).toBeVisible();
   await expect.element(page.getByText(/never pushed via sync\.sh/u)).toBeVisible();
@@ -2620,4 +2622,151 @@ it("renders non-dev Today view with live funnel, Needs Your OK cards, jump cards
   await page.getByRole("tab", { name: /^Deals Pipeline\b/u }).click();
   await expect.element(page.getByText(/No deals recorded for this project yet/u)).toBeVisible();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+});
+
+// spec/app/index.md, "Story: Browse the workspace"
+it("operates Permissionless Encrypted Team Sync card (init, seal, dry-run verify, and nubs-personal block)", async () => {
+  const fixtures = makeCleanHqFixtures();
+  const alphaBase = fixtures.details["alpha-phone"];
+  if (!alphaBase?.gojiberry) throw new Error("Missing alpha-phone fixture");
+  const fakeKey = "A".repeat(43);
+  const fakeHash = "b".repeat(64);
+  const fakeEnvelope = {
+    format: "autogtm-cf-e2e/v1" as const,
+    projectId: "alpha-phone",
+    schemaVersion: "autogtm-shared-state/v2" as const,
+    version: 1,
+    iv: "C".repeat(16),
+    ciphertext: "D".repeat(32),
+    tag: "E".repeat(22),
+    sealedAt: 1_798_200_000_000,
+    envelopeSha256: "f".repeat(64),
+  };
+  const calls: string[] = [];
+  const client: ConsoleClient = {
+    loadBootstrap: () => Promise.resolve(fixtures.bootstrap),
+    loadProduct: () => Promise.resolve(alphaBase),
+    loadConnections: () => Promise.resolve({ connections: fixtures.bootstrap.connections, suppressions: [] }),
+    approveDraft: () => Promise.reject(new Error("unused")),
+    rejectDraft: () => Promise.reject(new Error("unused")),
+    pauseProduct: () => Promise.reject(new Error("unused")),
+    resumeProduct: () => Promise.reject(new Error("unused")),
+    lockdownWorkspace: () => Promise.reject(new Error("unused")),
+    unlockWorkspace: () => Promise.reject(new Error("unused")),
+    approveMetaTriage: () => Promise.reject(new Error("unused")),
+    dismissMetaTriage: () => Promise.reject(new Error("unused")),
+    generateMetaHandoffLink: () => Promise.reject(new Error("unused")),
+    loadMeetings: () =>
+      Promise.resolve({ ok: true, armed: false, autoSend: false, liveSends: 0, meetings: [] }),
+    initCloudSync: (input) => {
+      calls.push(`init:${input?.projectId ?? ""}`);
+      return Promise.resolve({
+        op: "init",
+        ok: true,
+        format: "autogtm-cf-e2e/v1",
+        projectId: input?.projectId ?? "alpha-phone",
+        secretKey: fakeKey,
+        authToken: "G".repeat(43),
+        authTokenHash: fakeHash,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroKnowledgeVerified: true,
+        zeroSecretsVerified: true,
+        nubsPersonalExcluded: true,
+        warning: "Share via 1Password",
+      });
+    },
+    sealCloudSync: (input) => {
+      calls.push(`seal:${input.projectId}:v${input.version ?? 1}`);
+      return Promise.resolve({
+        op: "seal",
+        ok: true,
+        format: "autogtm-cf-e2e/v1",
+        projectId: input.projectId,
+        version: input.version ?? 1,
+        simulated: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroKnowledgeVerified: true,
+        zeroSecretsVerified: true,
+        nubsPersonalExcluded: true,
+        authToken: "G".repeat(43),
+        authTokenHash: fakeHash,
+        snapshotDigest: "a".repeat(64),
+        plaintextBytes: 512,
+        envelopeBytes: 768,
+        envelope: fakeEnvelope,
+      });
+    },
+    openCloudSync: (input) => {
+      calls.push(`open:${input.dryRun ? "dry" : "apply"}`);
+      return Promise.resolve({
+        op: "open",
+        ok: true,
+        dryRun: Boolean(input.dryRun),
+        imported: !input.dryRun,
+        format: "autogtm-cf-e2e/v1",
+        projectId: "alpha-phone",
+        schemaVersion: "autogtm-shared-state/v2",
+        version: 1,
+        sealedAt: 1_798_200_000_000,
+        exportedAt: 1_798_200_000_000,
+        simulated: true,
+        envelopeSha256: fakeEnvelope.envelopeSha256,
+        snapshotDigest: "a".repeat(64),
+        authTokenHash: fakeHash,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+        zeroKnowledgeVerified: true,
+        zeroSecretsVerified: true,
+        nubsPersonalExcluded: true,
+        summary: {
+          projectsTotal: 1,
+          projectName: "Alpha Phone",
+          signalsCount: 3,
+          enrichmentsCount: 1,
+          wavesCount: 1,
+          warmTouchesCount: 1,
+          contentQueueCount: 2,
+          accountRosterCount: 4,
+          suppressionsCount: 0,
+        },
+      });
+    },
+  };
+
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  mounted.push({ container, root });
+  root.render(<OperatorConsole initialBootstrap={fixtures.bootstrap} initialProduct={alphaBase} client={client} />);
+
+  const workspaceNav = page.getByRole("navigation", { name: "Workspace" });
+  await workspaceNav.getByRole("button", { name: /^Agent & Sync\b/u }).click();
+
+  const syncCard = page.getByRole("region", { name: "Permissionless Encrypted Team Sync" });
+  await expect.element(syncCard).toBeVisible();
+  await expect.element(syncCard.getByText("nubs-personal is permanently excluded")).toBeVisible();
+
+  await syncCard.getByRole("button", { name: "Generate Share Key" }).click();
+  expect(calls).toContain("init:alpha-phone");
+  await expect.element(syncCard.getByText(`Auth Token SHA-256: ${fakeHash}`)).toBeVisible();
+
+  await syncCard.getByRole("button", { name: "Seal Encrypted Envelope" }).click();
+  expect(calls).toContain("seal:alpha-phone:v1");
+  await expect.element(syncCard.getByRole("button", { name: "Copy Envelope" })).toBeVisible();
+
+  await syncCard.getByRole("textbox", { name: "Encrypted sync envelope payload" }).fill(JSON.stringify(fakeEnvelope));
+  await syncCard.getByRole("button", { name: "Verify Envelope (Dry-Run)" }).click();
+  expect(calls).toContain("open:dry");
+  await expect.element(syncCard.getByText(/Dry-run verified alpha-phone v1/u)).toBeVisible();
+
+  await syncCard.getByRole("textbox", { name: "Encrypted sync Project ID" }).fill("nubs-personal");
+  await expect.element(syncCard.getByRole("alert")).toBeVisible();
+  await expect.element(syncCard.getByRole("button", { name: "Seal Encrypted Envelope" })).toBeDisabled();
 });

@@ -18,11 +18,24 @@ module impl {
     loadCuaSkill,
     type AnyCuaPlatform,
   } from "./cua-runner.vibe";
+  import { demandValidationRecordSchema } from "./demand-aeo.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { signalRecordSchema } from "./gojiberry-signals.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { contentItemSchema } from "./project-sync.vibe";
   import { amount, id, label, product as productRecord, text } from "./records.vibe";
-  import { buildSegmentFirstColdEmailCopy } from "./segment-gepa.vibe";
+  import {
+    COPY_STYLES,
+    KISS_TOUCH_KINDS,
+    buildKissFollowUpCopy,
+    buildReplyMethodEmailCopy,
+    buildSegmentFirstColdEmailCopy,
+    lintColdEmailCopy,
+    type CopyLintResult,
+    type CopyStyle,
+    type KissTouchKind,
+    type LineLevel,
+  } from "./reply-method.vibe";
   import { enrichedLeadSchema } from "./waterfall-enrich.vibe";
 
   const opt = S.optionalKey;
@@ -71,6 +84,10 @@ module impl {
     slotId: S.NullOr(id),
     contentItemId: S.NullOr(id),
     copyVariant: S.NullOr(id),
+    copyStyle: opt(S.Literals(COPY_STYLES)),
+    touchNumber: opt(amount),
+    touchKind: opt(S.Literals(KISS_TOUCH_KINDS)),
+    copyLintScore: opt(amount),
     subject: S.NullOr(label),
     exactCopy: text,
     copySha256: sha256Hex,
@@ -97,6 +114,7 @@ module impl {
     productId: opt(id),
     preferredPlatform: opt(S.Literals([...ALL_CUA_PLATFORMS])),
     actionType: opt(S.Literals(CUA_ACTION_TYPES)),
+    copyStyle: opt(S.Literals(COPY_STYLES)),
     resumePaused: opt(S.Boolean),
     actionId: opt(id),
   });
@@ -198,11 +216,86 @@ module impl {
     valueProp?: string | null;
     postalAddress?: string;
     copyVariant: string;
-  }) {
+    copyStyle?: CopyStyle;
+    triggerSummary?: string | null;
+    triggerKind?: string | null;
+    painProblem?: string | null;
+    peerProof?: string | null;
+    lineLevel?: LineLevel | null;
+    claimsGuardrails?: readonly string[];
+    touchKind?: KissTouchKind;
+    threadSubject?: string | null;
+  }): {
+    subject: string;
+    exactCopy: string;
+    copyStyle: CopyStyle;
+    touchKind: KissTouchKind;
+    lint: CopyLintResult;
+  } {
+    if (params.touchKind && params.touchKind !== "initial") {
+      const threadSubject = params.threadSubject?.trim()
+        || buildSegmentFirstColdEmailCopy(params).subject;
+      const bump = buildKissFollowUpCopy({
+        threadSubject,
+        contactName: params.contactName,
+        companyName: params.companyName,
+        projectName: params.projectName,
+        projectUrl: params.projectUrl,
+        touchKind: params.touchKind,
+        segment: params.segment,
+        peerProof: params.peerProof ?? params.valueProp,
+        painProblem: params.painProblem,
+        postalAddress: params.postalAddress,
+        claimsGuardrails: params.claimsGuardrails,
+      });
+      return {
+        subject: bump.subject,
+        exactCopy: bump.exactCopy,
+        copyStyle: params.copyStyle ?? "segment_3line",
+        touchKind: params.touchKind,
+        lint: bump.lint,
+      };
+    }
+
+    if (params.copyStyle === "reply_method_4step") {
+      const replyCopy = buildReplyMethodEmailCopy({
+        projectName: params.projectName,
+        projectUrl: params.projectUrl,
+        companyName: params.companyName,
+        contactName: params.contactName,
+        segment: params.segment,
+        valueProp: params.valueProp,
+        postalAddress: params.postalAddress,
+        copyVariant: params.copyVariant,
+        triggerSummary: params.triggerSummary,
+        triggerKind: params.triggerKind,
+        painProblem: params.painProblem,
+        peerProof: params.peerProof,
+        lineLevel: params.lineLevel,
+        claimsGuardrails: params.claimsGuardrails,
+      });
+      return {
+        subject: replyCopy.subject,
+        exactCopy: replyCopy.exactCopy,
+        copyStyle: replyCopy.copyStyle,
+        touchKind: "initial",
+        lint: replyCopy.lint,
+      };
+    }
+
     const built = buildSegmentFirstColdEmailCopy(params);
+    const lint = lintColdEmailCopy({
+      subject: built.subject,
+      body: built.exactCopy,
+      claimsGuardrails: params.claimsGuardrails,
+      touchKind: "initial",
+    });
     return {
       subject: built.subject,
       exactCopy: built.exactCopy,
+      copyStyle: "segment_3line",
+      touchKind: "initial",
+      lint,
     };
   }
 
@@ -240,6 +333,7 @@ module impl {
     workspace: Workspace,
     productId: string,
     now: number,
+    requestedCopyStyle?: CopyStyle,
   ): CuaNextActionRecord[] {
     const tables = workspace.tables(productId);
     const prod = tables.products.get(productId);
@@ -257,15 +351,35 @@ module impl {
         .list()
         .map(lead => [lead.id, lead]),
     );
+    const topSignalByDomain = new Map<string, { kind: string; summary: string; score: number }>();
+    for (const sig of workspace.store.collection(productId, "gojiberry-signal", signalRecordSchema).list()) {
+      if (sig.excluded || !sig.companyDomain) continue;
+      const prev = topSignalByDomain.get(sig.companyDomain);
+      if (!prev || sig.compositeScore > prev.score) {
+        topSignalByDomain.set(sig.companyDomain, { kind: sig.kind, summary: sig.summary, score: sig.compositeScore });
+      }
+    }
+    const latestDemand = workspace.store.collection(productId, "demand-validation", demandValidationRecordSchema)
+      .list()
+      .sort((a, b) => b.evaluatedAt - a.evaluatedAt)[0];
+    const demandPain = latestDemand?.normieProfiles[0]?.samplePainQuote
+      ?? latestDemand?.painThreads[0]?.painSummary
+      ?? null;
+    const claimsGuardrails = (prod.brief.exclusions ?? []).map(item => item.trim()).filter(Boolean);
 
     const candidates: CuaNextActionRecord[] = [];
 
     for (const email of nextWaves.eligibleEmails) {
-      const actionId = `cua-email-${fingerprint([productId, email.companyDomain, email.slotId]).slice(0, 14)}`;
+      const touchNumber = email.touchNumber ?? 1;
+      const touchKind: KissTouchKind = email.touchKind ?? "initial";
+      const actionId = touchNumber <= 1
+        ? `cua-email-${fingerprint([productId, email.companyDomain, email.slotId]).slice(0, 14)}`
+        : `cua-email-${fingerprint([productId, email.companyDomain, email.slotId, `t${touchNumber}`]).slice(0, 14)}`;
       const slot = waveMap.get(email.companyDomain)?.slots.find(s => s.id === email.slotId);
       const lead = slot ? leadMap.get(slot.leadId) : undefined;
       const copyVariant = slot?.copyVariant ?? "A";
-      const { subject, exactCopy } = buildColdEmailCopy({
+      const topSig = topSignalByDomain.get(email.companyDomain);
+      const built = buildColdEmailCopy({
         projectName: prod.brief.name,
         projectUrl: prod.brief.url,
         companyName: email.companyName,
@@ -274,6 +388,14 @@ module impl {
         valueProp: prod.brief.description,
         postalAddress,
         copyVariant,
+        copyStyle: requestedCopyStyle ?? "segment_3line",
+        triggerSummary: topSig?.summary ?? null,
+        triggerKind: topSig?.kind ?? null,
+        painProblem: demandPain,
+        lineLevel: email.lineLevel ?? lead?.lineLevel ?? null,
+        claimsGuardrails,
+        touchKind,
+        threadSubject: email.threadSubject ?? slot?.threadSubject ?? null,
       });
       const skill = loadCuaSkill("gmail");
       candidates.push({
@@ -287,9 +409,13 @@ module impl {
         slotId: email.slotId,
         contentItemId: null,
         copyVariant,
-        subject,
-        exactCopy,
-        copySha256: fingerprint(`${subject}\n${exactCopy}`),
+        copyStyle: built.copyStyle,
+        touchNumber,
+        touchKind: built.touchKind,
+        copyLintScore: built.lint.score,
+        subject: built.subject,
+        exactCopy: built.exactCopy,
+        copySha256: fingerprint(`${built.subject}\n${built.exactCopy}`),
         mediaPath: null,
         browserProfileId: resolveRosterProfileId(workspace, productId, "gmail", "email"),
         skillPath: ".agents/skills/cua/gmail.md",
@@ -403,7 +529,7 @@ module impl {
       const skipped: { projectId: string; reason: string }[] = [];
       for (const pid of targetProducts) {
         const actions = actionCollection(workspace, pid);
-        const candidates = collectProjectCandidates(workspace, pid, now).filter(candidate =>
+        const candidates = collectProjectCandidates(workspace, pid, now, input.copyStyle).filter(candidate =>
           (!input.preferredPlatform || candidate.platform === input.preferredPlatform) &&
           (!input.actionType || candidate.actionType === input.actionType) &&
           (!input.actionId || candidate.actionId === input.actionId),
@@ -471,6 +597,15 @@ module impl {
           resumedFrom ? `cua next action resumed from ${resumedFrom}` : "cua next action issued",
         );
 
+      const copyLint = stored.actionType === "cold_email_draft" && stored.subject
+        ? lintColdEmailCopy({
+            subject: stored.subject,
+            body: stored.exactCopy,
+            touchKind: stored.touchKind ?? "initial",
+            claimsGuardrails: (workspace.tables(stored.projectId).products.get(stored.projectId).brief.exclusions ?? []),
+          })
+        : null;
+
       return {
         op: "next-action" as const,
         ok: true as const,
@@ -488,6 +623,10 @@ module impl {
           companyDomain: stored.companyDomain,
           waveNumber: stored.waveNumber,
           copyVariant: stored.copyVariant,
+          ...(stored.copyStyle !== undefined ? { copyStyle: stored.copyStyle } : {}),
+          ...(stored.touchNumber !== undefined ? { touchNumber: stored.touchNumber } : {}),
+          ...(stored.touchKind !== undefined ? { touchKind: stored.touchKind } : {}),
+          ...(copyLint ? { copyLint: { score: copyLint.score, grade: copyLint.grade, passed: copyLint.passed, wordCount: copyLint.wordCount, summary: copyLint.summary } } : {}),
           subject: stored.subject,
           exactCopy: stored.exactCopy,
           copySha256: stored.copySha256,
@@ -532,7 +671,7 @@ module impl {
       return { waveUpdated: true, fenceTriggered: result.status };
     }
     if (status.startsWith("paused_")) return { waveUpdated: false, fenceTriggered: null };
-    const current = collectProjectCandidates(workspace, projectId, now).find(candidate => candidate.actionId === action.actionId);
+    const current = collectProjectCandidates(workspace, projectId, now, action.copyStyle).find(candidate => candidate.actionId === action.actionId);
     requireThat(current && current.copySha256 === action.copySha256 && current.target === action.target &&
       current.skillSha256 === action.skillSha256 && current.browserProfileId === action.browserProfileId &&
       current.copyVariant === action.copyVariant, "CUA action changed or is on hold");
@@ -548,7 +687,13 @@ module impl {
     }
     if (companyDomain && slotId && actionType === "cold_email_draft" && status === "completed_by_human") {
       recordWaveSend(workspace, projectId, {
-        op: "record-send", companyDomain, slotId, actionId: action.actionId, copyVariant: action.copyVariant ?? "A",
+        op: "record-send",
+        companyDomain,
+        slotId,
+        actionId: action.actionId,
+        copyVariant: action.copyVariant ?? "A",
+        ...(action.subject ? { threadSubject: action.subject } : {}),
+        ...(action.touchKind ? { touchKind: action.touchKind } : {}),
       });
       return { waveUpdated: true, fenceTriggered: null };
     }

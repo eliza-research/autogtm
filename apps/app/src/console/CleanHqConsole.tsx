@@ -1,6 +1,9 @@
 import { useState } from "react";
 import {
   type AccountRosterEntry,
+  type CloudSyncInitResponse,
+  type CloudSyncOpenResponse,
+  type CloudSyncSealResponse,
   type ConsoleBootstrap,
   type ConsoleClient,
   type CreativeAsset,
@@ -95,57 +98,7 @@ function computeChannelCounts(
   };
 }
 
-function CleanHqMainContent({
-  selection,
-  projectId,
-  projectName,
-  dbPath,
-  simulated,
-  messages,
-  liveActivity,
-  liveActivitySummary,
-  referenceTime,
-  boardActivityItems,
-  liveActivityLoading,
-  accounts,
-  assets,
-  totals,
-  portfolioPipeline,
-  peopleInitialMode,
-  snapshot,
-  resolvedPlaybooks,
-  domains,
-  domainsLoading,
-  meetings,
-  meetingsLoading,
-  crmSummary,
-  crmLoading,
-  onRefreshCrm,
-  onRefreshToday,
-  onOpenDeals,
-  triageItems,
-  todayTriageItems,
-  triageLoading,
-  triageScope,
-  busyKey,
-  onApproveGojiberryItem,
-  onSkipGojiberryItem,
-  onOpenAccounts,
-  onNavigate,
-  onRefreshLiveActivity,
-  onMoveToNeedsReply,
-  onChangeBoardScope,
-  onRefreshBoard,
-  onSaveAccount,
-  onRefreshDomains,
-  onCheckDomain,
-  onChangeTriageScope,
-  onRefreshTriage,
-  onSeedTriageDemo,
-  onUpdateTriageItem,
-  onExportJson,
-  onImportJson,
-}: {
+interface CleanHqMainContentProps {
   selection: NavSelection;
   projectId: string;
   projectName: string;
@@ -198,7 +151,72 @@ function CleanHqMainContent({
   ) => Promise<boolean>;
   onExportJson: () => Promise<string | null>;
   onImportJson: (rawJson: string) => Promise<boolean>;
-}) {
+  onInitCloudSync?: (targetProjectId?: string) => Promise<CloudSyncInitResponse | null>;
+  onSealCloudSync?: (input: { projectId: string; secretKey: string; version?: number }) => Promise<CloudSyncSealResponse | null>;
+  onOpenCloudSync?: (input: {
+    secretKey: string;
+    envelope: unknown;
+    dryRun?: boolean;
+    expectedProjectId?: string;
+  }) => Promise<CloudSyncOpenResponse | null>;
+  onSetNotice?: (notice: { tone: "ok" | "error"; text: string } | null) => void;
+}
+
+function CleanHqMainContent({
+  selection,
+  projectId,
+  projectName,
+  dbPath,
+  simulated,
+  messages,
+  liveActivity,
+  liveActivitySummary,
+  referenceTime,
+  boardActivityItems,
+  liveActivityLoading,
+  accounts,
+  assets,
+  totals,
+  portfolioPipeline,
+  peopleInitialMode,
+  snapshot,
+  resolvedPlaybooks,
+  domains,
+  domainsLoading,
+  meetings,
+  meetingsLoading,
+  crmSummary,
+  crmLoading,
+  onRefreshCrm,
+  onRefreshToday,
+  onOpenDeals,
+  triageItems,
+  todayTriageItems,
+  triageLoading,
+  triageScope,
+  busyKey,
+  onApproveGojiberryItem,
+  onSkipGojiberryItem,
+  onOpenAccounts,
+  onNavigate,
+  onRefreshLiveActivity,
+  onMoveToNeedsReply,
+  onChangeBoardScope,
+  onRefreshBoard,
+  onSaveAccount,
+  onRefreshDomains,
+  onCheckDomain,
+  onChangeTriageScope,
+  onRefreshTriage,
+  onSeedTriageDemo,
+  onUpdateTriageItem,
+  onExportJson,
+  onImportJson,
+  onInitCloudSync,
+  onSealCloudSync,
+  onOpenCloudSync,
+  onSetNotice,
+}: CleanHqMainContentProps) {
   if (selection.kind === "channel") {
     return (
       <HqInboxView
@@ -341,6 +359,10 @@ function CleanHqMainContent({
       busyKey={busyKey}
       onExportJson={onExportJson}
       onImportJson={onImportJson}
+      onInitCloudSync={onInitCloudSync}
+      onSealCloudSync={onSealCloudSync}
+      onOpenCloudSync={onOpenCloudSync}
+      onNotify={onSetNotice}
     />
   );
 }
@@ -515,7 +537,102 @@ function createHqAccountAndSyncActions({
     }
   };
 
-  return { handleSaveAccount, handleExportJson, handleImportJson };
+  const handleInitCloudSync = async (targetProjectId?: string): Promise<CloudSyncInitResponse | null> => {
+    if (!client.initCloudSync) {
+      onSetNotice({ tone: "error", text: "Encrypted cloud sync API is unavailable" });
+      return null;
+    }
+    onSetBusyKey("cloud-sync-init");
+    onSetNotice(null);
+    try {
+      const res = await client.initCloudSync(targetProjectId ? { projectId: targetProjectId } : undefined);
+      onSetNotice({
+        tone: "ok",
+        text: `Generated zero-knowledge sync key for ${res.projectId} (store secretKey in 1Password; nubs-personal excluded)`,
+      });
+      return res;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to initialize sync key" });
+      return null;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const handleSealCloudSync = async (input: {
+    projectId: string;
+    secretKey: string;
+    version?: number;
+  }): Promise<CloudSyncSealResponse | null> => {
+    if (!client.sealCloudSync) {
+      onSetNotice({ tone: "error", text: "Encrypted cloud sync API is unavailable" });
+      return null;
+    }
+    onSetBusyKey("cloud-sync-seal");
+    onSetNotice(null);
+    try {
+      const res = await client.sealCloudSync(input);
+      onSetNotice({
+        tone: "ok",
+        text: `Sealed encrypted envelope v${res.version} for ${res.projectId} (${res.envelopeBytes} bytes · 0 live sends)`,
+      });
+      return res;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to seal encrypted envelope" });
+      return null;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  const handleOpenCloudSync = async (input: {
+    secretKey: string;
+    envelope: unknown;
+    dryRun?: boolean;
+    expectedProjectId?: string;
+  }): Promise<CloudSyncOpenResponse | null> => {
+    if (!client.openCloudSync) {
+      onSetNotice({ tone: "error", text: "Encrypted cloud sync API is unavailable" });
+      return null;
+    }
+    onSetBusyKey(input.dryRun ? "cloud-sync-verify" : "cloud-sync-open");
+    onSetNotice(null);
+    try {
+      const res = await client.openCloudSync(input);
+      if (res.dryRun) {
+        onSetNotice({
+          tone: "ok",
+          text: `Verified encrypted envelope v${res.version} for ${res.projectId} (${res.summary.signalsCount} signals · dry-run only)`,
+        });
+        return res;
+      }
+      const created = res.importResult?.projectsCreated ?? 0;
+      const summary =
+        created === 0
+          ? `Verified encrypted envelope v${res.version} for ${res.projectId}; local ledger already matches.`
+          : `Imported encrypted project ${res.projectId} v${res.version} (${res.importResult?.signalsImported ?? 0} signals · paused, 0 live sends).`;
+      if (await onRefresh()) {
+        onSetNotice({ tone: "ok", text: summary });
+      } else {
+        onSetNotice({ tone: "error", text: summary + " Reload the console to refresh the ledger." });
+      }
+      return res;
+    } catch (error) {
+      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to open encrypted envelope" });
+      return null;
+    } finally {
+      onSetBusyKey(null);
+    }
+  };
+
+  return {
+    handleSaveAccount,
+    handleExportJson,
+    handleImportJson,
+    handleInitCloudSync,
+    handleSealCloudSync,
+    handleOpenCloudSync,
+  };
 }
 
 function useHqTriage({
@@ -980,6 +1097,10 @@ export function CleanHqConsole({
           onUpdateTriageItem={triage.updateItem}
           onExportJson={syncActions.handleExportJson}
           onImportJson={syncActions.handleImportJson}
+          onInitCloudSync={syncActions.handleInitCloudSync}
+          onSealCloudSync={syncActions.handleSealCloudSync}
+          onOpenCloudSync={syncActions.handleOpenCloudSync}
+          onSetNotice={onSetNotice}
         />
       </main>
     </div>

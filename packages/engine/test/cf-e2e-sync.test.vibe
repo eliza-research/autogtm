@@ -1,0 +1,433 @@
+// spec/engine/index.md, "Projects are kept outside the codebase"
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+module t {
+  import { createHash } from "node:crypto";
+  import { existsSync, mkdtempSync, rmSync } from "node:fs";
+  import { tmpdir } from "node:os";
+  import { join } from "node:path";
+  import { createInterface } from "node:readline";
+  import { PassThrough } from "node:stream";
+  import { Schema as S } from "effect";
+  import { describe, expect, onTestFinished, test } from "vitest";
+  import { accountsCommand } from "../src/account-roster.vibe";
+  import {
+    CLOUD_SYNC_ENVELOPE_FORMAT,
+    CLOUD_SYNC_SNAPSHOT_SCHEMA,
+    cloudSyncCommand,
+    deriveCloudSyncKeys,
+    initCloudSync,
+    sealCloudSyncSnapshot,
+    verifyCloudSyncEnvelope,
+    type CloudSyncEnvelope,
+  } from "../src/cf-e2e-sync.vibe";
+  import { Workspace } from "../src/engine.vibe";
+  import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
+  import { fingerprint } from "../src/ledger.vibe";
+  import { executeCli } from "../src/main.vibe";
+  import { exportSharedState, listProjectsSummary, projectsCommand } from "../src/project-sync.vibe";
+
+  export function register() {
+  function makeTempDir(prefix = "autogtm-cf-sync-"): string {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  }
+
+  function makeWorkspace(simulated = true): { db: string; w: Workspace; dir: string } {
+    const dir = makeTempDir();
+    const db = join(dir, simulated ? "sim.sqlite" : "live.sqlite");
+    const w = new Workspace(db, simulated);
+    onTestFinished(() => w.close());
+    return { db, w, dir };
+  }
+
+  describe("Client-side zero-knowledge E2E encrypted sync (cf-e2e-sync)", () => {
+    test("derives independent HKDF-SHA256 authToken and encKey matching WebCrypto and rejects nubs-personal", async () => {
+      const init = initCloudSync("alpha-phone");
+      expect(init.ok).toBe(true);
+      expect(init.format).toBe(CLOUD_SYNC_ENVELOPE_FORMAT);
+      expect(init.projectId).toBe("alpha-phone");
+      expect(init.armed).toBe(false);
+      expect(init.autoSend).toBe(false);
+      expect(init.liveSends).toBe(0);
+      expect(init.zeroKnowledgeVerified).toBe(true);
+      expect(init.zeroSecretsVerified).toBe(true);
+      expect(init.nubsPersonalExcluded).toBe(true);
+      expect(Buffer.from(init.secretKey, "base64url").byteLength).toBe(32);
+      expect(init.authTokenHash).toMatch(/^[a-f0-9]{64}$/u);
+
+      const keys = deriveCloudSyncKeys("alpha-phone", init.secretKey);
+      expect(keys.authToken).toBe(init.authToken);
+      expect(keys.authTokenHash).toBe(init.authTokenHash);
+      expect(keys.authToken).not.toBe(init.secretKey);
+      expect(keys.encKey.toString("base64url")).not.toBe(keys.authToken);
+      expect(keys.encKey.toString("base64url")).not.toBe(init.secretKey);
+      expect(createHash("sha256").update(keys.authToken, "utf8").digest("hex")).toBe(keys.authTokenHash);
+
+      const otherProjectKeys = deriveCloudSyncKeys("slop-cash", init.secretKey);
+      expect(otherProjectKeys.authToken).not.toBe(keys.authToken);
+      expect(otherProjectKeys.encKey.equals(keys.encKey)).toBe(false);
+
+      const webKey = await crypto.subtle.importKey(
+        "raw",
+        Buffer.from(init.secretKey, "base64url"),
+        "HKDF",
+        false,
+        ["deriveBits"],
+      );
+      const webAuthBits = await crypto.subtle.deriveBits(
+        {
+          name: "HKDF",
+          hash: "SHA-256",
+          salt: new TextEncoder().encode(`${CLOUD_SYNC_ENVELOPE_FORMAT}:alpha-phone`),
+          info: new TextEncoder().encode("auth-token"),
+        },
+        webKey,
+        256,
+      );
+      expect(Buffer.from(webAuthBits).toString("base64url")).toBe(keys.authToken);
+
+      expect(() => initCloudSync("nubs-personal")).toThrow(/nubs-personal/iu);
+      expect(() => initCloudSync("NUBS-PERSONAL")).toThrow(/nubs-personal/iu);
+      expect(() => initCloudSync("nubs_personal")).toThrow(/nubs-personal/iu);
+      expect(() => deriveCloudSyncKeys("nubs-personal", init.secretKey)).toThrow(/nubs-personal/iu);
+
+      const generated = initCloudSync();
+      expect(generated.projectId).toMatch(/^prj-[a-f0-9]{16}$/u);
+    });
+
+    test("seals, verifies, dry-runs, and opens a business project across two separate SQLite ledgers", async () => {
+      const { w: ledgerA } = makeWorkspace(true);
+      await projectsCommand(ledgerA, { op: "seed-v2" });
+
+      const init = cloudSyncCommand(ledgerA, { op: "init", projectId: "alpha-phone" });
+      if (init.op !== "init") throw new Error("Expected init");
+
+      const auditBeforeSeal = ledgerA.store.verify();
+      const sealed1 = cloudSyncCommand(ledgerA, {
+        op: "seal",
+        projectId: "alpha-phone",
+        secretKey: init.secretKey,
+        version: 1,
+      });
+      if (sealed1.op !== "seal") throw new Error("Expected seal");
+      expect(ledgerA.store.verify()).toEqual(auditBeforeSeal);
+
+      const sealed2 = cloudSyncCommand(ledgerA, {
+        op: "seal",
+        projectId: "alpha-phone",
+        secretKey: init.secretKey,
+        version: 1,
+      });
+      if (sealed2.op !== "seal") throw new Error("Expected second seal");
+      expect(sealed1.envelope.iv).not.toBe(sealed2.envelope.iv);
+      expect(sealed1.envelope.ciphertext).not.toBe(sealed2.envelope.ciphertext);
+
+      const envelopeJson = JSON.stringify(sealed1.envelope);
+      expect(envelopeJson).not.toContain("Alpha Phone");
+      expect(envelopeJson).not.toContain("enterprise@alphaphone.example");
+      expect(envelopeJson).not.toContain(init.secretKey);
+      expect(envelopeJson).not.toContain(init.authToken);
+      expect(sealed1.envelope.format).toBe(CLOUD_SYNC_ENVELOPE_FORMAT);
+      expect(sealed1.envelope.schemaVersion).toBe(CLOUD_SYNC_SNAPSHOT_SCHEMA);
+      expect(sealed1.envelope.projectId).toBe("alpha-phone");
+      expect(sealed1.envelope.version).toBe(1);
+      expect(sealed1.armed).toBe(false);
+      expect(sealed1.autoSend).toBe(false);
+      expect(sealed1.liveSends).toBe(0);
+
+      const verified = verifyCloudSyncEnvelope(sealed1.envelope, init.secretKey, "alpha-phone");
+      expect(verified).toMatchObject({
+        op: "verify",
+        ok: true,
+        valid: true,
+        mutated: false,
+        projectId: "alpha-phone",
+        version: 1,
+        simulated: true,
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        zeroKnowledgeVerified: true,
+        zeroSecretsVerified: true,
+        nubsPersonalExcluded: true,
+      });
+      expect(verified.summary.projectsTotal).toBe(1);
+      expect(verified.summary.signalsCount).toBeGreaterThan(0);
+
+      const { w: ledgerB } = makeWorkspace(true);
+      const preview = cloudSyncCommand(ledgerB, {
+        op: "open",
+        secretKey: init.secretKey,
+        envelope: sealed1.envelope,
+        dryRun: true,
+      });
+      if (preview.op !== "open" || !preview.dryRun) throw new Error("Expected dryRun open");
+      expect(preview.imported).toBe(false);
+      expect(listProjectsSummary(ledgerB).count).toBe(0);
+
+      const opened = cloudSyncCommand(ledgerB, {
+        op: "open",
+        secretKey: init.secretKey,
+        envelope: sealed1.envelope,
+      });
+      if (opened.op !== "open" || opened.dryRun) throw new Error("Expected live open import");
+      expect(opened.imported).toBe(true);
+      expect(opened.armed).toBe(false);
+      expect(opened.autoSend).toBe(false);
+      expect(opened.liveSends).toBe(0);
+      expect(opened.importResult.projectsCreated).toBe(1);
+      expect(opened.importResult.signalsImported).toBeGreaterThan(0);
+
+      const projectsB = listProjectsSummary(ledgerB);
+      expect(projectsB.projects.map(p => p.productId)).toEqual(["alpha-phone"]);
+      expect(projectsB.projects[0]?.paused).toBe(true);
+      expect(projectsB.projects[0]?.armed).toBe(false);
+
+      const { w: liveLedger } = makeWorkspace(false);
+      expect(() =>
+        cloudSyncCommand(liveLedger, {
+          op: "open",
+          secretKey: init.secretKey,
+          envelope: sealed1.envelope,
+        }),
+      ).toThrow(/mode mismatch/iu);
+    });
+
+    test("rejects wrong secretKey, tampered AAD fields, tampered ciphertext, and bad digests", async () => {
+      const { w } = makeWorkspace(true);
+      await projectsCommand(w, { op: "seed-v2" });
+      const init = initCloudSync("alpha-phone");
+      const other = initCloudSync("alpha-phone");
+      const sealed = cloudSyncCommand(w, {
+        op: "seal",
+        projectId: "alpha-phone",
+        secretKey: init.secretKey,
+        version: 2,
+      });
+      if (sealed.op !== "seal") throw new Error("Expected seal");
+
+      expect(() => verifyCloudSyncEnvelope(sealed.envelope, other.secretKey)).toThrow(/authentication failed/iu);
+
+      const rehash = (env: Omit<CloudSyncEnvelope, "envelopeSha256">): CloudSyncEnvelope => ({
+        ...env,
+        envelopeSha256: fingerprint(env),
+      });
+
+      const { envelopeSha256: _drop, ...core } = sealed.envelope;
+      expect(() => verifyCloudSyncEnvelope(rehash({ ...core, version: 3 }), init.secretKey)).toThrow(/authentication failed/iu);
+      expect(() => verifyCloudSyncEnvelope(rehash({ ...core, projectId: "slop-cash" }), init.secretKey)).toThrow(/authentication failed/iu);
+
+      const flippedCipher = Buffer.from(core.ciphertext, "base64url");
+      flippedCipher[0] = (flippedCipher[0] ?? 0) ^ 0xff;
+      expect(() =>
+        verifyCloudSyncEnvelope(rehash({ ...core, ciphertext: flippedCipher.toString("base64url") }), init.secretKey),
+      ).toThrow(/authentication failed/iu);
+
+      expect(() =>
+        verifyCloudSyncEnvelope({ ...sealed.envelope, sealedAt: sealed.envelope.sealedAt + 1 }, init.secretKey),
+      ).toThrow(/SHA-256 integrity mismatch/iu);
+    });
+
+    test("physically refuses nubs-personal, personal_gmail, proton_mail, and raw credentials before encryption", async () => {
+      const { w } = makeWorkspace(true);
+      await projectsCommand(w, { op: "seed-v2" });
+      w.create({
+        brief: {
+          id: "nubs-personal",
+          name: "Nubs Personal",
+          url: "https://nubs.example",
+          description: "Private personal workspace",
+          audience: "Personal contacts",
+          goals: ["Stay private"],
+          markets: ["US"],
+          channels: ["email"],
+          exclusions: ["Cloud sync"],
+        },
+        limits: { turns: 10, sends: 0, perTask: 0, daily: 0, monthly: 0, armed: false },
+      });
+
+      const init = initCloudSync("alpha-phone");
+      expect(() =>
+        cloudSyncCommand(w, { op: "seal", projectId: "nubs-personal", secretKey: init.secretKey }),
+      ).toThrow(/nubs-personal/iu);
+
+      accountsCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "gmail",
+        label: "Personal Mailbox",
+        handleOrEmail: "owner@example.com",
+        accountType: "personal_gmail",
+        chromeProfile: "Personal Chrome",
+        owner: "nubs",
+        loginStatus: "ready",
+        vaultRef: "1Password · Personal",
+      });
+      expect(() =>
+        cloudSyncCommand(w, { op: "seal", projectId: "alpha-phone", secretKey: init.secretKey }),
+      ).toThrow(/personal_gmail/iu);
+
+      const { w: protonWorkspace } = makeWorkspace(true);
+      await projectsCommand(protonWorkspace, { op: "seed-v2" });
+      accountsCommand(protonWorkspace, {
+        op: "upsert",
+        projectId: "slop-cash",
+        platform: "email",
+        label: "Proton Mailbox",
+        handleOrEmail: "founder@proton.me",
+        accountType: "proton_mail",
+        chromeProfile: "Proton Chrome",
+        owner: "nubs",
+        loginStatus: "ready",
+        vaultRef: "1Password · Proton",
+      });
+      const slopInit = initCloudSync("slop-cash");
+      expect(() =>
+        cloudSyncCommand(protonWorkspace, { op: "seal", projectId: "slop-cash", secretKey: slopInit.secretKey }),
+      ).toThrow(/proton_mail/iu);
+
+      const { w: cleanWorkspace } = makeWorkspace(true);
+      await projectsCommand(cleanWorkspace, { op: "seed-v2" });
+      const cleanSnap = exportSharedState(cleanWorkspace, ["alpha-phone"]);
+      const taintedProjects = cleanSnap.projects.map(p => ({
+        ...p,
+        brief: { ...p.brief, description: "Leak token sk-liveSecretToken1234567890" },
+      }));
+      const taintedBase = {
+        schemaVersion: cleanSnap.schemaVersion,
+        exportedAt: cleanSnap.exportedAt,
+        simulated: cleanSnap.simulated,
+        armed: cleanSnap.armed,
+        autoSend: cleanSnap.autoSend,
+        zeroSecretsVerified: cleanSnap.zeroSecretsVerified,
+        projects: taintedProjects,
+        suppressionDigests: cleanSnap.suppressionDigests,
+      };
+      const taintedSnap = { ...taintedBase, snapshotDigest: fingerprint(taintedBase) };
+      expect(() =>
+        sealCloudSyncSnapshot(taintedSnap, { projectId: "alpha-phone", secretKey: init.secretKey }),
+      ).toThrow(/Refused raw credential/iu);
+    });
+
+    test("works end-to-end through gtm_cloud_sync MCP tool and cloud-sync CLI without touching SQLite on init/verify", async () => {
+      const dir = makeTempDir();
+      const dbA = join(dir, "ledger-a.sqlite");
+      const dbB = join(dir, "ledger-b.sqlite");
+      const dbOffline = join(dir, "never-created.sqlite");
+
+      const cliInit = await executeCli([
+        "--db",
+        dbOffline,
+        "cloud-sync",
+        JSON.stringify({ op: "init", projectId: "alpha-phone" }),
+      ]) as { op: string; projectId: string; secretKey: string; authTokenHash: string };
+      expect(cliInit.op).toBe("init");
+      expect(cliInit.projectId).toBe("alpha-phone");
+      expect(existsSync(dbOffline)).toBe(false);
+
+      await executeCli(["--db", dbA, "projects", JSON.stringify({ op: "seed-v2" })]);
+
+      const cliSealed = await executeCli([
+        "--db",
+        dbA,
+        "cloud-sync",
+        JSON.stringify({ op: "seal", projectId: "alpha-phone", secretKey: cliInit.secretKey, version: 1 }),
+      ]) as { op: string; envelope: CloudSyncEnvelope; authTokenHash: string };
+      expect(cliSealed.op).toBe("seal");
+      expect(cliSealed.authTokenHash).toBe(cliInit.authTokenHash);
+
+      const cliVerified = await executeCli([
+        "--db",
+        dbOffline,
+        "cloud-sync",
+        JSON.stringify({ op: "verify", secretKey: cliInit.secretKey, envelope: cliSealed.envelope }),
+      ]) as { op: string; valid: boolean; mutated: boolean; projectId: string };
+      expect(cliVerified).toMatchObject({ op: "verify", valid: true, mutated: false, projectId: "alpha-phone" });
+      expect(existsSync(dbOffline)).toBe(false);
+
+      const cliDryRun = await executeCli([
+        "--db",
+        dbB,
+        "cloud-sync",
+        JSON.stringify({ op: "open", secretKey: cliInit.secretKey, envelope: cliSealed.envelope, dryRun: true }),
+      ]) as { op: string; dryRun: boolean; imported: boolean; projectId: string };
+      expect(cliDryRun).toMatchObject({ op: "open", dryRun: true, imported: false, projectId: "alpha-phone" });
+      expect(existsSync(dbB)).toBe(false);
+
+      const cliOpen = await executeCli([
+        "--db",
+        dbB,
+        "cloud-sync",
+        JSON.stringify({ op: "open", secretKey: cliInit.secretKey, envelope: cliSealed.envelope }),
+      ]) as { op: string; dryRun: boolean; imported: boolean; importResult: { projectsCreated: number } };
+      expect(cliOpen).toMatchObject({ op: "open", dryRun: false, imported: true });
+      expect(cliOpen.importResult.projectsCreated).toBe(1);
+      expect(existsSync(dbB)).toBe(true);
+
+      const wMcp = new Workspace(dbA, true);
+      onTestFinished(() => wMcp.close());
+      const input = new PassThrough();
+      const output = new PassThrough();
+      const lines = createInterface({ input: output });
+      const replies = lines[Symbol.asyncIterator]();
+      const serving = serveGojiberryMcp(wMcp, input, output);
+      let rpcId = 0;
+
+      const decodeText = S.decodeUnknownSync(S.Struct({
+        result: S.Struct({
+          content: S.NonEmptyArray(S.Struct({ type: S.Literal("text"), text: S.String })),
+        }),
+      }));
+
+      async function request(method: string, params: unknown = {}) {
+        const id = ++rpcId;
+        input.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        const reply = await replies.next();
+        if (reply.done) throw new Error("Missing MCP reply");
+        return JSON.parse(reply.value) as unknown;
+      }
+
+      try {
+        await request("initialize", {
+          protocolVersion: "2025-11-25",
+          clientInfo: { name: "cf-sync-mcp-test", version: "1.0" },
+          capabilities: {},
+        });
+        input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }) + "\n");
+
+        const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
+        expect(list.result.tools.map(t => t.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
+        expect(list.result.tools.map(t => t.name)).toContain("gtm_cloud_sync");
+
+        const mcpInitRaw = decodeText(await request("tools/call", {
+          name: "gtm_cloud_sync",
+          arguments: { op: "init", projectId: "slop-cash" },
+        })).result.content[0].text;
+        const mcpInit = JSON.parse(mcpInitRaw) as { projectId: string; secretKey: string };
+        expect(mcpInit.projectId).toBe("slop-cash");
+
+        const mcpSealRaw = decodeText(await request("tools/call", {
+          name: "gtm_cloud_sync",
+          arguments: { op: "seal", projectId: "slop-cash", secretKey: mcpInit.secretKey, version: 1 },
+        })).result.content[0].text;
+        const mcpSeal = JSON.parse(mcpSealRaw) as { op: string; envelope: CloudSyncEnvelope };
+        expect(mcpSeal.op).toBe("seal");
+
+        const mcpVerifyRaw = decodeText(await request("tools/call", {
+          name: "gtm_cloud_sync",
+          arguments: { op: "verify", secretKey: mcpInit.secretKey, envelope: mcpSeal.envelope },
+        })).result.content[0].text;
+        const mcpVerify = JSON.parse(mcpVerifyRaw) as { valid: boolean; projectId: string };
+        expect(mcpVerify).toMatchObject({ valid: true, projectId: "slop-cash" });
+      } finally {
+        input.end();
+        await serving;
+      }
+    });
+  });
+  }
+}
+
+import { register } from t;
+register();

@@ -16,6 +16,11 @@ import { ID_PATTERN, SHA256_PATTERN, isRecord, num, readWorkspaceMeta } from "./
 import { type MetaBridgeContext } from "./meta-cua-bridge.ts";
 
 const LABEL_PATTERN = /^[^\p{Cc}]{1,320}$/u;
+const CLOUD_SYNC_SECRET_KEY_PATTERN = /^[A-Za-z0-9_-]{43,44}$/u;
+const FORBIDDEN_PERSONAL_PROJECT_PATTERN = /^nubs[-_.]?personal$/iu;
+const CLOUD_SYNC_INIT_KEYS = new Set(["projectId"]);
+const CLOUD_SYNC_SEAL_KEYS = new Set(["projectId", "secretKey", "version"]);
+const CLOUD_SYNC_OPEN_KEYS = new Set(["secretKey", "envelope", "expectedProjectId", "dryRun"]);
 const ACCOUNT_TYPE_SET = new Set<string>([
   "personal_gmail",
   "proton_mail",
@@ -103,6 +108,139 @@ function validateOwner(value: unknown, ctx: SimulationContext): AccountRosterOwn
 function validateRosterStatus(value: unknown, ctx: SimulationContext): AccountRosterStatus {
   if (value === "ready" || value === "needs_login" || value === "warm") return value;
   throw ctx.makeError(400, "loginStatus must be ready, needs_login, or warm");
+}
+
+function assertNonPersonalCloudProject(projectId: string, ctx: HqBridgeContext): void {
+  if (FORBIDDEN_PERSONAL_PROJECT_PATTERN.test(projectId.trim())) {
+    throw ctx.makeError(403, "nubs-personal is permanently excluded from encrypted cloud sync");
+  }
+}
+
+function assertAllowedKeys(
+  body: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+  ctx: HqBridgeContext,
+): void {
+  for (const key of Object.keys(body)) {
+    if (!allowed.has(key)) throw ctx.makeError(400, `Unexpected field "${key}"`);
+  }
+}
+
+function validateCloudSyncSecretKey(value: unknown, ctx: HqBridgeContext): string {
+  if (typeof value !== "string" || !CLOUD_SYNC_SECRET_KEY_PATTERN.test(value)) {
+    throw ctx.makeError(400, "secretKey must be a valid 32-byte base64url key");
+  }
+  return value;
+}
+
+function validateCloudSyncVersion(value: unknown, ctx: HqBridgeContext): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 2_147_483_647) {
+    throw ctx.makeError(400, "version must be a positive integer");
+  }
+  return value;
+}
+
+async function runCloudSyncEngine(
+  ctx: HqBridgeContext,
+  payload: Record<string, unknown>,
+  redactSecret?: string,
+): Promise<unknown> {
+  try {
+    return await ctx.runEngine(["cloud-sync", JSON.stringify(payload)]);
+  } catch (error) {
+    const status = error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : 400;
+    const rawMessage = error instanceof Error ? error.message : "Cloud sync command failed";
+    const safeMessage = redactSecret ? rawMessage.replaceAll(redactSecret, "[redacted]") : rawMessage;
+    throw ctx.makeError(status, safeMessage);
+  }
+}
+
+async function handleCloudSyncPostRoute(
+  ctx: HqBridgeContext,
+  pathname: string,
+  body: Record<string, unknown>,
+  res: ServerResponse,
+): Promise<boolean> {
+  if (pathname === "/api/console/cloud-sync/init") {
+    assertAllowedKeys(body, CLOUD_SYNC_INIT_KEYS, ctx);
+    const projectId =
+      typeof body.projectId === "string" && body.projectId.trim().length > 0
+        ? decodeId(body.projectId.trim(), "projectId", ctx)
+        : undefined;
+    if (projectId !== undefined) assertNonPersonalCloudProject(projectId, ctx);
+    const payload: Record<string, unknown> = { op: "init", ...(projectId ? { projectId } : {}) };
+    const result = await runCloudSyncEngine(ctx, payload);
+    ctx.sendJson(res, 200, result);
+    return true;
+  }
+
+  if (pathname === "/api/console/cloud-sync/seal") {
+    assertAllowedKeys(body, CLOUD_SYNC_SEAL_KEYS, ctx);
+    const projectId = decodeId(typeof body.projectId === "string" ? body.projectId.trim() : "", "projectId", ctx);
+    assertNonPersonalCloudProject(projectId, ctx);
+    if (!ctx.productIds.includes(projectId)) throw ctx.makeError(404, `Unknown product: ${projectId}`);
+    const secretKey = validateCloudSyncSecretKey(body.secretKey, ctx);
+    const version = validateCloudSyncVersion(body.version, ctx);
+    const payload: Record<string, unknown> = {
+      op: "seal",
+      projectId,
+      secretKey,
+      ...(version !== undefined ? { version } : {}),
+    };
+    const result = await runCloudSyncEngine(ctx, payload, secretKey);
+    ctx.sendJson(res, 200, result);
+    return true;
+  }
+
+  if (pathname === "/api/console/cloud-sync/open") {
+    assertAllowedKeys(body, CLOUD_SYNC_OPEN_KEYS, ctx);
+    const secretKey = validateCloudSyncSecretKey(body.secretKey, ctx);
+    if (!isRecord(body.envelope)) {
+      throw ctx.makeError(400, "envelope must be a valid autogtm-cf-e2e/v1 JSON object");
+    }
+    if (typeof body.envelope.projectId === "string") {
+      assertNonPersonalCloudProject(body.envelope.projectId, ctx);
+    }
+    const expectedProjectId =
+      typeof body.expectedProjectId === "string" && body.expectedProjectId.trim().length > 0
+        ? decodeId(body.expectedProjectId.trim(), "expectedProjectId", ctx)
+        : undefined;
+    if (expectedProjectId !== undefined) assertNonPersonalCloudProject(expectedProjectId, ctx);
+    if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
+      throw ctx.makeError(400, "dryRun must be a boolean");
+    }
+    const dryRun = body.dryRun === true;
+    const payload: Record<string, unknown> = {
+      op: "open",
+      secretKey,
+      envelope: body.envelope,
+      dryRun,
+      ...(expectedProjectId ? { expectedProjectId } : {}),
+    };
+    if (dryRun) {
+      const preview = await runCloudSyncEngine(ctx, payload, secretKey);
+      ctx.sendJson(res, 200, preview);
+      return true;
+    }
+    const result = await ctx.enqueueMutation(undefined, async () => {
+      const rawOpen = await runCloudSyncEngine(ctx, payload, secretKey);
+      const doc = isRecord(rawOpen) ? rawOpen : {};
+      const portfolio = await ctx.runEngine(["portfolio"]);
+      return {
+        ...doc,
+        ok: true as const,
+        armed: false as const,
+        autoSend: false as const,
+        liveSends: 0 as const,
+        portfolio,
+      };
+    });
+    ctx.sendJson(res, 200, result);
+    return true;
+  }
+
+  return false;
 }
 
 export async function handleGojiberryGetRoute(
@@ -215,6 +353,33 @@ export async function handleGojiberryGetRoute(
     const gepaObj = isRecord(rawGepa) ? rawGepa : {};
     ctx.sendJson(res, 200, {
       ...gepaObj,
+      ok: true,
+      productId,
+      simulated: ctx.simulated,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      sends: 0,
+    });
+    return true;
+  }
+
+  const scorecardMatch = /^\/api\/console\/products\/([^/]+)\/scorecard$/u.exec(routePath ?? "");
+  if (scorecardMatch) {
+    const productId = decodeId(scorecardMatch[1], "product ID", ctx);
+    if (!ctx.productIds.includes(productId)) {
+      throw ctx.makeError(404, `Unknown product: ${productId}`);
+    }
+    const params = new URLSearchParams(query);
+    const payload: Record<string, unknown> = { op: "scorecard" };
+    const rawDomain = params.get("domain");
+    if (rawDomain !== null && rawDomain.trim() !== "") {
+      payload.domain = validateLabel(rawDomain, "domain", ctx);
+    }
+    const rawScorecard = await ctx.runEngine(["outbound-scorecard", productId, JSON.stringify(payload)]);
+    const scorecardObj = isRecord(rawScorecard) ? rawScorecard : {};
+    ctx.sendJson(res, 200, {
+      ...scorecardObj,
       ok: true,
       productId,
       simulated: ctx.simulated,
@@ -339,6 +504,8 @@ export async function handleGojiberryPostRoute(
     ctx.sendJson(res, 200, result);
     return true;
   }
+
+  if (await handleCloudSyncPostRoute(ctx, pathname, body, res)) return true;
 
   if (pathname === "/api/console/gojiberry/import") {
     assertNoApiSecrets(body, ctx.makeError);

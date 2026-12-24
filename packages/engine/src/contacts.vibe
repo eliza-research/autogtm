@@ -201,10 +201,19 @@ function recordedStops(tables: Tables, keys: readonly string[]) {
   return keys.flatMap(key => tables.suppressed.find(key) ?? []);
 }
 
+function digestStops(tables: Tables, digests: readonly string[]) {
+  return digests.flatMap(digest => {
+    const stop = tables.suppressed.find(digest);
+    if (stop) return stop;
+    const bridge = tables.suppressionBridges.find(digest);
+    return bridge?.permanent ? { at: bridge.at, reason: bridge.reason } : [];
+  });
+}
+
 export function matchingStops(tables: Tables, profiles: Record<string, string>) {
   const hmacKey = suppressionHmacKeyFromEnv();
   return Object.entries(profiles).flatMap(([channel, value]) => employerPage(profiles, channel, value) ? employerSiteStops(tables, value) :
-    recordedStops(tables, [...suppressionKeys(channel, value).map(fingerprint), ...bridgeCandidateDigests(channel, value, hmacKey)]));
+    [...recordedStops(tables, suppressionKeys(channel, value).map(fingerprint)), ...digestStops(tables, bridgeCandidateDigests(channel, value, hmacKey))]);
 }
 
 export function isSuppressed(tables: Tables, profiles: Record<string, string>) {
@@ -231,8 +240,11 @@ export function recipientStopped(tables: Tables, profiles: Record<string, string
   if (isSuppressed(tables, profiles)) return true;
   const own = new Set(routes(profiles));
   const linked = new Set([...linkedKeys(tables, profiles)].filter(key => !own.has(key)));
-  return linked.size > 0 && digestLinkedKeys(tables, digest => !!tables.suppressed.find(digest), suppressionHmacKeyFromEnv())
-    .some(key => linked.has(key));
+  if (!linked.size) return false;
+  const hmacKey = suppressionHmacKeyFromEnv();
+  const stopped = tables.linkedStops(fingerprint([hmacKey ?? ""]), () =>
+    new Set(digestLinkedKeys(tables, digest => digestStops(tables, [digest]).length > 0, hmacKey)));
+  return [...linked].some(key => stopped.has(key));
 }
 
 // spec/engine/index.md, "Suppression follows the recipient across products and channels"
@@ -247,8 +259,8 @@ export function linkAliases(tables: Tables, profiles: Record<string, string>, at
   const sites = new Set(reason && Object.keys(profiles).every(channel => siteChannels.includes(channel)) ? routes(profiles) : []);
   const hmacKey = suppressionHmacKeyFromEnv();
   const digests = personalRoutes(profiles).flatMap(([channel, value]) => bridgeCandidateDigests(channel, value, hmacKey));
-  const history = [...keys, ...digests].map(key => tables.suppressed.find(key));
-  const prior = history.find(item => item?.reason === "minor") ?? history.find(Boolean);
+  const history = [...recordedStops(tables, keys), ...digestStops(tables, digests)];
+  const prior = history.find(item => item.reason === "minor") ?? history[0];
   const retained = prior?.reason === "minor" && reason !== "erased" ? "minor" : reason ?? prior?.reason ?? "restricted";
   const erased = retained !== "erased" && history.some(personErased);
   for (const key of keys) {

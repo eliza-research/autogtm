@@ -1,0 +1,67 @@
+// spec/engine/index.md, "Story: Advance an opportunity"
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+module impl {
+  import { Schema as S } from "effect";
+  import { agenda } from "./agenda.vibe";
+  import { isSuppressed } from "./contacts.vibe";
+  import { earlierRecords } from "./earlier-records.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { triageSummary, triageThreads } from "./inbox-triage.vibe";
+  import { parse } from "./ledger.vibe";
+  import { listOpportunities } from "./opportunities.vibe";
+  import { outcomes } from "./outcomes.vibe";
+  import { pipeline } from "./pipeline.vibe";
+  import { prospectingEnabled } from "./prospecting-gates.vibe";
+
+  const request = S.Struct({ limit: S.optionalKey(S.Int.check(S.isBetween({ minimum: 1, maximum: 100 }))) });
+
+  function tally(values: readonly string[]) {
+    const totals: Record<string, number> = {};
+    for (const value of values) totals[value] = (totals[value] ?? 0) + 1;
+    return totals;
+  }
+
+  function read(w: Workspace, productId: string, limit: number) {
+    const at = w.now(), tables = w.tables(productId), product = tables.products.get(productId);
+    const people = tables.contacts.list().map(({ id, name, company, role, basis, profiles, nextOn }) => ({ id, name, company, role, basis,
+      suppressed: isSuppressed(tables, profiles), nextOn: nextOn ?? null }));
+    const deals = listOpportunities(tables, productId, at);
+    const { motion, goal, total, open, readyOpen, closed, achieved, lost, incompleteHistory, amounts } = pipeline(w, productId, {});
+    const queue = agenda(w, productId, { limit });
+    const report = outcomes(w, productId, {});
+    const drafts = tables.actions.list().map(row => row.state.phase);
+    const threads = triageSummary(triageThreads(w, productId));
+    const waves = tables.prospectObserver() ? [] : earlierRecords(w, productId).companies;
+    const waveStatus = (status: string) => waves.filter(row => row.status === status).length;
+    const phase = (name: string) => drafts.filter(value => value === name).length;
+    return {
+      op: "crm-summary" as const, ok: true as const, productId, productName: product.brief.name, motion, asOf: new Date(at).toISOString(), simulated: w.simulated,
+      paused: product.paused, armed: product.limits.armed, autoSend: false as const, liveSends: 0 as const, sends: 0 as const,
+      contacts: { total: people.length, suppressed: people.filter(row => row.suppressed).length, byRole: tally(people.map(row => row.role)),
+        byBasis: tally(people.map(row => row.basis)), items: people.slice(0, limit) },
+      opportunities: { total: deals.length, open, readyOpen, achieved, lost, items: deals.slice(0, limit).map(row => ({ id: row.id, stage: row.stage, motion: row.motion,
+        cents: row.cents, contactId: row.contactId ?? null, campaign: row.campaign ?? null, ready: row.ready, updated: row.updated })) },
+      pipeline: { motion, goal, total, open, readyOpen, closed, achieved, lost, incompleteHistory, closedWonCents: amounts.closedWonCents, committedCents: amounts.committedCents },
+      agenda: { total: queue.total, restricted: queue.restricted, optOutRequests: queue.optOutRequests, groups: queue.groups, blockers: queue.blockers,
+        items: queue.items.map(({ reason, group, summary, blocked, priority, channel, dueAt, nextOn }) => ({ reason, group, summary, blocked, priority,
+          channel: channel ?? null, dueAt: dueAt ?? null, nextOn: nextOn ?? null })) },
+      outcomes: report.op === "report" ? report.totals : null,
+      prospecting: { enabled: prospectingEnabled(tables), segments: tables.prospectSegments.list().length, companies: tables.prospectCompanies.list().length,
+        buyers: tables.prospectBuyers.list().length, signals: tables.prospectSignals.list().length,
+        openFollowups: tables.prospectFollowups.list().filter(row => row.status === "open").length, totalFollowups: tables.prospectFollowups.list().length },
+      suppressions: { workspaceTotal: tables.suppressed.list().length, productOptOuts: tables.optouts.list().length },
+      reconciled: {
+        approvalQueue: { total: drafts.length, pending: phase("Draft"), approved: phase("Approved"), skipped: phase("Cancelled") },
+        triage: { total: threads.total, needsReply: threads.needsReply, actionable: threads.actionable, resolved: threads.resolved, closedStop: threads.closedStop },
+        waves: { total: waves.length, active: waveStatus("active"), pausedReplied: waveStatus("paused_replied"), fencedStopped: waveStatus("fenced_stopped"),
+          fencedBounced: waveStatus("fenced_bounced") },
+      },
+    };
+  }
+
+  export function crmSummary(w: Workspace, productId: string, value: unknown = {}) {
+    const { limit = 20 } = parse(request, value);
+    return w.store.db.isTransaction ? read(w, productId, limit) : w.store.snapshot(() => read(w, productId, limit));
+  }
+}
+export { crmSummary } from impl;

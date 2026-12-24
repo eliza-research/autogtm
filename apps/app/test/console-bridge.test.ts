@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { get } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -207,6 +207,71 @@ describe("Local ledger API bridge", () => {
     ]);
     expect(data.suppressions.length).toBeGreaterThanOrEqual(1);
     expect(data.suppressions[0]?.reason).toBe("Replied STOP");
+  });
+
+  // spec/app/index.md, "Story: Browse the workspace"
+  it("browses only the selected product's library and verifies its stored bytes before preview or download", async () => {
+    if (!server) throw new Error("Server failed to start");
+    const api = server.origin + "/api/console/library";
+    const alpha = api + "/pilot-alpha";
+    const beta = api + "/pilot-beta";
+    const read = async (url: string): Promise<unknown> => {
+      const response = await fetch(url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return response.json();
+    };
+    expect(await read(api)).toEqual({ projects: [] });
+    const db = new DatabaseSync(dbPath);
+    onTestFinished(() => db.close());
+    db.exec(readFileSync(new URL("../server/project-library.sql", import.meta.url), "utf8"));
+    const add = db.prepare(`INSERT INTO project_library
+      (id, product, section, source, path, title, digest, format, content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const binary = Buffer.from("unsearchable-binary\0");
+    const source = Buffer.from("<script>ÉTÉ 25%_off</script>");
+    const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+    add.run(1, "pilot-beta", "Assets", "Second", "../file.html", "Video", digest(binary), "binary", binary);
+    add.run(2, "pilot-alpha", "Research", "Notebook", "notes/intro.html", "Highlights", digest(source), "text", source);
+    for (let id = 3; id <= 42; id++) {
+      const content = Buffer.from(JSON.stringify({ id }));
+      add.run(id, "pilot-alpha", "Rows", "Directory", "items.json", "Entry", digest(content), "json", content);
+    }
+    add.run(43, "orphan", "Unknown", "Missing", "unknown", "Out of scope", digest(binary), "binary", binary);
+    expect(await read(api)).toMatchObject({ projects: [
+      { product: "pilot-alpha", name: "Pilot Alpha", url: "https://pilot.example.com",
+        description: "Opt-in local console test campaign.", total: 41,
+        sections: [{ section: "Research", total: 1 }, { section: "Rows", total: 40 }] },
+      { product: "pilot-beta", name: "Pilot Beta", total: 1, sections: [{ section: "Assets", total: 1 }] },
+    ] });
+    expect(await read(alpha)).toMatchObject({ total: 41, items: Array.from({ length: 40 }, (_, i) => ({ id: i + 2 })) });
+    expect(await read(alpha + "?page=2")).toMatchObject({ product: "pilot-alpha", total: 41, items: [{ id: 42 }] });
+    expect(await read(alpha + "?page=3")).toEqual({ product: "pilot-alpha", total: 41, items: [] });
+    expect(await read(alpha + "?section=Rows&q=highlights")).toMatchObject({ total: 0, items: [] });
+    const entry = { id: 2, title: "Highlights", section: "Research", source: "Notebook", path: "notes/intro.html",
+      bytes: source.length, format: "text", digest: digest(source) };
+    for (const term of ["higHlights", "noteBOOK", "intro.HTML", "été", "25%_off"]) {
+      expect(await read(alpha + "?section=Research&q=" + encodeURIComponent(term))).toEqual({
+        product: "pilot-alpha", total: 1, items: [entry],
+      });
+    }
+    expect(await read(beta + "?q=unsearchable")).toMatchObject({ total: 0, items: [] });
+    expect(await read(alpha + "/2")).toEqual({ product: "pilot-alpha", ...entry, text: source.toString() });
+    expect(await read(alpha + "/42")).toMatchObject({ format: "json", text: '{"id":42}' });
+    expect(await read(beta + "/1")).toMatchObject({ product: "pilot-beta", text: null });
+    const file = await fetch(beta + "/1/download");
+    expect(file.headers.get("content-disposition")).toBe('attachment; filename="record-1.bin"');
+    expect(file.headers.get("content-type")).toBe("application/octet-stream");
+    expect(file.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(file.headers.get("cache-control")).toBe("no-store");
+    expect(Buffer.from(await file.arrayBuffer())).toEqual(binary);
+    for (const path of ["/orphan", "/orphan/43", "/pilot-alpha/1", "/pilot-beta/2/download"]) {
+      expect((await fetch(api + path)).status).toBe(404);
+    }
+    expect((await fetch(alpha + "?page=-1")).status).toBe(400);
+    expect((await fetch(alpha + "/2", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status).toBe(404);
+    db.exec("UPDATE project_library SET content=X'00' WHERE id=2");
+    expect((await fetch(alpha + "/2")).status).toBe(409);
+    expect((await fetch(alpha + "/2/download")).status).toBe(409);
   });
 
   // spec/app/index.md, "Story: Browse the workspace"

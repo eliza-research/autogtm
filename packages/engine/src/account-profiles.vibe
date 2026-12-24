@@ -79,6 +79,9 @@ module impl {
       : signIn ? "Open the profile for " + signIn.id + " yourself and sign in, then save its login as ready." : "Every saved account is signed in." };
   }
 
+  export const accountSenders = (w: Workspace, productId: string) =>
+    [...rows(w, productId).list, ...w.tables(productId).accounts.list()].map(({ channel, sender }) => ({ channel, sender }));
+
   export function accountProfiles(w: Workspace, productId: string, value: unknown = {}) {
     const parsed = read(value);
     requireThat(parsed._tag === "Some", "Save an account with id, channel, sender, profile, owner, vaultItem and login. Never send a password");
@@ -107,4 +110,4 @@ module impl {
     });
   }
 }
-export { accountProfiles, saveProfile, type AccountProfile } from impl;
+export { accountProfiles, accountSenders, saveProfile, type AccountProfile } from impl;

@@ -6,6 +6,7 @@ module impl {
   import type { Workspace } from "./engine.vibe";
   import { parse, requireThat } from "./ledger.vibe";
   import type { EarlierRows, Tables } from "./records.vibe";
+  import { threadSender } from "./thread-sender.vibe";
 
   const word = S.optionalKey(S.NullOr(S.String)), number = S.optionalKey(S.NullOr(S.Number)), words = S.optionalKey(S.Array(S.String));
   const slot = S.Struct({ id: S.String, contactId: word, name: word, title: word, email: word, linkedin: word, xHandle: word, status: word,
@@ -16,6 +17,13 @@ module impl {
     linkedin: word, xHandle: word, timeZone: word, sourceStages: words, contactId: word, suppressed: S.optionalKey(S.Boolean), excluded: S.optionalKey(S.Boolean), enrichedAt: number });
   const signal = S.Struct({ id: S.String, kind: word, company: word, companyDomain: word, personName: word, personTitle: word, email: word, linkedin: word,
     summary: word, sourceUrl: word, observedAt: number, tier: word, excluded: S.optionalKey(S.Boolean) });
+
+  const post = S.Struct({ id: S.String, persona: word, channel: word, title: word, body: word, recipient: word, subject: word, mediaPath: word, firstReply: word,
+    status: word, reviewer: word, reviewedAt: number, completedAt: number });
+  const site = S.Struct({ actionId: S.String, platform: word, actionType: word, target: word, slotId: word, contentItemId: word, subject: word, exactCopy: word,
+    mediaPath: word, status: word, replyText: word, notes: word, bounced60sReason: word, recordedAt: number });
+  const kept = S.Literals(["gojiberry-company-wave", "gojiberry-enrichment", "gojiberry-signal", "gojiberry-account-roster", "gojiberry-content",
+    "gojiberry-cua-action", "gojiberry-warm-touch", "gojiberry-wow", "account-dossier"]);
 
   function readable<T>(tables: Tables, name: EarlierRows, schema: S.Decoder<T>) {
     const read = tables.earlier(name).list().map(row => S.decodeUnknownOption(schema)(row));
@@ -41,37 +49,62 @@ module impl {
   const routes = (row: { email?: string | null; linkedin?: string | null; xHandle?: string | null }): Record<string, string> => ({
     ...(row.email ? { email: row.email } : {}), ...(row.linkedin ? { linkedin: row.linkedin } : {}), ...(row.xHandle ? { x: row.xHandle } : {}) });
 
+  function direct(tables: Tables) {
+    const posts = readable(tables, "gojiberry-content", post).rows, actions = readable(tables, "gojiberry-cua-action", site).rows;
+    const recipients = new Map(posts.flatMap(row => row.recipient ? [[row.id, row] as const] : []));
+    const reached = [
+      ...posts.map(row => ({ key: row.id, channel: row.channel, to: row.recipient, status: row.status, at: row.completedAt ?? row.reviewedAt })),
+      ...actions.filter(row => !row.slotId).map(row => ({ key: row.contentItemId ?? row.actionId, channel: row.platform,
+        to: row.contentItemId ? recipients.get(row.contentItemId)?.recipient : null, status: row.status, at: row.recordedAt })),
+    ];
+    return reached.flatMap(({ key, channel, to, status, at }) => {
+      if (!to || !earlierContact(false, status ?? "")) return [];
+      const { person: profiles } = threadSender(channel === "gmail" ? "email" : channel ?? "", to);
+      return [{ id: "earlier-post-" + key, domain: profiles.email?.split("@")[1] ?? "", name: "", contactId: "", profiles, at: at ?? 0,
+        replied: status === "replied", answered: earlierAnswered(status ?? "", ""), bounced: status === "bounced" }];
+    });
+  }
+
   export function earlierTouches(tables: Tables) {
-    return waves(tables).firms.flatMap(({ companyDomain: domain, status: state, lastWaveSentAt, updatedAt, people }) => {
+    return [...direct(tables), ...waves(tables).firms.flatMap(({ companyDomain: domain, status: state, lastWaveSentAt, updatedAt, people }) => {
       const held = earlierAnswered("", state ?? "");
       const touched = people.filter(({ lastContactedAt, status }) => earlierContact(typeof lastContactedAt === "number", status ?? ""));
       return [...touched.map(person => ({ id: person.actionId ?? "earlier-" + domain + "-" + person.id, domain, name: person.name ?? "", contactId: person.contactId ?? "",
         profiles: routes(person), at: person.lastContactedAt ?? lastWaveSentAt ?? updatedAt ?? 0, replied: person.status === "replied",
         answered: earlierAnswered(person.status ?? "", state ?? ""), bounced: person.status === "bounced" })),
       ...(held && !touched.length ? [{ id: "earlier-" + domain, domain, name: "", contactId: "", profiles: {}, at: null, replied: false, answered: true, bounced: false }] : [])];
-    });
+    })];
   }
 
   export function earlierCounts(tables: Tables) {
     return { companies: tables.earlier("gojiberry-company-wave").list().length, leads: tables.earlier("gojiberry-enrichment").list().length,
-      signals: tables.earlier("gojiberry-signal").list().length };
+      signals: tables.earlier("gojiberry-signal").list().length, posts: tables.earlier("gojiberry-content").list().length,
+      siteActions: tables.earlier("gojiberry-cua-action").list().length };
   }
 
-  export function earlierRecords(w: Workspace, productId: string, value: unknown = {}) {
-    parse(S.Struct({ op: S.optionalKey(S.Literal("list")) }), value);
+  export function earlierCommand(w: Workspace, productId: string, value: unknown = {}) {
+    const input = parse(S.Union([S.Struct({ op: S.optionalKey(S.Literal("list")) }), S.Struct({ op: S.Literal("rows"), collection: kept })]), value);
+    if (input.op !== "rows") return earlierRecords(w, productId);
+    const { collection } = input;
+    return { productId, simulated: w.simulated, collection, rows: w.tables(productId).earlier(collection).list() };
+  }
+
+  export function earlierRecords(w: Workspace, productId: string) {
     const tables = w.tables(productId);
     requireThat(!tables.prospectObserver(), "Read earlier records in the ledger that sends");
     const { firms, unread } = waves(tables);
+    const posts = readable(tables, "gojiberry-content", post), sites = readable(tables, "gojiberry-cua-action", site);
     const leads = readable(tables, "gojiberry-enrichment", lead), signals = readable(tables, "gojiberry-signal", signal);
     return {
       productId, simulated: w.simulated,
       companies: firms.map(({ people, ...firm }) => ({ ...firm, people: people.map(person => ({ ...person,
         contacted: earlierContact(typeof person.lastContactedAt === "number", person.status ?? "") })) })),
-      leads: leads.rows, signals: signals.rows, unread: unread + leads.unread + signals.unread,
-      next: firms.length || leads.rows.length || signals.rows.length ?
-        "Contact in these records already counts. To work on a company again, save it with prospecting, then add each person with contact and choose the buying role." :
+      leads: leads.rows, signals: signals.rows, posts: posts.rows, siteActions: sites.rows,
+      unread: unread + leads.unread + signals.unread + posts.unread + sites.unread,
+      next: [firms, leads.rows, signals.rows, posts.rows, sites.rows].some(rows => rows.length) ?
+        "Contact in these records already counts. To work on a company again, save it with prospecting, then add each person with contact and choose the buying role. To use an approved post, save its words with draft." :
         "This project has no records from an earlier version.",
     };
   }
 }
-export { earlierCounts, earlierRecords, earlierTouches } from impl;
+export { earlierCommand, earlierCounts, earlierRecords, earlierTouches } from impl;

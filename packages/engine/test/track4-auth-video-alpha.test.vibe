@@ -5,17 +5,28 @@ const metaUrl = import.meta.url;
 
 module t {
   import { execFile } from "node:child_process";
+  import { createHash } from "node:crypto";
+  import type * as FileSystem from "node:fs";
   import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join, resolve } from "node:path";
   import { fileURLToPath } from "node:url";
   import { promisify } from "node:util";
-  import { expect, it, onTestFinished } from "vitest";
+  import { expect, it, onTestFinished, vi } from "vitest";
   import { authStatus, inspectTokenValue } from "../src/auth-status.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { isVerifiedFlag, normalizePriorityTier, targetListImport } from "../src/target-list-import.vibe";
   import { wilson95 } from "../src/video-compare.vibe";
   import { detectFfmpegTools, transcodeVideo } from "../src/video-transcode.vibe";
+
+  const volume = vi.hoisted(() => ({ hardLinks: true }));
+  vi.mock("node:fs", async importOriginal => {
+    const fs = await importOriginal<typeof FileSystem>();
+    return { ...fs, linkSync: (from: string, to: string) => {
+      if (volume.hardLinks) return fs.linkSync(from, to);
+      throw Object.assign(new Error("ENOTSUP: operation not supported on socket, link"), { code: "ENOTSUP" });
+    } };
+  });
 
   const runExec = promisify(execFile);
 
@@ -222,6 +233,18 @@ module t {
       await expect(pending).rejects.toThrow("Output already exists");
       expect(readFileSync(racing, "utf8")).toBe("written during the encode");
       expect(readdirSync(dir).sort()).toEqual(["dangling.mp4", "earlier.mp4", "racing.mp4", "source.mp4"]);
+
+      volume.hardLinks = false;
+      onTestFinished(() => { volume.hardLinks = true; });
+      const card = join(dir, "card.mp4");
+      const saved = await transcodeVideo({ input: source }, card);
+      expect(createHash("sha256").update(readFileSync(card)).digest("hex")).toBe(saved.sha256);
+      const contested = join(dir, "contested.mp4");
+      const late = transcodeVideo({ input: source }, contested);
+      writeFileSync(contested, "written during the encode");
+      await expect(late).rejects.toThrow("Output already exists");
+      expect(readFileSync(contested, "utf8")).toBe("written during the encode");
+      expect(readdirSync(dir).sort()).toEqual(["card.mp4", "contested.mp4", "dangling.mp4", "earlier.mp4", "racing.mp4", "source.mp4"]);
     });
 
     // spec/engine/index.md, "Story: Produce videos"

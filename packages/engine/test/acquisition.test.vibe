@@ -9,7 +9,10 @@ module t {
   import { acquisitionCommand } from "../src/brand-acquisition.vibe";
   import { block, day } from "../src/contacts.vibe";
   import { Workspace } from "../src/engine.vibe";
+  import { bridgeContactDigest } from "../src/network-bridge-crypto.vibe";
+  import { networkSync } from "../src/network-sync.vibe";
   import { setupCommand } from "../src/setup-command.vibe";
+  import { suppressionImport } from "../src/suppression-import.vibe";
 
   const product = "studio";
   const brief = { id: product, motion: "product", name: "Pat Studio", url: "https://pat.example/", description: "A design studio.",
@@ -170,6 +173,36 @@ module t {
     w.store.transaction(() => block(w.tables(product), { email: "jane@acme.example" }, w.now(), "stop"));
     expect(waiting()).toEqual([]);
     expect(() => run({ op: "invite", by: "owner", id: contact("Jane"), outcome: "queued" })).toThrow(/do not contact/u);
+  });
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  it.each(["suppression import", "Network pull"])("carries a hashed email stop from a %s to the same person's LinkedIn address in another product's queue", async source => {
+    const { w } = setup();
+    w.create({ brief: { ...brief, id: "other", name: "Other", url: "https://other.example/" } });
+    const elsewhere = (value: unknown) => acquisitionCommand(w, "other", value, "terminal");
+    elsewhere({ op: "import", by: "owner", rows: ["jane-doe", "sam-lee"].map(slug =>
+      ({ firstName: slug, linkedinUrl: "https://www.linkedin.com/in/" + slug })) });
+    const waiting = () => listed(elsewhere({ op: "queue" })).items;
+    const sam = waiting().find(item => item.firstName === "sam-lee")!.id;
+    const digest = bridgeContactDigest("email", "sam@globex.example")!.digest;
+    if (source === "suppression import") {
+      const dir = mkdtempSync(join(tmpdir(), "autogtm-stops-"));
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      const file = join(dir, "stops.json");
+      const batch = { productId: product, simulated: true, ownerMapped: true, sourceSha256: "a".repeat(64), expectedRows: 1,
+        routes: [{ channel: "email_hash", target: digest }] };
+      writeFileSync(file, JSON.stringify(batch), { mode: 0o600 });
+      const { preview } = S.decodeUnknownSync(S.Struct({ preview: S.String }))(suppressionImport(w, product, file));
+      writeFileSync(file, JSON.stringify({ ...batch, preview, reviewer: "List owner" }), { mode: 0o600 });
+      expect(suppressionImport(w, product, file)).toMatchObject({ committed: true });
+    } else {
+      const at = new Date(w.now()).toISOString();
+      const payload = { ok: true, digestScheme: "sha256", nextCursor: at, hasMore: false,
+        items: [{ digest, channel: "email", reason: "stopped", permanent: true, source: "network", at }] };
+      expect(await networkSync(w, product, { op: "suppressions-pull", payload })).toMatchObject({ added: 1 });
+    }
+    expect(waiting().map(item => item.firstName)).toEqual(["jane-doe"]);
+    expect(() => elsewhere({ op: "invite", by: "owner", id: sam, outcome: "sent" })).toThrow(/do not contact/u);
   });
 
   // spec/engine/index.md, "Suppression follows the recipient across products and channels"

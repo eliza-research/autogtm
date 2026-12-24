@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { createApi } from "../src/console/api.ts";
 import { Console } from "../src/console/Console.tsx";
+import { ProjectLibrary } from "../src/console/ProjectLibrary.tsx";
 import { openStore } from "../src/console/store.ts";
 import "../src/main.css";
 import { consoleFetch } from "./support/console-fetch.ts";
@@ -332,4 +333,36 @@ it("goes from the phone list to one message and back", async () => {
   await expect.element(row("Noor Ellis")).toBeVisible();
   await link("Back").click();
   await expect.element(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+});
+
+// spec/app/index.md, "Story: Browse the workspace"
+it("opens the local library by product and keeps the previous project out of its list", async () => {
+  close();
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  opened = { root, container, stop: new AbortController() };
+  const shelves = ["studio", "press"].map(product => ({
+    product, name: product.toUpperCase(), url: "https://" + product + ".example/", description: "Private notes for " + product,
+    total: 1, sections: [{ section: "Research", total: 1 }],
+  }));
+  root.render(<ProjectLibrary projects={shelves} />);
+  for (const item of shelves) {
+    const link = page.getByRole("link", { name: item.name, exact: true });
+    await expect.element(link).toHaveAttribute("href", "?library=" + item.product);
+    await expect.element(link).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+    await expect.element(link).toHaveAttribute("data-quint", "open");
+    root.render(<ProjectLibrary projects={shelves} selected={item} initial={{
+      product: item.product, total: 1, items: [{
+        id: 1, section: "Research", source: "Notebook", title: item.product + " report", path: "intro.txt",
+        format: "text", digest: "a".repeat(64), bytes: 42,
+      }],
+    }} />);
+    await expect.element(page.getByRole("heading", { level: 1, name: item.name })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: new RegExp(item.product + " report", "u") })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Previous" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Next" })).toBeDisabled();
+    await expect.element(page.getByRole("link", { name: "All projects" })).toHaveAttribute("data-quint", "home");
+    await expect.element(page.getByRole("link", { name: "Open console" })).toHaveAttribute("href", "./#/project/" + item.product + "/segments");
+    expect(container.textContent).not.toContain(item === shelves[0] ? "press report" : "studio report");
+  }
 });

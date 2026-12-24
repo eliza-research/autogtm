@@ -386,6 +386,15 @@ module t {
       expect(await call({ op: "history", csv: `Company,Role,${heads}\nTracked ${index},Chemist,${cells}\n` })).toMatchObject({ imported: 1, rejected: 0 });
     }
     expect(tracked.map((_, index) => sentAt("Tracked " + index))).toEqual([...Array.from({ length: 5 }, () => Date.UTC(2026, 0, 2)), w.now(), w.now()]);
+    const headers = ["applied_at", "applied_on", "appliedAt", "applied_date", "DateApplied", "sent_at", "APPLIED-AT", "Application Timestamp", "Applied date (last updated)"];
+    for (const [index, head] of headers.entries()) {
+      await call({ op: "history", csv: `company,title,${head}\nHeader ${index},Chemist,2026-01-02\n` });
+      expect([head, sentAt("Header " + index)]).toEqual([head, Date.UTC(2026, 0, 2)]);
+    }
+    for (const [index, [head, value]] of [["application_deadline", "2026-12-10"], ["applicationNumber", "3"], ["applied_via", "Board 2"]].entries()) {
+      await call({ op: "history", csv: `company,title,${head}\nUndated ${index},Chemist,${value}\n` });
+      expect([head, sentAt("Undated " + index)]).toEqual([head, w.now()]);
+    }
     expect(await call({ op: "mail", messages: [
       { from: "no-reply@ats.example", subject: "Thank you for applying", body: "Thank you for applying to Umbrella for the Writer role." },
       { from: "no-reply@ats.example", subject: "Application received", body: "We have received your application for Data Analyst." },
@@ -456,7 +465,28 @@ module t {
         "When we reviewed your application, we decided to move forward with other candidates.",
         "We will not be moving your application forward.", "We weighed whether your experience fits and have decided to proceed with another candidate.",
         "We will not be able to move forward with your application, but will write if another role opens.",
-        "We are not moving forward with your application and will contact you if another role opens."]) {
+        "We are not moving forward with your application and will contact you if another role opens.",
+        "We may write again, but we are not able to move forward with your application.",
+        "We cannot move forward with every applicant, and we will not be moving forward with your application.",
+        "We wish we could say otherwise, but we will not be moving forward with your application.", "Without further delay, we have decided to move forward with other candidates.",
+        "Without the required experience, we cannot move forward with your application.", "After careful review the position has been filled.",
+        "Please note that we are unable to move forward with your application.", "Please do not reply to this email. We are unable to move forward with your application.",
+        "Please thank the recruiter or the team as we are not moving forward with your application.",
+        "We wanted to let you know that we won't be moving forward with your application.", "We are sorry we could not call or let you know sooner, but we are not moving forward.",
+        "We had many strong applicants, which means that we have decided to move forward with other candidates.",
+        "After careful consideration, your application is no longer being considered.", "After the interviews we have decided to move forward with other candidates.",
+        "We received many applications and yours is no longer being considered.",
+        "Due to your failure to complete the assessment, we will not be moving forward with your application.",
+        "Failing to hear back from you, we are not moving forward with your application.",
+        "Without the right to work in the US we are unable to proceed with your application.",
+        "As you applied without a work sample, we are unable to move forward with your application.",
+        "We are not moving forward with candidates who require sponsorship, including you.",
+        "Unfortunately, we are not able to move forward with candidates who require visa sponsorship at this time.",
+        "Due to volume we are unable to move forward with every candidate, and your application was not chosen.",
+        "We received many strong applications and can't move forward with everyone. This time we've gone in another direction.",
+        "Without an active security clearance, we are unable to move forward with your application.",
+        "Without the required licence, we can't move forward with your application.",
+        "There was no response to our last email, which means we have decided to move forward with other candidates."]) {
         expect(await call({ op: "mail", messages: [{ from, subject, body: thanks + body }] }))
           .toEqual({ op: "mail", messages: [{ kind: "rejection", matched: "a", score: 6, stage: "ByOwner" }] });
       }
@@ -468,7 +498,32 @@ module t {
         "We can\u2019t proceed with your application if the form is incomplete.",
         "Candidates who are no longer being considered will be notified by email.", "Applicants whose application was not selected will hear from us.",
         "If you do not hear from us within two weeks, you have not been selected.", "We will write to you when we decide to move forward with other candidates.",
-        "We will let you know whether we are moving forward with other candidates."]) {
+        "We will let you know whether we are moving forward with other candidates.",
+        "In the event that you are not selected for this position, we will keep your resume on file.",
+        "In the event your application is not selected, we will notify you by email.",
+        "Assuming you are not selected this time, please apply again.",
+        "Due to the high volume of applications, we are not able to move forward with every applicant.",
+        "Due to the high volume of applications, we are unable to move forward with all candidates.",
+        "Due to the high volume of applications, we may not be able to move forward with your application right away, but we review each one.",
+        "Please complete the assessment within 5 days, otherwise we cannot proceed with your application.",
+        "Please complete the form below by Friday, otherwise we will not be able to move forward with your application.",
+        "Please complete the assessment within 5 days, or we will not be able to move forward with your application.",
+        "Please complete your profile. Otherwise, we will not be able to proceed with your application.",
+        "Please verify your email address. Without this, we cannot proceed with your application.",
+        "Please note that without a portfolio we cannot move forward with your application.",
+        "Failure to complete the assessment means we will not be able to move forward with your application.",
+        "Without a completed assessment, we cannot move forward with your application.", "Please reply today. Without your signed consent form, we are unable to proceed with your application.",
+        "Due to the high volume, we cannot move forward with everyone.", "Due to the high volume, we cannot move forward with everybody who applies.",
+        "After the role has been filled we will email all applicants.",
+        "You can expect to hear from us within two weeks, either to schedule a call or to let you know that we won't be moving forward with your application.",
+        "We'll reach out either to schedule an interview or to let you know we are not moving forward.",
+        "Applications are reviewed on a rolling basis and we may decide to move forward with other candidates at any time.",
+        "After a review we may decide not to move forward with your application.",
+        "No response within three weeks means that we have decided to move forward with other candidates.",
+        "Haven\u2019t heard from us in 30 days? That means we have decided to move forward with other candidates.",
+        "Your data will be deleted 12 months after your application is no longer being considered.",
+        "We will delete your data six months after you are no longer under consideration.",
+        "Applications received after the deadline are no longer considered."]) {
         expect(await call({ op: "mail", messages: [{ from, subject, body: thanks + body }] }))
           .toEqual({ op: "mail", messages: [{ kind: "confirmation", matched: "a", score: 6, stage: "Confirmed" }] });
       }
@@ -498,6 +553,35 @@ module t {
       expect(await mail("Ro Recruiting <no-reply@greenhouse.example>", "We received your application for the Product Designer role."))
         .toMatchObject({ messages: [{ kind: "confirmation", matched: "ro" }] });
       expect(["acme", "hp", "on", "ro"].map(id => row(id).outcome)).toEqual(["confirmation", "rejection", "confirmation", "confirmation"]);
+      for (const [id, employer] of [["ro", "Ro"], ["on", "On"]]) for (const body of [`Your ${employer} application is under review for Product Designer.`,
+        `We have received your application for the Product Designer role. Thanks, ${employer} Talent Acquisition`,
+        `We have received your application for Product Designer. Best, The ${employer} Team`, `We have received your application.\n\nThanks,\n${employer} Recruiting Team`]) {
+        expect(await mail("no-reply@greenhouse.example", "Thank you for applying. " + body)).toMatchObject({ messages: [{ kind: "confirmation", matched: id }] });
+      }
+      await job("writer", "Lattice Studio", "Writer");
+      await job("go", "Go", "Brand Strategist");
+      await call({ op: "report", id: "writer" });
+      await call({ op: "report", id: "go" });
+      expect(await mail("no-reply@greenhouse.example", "We have received your application for Writer. On Monday we will review it. Go to our site for news."))
+        .toMatchObject({ messages: [{ kind: "confirmation", matched: "writer" }] });
+      expect(await mail("no-reply@greenhouse.example", "We have received your application for Brand Strategist. Go is excited to read it."))
+        .toMatchObject({ messages: [{ kind: "confirmation", matched: "go" }] });
+      expect(await mail("no-reply@greenhouse.example", "We have received your application for Writer. Go is excited to read it."))
+        .toMatchObject({ messages: [{ kind: "confirmation", matched: null }] });
+      expect(await mail("no-reply@greenhouse.example", "We would like to schedule an interview.\n\nJane Doe\nSenior Recruiter, HP")).toMatchObject({ messages: [{ kind: "interview", matched: "hp" }] });
+      await job("x", "X Corp", "Software Engineer");
+      await call({ op: "report", id: "x" });
+      const linear = "Thank you for applying to Linear. Unfortunately, we have decided to move forward with other candidates.\n\n";
+      const footers = ["Follow us on X.", "Follow us on LinkedIn, X and Instagram.", "LinkedIn | X | Instagram", "LinkedIn\nX\nInstagram",
+        "[LinkedIn](https://linkedin.example/linear) · [X](https://x.example/linear)", "Find Linear on X (formerly Twitter)"];
+      for (const footer of footers) expect(await mail("no-reply@greenhouse.example", linear + footer)).toMatchObject({ messages: [{ kind: "rejection", matched: null }] });
+      await job("linear", "Linear", "Data Analyst");
+      await call({ op: "report", id: "linear" });
+      for (const footer of footers) expect(await mail("no-reply@greenhouse.example", linear + footer)).toMatchObject({ messages: [{ kind: "rejection", matched: "linear" }] });
+      expect(await mail("no-reply@greenhouse.example", "We received your application for Data Analyst. Follow us on X.")).toMatchObject({ messages: [{ kind: "confirmation", matched: "linear" }] });
+      expect(await mail("no-reply@greenhouse.example", "Thank you for applying to Zed. The printed form costs $5 HP.")).toMatchObject({ messages: [{ kind: "confirmation", matched: null }] });
+      expect(row("x").outcome).toBeUndefined();
+      expect(await mail("no-reply@greenhouse.example", "Thank you for applying to X. Follow us on X and LinkedIn.")).toMatchObject({ messages: [{ kind: "confirmation", matched: "x" }] });
     });
 
     it("puts every opening the other side answered on record, so a rejected one is never applied to, and the owner's word does the same", async () => {

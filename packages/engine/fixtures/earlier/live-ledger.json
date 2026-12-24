@@ -1,33 +1,419 @@
 {
   "gojiberry-inbox-triage": [
-    { "id": "trg-email-0a1b2c3d4e5f", "projectId": "field-trial", "platform": "email", "threadKey": "mail:thread-77", "senderName": "Guide wren", "senderHandle": "wren@lighthouse.example", "subject": "Re: trial", "snippet": "Which halls are open in March?", "status": "needs_reply", "priority": "high", "lastMessageAt": 1798000000000, "suggestedReply": "Both halls are open.", "notes": null, "stopFenceHint": null, "updatedAt": 1798000000000 },
-    { "id": "trg-email-1a1b2c3d4e5f", "projectId": "field-trial", "platform": "email", "threadKey": "mail:thread-78", "senderName": "Lee North", "senderHandle": "lee@arcade.example", "subject": "Re: trial", "snippet": "Please take us off your list.", "status": "closed_stop", "priority": "low", "lastMessageAt": 1798000100000, "suggestedReply": null, "notes": "Asked once", "stopFenceHint": { "kind": "email", "target": "lee@arcade.example", "domain": "arcade.example", "action": "suppress_and_fence", "note": "Stop the address and hold its company" }, "updatedAt": 1798000100000 },
-    { "id": "trg-github-2a1b2c3d4e5f", "projectId": "field-trial", "platform": "github", "threadKey": "gh:12", "senderName": "Noa Finch", "senderHandle": "@noa-finch", "subject": "Setup notes", "snippet": "Works here.", "status": "seen", "priority": "normal", "lastMessageAt": 1798000200000, "suggestedReply": null, "notes": null, "updatedAt": 1798000200000 }
+    {
+      "id": "trg-email-0a1b2c3d4e5f",
+      "projectId": "field-trial",
+      "platform": "email",
+      "threadKey": "mail:thread-77",
+      "senderName": "Guide wren",
+      "senderHandle": "wren@lighthouse.example",
+      "subject": "Re: trial",
+      "snippet": "Which halls are open in March?",
+      "status": "needs_reply",
+      "priority": "high",
+      "lastMessageAt": 1798000000000,
+      "suggestedReply": "Both halls are open.",
+      "notes": null,
+      "stopFenceHint": null,
+      "updatedAt": 1798000000000
+    },
+    {
+      "id": "trg-email-1a1b2c3d4e5f",
+      "projectId": "field-trial",
+      "platform": "email",
+      "threadKey": "mail:thread-78",
+      "senderName": "Lee North",
+      "senderHandle": "lee@arcade.example",
+      "subject": "Re: trial",
+      "snippet": "Please take us off your list.",
+      "status": "closed_stop",
+      "priority": "low",
+      "lastMessageAt": 1798000100000,
+      "suggestedReply": null,
+      "notes": "Asked once",
+      "stopFenceHint": {
+        "kind": "email",
+        "target": "lee@arcade.example",
+        "domain": "arcade.example",
+        "action": "suppress_and_fence",
+        "note": "Stop the address and hold its company"
+      },
+      "updatedAt": 1798000100000
+    },
+    {
+      "id": "trg-github-2a1b2c3d4e5f",
+      "projectId": "field-trial",
+      "platform": "github",
+      "threadKey": "gh:12",
+      "senderName": "Noa Finch",
+      "senderHandle": "@noa-finch",
+      "subject": "Setup notes",
+      "snippet": "Works here.",
+      "status": "seen",
+      "priority": "normal",
+      "lastMessageAt": 1798000200000,
+      "suggestedReply": null,
+      "notes": null,
+      "updatedAt": 1798000200000
+    },
+    {
+      "id": "trg-email-3a1b2c3d4e5f",
+      "projectId": "field-trial",
+      "platform": "email",
+      "threadKey": "mail:thread-60",
+      "senderName": "Sam Reed",
+      "senderHandle": "sam@canal-hall.example",
+      "subject": "Re: notes",
+      "snippet": "All set, thank you.",
+      "status": "resolved",
+      "priority": "low",
+      "lastMessageAt": 1797990000000,
+      "suggestedReply": null,
+      "notes": "Archived",
+      "stopFenceHint": null,
+      "updatedAt": 1798000300000
+    }
   ],
   "gojiberry-live-activity": [
-    { "id": "act-email-0a1b2c3d4e5f", "projectId": "field-trial", "channel": "email", "accountLabel": "Domain mail", "accountType": "domain_email", "direction": "outbound", "status": "sent", "externalKey": "mail:msg-1", "fromAddr": "desk@field.example", "toAddr": "synced@quay.example", "subject": "A calendar for guides", "bodyPreview": "Could we show the schedule?", "permalink": null, "metrics": null, "occurredAt": 1797990000000, "syncedAt": 1798000000000, "source": "chrome-live-sync", "updatedAt": 1798000000000 },
-    { "id": "act-x-0a1b2c3d4e5f", "projectId": "field-trial", "channel": "x", "accountLabel": "X @field_guide", "accountType": "social", "direction": "published", "status": "published", "externalKey": "x:status:1", "fromAddr": "@field_guide", "toAddr": null, "subject": null, "bodyPreview": "The visitor calendar is open.", "permalink": "https://x.com/field_guide/status/1", "metrics": { "views": 4200, "likes": 12 }, "occurredAt": 1797980000000, "syncedAt": 1798000000000, "source": "chrome-live-sync", "updatedAt": 1798000000000 }
+    {
+      "id": "act-email-0a1b2c3d4e5f",
+      "projectId": "field-trial",
+      "channel": "email",
+      "accountLabel": "Domain mail",
+      "accountType": "domain_email",
+      "direction": "outbound",
+      "status": "sent",
+      "externalKey": "mail:msg-1",
+      "fromAddr": "desk@field.example",
+      "toAddr": "synced@quay.example",
+      "subject": "A calendar for guides",
+      "bodyPreview": "Could we show the schedule?",
+      "permalink": null,
+      "metrics": null,
+      "occurredAt": 1797990000000,
+      "syncedAt": 1798000000000,
+      "source": "chrome-live-sync",
+      "updatedAt": 1798000000000
+    },
+    {
+      "id": "act-x-0a1b2c3d4e5f",
+      "projectId": "field-trial",
+      "channel": "x",
+      "accountLabel": "X @field_guide",
+      "accountType": "social",
+      "direction": "published",
+      "status": "published",
+      "externalKey": "x:status:1",
+      "fromAddr": "@field_guide",
+      "toAddr": null,
+      "subject": null,
+      "bodyPreview": "The visitor calendar is open.",
+      "permalink": "https://x.com/field_guide/status/1",
+      "metrics": {
+        "views": 4200,
+        "likes": 12
+      },
+      "occurredAt": 1797980000000,
+      "syncedAt": 1798000000000,
+      "source": "chrome-live-sync",
+      "updatedAt": 1798000000000
+    }
   ],
   "gojiberry-account-roster": [
-    { "id": "roster-gmail", "projectId": "field-trial", "platform": "email", "label": "Field mail", "handleOrEmail": "desk@field.example", "accountType": "google_workspace", "chromeProfile": "Field Guide", "owner": "Robin Vale", "loginStatus": "ready", "vaultRef": "Field Guide mail", "notes": "Shared by two people", "updatedAt": 1798000000000 },
-    { "id": "roster-x", "projectId": "field-trial", "platform": "x", "label": "Field X", "handleOrEmail": "@field_guide", "chromeProfile": "Field Guide", "owner": "robin", "loginStatus": "needs_login", "vaultRef": "Field Guide X", "notes": null, "updatedAt": 1798000000000 }
+    {
+      "id": "roster-gmail",
+      "projectId": "field-trial",
+      "platform": "email",
+      "label": "Field mail",
+      "handleOrEmail": "desk@field.example",
+      "accountType": "google_workspace",
+      "chromeProfile": "Field Guide",
+      "owner": "Robin Vale",
+      "loginStatus": "ready",
+      "vaultRef": "Field Guide mail",
+      "notes": "Shared by two people",
+      "updatedAt": 1798000000000
+    },
+    {
+      "id": "roster-x",
+      "projectId": "field-trial",
+      "platform": "x",
+      "label": "Field X",
+      "handleOrEmail": "@field_guide",
+      "chromeProfile": "Field Guide",
+      "owner": "robin",
+      "loginStatus": "needs_login",
+      "vaultRef": "Field Guide X",
+      "notes": null,
+      "updatedAt": 1798000000000
+    }
   ],
   "gojiberry-company-wave": [
-    { "companyDomain": "harbor.example", "companyName": "harbor hall", "productId": "field-trial", "status": "active", "waveWindowDays": 7, "minPersonCooldownDays": 30, "requireWarmTouch": true, "warmDelayHours": 24, "lastWaveSentAt": 1797000000000, "nextWaveUnlockAt": 1797604800000, "fenceReason": null, "fencedAt": null, "slots": [
-      { "id": "w1-1", "leadId": "lead-ada", "contactId": null, "name": "Guide ada", "title": "Director", "email": "ada@harbor.example", "linkedin": null, "xHandle": null, "waveTier": 1, "status": "sent", "warmTouchId": null, "warmCompletedAt": null, "warmSkipped": true, "lastContactedAt": 1797000000000, "actionId": "wave-send-1", "copyVariant": "a", "signalScore": 80 },
-      { "id": "w1-2", "leadId": "lead-bo", "contactId": null, "name": "Guide bo", "title": "Manager", "email": "bo@harbor.example", "linkedin": null, "xHandle": null, "waveTier": 2, "status": "queued", "warmTouchId": null, "warmCompletedAt": null, "warmSkipped": false, "lastContactedAt": null, "actionId": null, "copyVariant": null, "signalScore": 60 }
-    ], "updatedAt": 1797000000000 },
-    { "companyDomain": "pier.example", "companyName": "pier hall", "productId": "field-trial", "status": "paused_replied", "waveWindowDays": 7, "minPersonCooldownDays": 30, "requireWarmTouch": false, "warmDelayHours": 0, "lastWaveSentAt": 1797100000000, "nextWaveUnlockAt": null, "fenceReason": "A person answered", "fencedAt": 1797200000000, "slots": [
-      { "id": "w2-1", "leadId": "lead-cy", "contactId": null, "name": "Guide cy", "title": "Director", "email": "cy@pier.example", "linkedin": null, "xHandle": null, "waveTier": 1, "status": "replied", "warmTouchId": null, "warmCompletedAt": null, "warmSkipped": true, "lastContactedAt": 1797100000000, "actionId": null, "copyVariant": "a", "signalScore": 75 }
-    ], "updatedAt": 1797200000000 },
-    { "companyDomain": "mill.example", "companyName": "mill hall", "productId": "field-trial", "status": "fenced_bounced", "waveWindowDays": 7, "minPersonCooldownDays": 30, "requireWarmTouch": false, "warmDelayHours": 0, "lastWaveSentAt": 1797100000000, "nextWaveUnlockAt": null, "fenceReason": "Address bounced", "fencedAt": 1797200000000, "slots": [
-      { "id": "w3-1", "leadId": "lead-di", "contactId": null, "name": "Guide di", "title": "Director", "email": "di@mill.example", "linkedin": null, "xHandle": null, "waveTier": 1, "status": "bounced", "warmTouchId": null, "warmCompletedAt": null, "warmSkipped": true, "lastContactedAt": 1797100000000, "actionId": null, "copyVariant": "a", "signalScore": 70 }
-    ], "updatedAt": 1797200000000 }
+    {
+      "companyDomain": "harbor.example",
+      "companyName": "harbor hall",
+      "productId": "field-trial",
+      "status": "active",
+      "waveWindowDays": 7,
+      "minPersonCooldownDays": 30,
+      "requireWarmTouch": true,
+      "warmDelayHours": 24,
+      "lastWaveSentAt": 1797000000000,
+      "nextWaveUnlockAt": 1797604800000,
+      "fenceReason": null,
+      "fencedAt": null,
+      "slots": [
+        {
+          "id": "w1-1",
+          "leadId": "lead-ada",
+          "contactId": null,
+          "name": "Guide ada",
+          "title": "Director",
+          "email": "ada@harbor.example",
+          "linkedin": null,
+          "xHandle": null,
+          "waveTier": 1,
+          "status": "sent",
+          "warmTouchId": null,
+          "warmCompletedAt": null,
+          "warmSkipped": true,
+          "lastContactedAt": 1797000000000,
+          "actionId": "wave-send-1",
+          "copyVariant": "a",
+          "signalScore": 80
+        },
+        {
+          "id": "w1-2",
+          "leadId": "lead-bo",
+          "contactId": null,
+          "name": "Guide bo",
+          "title": "Manager",
+          "email": "bo@harbor.example",
+          "linkedin": null,
+          "xHandle": null,
+          "waveTier": 2,
+          "status": "queued",
+          "warmTouchId": null,
+          "warmCompletedAt": null,
+          "warmSkipped": false,
+          "lastContactedAt": null,
+          "actionId": null,
+          "copyVariant": null,
+          "signalScore": 60
+        }
+      ],
+      "updatedAt": 1797000000000
+    },
+    {
+      "companyDomain": "pier.example",
+      "companyName": "pier hall",
+      "productId": "field-trial",
+      "status": "paused_replied",
+      "waveWindowDays": 7,
+      "minPersonCooldownDays": 30,
+      "requireWarmTouch": false,
+      "warmDelayHours": 0,
+      "lastWaveSentAt": 1797100000000,
+      "nextWaveUnlockAt": null,
+      "fenceReason": "A person answered",
+      "fencedAt": 1797200000000,
+      "slots": [
+        {
+          "id": "w2-1",
+          "leadId": "lead-cy",
+          "contactId": null,
+          "name": "Guide cy",
+          "title": "Director",
+          "email": "cy@pier.example",
+          "linkedin": null,
+          "xHandle": null,
+          "waveTier": 1,
+          "status": "replied",
+          "warmTouchId": null,
+          "warmCompletedAt": null,
+          "warmSkipped": true,
+          "lastContactedAt": 1797100000000,
+          "actionId": null,
+          "copyVariant": "a",
+          "signalScore": 75
+        }
+      ],
+      "updatedAt": 1797200000000
+    },
+    {
+      "companyDomain": "mill.example",
+      "companyName": "mill hall",
+      "productId": "field-trial",
+      "status": "fenced_bounced",
+      "waveWindowDays": 7,
+      "minPersonCooldownDays": 30,
+      "requireWarmTouch": false,
+      "warmDelayHours": 0,
+      "lastWaveSentAt": 1797100000000,
+      "nextWaveUnlockAt": null,
+      "fenceReason": "Address bounced",
+      "fencedAt": 1797200000000,
+      "slots": [
+        {
+          "id": "w3-1",
+          "leadId": "lead-di",
+          "contactId": null,
+          "name": "Guide di",
+          "title": "Director",
+          "email": "di@mill.example",
+          "linkedin": null,
+          "xHandle": null,
+          "waveTier": 1,
+          "status": "bounced",
+          "warmTouchId": null,
+          "warmCompletedAt": null,
+          "warmSkipped": true,
+          "lastContactedAt": 1797100000000,
+          "actionId": null,
+          "copyVariant": "a",
+          "signalScore": 70
+        }
+      ],
+      "updatedAt": 1797200000000
+    }
   ],
   "gojiberry-enrichment": [
-    { "id": "lead-ada", "productId": "field-trial", "company": "harbor hall", "companyDomain": "harbor.example", "name": "Guide ada", "title": "Director", "role": "buyer", "segment": "guides", "waveTier": 1, "authorityScore": 90, "email": "ada@harbor.example", "phone": null, "linkedin": null, "xHandle": null, "instagram": null, "tiktok": null, "timeZone": "UTC", "employeeRange": null, "foundedYear": null, "activelyHiring": null, "geography": null, "sourceStages": ["public-bundle"], "provenance": { "email": "https://harbor.example/team" }, "contactId": null, "suppressed": false, "excluded": false, "enrichedAt": 1796000000000 }
+    {
+      "id": "lead-ada",
+      "productId": "field-trial",
+      "company": "harbor hall",
+      "companyDomain": "harbor.example",
+      "name": "Guide ada",
+      "title": "Director",
+      "role": "buyer",
+      "segment": "guides",
+      "waveTier": 1,
+      "authorityScore": 90,
+      "email": "ada@harbor.example",
+      "phone": null,
+      "linkedin": null,
+      "xHandle": null,
+      "instagram": null,
+      "tiktok": null,
+      "timeZone": "UTC",
+      "employeeRange": null,
+      "foundedYear": null,
+      "activelyHiring": null,
+      "geography": null,
+      "sourceStages": [
+        "public-bundle"
+      ],
+      "provenance": {
+        "email": "https://harbor.example/team"
+      },
+      "contactId": null,
+      "suppressed": false,
+      "excluded": false,
+      "enrichedAt": 1796000000000
+    }
   ],
   "gojiberry-signal": [
-    { "id": "sig-1", "productId": "field-trial", "kind": "social_post", "company": "harbor hall", "companyDomain": "harbor.example", "personName": "Guide ada", "personTitle": "Director", "email": null, "linkedin": null, "xHandle": null, "vertical": null, "summary": "Looks for a shared calendar", "sourceUrl": "https://harbor.example/news", "keywords": ["calendar"], "employeeRange": null, "foundedYear": null, "activelyHiring": null, "geography": null, "observedAt": 1795000000000, "ingestedAt": 1795000000000, "relevance": 80, "authority": 70, "intent": 60, "compositeScore": 72, "tier": "hot", "excluded": false, "whySurfaced": ["Named the problem"] }
+    {
+      "id": "sig-1",
+      "productId": "field-trial",
+      "kind": "social_post",
+      "company": "harbor hall",
+      "companyDomain": "harbor.example",
+      "personName": "Guide ada",
+      "personTitle": "Director",
+      "email": null,
+      "linkedin": null,
+      "xHandle": null,
+      "vertical": null,
+      "summary": "Looks for a shared calendar",
+      "sourceUrl": "https://harbor.example/news",
+      "keywords": [
+        "calendar"
+      ],
+      "employeeRange": null,
+      "foundedYear": null,
+      "activelyHiring": null,
+      "geography": null,
+      "observedAt": 1795000000000,
+      "ingestedAt": 1795000000000,
+      "relevance": 80,
+      "authority": 70,
+      "intent": 60,
+      "compositeScore": 72,
+      "tier": "hot",
+      "excluded": false,
+      "whySurfaced": [
+        "Named the problem"
+      ]
+    }
+  ],
+  "gojiberry-content": [
+    {
+      "productId": "field-trial",
+      "persona": "official",
+      "aiDisclosed": true,
+      "complianceChecked": true,
+      "contentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "reviewer": "robin",
+      "reviewedAt": 1797200000000,
+      "createdAt": 1797100000000,
+      "id": "post-wes",
+      "channel": "email",
+      "title": "Schedule note",
+      "body": "Could we show the schedule?",
+      "recipient": "wes@lane.example",
+      "subject": "A calendar for guides",
+      "status": "completed_by_human",
+      "completedAt": 1797300000000
+    },
+    {
+      "productId": "field-trial",
+      "persona": "official",
+      "aiDisclosed": true,
+      "complianceChecked": true,
+      "contentFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "reviewer": "robin",
+      "reviewedAt": 1797200000000,
+      "createdAt": 1797100000000,
+      "id": "post-open",
+      "channel": "x",
+      "title": "Opening week",
+      "body": "The visitor calendar is open.",
+      "firstReply": "Ask us for a sample.",
+      "status": "approved"
+    }
+  ],
+  "gojiberry-cua-action": [
+    {
+      "actionId": "cua-cnt-0a1b2c3d4e5f6a",
+      "projectId": "field-trial",
+      "platform": "gmail",
+      "actionType": "cold_email_draft",
+      "target": "wes@lane.example",
+      "companyDomain": null,
+      "waveNumber": null,
+      "slotId": null,
+      "contentItemId": "post-wes",
+      "copyVariant": null,
+      "subject": "A calendar for guides",
+      "exactCopy": "Could we show the schedule?",
+      "copySha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "mediaPath": null,
+      "browserProfileId": "Field Guide",
+      "skillPath": ".agents/skills/cua/gmail.md",
+      "skillSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "stopBeforeButton": "Send",
+      "safetyGates": [
+        "login"
+      ],
+      "status": "completed_by_human",
+      "screenshotPath": null,
+      "replyText": null,
+      "notes": "Sent by hand",
+      "bounced60sReason": "Asked for a sample",
+      "reviewer": "robin",
+      "issuedAt": 1797250000000,
+      "recordedAt": 1797300000000
+    }
   ]
 }

@@ -7,7 +7,8 @@ module t {
   import { Schema as S } from "effect";
   import { expect, onTestFinished, test } from "vitest";
   import { accountProfiles } from "../src/account-profiles.vibe";
-  import { earlierRecords } from "../src/earlier-records.vibe";
+  import { crmSummary } from "../src/crm-summary.vibe";
+  import { earlierCommand, earlierRecords } from "../src/earlier-records.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { triageCommand } from "../src/inbox-triage.vibe";
   import { activityCommand } from "../src/live-activity.vibe";
@@ -28,7 +29,7 @@ module t {
       first.create({ brief, account: desk, limits: { turns: 50, sends: 50, perTask: 0, daily: 0, monthly: 0, armed: false } });
       first.store.transaction(() => {
         for (const [name, saved] of Object.entries(rows)) for (const row of saved) first.store.collection(product, name, S.Unknown)
-          .put(String(row.id ?? row.companyDomain), row, first.now(), "earlier version");
+          .put(String(row.id ?? row.companyDomain ?? row.actionId), row, first.now(), "earlier version");
       });
     }
     first.close();
@@ -41,8 +42,8 @@ module t {
     const w = ledger(simulated);
     const kit = { ...attach(w), w };
     kit.open();
-    for (const name of ["harbor", "pier", "mill", "quay", "fresh"]) kit.change({ op: "company", ...firm(name + ".example") });
-    for (const [id, name] of [["ada", "harbor"], ["bo", "harbor"], ["cy", "pier"], ["ed", "pier"], ["di", "mill"], ["synced", "quay"], ["new", "fresh"]]) {
+    for (const name of ["harbor", "pier", "mill", "quay", "lane", "fresh"]) kit.change({ op: "company", ...firm(name + ".example") });
+    for (const [id, name] of [["ada", "harbor"], ["bo", "harbor"], ["cy", "pier"], ["ed", "pier"], ["di", "mill"], ["synced", "quay"], ["wes", "lane"], ["new", "fresh"]]) {
       kit.add({ id, domain: name + ".example", authority: id === "bo" || id === "ed" ? "champion" : "buyer" });
     }
     return kit;
@@ -51,16 +52,20 @@ module t {
   test("a live ledger from the earlier version keeps its threads, activity and accounts readable and usable", () => {
     const w = ledger(false), { view } = attach(w);
     const before = w.store.verify();
-    expect(triageCommand(w, { op: "list", projectId: product })).toMatchObject({ count: 3, summary: { needsReply: 1, closedStop: 1, seen: 1 },
-      items: [{ senderName: "Noa Finch" }, { senderName: "Lee North", suppressed: false, stopFenceHint: { target: "lee@arcade.example" } }, { senderName: "Guide wren" }] });
+    expect(triageCommand(w, { op: "list", projectId: product })).toMatchObject({ count: 4, summary: { needsReply: 1, closedStop: 1, seen: 1, resolved: 1, actionable: 1 },
+      items: [{ senderName: "Noa Finch" }, { senderName: "Lee North", suppressed: false, stopFenceHint: { target: "lee@arcade.example" } }, { senderName: "Guide wren" }, { senderName: "Sam Reed", stopFenceHint: null }] });
     expect(activityCommand(w, { op: "list", projectId: product })).toMatchObject({ count: 2, items: [{ channel: "email" }, { channel: "x", metrics: { views: 4200 } }] });
     expect(accountProfiles(w, product)).toMatchObject({ unread: 0, accounts: [
       { id: "roster-gmail", channel: "email", sender: desk.sender, profile: "Field Guide", owner: "Robin Vale", vaultItem: "Field Guide mail", login: "ready",
         accountType: "google_workspace", label: "Field mail", notes: "Shared by two people" },
       { id: "roster-x", channel: "x", login: "needs-login" }] });
     expect(earlierRecords(w, product)).toMatchObject({ unread: 0, leads: [{ name: "Guide ada" }], signals: [{ summary: "Looks for a shared calendar" }],
+      posts: [{ recipient: "wes@lane.example", status: "completed_by_human" }, { firstReply: "Ask us for a sample." }], siteActions: [{ bounced60sReason: "Asked for a sample" }],
       companies: [{ companyDomain: "harbor.example", people: [{ contacted: true }, { contacted: false }] }, { people: [{ contacted: true }] }, { people: [{ contacted: true }] }] });
-    expect(view()).toMatchObject({ earlier: { companies: 3, leads: 1, signals: 1 }, inbox: { triage: { total: 3, unknown: 1, stopsToConfirm: 1 } } });
+    expect(view()).toMatchObject({ earlier: { companies: 3, leads: 1, signals: 1, posts: 2, siteActions: 1 }, inbox: { triage: { total: 4, unknown: 1, stopsToConfirm: 1 } } });
+    expect(earlierCommand(w, product, { op: "rows", collection: "gojiberry-content" })).toMatchObject({ rows: [{ contentFingerprint: "a".repeat(64) }, {}] });
+    expect(crmSummary(w, product)).toMatchObject({ simulated: false, paused: false, armed: false, contacts: { total: 0 }, pipeline: { open: 0 }, outcomes: { delivered: 0 },
+      reconciled: { triage: { total: 4, resolved: 1, closedStop: 1 }, waves: { total: 3, active: 1, pausedReplied: 1, fencedBounced: 1 } } });
     expect(w.store.verify()).toEqual(before);
 
     accountProfiles(w, product, { id: "roster-x", channel: "x", sender: "@field_guide", profile: "Field Guide", owner: "Noa Finch", login: "ready" });
@@ -75,14 +80,14 @@ module t {
   test("nobody an earlier wave or a synced mailbox wrote to gets a second first email or a follow-up", () => {
     const { w, view, draft, send, advance } = pipeline(true);
     const people = () => Object.fromEntries(view().people.map(row => [row.contactId, row.stage]));
-    expect(people()).toMatchObject({ ada: "Emailed", cy: "Replied", di: "Do not contact", synced: "Emailed", bo: "Ready", new: "Ready" });
-    const asked = () => ["ada", "cy", "ed", "di", "synced"].map(draft);
-    expect(asked()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(people()).toMatchObject({ ada: "Emailed", cy: "Replied", di: "Do not contact", synced: "Emailed", wes: "Emailed", bo: "Ready", new: "Ready" });
+    const asked = () => ["ada", "cy", "ed", "di", "synced", "wes"].map(draft);
+    expect(asked()).toEqual(Array.from({ length: 6 }));
     expect(view().wave.find(row => row.contactId === "ada")?.reason).toBe("Already contacted in this project");
     expect([send("bo"), send("new")]).toEqual([true, true]);
     for (let week = 0; week < 6; week++) {
       advance(7);
-      expect(asked()).toEqual([undefined, undefined, undefined, undefined, undefined]);
+      expect(asked()).toEqual(Array.from({ length: 6 }));
     }
     expect(w.now()).toBeGreaterThan(1_798_110_000_000 + 40 * dayMs);
   });
@@ -121,8 +126,8 @@ module t {
     const { w, run, view } = pipeline(false);
     run("stop", { contactId: "new", reason: "Asked by phone" });
     const file = projects(w, { op: "export" });
-    expect(file).toMatchObject({ simulated: false, armed: false, stopsLeftOut: 0, projects: [{ productId: product, leftOut: { contacts: 7, threads: 3, activity: 2 } }] });
-    expect(JSON.stringify(file)).not.toMatch(/Guide (?:ada|bo)|@harbor|@quay|halls are open/u);
+    expect(file).toMatchObject({ simulated: false, armed: false, projects: [{ productId: product, leftOut: { contacts: 8, threads: 4, activity: 2 } }] });
+    expect(JSON.stringify(file)).not.toMatch(/Guide (?:ada|bo)|@harbor|@quay|@lane|halls are open/u);
     const other = ledger(false, false);
     const clean = other.store.verify();
     expect(() => projects(ledger(true, false), { op: "import", snapshot: file })).toThrow(/practice export stays in practice/u);
@@ -143,7 +148,7 @@ module t {
     add({ id: "ada", domain: "harbor.example", authority: "buyer" });
     expect(prospecting(other, product).people).toMatchObject([{ contactId: "ada", stage: "Emailed" }]);
     expect(() => { add({ id: "new", domain: "fresh.example", authority: "buyer" }); }).toThrow("Contact restricted");
-    expect(view().people).toHaveLength(7);
+    expect(view().people).toHaveLength(8);
   });
 
   test("a practice project that moved refuses a second first email from its contact history alone", () => {
@@ -161,11 +166,13 @@ module t {
     expect(wave.new).toMatchObject({ ready: true });
   });
 
-  test("an export made by the earlier version opens here with its records, and a partial one says what it left out", () => {
+  test("an export made by the earlier version opens here with its records, and one that keeps a project out still carries every stop", () => {
     const w = ledger(false);
     w.create({ brief: { ...brief, id: "second", name: "Second", url: "https://second.example/" } });
     w.store.transaction(() => { w.tables(product).suppressed.put(fingerprint("someone"), { at: 1, reason: "stop" }, w.now(), "stop"); });
-    expect(projects(w, { op: "export", productIds: ["second"] })).toMatchObject({ suppressionDigests: [], stopsLeftOut: 1 });
+    expect(projects(w, { op: "export", productIds: ["second"] })).toMatchObject({ projects: [{ productId: "second" }], suppressionDigests: [fingerprint("someone")] });
+    expect(projects(w, { op: "export", excludeProductIds: ["second"] })).toMatchObject({ projects: [{ productId: product }], suppressionDigests: [fingerprint("someone")] });
+    expect(() => projects(w, { op: "export", excludeProductIds: ["absent"] })).toThrow(/existing projects/u);
     const [signals, enrichments, waves, accountRoster] = ["signal", "enrichment", "company-wave", "account-roster"].map(name => rows["gojiberry-" + name]);
     const base = { schemaVersion: "autogtm-shared-state/v2", exportedAt: 1, simulated: false, armed: false, autoSend: false, zeroSecretsVerified: true,
       projects: [{ productId: product, brief, limits: {}, signals, enrichments, waves, warmTouches: [], contentQueue: [], accountRoster, wow: null, pixelSummary: {} }],

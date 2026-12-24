@@ -1,9 +1,11 @@
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module impl {
-  import { address, employerDomain, employerSiteStopped, isSuppressed, linkedKeys, matchingStops, personalMail, personErased, privateEmployerHost } from "./contacts.vibe";
+  import { accountSenders } from "./account-profiles.vibe";
+  import { address, employerDomain, employerSiteStopped, isSuppressed, linkedKeys, matchingStops, personalMail, personErased, privateEmployerHost, senderKeys } from "./contacts.vibe";
+  import type { Workspace } from "./engine.vibe";
   import { headerAddress } from "./network-bridge-crypto.vibe";
-  import type { Contact, Tables } from "./records.vibe";
+  import { product, type Contact, type Tables } from "./records.vibe";
 
   type Sender = { person: Record<string, string>; site?: string };
 
@@ -24,9 +26,17 @@ module impl {
 
   export const senderErased = (tables: Tables, { person }: Sender) => matchingStops(tables, person).some(personErased);
 
+  const keys = ({ person }: Sender) => Object.entries(person).flatMap(([channel, value]) => senderKeys(channel, value));
+
+  export function ownSenders(w: Workspace) {
+    const own = new Set(w.store.collection("workspace", "product", product).list()
+      .flatMap(row => accountSenders(w, row.brief.id)).flatMap(({ channel, sender }) => keys(threadSender(channel, sender))));
+    return (sender: Sender) => /[@.]local$/u.test(sender.person.email ?? "") || keys(sender).some(key => own.has(key));
+  }
+
   export function contactOwners(tables: Tables, people: readonly Contact[], keysOf: (person: Contact) => Iterable<string>) {
     const owners = new Map(people.flatMap(person => [...keysOf(person)].map(key => [key, person] as const)));
     return (sender: Sender) => [...linkedKeys(tables, sender.person)].flatMap(key => owners.get(key) ?? []).at(0);
   }
 }
-export { contactOwners, senderErased, senderReachable, senderStopped, threadSender } from impl;
+export { contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadSender } from impl;

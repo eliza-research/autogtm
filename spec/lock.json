@@ -3,7 +3,7 @@
   "specs": {
     "spec/app/index.md": {
       "@document": [
-        "4542857e5778"
+        "3d686857c101"
       ],
       "## Story: Browse the workspace": [
         "93bb1922c706"
@@ -42,6 +42,54 @@
         "e3b0c44298fc",
         "e07201e71089",
         "e2e92dda8e62"
+      ],
+      "## Story: See what every project needs today": [
+        "4d78ba19d807"
+      ],
+      "Story: See what every project needs today / A project asks for a person while anything waits": [
+        "d8c790ff74c0",
+        "359f1dc48eb0"
+      ],
+      "## Story: Work one project from research to results": [
+        "eaeb47e2c669"
+      ],
+      "Story: Work one project from research to results / A hold still lets a person pull back": [
+        "614ef69d15ca",
+        "b12a14bd3e35"
+      ],
+      "Story: Work one project from research to results / Six steps lead from a segment to a result": [
+        "3d8634aef135",
+        "2e68131f85f5"
+      ],
+      "## Story: Approve messages and answer replies": [
+        "adbff65d57d9"
+      ],
+      "Story: Approve messages and answer replies / Approval covers the text on the screen": [
+        "0cd07344521f",
+        "09a3af0aa44a"
+      ],
+      "Story: Approve messages and answer replies / Each message sits in one list": [
+        "f4e1d9de9854",
+        "10974b613b33"
+      ],
+      "Story: Approve messages and answer replies / A next step takes a reply off the list": [
+        "df6f9d610dd7",
+        "33638aaeb893"
+      ],
+      "Story: Approve messages and answer replies / The next message takes the place of a handled one": [
+        "e3b0c44298fc",
+        "0a4bb863cf0c"
+      ],
+      "Story: Approve messages and answer replies / A person reports what happened on the site": [
+        "baf0c92b4b26",
+        "496ab039a9a6"
+      ],
+      "## Story: Set up projects, accounts and domains": [
+        "e712c6d07687"
+      ],
+      "Story: Set up projects, accounts and domains / A domain check covers only the project's own domains": [
+        "0dfcd83cc7ef",
+        "4893272ef6f6"
       ]
     },
     "spec/engine/acquisition.md": {
@@ -436,6 +484,10 @@
         "ef0c65870ac8",
         "c3f79f98e403"
       ],
+      "Story: Plan a launch / Move a project between ledgers without its people": [
+        "394529d8890b",
+        "12bb2a2515fe"
+      ],
       "Story: Plan a launch / A launch kit proposes one unarmed pilot campaign": [
         "67c99bd880de",
         "8611675f2bfe"
@@ -619,8 +671,12 @@
         "cbaca8a98058"
       ],
       "Story: Attribute replies and honor opt-outs / Suppression follows the recipient across products and channels": [
-        "bab4f847eaf2",
+        "afbba8a230cf",
         "ab64603398df"
+      ],
+      "Story: Attribute replies and honor opt-outs / Keep copied threads and activity in one inbox": [
+        "635f6ec8a6da",
+        "f505bda09d85"
       ],
       "Story: Attribute replies and honor opt-outs / Honor prior opt-outs before importing contacts": [
         "bd6f014c5734",
@@ -755,12 +811,20 @@
         "12fb4917497f",
         "193bd703d2ea"
       ],
+      "Story: Qualify contacts / Say only what a domain check read": [
+        "220a098272b0",
+        "82501a074bd8"
+      ],
       "## Story: Lease a healthy account": [
         "45248349a5f9"
       ],
       "Story: Lease a healthy account / Warm-up caps never decrease": [
         "64b98c7f00ee",
         "654ea49418f0"
+      ],
+      "Story: Lease a healthy account / Keep account profiles without their secrets": [
+        "5bd9d1ed34d5",
+        "12cd959007a0"
       ],
       "Story: Lease a healthy account / A phone step needs the device online, unleased, safe, under its warm-up cap and free of takeover, lockdown and STOP": [
         "7ca03bdf883d",
@@ -1213,8 +1277,20 @@
         "a18570fe71eb"
       ],
       "Story: Run a local prospecting pipeline / Warm up a public profile without holding email": [
-        "eed3225e3cf6",
-        "3789035ec9f1"
+        "8a7853322b43",
+        "68dea36e4088"
+      ],
+      "Story: Run a local prospecting pipeline / Find an address and never write to a guess": [
+        "cbca1592a644",
+        "647afdbbd795"
+      ],
+      "Story: Run a local prospecting pipeline / Count contact an earlier version recorded": [
+        "91a7558a8703",
+        "a77214bca7ab"
+      ],
+      "Story: Run a local prospecting pipeline / Rank titles by who can decide": [
+        "312b9c6048cb",
+        "f1b84a830229"
       ],
       "Story: Run a local prospecting pipeline / Give every person and company a stage": [
         "2b8c1fb851c7",
@@ -1229,8 +1305,8 @@
         "6a3535cb8ddc"
       ],
       "Story: Run a local prospecting pipeline / Share progress without delegating dispatch": [
-        "f347f3ca88fb",
-        "4184fe4f5955"
+        "0f0ee3c03031",
+        "22101794c258"
       ]
     },
     "spec/engine/setup.md": {

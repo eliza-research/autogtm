@@ -2,6 +2,8 @@
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module impl {
   import { Schema as S } from "effect";
+  import { activityStale } from "../gen/engine.ts";
+  import { accountSenders } from "./account-profiles.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
@@ -51,17 +53,33 @@ module impl {
     return totals;
   }
 
-  export function activitySummary(items: readonly ActivityItem[]) {
+  type Channel = ActivityItem["channel"];
+  const names: Readonly<Record<string, string>> = { gmail: "email", proton: "email", protonmail: "email", proton_mail: "email", google_workspace: "email", twitter: "x" };
+
+  function expected(w: Workspace, projectId?: string) {
+    const used = new Set(projects(w, projectId).flatMap(key => accountSenders(w, key)).map(row => names[row.channel.toLowerCase()] ?? row.channel.toLowerCase()));
+    return channel.literals.filter(name => used.has(name));
+  }
+
+  export function activitySummary(items: readonly ActivityItem[], now: number, accounts: readonly Channel[] = []) {
     const latest = (values: readonly number[]) => values.reduce<number | null>((last, at) => Math.max(last ?? 0, at), null);
     const byProject = Object.fromEntries([...new Set(items.map(row => row.projectId))].map(projectId => {
       const own = items.filter(row => row.projectId === projectId);
       const on = (name: string) => own.filter(row => row.channel === name).length;
       return [projectId, { total: own.length, email: on("email"), x: on("x"), needsReply: own.filter(row => row.status === "needs_reply").length }];
     }));
+    const copies = channel.literals.map(name => ({ name, at: latest(items.filter(row => row.channel === name).map(row => row.syncedAt)) }));
     return {
       total: items.length, byChannel: count(channel.literals, items.map(row => row.channel)), byAccountType: count(accountType.literals, items.map(row => row.accountType)),
       byDirection: count(direction.literals, items.map(row => row.direction)), byStatus: count(status.literals, items.map(row => row.status)), byProject,
       latestOccurredAt: latest(items.map(row => row.occurredAt)), latestSyncedAt: latest(items.map(row => row.syncedAt)),
+      latestSyncedByChannel: Object.fromEntries(copies.map(({ name, at }) => [name, at])),
+      latestSyncedByAccountType: Object.fromEntries(accountType.literals.map(name => [name, latest(items.filter(row => row.accountType === name).map(row => row.syncedAt))])),
+      staleChannels: copies.flatMap(({ name, at }) => {
+        const ageMs = at === null ? null : Math.max(0, now - at);
+        return activityStale(accounts.includes(name), at !== null, ageMs ?? 0)
+          ? [{ channel: name, latestSyncedAt: at, ageMs, reason: at === null ? "never_synced" as const : "stale" as const }] : [];
+      }),
     };
   }
 
@@ -94,7 +112,7 @@ module impl {
     const createdCount = kept.filter(row => row.created).length;
     return { op: "upsert-batch" as const, ...still, simulated: w.simulated, projectId: projectId ?? null, count: kept.length, createdCount,
       updatedCount: kept.length - createdCount, dedupedCount: kept.filter(row => row.deduped).length, leftOutErased: saved.length - kept.length,
-      summary: activitySummary(activityItems(w, projectId)), items: kept.map(row => row.item).sort(order) };
+      summary: activitySummary(activityItems(w, projectId), w.now(), expected(w, projectId)), items: kept.map(row => row.item).sort(order) };
   }
 
   export function activityCommand(w: Workspace, value: unknown = {}) {
@@ -115,7 +133,7 @@ module impl {
       return { op: "remove" as const, ...base, projectId: found.projectId, removedId: found.id };
     });
     const all = activityItems(w, input.projectId);
-    const shared = { ...base, projectId: input.projectId ?? null, summary: activitySummary(all) };
+    const shared = { ...base, projectId: input.projectId ?? null, summary: activitySummary(all, w.now(), expected(w, input.projectId)) };
     if (input.op === "summary") return { op: "summary" as const, ...shared };
     const words = (input.query ?? input.q ?? "").trim().toLowerCase();
     const items = all.filter(row => (!input.channel || row.channel === input.channel) && (!input.accountType || row.accountType === input.accountType) &&

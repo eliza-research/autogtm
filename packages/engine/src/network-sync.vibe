@@ -304,28 +304,33 @@ module impl {
     return "Grow " + entry.desireLane + " supply in " + entry.city + " (" + networkDomains[entry.appId] + ")";
   }
 
-  function matchActionForBucket(actions: readonly Action[], bucket: typeof attributionSignupBucketSchema.Type, now: number): Action | undefined {
+  function attributable(row: Action) {
+    const { packet: p } = row;
+    const urls = links([p.body, p.link, p.source].join(" ").toLowerCase()).flatMap(link => {
+      const url = URL.parse((/^https?:/u.test(link) ? link : "https://" + link).replace(/[).,;:!?\]]+$/u, ""));
+      return url ? [url] : [];
+    });
+    const tags = (name: string) => new Set(urls.flatMap(url => url.searchParams.getAll(name)));
+    return { row, intact: row.fingerprint === fingerprint(p), campaign: p.campaign.toLowerCase(), asset: p.asset?.toLowerCase(), id: p.id.toLowerCase(),
+      channel: p.channel.toLowerCase(), campaigns: tags("utm_campaign"), contents: tags("utm_content"),
+      codes: new Set(urls.map(url => /\/r\/([^/]+)/u.exec(url.pathname)?.[1])) };
+  }
+
+  function matchActionForBucket(posts: readonly ReturnType<typeof attributable>[], bucket: typeof attributionSignupBucketSchema.Type, now: number) {
     const campaign = bucket.utmCampaign?.trim().toLowerCase();
     const content = bucket.utmContent?.trim().toLowerCase();
     const qr = bucket.qrCode?.trim().toLowerCase();
     const source = bucket.utmSource?.trim().toLowerCase();
     const lastAt = Math.floor(Date.parse(bucket.lastAt));
 
-    const matches = actions.flatMap(row => {
+    const matches = posts.flatMap(post => {
+      const { row } = post;
       // spec/engine/index.md, "Review first-party outcomes against confirmed delivery"
-      if (!outcomeEligible(row.fingerprint === fingerprint(row.packet), row.state.phase === "Confirmed", !!row.erased,
-        row.verifiedAt ?? 0, lastAt, now)) return [];
-      const p = row.packet;
-      const urls = links([p.body, p.link, p.source].join(" ").toLowerCase()).flatMap(link => {
-        const url = URL.parse((/^https?:/u.test(link) ? link : "https://" + link).replace(/[).,;:!?\]]+$/u, ""));
-        return url ? [url] : [];
-      });
-      const tagged = (name: string, value: string) => urls.some(url => url.searchParams.getAll(name).includes(value));
-      const byCampaign = !!campaign && (p.campaign.toLowerCase() === campaign || tagged("utm_campaign", campaign));
-      const byContent = !!content && (p.asset?.toLowerCase() === content || p.id.toLowerCase() === content ||
-        (byCampaign && tagged("utm_content", content)));
-      const byQr = !!qr && urls.some(url => /\/r\/([^/]+)/u.exec(url.pathname)?.[1] === qr);
-      const campaignOnly = byCampaign && ((!content && !qr) || !source || p.channel.toLowerCase() === source);
+      if (!outcomeEligible(post.intact, row.state.phase === "Confirmed", !!row.erased, row.verifiedAt ?? 0, lastAt, now)) return [];
+      const byCampaign = !!campaign && (post.campaign === campaign || post.campaigns.has(campaign));
+      const byContent = !!content && (post.asset === content || post.id === content || (byCampaign && post.contents.has(content)));
+      const byQr = !!qr && post.codes.has(qr);
+      const campaignOnly = byCampaign && ((!content && !qr) || !source || post.channel === source);
       if (!byContent && !byQr && !campaignOnly) return [];
       return [{ row, exact: [byCampaign, byContent, byQr].filter(Boolean).length }];
     });
@@ -623,7 +628,9 @@ module impl {
         payload: parsed,
       }, at, "network attribution sync");
 
-      const actions = tables.actions.list();
+      const posts = tables.actions.list().filter(row => row.state.phase === "Confirmed" && !row.erased).map(attributable);
+      const earlier = tables.results.list().filter(row => row.event === "signup");
+      const claimed = new Set<string>();
       const matchedOutcomes: Array<{
         actionId: string;
         actionFingerprint: string;
@@ -642,7 +649,7 @@ module impl {
 
       let recordedResults = 0;
       for (const bucket of parsed.signups) {
-        const outcomeRef = fingerprint([
+        const bucketRef = fingerprint([
           "network-attribution-signup",
           productId,
           bucket.appId,
@@ -654,10 +661,15 @@ module impl {
           bucket.qrCode ?? "",
           bucket.mcCode ?? "",
         ]);
-        const existing = tables.results.find(outcomeRef);
-        const matched = matchActionForBucket(existing ? actions.filter(row => row.packet.id === existing.actionId) : actions, bucket, at);
-        if (!matched) continue;
+        const earlierRef = (actionId: string) => fingerprint(["network-attribution-signup", productId, actionId, bucket.appId, bucket.entrySurface,
+          bucket.utmCampaign ?? "", bucket.utmContent ?? "", bucket.qrCode ?? "", bucket.lastAt]);
         const occurredAt = Math.floor(Date.parse(bucket.lastAt));
+        const existing = tables.results.find(bucketRef) ??
+          earlier.find(row => row.at === occurredAt && !claimed.has(row.id) && row.id === earlierRef(row.actionId));
+        if (existing) claimed.add(existing.id);
+        const outcomeRef = existing?.id ?? bucketRef;
+        const matched = matchActionForBucket(existing ? posts.filter(post => post.row.packet.id === existing.actionId) : posts, bucket, at);
+        if (!matched) continue;
         const proof = fingerprint(["network-attribution-proof", snapshotDigest, outcomeRef, bucket.signups, bucket.adultVerifiedSignups]);
         let recorded = false;
 

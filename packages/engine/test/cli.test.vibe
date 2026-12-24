@@ -145,7 +145,9 @@ module t {
     expect(await gtm("triage")).toMatchObject({ op: "list", projectId: null, count: 1 });
     expect(await gtm("activity", "sample-studio")).toMatchObject({ projectId: "sample-studio", op: "list", count: 0, liveSends: 0 });
     expect(await gtm("earlier", "sample-studio")).toMatchObject({ companies: [], leads: [], signals: [], unread: 0 });
+    expect(await gtm("crm-summary", "sample-studio", file("limit.json", { limit: 5 }))).toMatchObject({ op: "crm-summary", productId: "sample-studio", simulated: true, liveSends: 0 });
     expect(await gtm("projects")).toMatchObject({ op: "list", simulated: true, count: 2 });
+    expect(await gtm("projects", '{"op":"export","excludeProductIds":["sample-studio"]}')).toMatchObject({ projects: [{ accounts: [] }], suppressionDigests: [] });
     expect(await gtm("infer-pattern", '{"domain":"canal-hall.example","knownEmails":["robin.vale@canal-hall.example"],"targetFirstName":"Noa","targetLastName":"Finch","checkMx":false}'))
       .toMatchObject({ op: "infer-pattern", candidates: expect.arrayContaining([expect.objectContaining({ email: "noa.finch@canal-hall.example", safeToSend: false })]) });
     expect(await refused("projects", "--out", file("x.json", {}).slice(1))).toContain("--out only with a projects export");

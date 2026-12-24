@@ -17,7 +17,7 @@ module impl {
     accountType: opt(accountType), label: opt(label), notes: opt(text) });
   const common = { exportedAt: amount, simulated: S.Boolean, armed: S.Literal(false), autoSend: S.Literal(false), zeroSecretsVerified: S.Literal(true),
     suppressionDigests: S.Array(sha256Hex), snapshotDigest: sha256Hex };
-  const current = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v3"), ...common, stopsLeftOut: amount, projects: S.NonEmptyArray(S.Struct({
+  const current = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v3"), ...common, projects: S.NonEmptyArray(S.Struct({
     productId: id, brief, accounts: S.Array(account), history: movedHistory, leftOut: S.Struct({ contacts: amount, threads: amount, activity: amount }) })) });
   const earlier = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v2"), ...common, projects: S.NonEmptyArray(S.Struct({
     productId: id, brief, limits: S.Unknown, signals: old, enrichments: old, waves: old, warmTouches: old, contentQueue: old, accountRoster: opt(old),
@@ -26,7 +26,7 @@ module impl {
   type Snapshot = typeof snapshot.Type;
   const request = S.Union([
     S.Struct({ op: opt(S.Literal("list")) }),
-    S.Struct({ op: S.Literal("export"), productIds: opt(S.NonEmptyArray(id)) }),
+    S.Struct({ op: S.Literal("export"), productIds: opt(S.NonEmptyArray(id)), excludeProductIds: opt(S.NonEmptyArray(id)) }),
     S.Struct({ op: S.Literal("import"), snapshot: S.Unknown }),
   ]);
 
@@ -57,15 +57,16 @@ module impl {
       held: [...new Set([...prior.answered, ...prior.bounced, ...prior.pending])].sort() };
   }
 
-  function exportProjects(w: Workspace, wanted?: readonly string[]) {
-    const all = products(w), chosen = all.filter(item => !wanted || wanted.includes(item.brief.id));
-    requireThat(chosen.length && (!wanted || chosen.length === wanted.length), "Select distinct, existing projects");
+  function exportProjects(w: Workspace, wanted?: readonly string[], excluded: readonly string[] = []) {
+    const all = products(w), names = all.map(item => item.brief.id);
+    const chosen = all.filter(item => (!wanted || wanted.includes(item.brief.id)) && !excluded.includes(item.brief.id));
+    requireThat(chosen.length && excluded.every(key => names.includes(key)) && (!wanted || !excluded.length && chosen.length === wanted.length),
+      "Select distinct, existing projects. Use productIds or excludeProductIds");
     const stops = w.store.db.prepare("SELECT key FROM documents WHERE scope='workspace' AND collection='suppression' AND version=1 ORDER BY key").all()
       .flatMap(({ key }) => typeof key === "string" && S.is(sha256Hex)(key) ? [key] : []);
-    const whole = chosen.length === all.length;
     const base = {
       schemaVersion: "autogtm-shared-state/v3" as const, exportedAt: w.now(), simulated: w.simulated, armed: false as const, autoSend: false as const,
-      zeroSecretsVerified: true as const, suppressionDigests: whole ? stops : [], stopsLeftOut: whole ? 0 : stops.length,
+      zeroSecretsVerified: true as const, suppressionDigests: stops,
       projects: chosen.map(({ brief: info }) => {
         const tables = w.tables(info.id);
         return { productId: info.id, brief: info,
@@ -105,10 +106,8 @@ module impl {
     const read = checkSnapshot(value, w.simulated);
     const at = w.now(), { control, suppressed } = collections(w.store, "workspace");
     const receipts = w.store.collection("workspace", "hq-import-receipt", sha256Hex);
-    const left = "stopsLeftOut" in read ? read.stopsLeftOut : 0;
     const result = { op: "import" as const, schemaVersion: read.schemaVersion, snapshotDigest: read.snapshotDigest, ...still, projectsTotal: read.projects.length,
-      next: "Only one ledger may send for a project. Stop the other one, sign in to each account here, set the limits, then resume." +
-        (left ? " This file left out " + String(left) + " stops from its ledger. Export every project to bring them." : "") };
+      next: "Only one ledger may send for a project. Stop the other one, sign in to each account here, set the limits, then resume." };
     if (receipts.find(read.snapshotDigest)) return { ...result, projectsCreated: 0, suppressionsImported: 0 };
     const present = new Set(products(w).map(item => item.brief.id));
     const taken = read.projects.filter(item => present.has(item.productId)).map(item => item.productId);
@@ -135,7 +134,7 @@ module impl {
     const input = parse(request, value);
     if (input.op === "export") {
       requireThat(!pinned || !input.productIds || input.productIds.every(key => key === pinned), "This session is pinned to another project");
-      return w.store.transaction(() => exportProjects(w, pinned ? [pinned] : input.productIds));
+      return w.store.transaction(() => exportProjects(w, pinned ? [pinned] : input.productIds, input.excludeProductIds));
     }
     if (input.op !== "import") return list(w, pinned);
     return w.store.transaction(() => importProjects(w, input.snapshot));

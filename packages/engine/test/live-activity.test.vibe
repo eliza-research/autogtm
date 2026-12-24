@@ -2,6 +2,7 @@
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module t {
   import { expect, onTestFinished, test } from "vitest";
+  import { accountProfiles } from "../src/account-profiles.vibe";
   import { checkDomainDeliverability, type DnsMxRecord } from "../src/deliverability.vibe";
   import { activityCommand, cleanPermalink } from "../src/live-activity.vibe";
   import { refuseSecrets } from "../src/private-text.vibe";
@@ -34,6 +35,11 @@ module t {
     expect(activity({ op: "list", limit: 2 })).toMatchObject({ count: 2, summary: { total: 5 } });
     expect(activity({ op: "remove", id: again.item.id })).toMatchObject({ ...still, removedId: again.item.id });
     expect(activity({ op: "summary" })).toMatchObject({ summary: { total: 4 } });
+    accountProfiles(w, projectId, { id: "guide-discord", channel: "discord", sender: "field-guide" });
+    activity({ op: "upsert", ...mail, externalKey: "old", toAddr: "late@ops.example", bodyPreview: "Copied long ago", syncedAt: w.now() - 7 * 3_600_000, accountType: "personal_gmail" });
+    activity({ op: "upsert", ...post, syncedAt: w.now() - 7 * 3_600_000 });
+    expect(activity({ op: "summary" })).toMatchObject({ summary: { latestSyncedByChannel: { email: expect.any(Number), discord: null }, latestSyncedByAccountType: { social: expect.any(Number) },
+      staleChannels: [{ channel: "x", reason: "stale" }, { channel: "discord", latestSyncedAt: null, reason: "never_synced" }] } });
     const before = w.store.verify();
     expect(() => activity({ op: "upsert-batch", items: [{ ...mail, externalKey: "ok", bodyPreview: "Fine" }, { ...mail, projectId: "other", externalKey: "no", bodyPreview: "Wrong" }] }))
       .toThrow(/projectId/u);

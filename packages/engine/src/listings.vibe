@@ -80,8 +80,8 @@ module impl {
   }
 
   function claimText(fields: ListingFields) {
-    return [["title", fields.title], ["description", fields.description], ["overview", fields.overview],
-      ...(fields.faqs ?? []).flatMap((f, i) => [[`faq ${i + 1} question`, f.q], [`faq ${i + 1} answer`, f.a]] as const)] as const;
+    return [["title", fields.title, false], ["description", fields.description, false], ["overview", fields.overview, false],
+      ...(fields.faqs ?? []).flatMap((f, i) => [[`faq ${i + 1} question`, f.q, true], [`faq ${i + 1} answer`, f.a, false]] as const)] as const;
   }
 
   export function listingKey(platform: Marketplace, scope: "listing" | "profile", service?: string) {
@@ -93,7 +93,7 @@ module impl {
   export function review(st: GigStore, row: Listing) {
     const results = validate(row.platform, row.scope, row.fields);
     const ctx = claimContext(st);
-    const claims = claimText(row.fields).flatMap(([field, text]) => text ? unsupported(text, ctx, field) : []);
+    const claims = claimText(row.fields).flatMap(([field, text, asked]) => text ? unsupported(text, ctx, field, asked) : []);
     const errors = results.filter(r => r.severity === "error");
     return { ready: listingReady(errors.length, !claims.length), errors, warnings: results.filter(r => r.severity === "warning"),
       unsupported: claims, results };

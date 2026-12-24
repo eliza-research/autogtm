@@ -129,10 +129,14 @@ module impl {
   }
 
   // spec/engine/applications.md, "The same listing from another source is the same opening"
-  export function sameLink(row: Pick<OpeningRow, "url" | "canonical">, link: string): boolean {
-    const posting = (url: string) => /^https?:/iu.test(url)
+  export function postingLink(url: string): string {
+    return /^https?:/iu.test(url)
       ? canonicalUrl(url).replace(/^(https:\/\/jobs\.(?:eu\.)?lever\.co\/.+)\/apply(?=$|\?)|^(https:\/\/jobs\.ashbyhq\.com\/.+)\/application(?=$|\?)/u, "$1$2") : url;
-    return [row.canonical, row.url].some(known => posting(known) === posting(link));
+  }
+
+  // spec/engine/applications.md, "The same listing from another source is the same opening"
+  export function sameLink(row: Pick<OpeningRow, "url" | "canonical">, link: string): boolean {
+    return [row.canonical, row.url].some(known => postingLink(known) === postingLink(link));
   }
 
   const placeWords = /\b(?:(?:fully |100 ?% ?)?(?:remote|hybrid|onsite|on-site|contract|full[- ]time|part[- ]time|temporary|us|usa|united states)(?:-first|[ -](?:only|based))?)\b/giu;
@@ -185,6 +189,6 @@ module impl {
 
 export {
   boardScoped, boardSlug, canonicalUrl, defaultSwitches, employerKey, machineState, opening, openingSource, openingSources, openingState,
-  openingStore, OpeningRefusal, ownerDay, ownState, roleBase, roleDetail, roleKey, sameLink, sameRole, sentToday, step, switches, titleWords, type OpeningRow,
+  openingStore, OpeningRefusal, ownerDay, ownState, postingLink, roleBase, roleDetail, roleKey, sameLink, sameRole, sentToday, step, switches, titleWords, type OpeningRow,
   type OpeningSource, type Schedule, type Switches,
 } from impl;

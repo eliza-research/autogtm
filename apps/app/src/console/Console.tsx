@@ -73,6 +73,7 @@ function Rail({ store, state }: ScreenProps) {
         <p className="text-xs">
           {list?.operator ? <>Reviewing as <strong>{list.operator}</strong></> : <a className="underline" href={toSetup()}>Add your name to review</a>}
         </p>
+        <a className="text-xs underline" href="?library" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">Project library</a>
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className={button} aria-disabled={loading} onClick={() => { if (!loading) void store.refresh(); }}>
             {loading ? "Refreshing" : "Refresh"}

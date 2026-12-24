@@ -46,7 +46,7 @@ module impl {
     "With PRODUCT",
     "  Owner     setup  answers",
     "  Prospects prospecting [--tools]  enrich  roster  apollo-companies  prospect-social  instantly  prospect-sync",
-    "            triage  activity  earlier",
+    "            triage  activity  earlier  crm-summary",
     "  Plan      record-plan  audiences  plan  replan  cycle  agenda  outcomes  experiment  allocation",
     "            paid-close  economics  growth",
     "  Research  research  research-history  research-review  discovery  market-map  market-run",
@@ -268,7 +268,8 @@ module impl {
     const workspace = new Workspace(file, !live, undefined, "review");
     try {
       workspace.tables(key);
-      if (command === "earlier") return (await import("./earlier-records.vibe")).earlierRecords(workspace, key, value);
+      if (command === "earlier") return (await import("./earlier-records.vibe")).earlierCommand(workspace, key, value);
+      if (command === "crm-summary") return (await import("./crm-summary.vibe")).crmSummary(workspace, key, value);
       if (command === "enrich") return await (await import("./enrich.vibe")).enrich(workspace, key, value);
       if (command === "prospect-sync") return (await import("./prospect-sync.vibe")).prospectSync(workspace, key, value);
       if (command === "prospect-social") return await (await import("./prospect-social.vibe")).prospectSocial(workspace, key, value);
@@ -349,7 +350,7 @@ module impl {
       // spec/engine/index.md, "Move a project between ledgers without its people"
       case "projects": return projectsCommand(first, second, db, out, live);
       // spec/engine/index.md, "Story: Run a local prospecting pipeline"
-      case "earlier": case "prospecting": case "enrich": case "apollo-companies":
+      case "earlier": case "crm-summary": case "prospecting": case "enrich": case "apollo-companies":
       case "prospect-social": case "instantly": case "prospect-sync": {
         return prospectCommand(command, first, second, db, out, live);
       }

@@ -57,10 +57,11 @@ For a trusted local MCP client, start `pnpm -s gtm --db "$DB" mcp --project "$PR
 | `prospect-social PRODUCT` | Review, edit or skip a proposed follow, connection, like or short comment with the profile, relevant source and observation time. Simulate a reviewed action or recover an uncertain receipt. Record evidence of a separately permitted manual action on a real account. |
 | `instantly PRODUCT -` | Read permitted replies scoped by organization, sending account, campaign and simulation mode. Review against an existing delivery and verified parent headers. Scans cannot enroll, send or infer a delivery. Resolve stale, missing or uncertain mailbox evidence before starting the next wave. |
 | `prospect-sync PRODUCT` | Inspect the last shared checkpoint. Follow the [private handoff procedure](#share-progress-through-a-private-project-repository) to exchange redacted progress. |
-| `triage PRODUCT` | Save and list threads copied from email and seven social platforms. A known person's thread joins their conversation. A STOP is recorded once a named person confirms it. |
+| `triage PRODUCT` | Save and list threads copied from email and seven social platforms. A known person's thread joins their conversation. `resolved` archives a thread. A STOP is recorded once a named person confirms it. |
 | `activity PRODUCT` | Save and list mail and posts already sent, received or published on the project's own accounts. |
-| `earlier PRODUCT` | Read company waves, leads and signals saved by an earlier version. |
-| `projects` | List the projects in a ledger, or export and import them without their people. |
+| `earlier PRODUCT` | Read company waves, leads, signals, posts and site actions saved by an earlier version. |
+| `crm-summary PRODUCT` | Read contacts, opportunities, pipeline, agenda, outcomes, stops and threads in one snapshot. |
+| `projects` | List the projects in a ledger, or export and import them without their people. `excludeProductIds` keeps a project out of the file. |
 | `agenda PRODUCT`, `pipeline PRODUCT` | Check overdue work and opportunities. Keep discovery, demos, a bounded pilot, written terms, acceptance, onboarding and renewal tied to evidence and a next owner. |
 
 For private command inputs append `-` for stdin or supply an owner-only `@file`. Do not paste a contact list, email body, session token or credentials into command arguments. Keep a separate browser profile for each project and account. Browser sign-in and any challenges belong to the operator. Never share the profile directory or expose a remote debugging port to collaborators.
@@ -131,6 +132,12 @@ The preview prints the selected project, UTC window, prior handoff paths, field 
 Pass only the completed `handoff` object on standard input to the same command. Append `--validate` after the explicit date to check the format without writing. Use `--record` to save. Check the returned path. The helper rejects a different project, a changed manifest, an unignored destination or an attempt to replace a saved result. Identical repeats leave the original intact. Reports stay on this checkout. An agent elsewhere needs a sanitized handoff to resume. Without the helper, return the review in chat and leave the files alone.
 
 ## Add your own projects
+
+### Browse imported material locally
+
+With a prepared ledger, run `pnpm console --db "$DB"` and open the loopback address. Material in the [project library table](apps/app/server/project-library.sql) opens from **Project library** in the console, or at `?library`. Choose a product, filter a collection or search across its records and files. Select a result to inspect its source and contents. The library verifies the stored bytes before preview or download. HTML and scripts appear as text. Use **Open console** to go to the selected product and **Project library** to return.
+
+Keep the database, operator key, private import tools and all input files outside the checkout. A private loader can use the schema above, inserting one row per item with the existing product ID, collection in `section`, source, relative path, title, lowercase SHA-256 digest, format (`text`, `json` or `binary`) and original bytes as a BLOB. Text and JSON use UTF-8. The first imported items appear first. Retain source references, mark historical copies and check the counts and digests in a transaction before committing. Library rows are read-only reference material. They grant no permissions, create no contacts and are separate from project exports. Protect backups of the whole database as carefully as the original.
 
 The optional engine stores its workspace in `~/.autogtm`. Set `AUTOGTM_HOME` to keep the ledger elsewhere. Project manifests above are for planning and do not enroll accounts or grant permission. Only for separately authorized live setup, add a project with its own Gmail:
 

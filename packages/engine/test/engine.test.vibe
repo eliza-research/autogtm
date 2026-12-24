@@ -16,6 +16,7 @@ module t {
   import { reserve, settle } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { fingerprint as ledgerKey, parse } from "../src/ledger.vibe";
+  import { bridgeContactDigest } from "../src/network-bridge-crypto.vibe";
   import { suppressionImport } from "../src/suppression-import.vibe";
   import { accountInput, brief, draft, limits, prospect } from "../src/records.vibe";
   import { runDue, schedule } from "../src/schedule.vibe";
@@ -171,6 +172,27 @@ module t {
         run("stop",{contactId:bob.id,reason:"Declined"});
         expect(w.run("other","contacts"),JSON.stringify([stopped,distinct])).toMatchObject([{suppressed:false}]);
       }
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("a stop saved under a phone number's typed form reaches the same number and the person's other routes in every product", () => {
+      const {w,run,add,tables} = setup();
+      add("other");
+      add("third");
+      run("contact",{...bob,profiles:{phone:"+1 (212) 555-0177"}});
+      const {digest} = bridgeContactDigest("phone","+12125550177")!;
+      const at = w.now();
+      w.store.transaction(() => {
+        tables.suppressed.put(ledgerKey("phone:+1 (212) 555-0177"),{at,reason:"Declined"},at,"contact fence");
+        tables.suppressionBridges.put(digest,{digest,digestScheme:"sha256",channel:"phone",reason:"Declined",permanent:true,source:"autogtm",at},
+          at,"suppression bridge digest");
+      });
+      w.run("other","contact",{...lead,profiles:{sms:"+12125550177",email:"route@others.example"}});
+      w.run("other","contact",{...lead,id:"near",profiles:{sms:"+12125550178",email:"near@others.example"}});
+      w.run("third","contact",{...lead,profiles:{email:"route@others.example"}});
+      expect(w.run("other","contacts",{})).toEqual(expect.arrayContaining([expect.objectContaining({id:lead.id,suppressed:true}),
+        expect.objectContaining({id:"near",suppressed:false})]));
+      expect(w.run("third","contacts")).toMatchObject([{suppressed:true}]);
     });
 
     // spec/engine/index.md, "Suppression follows the recipient across products and channels"

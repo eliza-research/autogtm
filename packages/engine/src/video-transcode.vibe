@@ -2,7 +2,7 @@
 module impl {
   import { execFile } from "node:child_process";
   import { createHash } from "node:crypto";
-  import { constants, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
+  import { constants, copyFileSync, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
   import { mkdtemp, open } from "node:fs/promises";
   import { basename, dirname, isAbsolute, join, resolve } from "node:path";
   import { promisify } from "node:util";
@@ -136,6 +136,15 @@ module impl {
     return target;
   }
 
+  function publish(from: string, to: string) {
+    try {
+      linkSync(from, to);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM"].includes(String(error.code)))) throw error;
+      copyFileSync(from, to, constants.COPYFILE_EXCL);
+    }
+  }
+
   export async function transcodeVideo(value: unknown, outPath: string) {
     const request = parse(requestSchema, value);
     const width = request.width ?? 720;
@@ -217,7 +226,7 @@ module impl {
       const outProbe = await probeMedia(tools.ffprobe, tempOut, workDir);
       const digest = await sha256File(tempOut);
       try {
-        linkSync(tempOut, destination);
+        publish(tempOut, destination);
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "EEXIST") throw new Error("Output already exists", { cause: error });
         throw error;

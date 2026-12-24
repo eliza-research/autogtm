@@ -29,7 +29,7 @@ module t {
   const refused = (text: string) => ({ result: { isError: true, content: [{ text: expect.stringContaining(text) }] } });
 
   const shared = ["gtm_projects", "gtm_status", "gtm_next", "gtm_review", "gtm_preview_email", "gtm_inbox", "gtm_report_done",
-    "gtm_triage", "gtm_activity", "gtm_accounts", "gtm_earlier", "gtm_verify_email", "gtm_transfer"];
+    "gtm_triage", "gtm_activity", "gtm_accounts", "gtm_earlier", "gtm_crm_summary", "gtm_verify_email", "gtm_transfer"];
   const global = ["gtm_projects", "gtm_verify_email", "gtm_transfer"];
   const day = 86_400_000, reviewer = "robin";
   const segment = { id: "venues", name: "Venues", problem: "Duplicated bookings", roles: ["Director"],

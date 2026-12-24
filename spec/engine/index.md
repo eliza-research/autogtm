@@ -57,10 +57,11 @@ Check lawNamedLedgerOpens(live of boolean, liveLeftInCheckout of boolean) when l
 ### Move a project between ledgers without its people
 
 An export holds a project's brief, its account names and its contact history as digests. It leaves out people,
-threads, activity and limits, and counts the first three. It carries stops as digests only when it covers every project in the ledger, and says so otherwise. An import
-needs the exact, unchanged file and a ledger in the same mode. It adds the project paused, with every account
-signed out and nothing allowed to send. It never replaces a project that is already there, and importing the same
-file twice changes nothing.
+threads, activity and limits, and counts the first three. A person can name the projects to export or the ones to
+keep out. Every export carries every stop in the ledger as a digest, whichever projects it covers. An import needs
+the exact, unchanged file and a ledger in the same mode. It adds the project paused, with every account signed out
+and nothing allowed to send. It never replaces a project that is already there, and importing the same file twice
+changes nothing.
 
 ```rules
 Check projectMoveReady(sameMode of boolean, exact of boolean, unlocked of boolean, absent of boolean) when sameMode and exact and unlocked and absent.
@@ -1778,18 +1779,33 @@ holds a first email to them. A copied message that was already sent to someone c
 
 Marking a thread STOP records the opt-out only when a named person confirms it and the sender has an address, a
 handle or a company site to stop. Until then the thread asks for that confirmation and outreach stays on hold.
-Changing the thread later never lifts a recorded stop. Passwords, tokens and cookies are refused before anything
+Changing the thread later never lifts a recorded stop. The project's own accounts are never stopped. Passwords, tokens and cookies are refused before anything
 is saved, and forgetting a person erases their threads and activity in every project.
+
+Archiving a thread as resolved closes it without an opt-out. Copying a mailbox again keeps the status a person chose
+until a newer message arrives, and never reopens a thread marked STOP. An account whose last copy is over six hours
+old, or that was never copied, is listed as stale.
 
 ```rules
 Check threadWaits(status of string) when status is "needs_reply" or status is "open" or status is "hot_update".
-Check threadStop(status of string, confirmed of boolean, reachable of boolean) when status is "closed_stop" and confirmed and reachable.
+Check threadStop(status of string, confirmed of boolean, reachable of boolean, own of boolean) when
+  status is "closed_stop" and confirmed and reachable and not(own).
+Check threadKept(status of string, newer of boolean) when
+  status is "closed_stop" or ((status is "seen" or status is "waiting_on_them" or status is "resolved") and not(newer)).
+Value activityFreshMs of integer equals 21600000.
+Check activityStale(expected of boolean, copied of boolean, age of integer) when
+  (copied and age is greater than activityFreshMs) or (expected and not(copied)).
 Check stopStays(stopped of boolean, recorded of boolean) when stopped or recorded.
 Check copiedContact(outgoing of boolean, draft of boolean, recorded of boolean) when outgoing and not(draft) and not(recorded).
-Check lawStopNeedsConfirmation(status of string, reachable of boolean) when not(threadStop(status, false, reachable)).
-Check lawReopeningKeepsTheStop(status of string, reachable of boolean) when stopStays(true, threadStop(status, false, reachable)).
+Check lawStopNeedsConfirmation(status of string, reachable of boolean) when not(threadStop(status, false, reachable, false)).
+Check lawReopeningKeepsTheStop(status of string, reachable of boolean) when stopStays(true, threadStop(status, false, reachable, false)).
 Check lawStoppedThreadNeverWaits(status of string, confirmed of boolean, reachable of boolean) when
-  threadStop(status, confirmed, reachable) implies not(threadWaits(status)).
+  threadStop(status, confirmed, reachable, false) implies not(threadWaits(status)).
+Check lawOwnAccountIsNeverStopped(status of string, confirmed of boolean, reachable of boolean) when
+  not(threadStop(status, confirmed, reachable, true)).
+Check lawArchivingIsNotAStop(confirmed of boolean, reachable of boolean) when not(threadStop("resolved", confirmed, reachable, false)).
+Check lawCopyingNeverReopensAStop(newer of boolean) when threadKept("closed_stop", newer).
+Check lawNewerMessageReopensAThread(status of string) when threadKept(status, true) implies (status is "closed_stop").
 Check lawCopiedMessageCountsOnce(outgoing of boolean, draft of boolean) when not(copiedContact(outgoing, draft, true)).
 ```
 
@@ -7195,13 +7211,13 @@ of names and addresses, and every address it writes is a guess.
 
 ### Count contact an earlier version recorded
 
-A ledger may hold company waves, leads and signals saved by an earlier version. They stay readable, and a person
-an earlier wave wrote to counts as contacted here. They get no second first email and no automatic follow-up. An
-earlier reply, stop or bounce holds that company the same way.
+A ledger may hold company waves, leads, signals, posts and site actions saved by an earlier version. They stay
+readable, and a person an earlier version wrote to counts as contacted here. They get no second first email and no
+automatic follow-up. An earlier reply, stop or bounce holds that company the same way.
 
 ```rules
 Check earlierContact(dated of boolean, status of string) when
-  dated or status is "sent" or status is "replied" or status is "stopped" or status is "bounced".
+  dated or status is "sent" or status is "completed_by_human" or status is "replied" or status is "stopped" or status is "bounced".
 Check earlierAnswered(slot of string, wave of string) when
   slot is "replied" or slot is "stopped" or wave is "paused_replied" or wave is "fenced_stopped".
 Check followupOpen(email of boolean, copied of boolean) when email and not(copied).

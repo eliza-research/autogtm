@@ -11,7 +11,7 @@ module impl {
   import type { Workspace } from "./engine.vibe";
   import type { Filled, FilledValue, FormField, FormPage, Plan, Planner } from "./form-site.vibe";
   import { fingerprint, requireThat } from "./ledger.vibe";
-  import { canonicalUrl, employerKey, openingStore, sameLink, type OpeningRow } from "./opening-store.vibe";
+  import { canonicalUrl, employerKey, openingStore, postingLink, sameLink, type OpeningRow } from "./opening-store.vibe";
   import { looksPrivate } from "./privacy.vibe";
   import { amount, id, label, text } from "./records.vibe";
   import { chosenCountries, eligibilityMatch, ownerFacts, ownerProfile, recordFacts, setupAnswer, type OwnerProfile } from "./setup.vibe";
@@ -222,18 +222,89 @@ module impl {
   const NEGATION = /\b(not|unable|cannot|can t|won t|don t|doesn t|isn t|aren t|never|neither|nor|no longer|unwilling|ineligible|unauthori[sz]ed|without)\b/gu;
   const EMPLOYER_SAYS = /\b(we|company|employer|we are|we re) (are )?(not|unable to|cannot|can t|do not|does not|will not|won t|don t) (be able to |currently )?(offer|provide|sponsor|support)\w*[^.?]*/gu;
   const OPEN_ENDED = /\b(why|explain|describe|elaborate|what type|what kind|specify|tell us)\b|^(which|what|list|how)\b/u;
-  const WORKED_HERE = /\b(?:worked|employed|interned|intern|employee|contractor)(?: here\b(?! in\b)|(?: (?!share\b|discuss\b|speak\b|please\b)\w+){0,6}? (?:for|by|with|at|of) (?:us\b(?! (?:based|compan|employer|firm))|(?:this|our|the) (?:company|organi[sz]ation|studio|firm|agency)\b))/u;
+  const AFFILIATE = "(?:subsidiar|affiliat|division|branch|office|location|brand|predecessor|parent|sister|related)\\w*";
+  const AFTER_PLACE = "(?:\\d+|a|affiliates?|ago|also|an|and|any|are|as|at|before|but|can|could|current|currently|did|directly|do|during|either|ever|for|formerly|from|full|group|has|have|how|if|" +
+    "in|including|indirectly|is|its|last|namely|now|on|optional|or|our|over|part|past|please|presently|previously|prior|recently|required|select|since|subsidiaries|team|then|this|through|to|today|under|until|" +
+    "was|were|what|when|whether|while|will|with|within|would|yes|you|your)";
+  const WORKED = "\\b(?:worked|employed|interned|intern|employee|contractor|(?<=\\b(?:did|do) you (?:(?:ever|previously|currently|formerly|already|still|also|now) ){0,2})work)";
+  const WORKED_AS = "(?: (?!(?:share|discuss|speak|please)\\b)(?!(?:for|by|with|at)\\b(?! (?:or|and|any (?:time|point)|some (?:time|point)|one time)\\b))\\w+){0,6}?";
+  const MEMBER_OF = "(?<=\\b(?:employee|contractor|intern|part|member|consultant|freelancer) )of";
+  const WORKED_HERE = new RegExp(WORKED +
+    "(?: here\\b(?! in\\b(?! (?:the past|any)\\b))" +
+    "|" + WORKED_AS +
+    " (?:(?:for|by|with|at)(?: (?:(?:any|one|part|some)|an? " + AFFILIATE + ") of)?|" + MEMBER_OF + ")" +
+    " (?:us\\b(?! (?:based|compan|employer|firm|citizen|government|military))|(?:this|our|the) (?:company|organi[sz]ation|studio|firm|agency|employer)\\b(?= s " + AFFILIATE +
+    "| " + AFTER_PLACE + "\\b|$)(?!(?: \\w+){0,3} (?:level|side|setting|environment|world)\\b)))", "u");
+  const GROUP_PLACE = "(?:(?:parent|sister|holding) compan|affiliat|subsidiar|brand|business|branch|bank|campus|clinic|college|cent(?:er|re)|department|district|division|facilit|factor|family|" +
+    "franchise|group|hospital|hotel|librar|location|network|office|organi[sz]ation|plant|practice|restaurant|school|shop|site|store|team|universit|warehouse)\\w*";
+  const WORKED_FOR_OURS = new RegExp(WORKED + WORKED_AS + " (?:" + [
+    "(?:for|by|at|" + MEMBER_OF + ")(?: (?!(?:years?|months?|weeks?|total|minimum|period|length|while|time)\\b)\\w+){0,5}? (?:ours?|(?<!\\b(?:may|can|could|should|would|will|do|did|if|when|where|how) )we|" +
+      "(?:by|from|like|to|with) us(?! (?:based|compan|employer|firm|client|citizen|government|military))|following|listed|(?:below|above)(?=$)|this(?! (?:very )?(?:time|point|moment|reason|long|much|many|past|last|year|quarter|month|week|day|morning|summer|one)\\b))",
+    "(?:for|by|at)(?: (?:an?|any|one|another|the|other))*(?: \\w+ (?:or|and))? (?:subsidiar|affiliat|predecessor|competitor|sister compan|parent compan)\\w*(?! of (?:an?|any|another)\\b)",
+    "(?:for|by|at) the(?: \\w+)? " + GROUP_PLACE + "(?= " + AFTER_PLACE + "\\b|$)(?!(?: \\w+){0,3} (?:level|side|setting|environment|world)\\b)",
+    "(?:with|in|on)(?: (?:any|one|part|some) of)? (?:our|this)(?: \\w+)? " + GROUP_PLACE + "(?= " + AFTER_PLACE + "\\b|$)",
+  ].join("|") + ")\\b|\\b(?:former|previous|past|current|returning)(?: or (?:former|previous|past|current))? (?:employee|contractor|intern)(?: or (?:employee|contractor|intern))*$", "u");
+  const OF_ANOTHER = /\b(?:by|with|to|from|know|about|contact|every|each|another|other|through|via)(?: (?:an?|the|any|our|one|current|former|existing|fellow))* $/u;
+  const ONCE_HIRED = new RegExp("(?:" + [
+    / (?:if|should|unless|upon|before|assuming|event|provided|being|get|getting|become|becoming|(?<! used? to )be)(?: (?:that|you|i|we|the|an?|as|to|am|are|were|re|is|become|be|get|being|getting|hired|and|or|selected|accepted|offered|employed|applicant|candidate|successfully|ever|eventually|subsequently|full|part|time|directly))*/,
+    / (?:when|whenever|once|while|after|until|soon as)(?: (?:that|you|i|the|an?|as|am|are|were|re|have|ve|been|being|become|hired|and|or|selected|accepted|offered|employed|applicant|candidate|successfully|officially|full|part|time|directly))*/,
+  ].map(({ source }) => source).join("|") + ") $", "u");
+  const SINCE_HIRED = /^ (?:\S+ ){0,2}?(?:have|had|did|were|was) .*(?:when|once|while|after|until|before)\b/u;
+  const ADVERBS = "(?: (?:\\d+|q\\d+|a|already|also|an|and|any|as|at|been|before|by|contractor|current|currently|direct|directly|either|employed|employee|ever|five|for|former|" +
+    "formerly|full|in|intern|interned|last|m|months?|never|not|now|of|on|or|part|past|personally|point|presently|previous|previously|prior|recently|some|ten|the|this|" +
+    "three|time|two|with|within|worked|working|years?|yourself))* $";
+  const HAVE = "(?: (?:have|had|was|were|am|are|ve|re))?";
+  const REPORTED = "\\b(?:check|tick|select|indicate|mark|tell|let|state|specify|disclose|know|confirm|advise|note|say)(?: (?:yes|no|here|below|this|the|box|one|us|to|know|following|appropriate|option))* (?:if|whether) (?:i|you)" + HAVE;
+  const REPORTS = new RegExp(REPORTED + ADVERBS, "u");
+  const ASKED_HERE = new RegExp("(?:^(?! as an? )|(?: have| had| did| do| were| are| was) (?:you|i)|(?:^| that) (?:i|you)" + HAVE + "| has the (?:applicant|candidate)|" + REPORTED + ")" + ADVERBS, "u");
+  const YOU_DID = / (?:i|you)(?: (?:have|had|ever|first|last|previously))* $/u;
+  const HAVE_YOU = / (?:have|had|did|were) (?:i|you)(?: (?:ever|first|last|previously|been|become|get))* $/u;
+  const AHEAD = /\b(?:will|would|can|could|should|may|might|must|willing|able|agree|consent|like|want|wish|interested|understand|acknowledge|open|comfortable|plan|hope|expect|as an?)\b/u;
+  const BEHIND = /\b(?:have|has|had|ve|did|was|were|been|ever|previous\w*|former\w*|past|prior|current\w*|already)\b/u;
+  const ELSEWHERE = /\b(?:applied|apply|interviewed)\b|\bor (?:(?:for|with|by|at|an?|any|one|of|our|its|their|other|direct) )*(?:competitors?|clients?|customers?|similar|other compan\w+|another)\b|\bnamely (?:.* )?(?:competitors?|clients?|customers?|products?|similar|another)\b|\bwhen (?:were|did|have) you\b/u;
   const OTHER_PEOPLE = /\b(relatives?|family|friends?|spouse|partner|anyone|someone|related to|household)\b/u;
 
-  function asksWorkedHere(question: string): boolean {
-    const n = norm(question.replace(/\bUS\b/gu, " "));
-    return WORKED_HERE.test(n) && !OPEN_ENDED.test(n);
+  const SUFFIX = /\b(?:inc|llc|ltd|corp|corporation|co|gmbh|plc)\b\.?/giu;
+  const US_COUNTRY = new RegExp("\\bUS\\b(?!(?<=\\b(?i:for|by|with|at|of)\\s+US)[*\\s]*(?:$|[?!.;:]|[–—]|-\\s|[(\\[]\\s*(?i:required|optional|yes)\\b|(?i:,?\\s*(?:(?:or|and)\\s+(?:for|with|by|at|any|one|its|our)|as|at|before|currently|" +
+    "directly|during|either|ever|if|in(?!-)|including|now|on|please|previously|since|through|under|via|within|full|part)\\b)))", "gu");
+  const plainly = (s: string) => s.normalize("NFKC").replace(/\bU\.\s?S\.(?:\s?A\.)?/gu, " US ").replace(SUFFIX, " ");
+
+  function nameOf(employer: string): string | undefined {
+    const words = norm(plainly(employer));
+    return words ? "(?<![\\p{L}\\p{N}])" + words.replaceAll(" ", "[^\\p{L}\\p{N}]+") + "(?![\\p{L}\\p{N}])" : undefined;
   }
+
+  // spec/engine/applications.md, "Negated or reversed wording is inverted or asked, never answered as written"
+  function pastWork(question: string, employer?: string): { stated: boolean; words: string } | undefined {
+    const name = employer ? nameOf(employer) : undefined;
+    const asked = plainly(question);
+    const named = name ? asked.replace(new RegExp(name + "(?=\\s*[,(\\[])", "giu"), " our company namely ").replace(new RegExp(name, "giu"), " our company ") : asked;
+    const about = named.replace(US_COUNTRY, " ").replaceAll("/", " or ").split(/[?!;\n]+|\.(?=\s|$)/u).flatMap(part => {
+      const sentence = (" " + norm(part) + " ")
+        .replace(/ (?:(?:our|this|the) )+our company(?= )/gu, " our company").replace(/ our company (?:company|group|holdings)(?= )/gu, " our company").trim();
+      const here = WORKED_HERE.exec(sentence);
+      const hit = here ?? WORKED_FOR_OURS.exec(sentence);
+      if (!hit) return [];
+      const head = (" " + sentence.slice(0, hit.index)).replace(/ *$/u, " ");
+      const words = head + hit[0];
+      const others = OTHER_PEOPLE.test(sentence);
+      if (others) return [{ stated: false, words }];
+      const did = (/^(?:work|intern)ed\b/u.test(hit[0]) && YOU_DID.test(head)) || HAVE_YOU.test(head);
+      if ((OPEN_ENDED.test(head.trim()) && !REPORTS.test(head) && !did) || (/^(?:employee|contractor|intern)\b/u.test(hit[0]) && OF_ANOTHER.test(head))) return [];
+      if (ASKED_HERE.test(head)) return [{ stated: !!here && !ELSEWHERE.test(sentence), words }];
+      if (ONCE_HIRED.test(head)) return SINCE_HIRED.test(head) || did ? [{ stated: false, words }] : [];
+      return AHEAD.test(head) && !BEHIND.test(head) ? [] : [{ stated: false, words }];
+    });
+    return about.find(part => part.stated) ?? about.at(0);
+  }
+
+  const asksWorkedHere = (question: string) => pastWork(question) !== undefined;
 
   // spec/engine/applications.md, "Negated or reversed wording is inverted or asked, never answered as written"
   export function wording(topic: string, question: string, employer?: string): { recognized: boolean; negated: boolean } {
     const plain = norm(question.normalize("NFKC").split(/[.?!;\n]+/u).map(part => norm(part).replace(EMPLOYER_SAYS, " ")).join(" "));
-    const stripped = topic === "sponsorship" ? plain : plain.replace(/\bwithout (\w+ ){0,3}?sponsor\w*/gu, " ");
+    const past = topic === "previously_employed" ? pastWork(question, employer) : undefined;
+    const stripped = topic === "sponsorship" ? plain : past?.words ?? plain.replace(/\bwithout (\w+ ){0,3}?sponsor\w*/gu, " ");
     const negations = stripped.match(NEGATION)?.length ?? 0;
     let recognized = negations <= 1 && !OPEN_ENDED.test(plain);
     if (topic === "age_18" && /\b(months?|weeks?|days?|experience)\b/u.test(plain)) recognized = false;
@@ -241,13 +312,25 @@ module impl {
       const core = plain.replace(/\bif (it is |it s )?(needed|necessary|required|applicable)\b/gu, " ").replace(/\s+/gu, " ").trim();
       recognized = recognized && /^(?:(?:are|would|will) you (?:be )?)?(?:willing|open|able) to relocat\w*$|^(?:are you )?open to relocation$/u.test(core);
     }
-    if (topic === "previously_employed") {
-      const named = !!employer && norm(question).includes(norm(employer.replace(/\b(inc|llc|ltd|corp)\b\.?/giu, "")));
-      recognized = recognized && !OTHER_PEOPLE.test(plain) &&
-        (named || asksWorkedHere(question) || /\b(our company|this company|the company|this organi[sz]ation)\b/u.test(plain));
-    }
+    if (topic === "previously_employed") recognized = recognized && !!past?.stated && !OTHER_PEOPLE.test(plain);
     return { recognized, negated: negations > 0 };
   }
+
+  // spec/engine/applications.md, "Negated or reversed wording is inverted or asked, never answered as written"
+  function namesPastEmployer(question: string, profile: OwnerProfile): boolean {
+    return (profile.pastEmployers ?? []).some(past => {
+      const name = nameOf(past);
+      return !!name && norm(plainly(past)).length >= 3 && new RegExp(name, "iu").test(plainly(question));
+    });
+  }
+
+  const OWN_WORK = /\b(?:have you|do you (?:have|know|use)|can you (?:design|write|build|create|manage)|does your (?:portfolio|work)|are you (?:familiar|experienced|proficient|skilled)|are you comfortable (?:with )?(?:(?:design|writ|build|creat|manag|lead|runn|work|develop|present|send)ing|using(?! (?:sms|text)\b))|experience (?:with|in)(?! (?:us|our)\b)|(?:marketing|newsletter|sms) experience)\b/u;
+  const OPTS_IN = new RegExp("\\b(?:" + [
+    /receive|receiving|join|subscrib(?:e|ed|ing)|consent\w*|agreed?|opt(?:ed|ing)?|sign(?:ed|ing)? up|stay in touch/,
+    /would you like|(?:may|can|could) we|(?:send|sending|contact|contacting|text|texting) (?:me|you)|talent (?:community|network|pool)|job alerts/,
+  ].map(({ source }) => source).join("|") + ")\\b", "u");
+  // spec/engine/applications.md, "A consent box is ticked only when the form needs it, and marketing is always No"
+  const refusesContact = (row: AnswerRecord) => row.key === "marketing_optin" || row.key === "sms_consent";
 
   const act = (s: string): Resolution["action"] => s === "fill" ? "fill" : s === "suggest" ? "suggest" : "ask";
 
@@ -260,8 +343,12 @@ module impl {
     const n = norm(question);
     if (!n) return { action: "ask", matchBps: 0, reason: "empty question" };
     const here = asksWorkedHere(question);
-    const found = book.answers.filter(row => applies(row, ctx) && (!here || !!row.key || ["job", "employer"].includes(row.scope)))
+    const about = !!pastWork(question, ctx.employer);
+    const ownWork = OWN_WORK.test(n) && !OPTS_IN.test(n);
+    const matched = book.answers.filter(row => applies(row, ctx) && (about || row.key !== "previously_employed") && !(ownWork && refusesContact(row)))
       .map(row => ({ row, bps: matchBps(n, row) })).filter(c => c.bps > 0);
+    const elsewhere = matched.filter(c => here && !c.row.key && !["job", "employer"].includes(c.row.scope));
+    const found = matched.filter(c => !elsewhere.includes(c));
     const valueOf = (row: AnswerRecord, bps: number): { value?: string; why?: string } => {
       // spec/engine/setup.md, "An eligibility answer fills only a question about the country it was given for"
       const asked = row.key && countryTopics.has(row.key) ? eligibilityMatch(row.key, question, ctx.countries ?? []) : undefined;
@@ -270,6 +357,7 @@ module impl {
       if (raw === undefined) return { why: "the owner's records do not hold " + row.answer.slice(1) };
       const topic = topicOf(row);
       const plain = yesNo(raw);
+      if (row.key === "previously_employed" && plain === false && namesPastEmployer(question, book.profile)) return { why: "the question also names an employer the owner worked for" };
       if (!topic || plain === undefined || (bps === 10000 && !row.key)) return { value: raw };
       const { recognized, negated } = wording(topic, asked?.sentence ?? question, ctx.employer);
       const worded = wordedAnswer(recognized, negated, plain);
@@ -286,6 +374,9 @@ module impl {
       const agrees = read.every(c => c.row.status === "confirmed" && c.value !== undefined) && values.size === 1;
       const best = read.reduce((a, b) => b.bps > a.bps ? b : a);
       const action = act(answerAction(true, agrees, best.bps));
+      if (action === "fill" && best.row.key && elsewhere.some(c => c.bps >= 9000 && c.row.status === "confirmed" && norm(c.row.answer) !== norm(best.value ?? ""))) {
+        return { action: "ask", matchBps: best.bps, reason: "the owner's saved answer names no employer and disagrees with the records" };
+      }
       if (action === "fill") return { action, value: best.value, answerId: best.row.id, matchBps: best.bps, reason: "answer " + best.row.id };
       const why = read.find(c => c.why)?.why ?? "answers in the " + best.row.scope + " tier disagree";
       return { action: "ask", matchBps: best.bps, reason: why };
@@ -453,38 +544,56 @@ module impl {
     return { ...(url === undefined ? {} : { url }), ...(opening ? { opening } : {}) };
   }
 
-  function questionContext(w: Workspace, productId: string, q: OpenQuestion): AnswerContext {
-    return { countries: chosenCountries(w, productId), ...(q.scope === "job" ? jobOf(w, productId, q.scopeValue) : q.scope === "global" ? {} : { [q.scope]: q.scopeValue }) };
+  function questionContexts(w: Workspace, productId: string): (q: OpenQuestion) => AnswerContext {
+    const countries = chosenCountries(w, productId);
+    let byLink: Map<string, OpeningRow> | undefined;
+    const linked = () => new Map(openingStore(w.store, productId).rows.list().toReversed()
+      .flatMap(row => [row.canonical, row.url].map(link => [postingLink(link), row] as const)));
+    return q => {
+      if (q.scope === "global") return { countries };
+      if (q.scope !== "job" || q.scopeValue === undefined) return { countries, [q.scope]: q.scopeValue };
+      const opening = (byLink ??= linked()).get(postingLink(q.scopeValue));
+      return { countries, url: q.scopeValue, ...(opening ? { opening } : {}) };
+    };
   }
 
   // spec/engine/applications.md, "An answer fills a field only from an exact match that its tier agrees on"
-  function openQuestions(w: Workspace, productId: string): OpenQuestion[] {
+  function openQuestions(w: Workspace, productId: string, contextFor = questionContexts(w, productId)): OpenQuestion[] {
     const book = answerBook(w, productId);
     const records = { answers: book.all(), profile: book.profile() };
+    const quoted = new Map<string, PayDecision>();
+    const quoteFor = (employer: string, asked: ReturnType<typeof payUnit>) => {
+      const key = employer + "-" + (asked.unit ?? "");
+      const decided = quoted.get(key) ?? quotePay(w, productId, { employer, ...asked });
+      quoted.set(key, decided);
+      return decided;
+    };
     return book.questions.list().filter(q => {
       if (q.closed !== undefined || (q.scope === "global" && records.profile.pastEmployers && asksWorkedHere(q.question))) return false;
       const field = { label: q.question, kind: q.kind ?? "text", options: q.options };
-      const ctx = questionContext(w, productId, q);
+      const ctx = contextFor(q);
       if (field.kind === "checkbox" && !field.options.length) return !boxTicked({ ...field, required: true }, records.profile, resolveWith(records, q.question, ctx));
       if (field.kind === "file") return !(/\bcover\b/u.test(q.normalized) ? records.profile.coverLetter : records.profile.resume);
       if (field.kind === "textarea" && LETTER.test(q.normalized) && records.profile.coverLetter) return false;
       if (payTopic(q.normalized)) {
-        const decided = quotePay(w, productId, { employer: ctx.employer ?? "", ...payUnit(q.normalized) });
+        const decided = quoteFor(ctx.employer ?? "", payUnit(q.normalized));
         if (decided.amount && decided.unit && fitted(field, formatPay(decided.amount, decided.unit)) !== undefined) return false;
       }
       return fromRecords(records, field, ctx).value === undefined;
     });
   }
 
-  function closeAnswered(w: Workspace, productId: string, at: number) {
+  function closeAnswered(w: Workspace, productId: string, at: number): number {
     const book = answerBook(w, productId);
     const records = { answers: book.all(), profile: book.profile() };
-    const open = new Set(openQuestions(w, productId).map(q => q.id));
+    const contextFor = questionContexts(w, productId);
+    const open = new Set(openQuestions(w, productId, contextFor).map(q => q.id));
     for (const q of book.questions.list()) {
       if (q.closed !== undefined || open.has(q.id)) continue;
-      const result = resolveWith(records, q.question, questionContext(w, productId, q));
+      const result = resolveWith(records, q.question, contextFor(q));
       if (result.action === "fill" && result.answerId) book.questions.put(q.id, { ...q, closed: at, answerId: result.answerId }, at, "question answered");
     }
+    return open.size;
   }
 
   // spec/engine/applications.md, "A legal agreement is accepted only in the version shown, and what was sent keeps its identity"
@@ -529,18 +638,36 @@ module impl {
 
   type Contact = Exclude<keyof OwnerProfile, "pastEmployers" | "resumes" | "payFloors" | "agreements" | "workAuthorized" | "needsSponsorship" | "usCitizen" | "over18" | "willingToRelocate" | "smsConsent" | "payStrategy" | "coverLetter" | "resume" | "citizen" | "autoAgree" | "eeoDecline" | "avoidEmployers" | "searchProfiles" | "eligibility" | "workCountries"> | "fullName" | "location";
 
-  const DETAIL = new Set(("a account address addresses all an and any applicable applicant are area at available behance best blog business cell cellular city code " +
-    "company complete confirm contact country current currently day daytime details digit dribbble e email employer enter evening example examples field for full github handle here home " +
+  const DETAIL = new Set(("a account address addresses all an and any applicable applicant are area at attachment available behance below best blog business candidate cell cellular city code " +
+    "company complete confirm contact country current currently day daytime details digit dribbble e email employer enter etc evening example examples field for full github handle here home " +
     "i id if in include including info information is kindly landline latest link linked linkedin links list mail main me mobile most my name new no number numbers of on online or organization " +
-    "other page paste personal phone please portfolio portfolios preferred primary professional profile profiles provide public re reach recent repeat required optional s sample samples " +
-    "share site sites submit tel telephone the to url urls us valid verify web website websites what who with work you your by call reached see view find").split(" "));
+    "other page paste pdf personal phone please portfolio portfolios preferred primary professional profile profiles provide public re reach recent relevant repeat required optional s sample samples " +
+    "share site sites social submission submit tel telephone the to updated url urls us valid verify web website websites what whatsapp who with work you your by call reached see view find").split(" "));
+  const NAMES_DETAIL = /\b(?:e ?mail|phone|mobile|cell|telephone|linked ?in|portfolio|website|web site|personal site|examples of your work|employer|company|organization)\b/u;
+  const OTHER_LABEL = /\b(?:country|city|code|area|name|id)\b/u;
   const CONTACT = /\b(e ?mail|phone|mobile|cell|telephone|linked ?in|portfolio|website|web site|personal site|examples of your work|current (company|employer))\b/u;
-  const COMPANY = /^(?:(?:a|and|any|applicable|are|at|company|confirm|current|currently|employer|enter|field|for|full|if|is|most|my|name|of|optional|or|organization|please|primary|provide|recent|required|share|the|what|who|with|work|you|your)(?: |$))+$/u;
+  const COMPANY = /^(?:(?:a|and|any|applicable|are|at|company|confirm|current|currently|employer|enter|field|for|full|if|is|most|my|name|of|optional|or|organization|please|primary|provide|recent|required|s|share|the|what|who|with|work|you|your)(?: |$))+$/u;
+
+  const ART = "design|creative|ux|ui|art|graphic|visual|brand|branding|motion|digital|interactive|interaction|web|illustration|photography|video|animation|research|writing";
+  const PORTFOLIO_KIND = new RegExp("\\b(?:product design|" + ART + ") (?=(?:(?:product|" + ART + ") )*portfolio)", "gu");
 
   function asksDetail(question: string): string {
-    const head = norm(question.replace(/^\s*q?\d+(?:\.\d+)*\s*[.):-]\s*/iu, "").split(/[([:;?.!]|\s[-–—]\s|,?\s+(?:e\.g|i\.e)\b/iu).find(part => norm(part)) ?? "")
-      .replace(/\b(?:where )?we can\b|\bwhere (?:can we|you can be)\b/gu, " ").replace(/\b(?:design|creative|ux|ui|art) (?=portfolio)/gu, "").replace(/\s+/gu, " ").trim();
-    return head.split(" ").every(word => DETAIL.has(word)) ? head : "";
+    const label = question.replace(/^\s*q?\d+(?:\.\d+)*\s*[.):-]\s*/iu, "").replace(/^\s*we(?:['\u2019]d| would) love to see your work[.!]\s+/iu, "").replace(/\blink\(s\)/iu, "links");
+    const read = (words: string) => {
+      const head = norm(words.split(/[([:;?.!]|\s[-–—]\s|,?\s+(?:e\.g|i\.e)\b/iu).find(part => norm(part)) ?? "")
+        .replace(/^(?:please |kindly )*(?:(?:add|attach|upload|drop|copy and paste|paste|insert|type(?! of\b)|leave)(?: us)?|(?:show|send|give) us)\b(?! me\b)/u, " ")
+        .replace(/^which (e ?mail(?: address)?|phone(?: number)?) should we use to (?:contact|reach) you$/u, "$1")
+        .replace(/\bso (?:that )?we can (?:(?:contact|reach) you|(?:review|see|view) your work)$|^if you have\b|\bit(?= here$)/gu, " ")
+        .replace(/\b(?:where )?we can\b|\bwhere (?:can we|you can be)\b/gu, " ").replace(PORTFOLIO_KIND, "")
+        .replace(/(?<=\bportfolio and (?:any )?case studies) you (?:are|re) proud of$/u, "")
+        .replace(/\bcase stud(?:y|ies)\b(?=.*\bportfolio\b)|\bdesign (?=work\b.*\bportfolio\b)|(?<=\bportfolio\b.*)\b(?:case stud(?:y|ies)|design (?=work\b)|showcasing(?= your work\b))/gu, " ")
+        .replace(/\bfor (?:interview )?(?:scheduling|coordination|updates|correspondence)$/u, " ")
+        .replace(/\s+/gu, " ").trim();
+      return head.split(" ").every(word => DETAIL.has(word)) ? head : "";
+    };
+    const head = read(label);
+    const bracketed = /^[^([]*[([]([^)\]]*)/u.exec(label)?.[1];
+    return bracketed && head && !NAMES_DETAIL.test(head) && !OTHER_LABEL.test(head) ? read(bracketed) : head;
   }
 
   // spec/engine/applications.md, "Story: Answer a form from the owner's records"
@@ -755,8 +882,9 @@ module impl {
   export function pendingDrafts(w: Workspace, productId: string): WaitingDraft[] {
     const book = answerBook(w, productId);
     const { rows } = openingStore(w.store, productId);
-    const open = new Map(openQuestions(w, productId).map(q => [q.id, q]));
-    return book.drafts.list().filter(d => draftWaits(d.version, d.approved?.version ?? 0)).flatMap(({ id, kind, target, text, version }): WaitingDraft[] => {
+    const waiting = book.drafts.list().filter(d => draftWaits(d.version, d.approved?.version ?? 0));
+    const open = new Map(waiting.some(d => d.kind === "answer") ? openQuestions(w, productId).map(q => [q.id, q]) : []);
+    return waiting.flatMap(({ id, kind, target, text, version }): WaitingDraft[] => {
       if (kind !== "answer") {
         const row = rows.find(target);
         return row ? [{ id, kind, version, text, opening: row.id, employer: row.employer, role: row.role }] : [];
@@ -848,8 +976,7 @@ module impl {
         status: input.confirm === false ? "needs_confirmation" : "confirmed", source: "answered by the owner",
         created: prior?.created ?? at, updated: at,
       }, at, "owner answered");
-      closeAnswered(w, productId, at);
-      return { op: input.op, answer: row, open: openQuestions(w, productId).length };
+      return { op: input.op, answer: row, open: closeAnswered(w, productId, at) };
     }
     if (input.op === "confirm") {
       const row = book.all().find(r => r.id === input.id);

@@ -6,8 +6,9 @@ module impl {
   import { accountProfiles } from "./account-profiles.vibe";
   import { assistantProtocol, extendedInitialize, serveProtocol } from "./assistant-tools.vibe";
   import { active } from "./authority.vibe";
+  import { crmSummary } from "./crm-summary.vibe";
   import { inferEmailPatternCommand, verifyEmailsCommand } from "./deliverability.vibe";
-  import { earlierRecords } from "./earlier-records.vibe";
+  import { earlierCommand } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
   import { triageCommand } from "./inbox-triage.vibe";
   import { parse, requireThat } from "./ledger.vibe";
@@ -147,24 +148,27 @@ module impl {
       op: choice(["list", "summary", "upsert", "update", "seed-demo"]), id, platform: choice(triageThread.fields.platform.literals), threadKey: line,
       senderName: line, senderHandle: line, subject: line, snippet: words, status: choice(threadStatus.literals), priority: choice(threadPriority.literals),
       lastMessageAt: time, suggestedReply: words, notes: words, confirmStop: { type: "boolean", enum: [true] }, by: alias, ...picked },
-      purpose: "List or save threads copied from email and social accounts. A suggested reply stays a draft. To record an opt-out, set status closed_stop with confirmStop true and by, the person who confirmed it.",
+      purpose: "List or save threads copied from email and social accounts. A suggested reply stays a draft. resolved archives a thread and is not an opt-out. To record an opt-out, set status closed_stop with confirmStop true and by, the person who confirmed it.",
       run: triage },
     { ...write, name: "gtm_activity", required: ["op"], fields: { op: choice(["list", "summary", "upsert", "upsert-batch", "remove"]), id, ...post, ...picked,
       items: many({ type: "object", properties: { id, ...post }, required: ["channel", "accountLabel", "accountType", "direction", "status", "externalKey", "fromAddr", "bodyPreview"],
         additionalProperties: false }, 200) },
-      purpose: "List or save emails and posts already sent, received or published on the project's own accounts.",
+      purpose: "List or save emails and posts already sent, received or published on the project's own accounts, and see which accounts were not copied lately.",
       run: (w, project, args) => activityCommand(w, { ...args, projectId: project }) },
     { ...write, name: "gtm_accounts", required: ["op"], fields: { op: choice(["list", "save", "remove"]), id, channel: id, sender: line, profile: line, owner: line,
       vaultItem: line, login: choice(["ready", "needs-login", "warming", "unknown"]), accountType: choice(accountType.literals), label: line, notes: words },
       purpose: "List or save which browser profile, sender and owner each account uses. Name the password manager item only.",
       run: (w, project, args) => accountProfiles(w, project, args) },
-    { ...read, name: "gtm_earlier", fields: {}, purpose: "Read company waves, leads and signals saved by an earlier version, and who was already contacted.",
-      run: (w, project) => earlierRecords(w, project) },
+    { ...read, name: "gtm_earlier", fields: { op: choice(["list", "rows"]), collection: id },
+      purpose: "Read company waves, leads, signals, posts and site actions saved by an earlier version, and who was already contacted. rows shows one collection as it was saved.",
+      run: (w, project, args) => earlierCommand(w, project, args) },
+    { ...read, name: "gtm_crm_summary", fields: { limit: picked.limit }, purpose: "Read one project's contacts, opportunities, pipeline, agenda, outcomes, stops, threads and drafts in one snapshot.",
+      run: (w, project, args) => crmSummary(w, project, args) },
     { ...read, name: "gtm_verify_email", global: true, online: true, required: ["op"], fields: { op: choice(["verify-email", "check-domain", "infer-pattern"]),
       email: line, emails: many(line, 50), domain: line, knownEmails: many(line, 100), targetFirstName: line, targetLastName: line, checkMx: { type: "boolean" } },
       purpose: "Check an address, a sending domain or the likely address form at a company through public DNS. An inferred address is a guess until it is verified.",
       run: (_w, _project, args) => args.op === "infer-pattern" ? inferEmailPatternCommand(args) : verifyEmailsCommand(args) },
-    { ...write, name: "gtm_transfer", global: true, required: ["op"], fields: { op: choice(["export", "import"]), productIds: many(id, 100), snapshot: { type: "object" } },
+    { ...write, name: "gtm_transfer", global: true, required: ["op"], fields: { op: choice(["export", "import"]), productIds: many(id, 100), excludeProductIds: many(id, 100), snapshot: { type: "object" } },
       purpose: "Export projects without their people, or add projects from an unchanged export of the same mode. Added projects are paused. Use the projects command for a file over 60 KB.",
       run: (w, pinned, args) => {
         requireThat(!pinned || args.op === "export", "This session is pinned to one project");

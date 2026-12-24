@@ -28,7 +28,7 @@ A digest shows that something changed, not who changed it. Moving or copying the
 
 ## Move a project to another ledger
 
-`projects '{"op":"export"}' --out project.json` saves the briefs, account names, contact history and stops as digests, without people, threads or activity. On the other machine pipe `{"op":"import","snapshot":{...}}` to `pnpm -s gtm --live projects -`. The projects arrive paused and signed out. Use this to move a project for good, not to share progress: only one ledger may send. An export of some projects leaves the stops out and says how many.
+`projects '{"op":"export"}' --out project.json` saves the briefs, account names, contact history and stops as digests, without people, threads or activity. On the other machine pipe `{"op":"import","snapshot":{...}}` to `pnpm -s gtm --live projects -`. The projects arrive paused and signed out. Use this to move a project for good, not to share progress: only one ledger may send. Add `"excludeProductIds":["ID"]` to keep a project out. Every export carries all stops in the ledger.
 
 ## Report
 

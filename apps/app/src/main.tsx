@@ -10,6 +10,8 @@ import { App } from "./App.tsx";
 import { view } from "./browse.vibe";
 import { createApi } from "./console/api.ts";
 import { Console } from "./console/Console.tsx";
+import { libraryPage, libraryProjects } from "./console/library.ts";
+import { ProjectLibrary } from "./console/ProjectLibrary.tsx";
 import { openStore } from "./console/store.ts";
 import { restore } from "./page.ts";
 import "./main.css";
@@ -28,6 +30,18 @@ function renderConsole() {
   root.render(<StrictMode><Console store={openStore(createApi())} /></StrictMode>);
 }
 
+async function renderLibrary(product: string) {
+  document.title = "Project library · AutoGTM";
+  try {
+    const projects = await libraryProjects();
+    const selected = projects.find(row => row.product === product);
+    const initial = selected ? await libraryPage(selected.product, "", "", 1) : undefined;
+    root.render(<StrictMode><ProjectLibrary projects={projects} selected={selected} initial={initial} /></StrictMode>);
+  } catch {
+    root.render(<main role="alert" className="p-6">Could not open the local library. <a href="./" className="underline">Open console</a></main>);
+  }
+}
+
 async function show(runtime: Viewer) {
   await restore(runtime);
   await ready(runtime);
@@ -39,7 +53,9 @@ async function show(runtime: Viewer) {
   return previous?.dispose();
 }
 
-if (consoleEnabled) renderConsole();
+const library = new URLSearchParams(location.search).get("library");
+if (consoleEnabled && library !== null) void renderLibrary(library);
+else if (consoleEnabled) renderConsole();
 else void show(latest);
 
 import.meta.hot?.accept("./browse.vibe", (saved) => {

@@ -46,6 +46,7 @@ import {
 } from "./ledger-reader.ts";
 import { createEngine, EngineFailure } from "./engine-runner.ts";
 import { createPipeline, type PipelineContext } from "./pipeline-bridge.ts";
+import { handleProjectLibraryGetRoute } from "./project-library.ts";
 import {
   handleMetaGetRoute,
   handleMetaPostRoute,
@@ -1044,6 +1045,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     if (await handleMetaGetRoute(metaContext, pathname, res)) {
       return true;
     }
+    if (handleProjectLibraryGetRoute({ ...metaContext, productIds: readWorkspaceMeta(dbPath).productIds }, pathname, res)) return true;
     const productMatch = /^\/api\/console\/products\/([^/]+)$/u.exec(pathname);
     if (productMatch) {
       const productId = decodeSegment(productMatch[1], "product ID");

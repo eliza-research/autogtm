@@ -2,14 +2,14 @@
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module impl {
   import { Schema as S } from "effect";
-  import { stopStays, threadStop, threadWaits } from "../gen/engine.ts";
+  import { stopStays, threadKept, threadStop, threadWaits } from "../gen/engine.ts";
   import { block, sameRecipient, stopContact } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { prospectKeys } from "./prospect-wave.vibe";
   import { amount, id, personAlias, product, threadPriority, threadStatus, triageThread, type Tables, type TriageThread } from "./records.vibe";
-  import { contactOwners, senderErased, senderReachable, senderStopped, threadSender } from "./thread-sender.vibe";
+  import { contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadSender } from "./thread-sender.vibe";
 
   const opt = S.optionalKey;
   const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
@@ -38,14 +38,14 @@ module impl {
   const order = (a: Listed, b: Listed) => b.lastMessageAt - a.lastMessageAt || rank[a.priority] - rank[b.priority] ||
     b.updatedAt - a.updatedAt || a.id.localeCompare(b.id);
 
-  function describe(tables: Tables) {
+  function describe(tables: Tables, own: ReturnType<typeof ownSenders>) {
     const owner = contactOwners(tables, tables.contacts.list(), person => prospectKeys(tables, person));
     return ({ stopFenceHint: _old, ...row }: TriageThread) => {
       const sender = threadSender(row.platform, row.senderHandle);
       const suppressed = senderStopped(tables, sender);
       const { site, person: { email } } = sender;
       const target = email ?? (site ? site.slice(8) : row.senderHandle);
-      const hint = row.status === "closed_stop" && !suppressed && senderReachable(sender) ? {
+      const hint = row.status === "closed_stop" && !suppressed && threadStop(row.status, true, senderReachable(sender), own(sender)) ? {
         kind: email ? "email" as const : site ? "domain" as const : "handle" as const, target, domain: email?.split("@")[1] ?? site?.slice(8) ?? null,
         action: "suppress_and_fence" as const, note: "Not on the stop list yet. Confirm with confirmStop true and your reviewer alias",
       } : null;
@@ -57,10 +57,11 @@ module impl {
     w.store.collection("workspace", "product", product).list().map(row => row.brief.id);
 
   export function triageThreads(w: Workspace, projectId?: string) {
+    const own = ownSenders(w);
     return projects(w, projectId).flatMap(key => {
       const tables = w.tables(key);
       const rows = tables.triage.list();
-      return rows.length ? rows.map(describe(tables)) : [];
+      return rows.length ? rows.map(describe(tables, own)) : [];
     }).sort(order);
   }
 
@@ -79,7 +80,7 @@ module impl {
     }));
     return {
       total: items.length, needsReply: byStatus.needs_reply, open: byStatus.open, hotUpdate: byStatus.hot_update, waitingOnThem: byStatus.waiting_on_them,
-      seen: byStatus.seen, closedStop: byStatus.closed_stop, actionable: items.filter(row => threadWaits(row.status)).length, byStatus,
+      seen: byStatus.seen, resolved: byStatus.resolved, closedStop: byStatus.closed_stop, actionable: items.filter(row => threadWaits(row.status)).length, byStatus,
       byPlatform: count(platform.literals, items.map(row => row.platform)), byPriority: count(threadPriority.literals, items.map(row => row.priority)), byProject,
     };
   }
@@ -96,15 +97,16 @@ module impl {
     const { confirmStop, reviewer, ...fields } = change;
     const { stopFenceHint: _old, ...prior } = base;
     const row: TriageThread = { ...prior, ...fields, updatedAt: at };
-    const sender = threadSender(row.platform, row.senderHandle);
+    const sender = threadSender(row.platform, row.senderHandle), own = ownSenders(w);
+    requireThat(!confirmStop || !own(sender), "This is one of your own accounts. Nothing was stopped");
     requireThat(!senderErased(tables, sender), "This person was erased. Nothing was saved");
     requireThat(!confirmStop || reviewer && row.status === "closed_stop", "Confirm a stop with status closed_stop, confirmStop true and your reviewer alias");
     const before = senderStopped(tables, sender);
-    const recorded = threadStop(row.status, !!confirmStop, senderReachable(sender));
+    const recorded = threadStop(row.status, !!confirmStop, senderReachable(sender), own(sender));
     if (recorded) recordStop(tables, sender, at);
     const saved = tables.triage.put(row.id, recorded && reviewer ? { ...row, stop: { reviewer, at } } : row, at, reason);
     if (recorded) w.purge(at);
-    const item = describe(tables)(saved);
+    const item = describe(tables, own)(saved);
     requireThat(item.suppressed || !stopStays(before, recorded), "The stop was not recorded");
     return { item, stopRecorded: recorded, next: nextStep(item, before) };
   }
@@ -121,7 +123,7 @@ module impl {
   const given = <T extends object>(fields: T) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 
   function upsert(w: Workspace, input: Extract<Input, { op: "upsert" }>, reason = "inbox thread saved") {
-    const { op: _op, id: wanted, projectId, platform: channel, threadKey, suggestedReply, notes, ...fields } = input;
+    const { op: _op, id: wanted, projectId, platform: channel, threadKey, suggestedReply, notes, status, priority, lastMessageAt, ...fields } = input;
     const rows = w.tables(projectId).triage;
     const same = threadKey.toLowerCase();
     const matched = rows.list().find(row => row.platform === channel && row.threadKey.toLowerCase() === same);
@@ -129,7 +131,10 @@ module impl {
     const base: TriageThread = existing ?? { id: wanted ?? "trg-" + channel + "-" + fingerprint([projectId, channel, same]).slice(0, 12), projectId, platform: channel,
       threadKey, senderName: fields.senderName, senderHandle: fields.senderHandle, subject: fields.subject, snippet: fields.snippet,
       status: "needs_reply", priority: "normal", lastMessageAt: w.now(), suggestedReply: null, notes: null, updatedAt: w.now() };
-    const saved = save(w, { ...base, platform: channel, threadKey }, given({ ...fields, suggestedReply: cleared(suggestedReply), notes: cleared(notes) }), reason);
+    const kept = existing && !fields.confirmStop && threadKept(existing.status, (lastMessageAt ?? 0) > existing.lastMessageAt);
+    const saved = save(w, { ...base, platform: channel, threadKey }, given({ ...fields, ...(kept ? {} : { status, priority }),
+      lastMessageAt: existing ? Math.max(existing.lastMessageAt, lastMessageAt ?? 0) : lastMessageAt,
+      suggestedReply: suggestedReply || undefined, notes: notes || undefined }), reason);
     return { op: "upsert" as const, ...still, projectId, created: !existing, deduped: !!matched, stopFenceHint: saved.item.stopFenceHint, ...saved };
   }
 

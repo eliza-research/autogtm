@@ -6,7 +6,7 @@ module t {
   import { inferEmailPattern, verifyEmailsCommand, type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
   import { triageCommand } from "../src/inbox-triage.vibe";
   import { activityCommand } from "../src/live-activity.vibe";
-  import { brief, firm, liveLedger, outreach, product as projectId, reviewer } from "./outreach-fixture.vibe";
+  import { brief, desk as mailbox, firm, liveLedger, outreach, product as projectId, reviewer } from "./outreach-fixture.vibe";
 
   const still = { armed: false, autoSend: false, liveSends: 0, sends: 0, zeroSecretsVerified: true };
   const thread = { op: "upsert", projectId, platform: "email", threadKey: "Mail:Thread-9001", senderName: "Elena Vance", senderHandle: "elena.vance@lift.example",
@@ -69,6 +69,28 @@ module t {
       .toMatchObject({ item: { suppressed: true } });
     expect(save({ platform: "discord", threadKey: "d:1", senderHandle: "someone in chat", status: "closed_stop", confirmStop: true, reviewer }))
       .toMatchObject({ stopRecorded: false, item: { suppressed: false }, next: expect.stringContaining("no address") });
+  });
+
+  test("copying a mailbox again keeps what a person decided, archiving is not an opt-out, and the project's own accounts are never stopped", () => {
+    const { w, save, triage } = desk();
+    const at = 1_798_000_000_000, stops = () => w.tables(projectId).suppressed.list().length;
+    const { item: { id } } = save({ priority: "high", lastMessageAt: at, suggestedReply: "Happy to show it today.", notes: "Keep warm" });
+    expect(triage({ op: "update", id, status: "resolved" })).toMatchObject({ status: "resolved", stopFenceHint: null, stopRecorded: false, item: { suppressed: false } });
+    expect(triage({ op: "summary", projectId })).toMatchObject({ summary: { resolved: 1, actionable: 0 } });
+    expect(stops()).toBe(0);
+    expect(save({ status: "needs_reply", priority: "low", lastMessageAt: at, suggestedReply: null, notes: null }))
+      .toMatchObject({ item: { status: "resolved", priority: "high", suggestedReply: "Happy to show it today.", notes: "Keep warm" } });
+    expect(save({ status: "needs_reply", priority: "urgent", lastMessageAt: at + 60_000, snippet: "Ready for a call" }))
+      .toMatchObject({ item: { status: "needs_reply", priority: "urgent", lastMessageAt: at + 60_000, notes: "Keep warm" } });
+    expect(triage({ op: "update", id, notes: null })).toMatchObject({ item: { notes: null } });
+    triage({ op: "update", id, status: "closed_stop" });
+    expect(save({ status: "needs_reply", lastMessageAt: at + 120_000 })).toMatchObject({ item: { status: "closed_stop" }, stopFenceHint: { kind: "email" } });
+    for (const senderHandle of [mailbox.sender, "desk@field.local"]) {
+      const own = { threadKey: "own:" + senderHandle, senderHandle, status: "closed_stop" };
+      expect(save(own)).toMatchObject({ stopRecorded: false, stopFenceHint: null });
+      expect(() => save({ ...own, confirmStop: true, reviewer })).toThrow(/your own accounts/u);
+    }
+    expect(stops()).toBe(0);
   });
 
   // spec/engine/index.md, "Give every person and company a stage"

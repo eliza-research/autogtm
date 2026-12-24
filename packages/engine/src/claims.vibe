@@ -12,27 +12,77 @@ module impl {
   };
 
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-  const did = "(?<=\\b(?:i|we|team|studio|have|has|had|['’]ve)\\s)";
   const price = "(?:price|pricing|rate|fee|cost|quote|scope|budget|bid|timeline|deadline|schedule|date|turnaround)s?";
-  const verbs = ["achieved", "administered", "advised", "analysed", "analyzed", "animated", "architected", "assembled", "audited", "authored",
-    "automated", "boosted", "branded", "brought", "built", "coached", "coded", "collaborated", "completed", "composed", "conducted", "configured",
-    "consulted", "contributed", "coordinated", "crafted", "created", "curated", "customised", "customized", "debugged", "delivered", "deployed",
-    "designed", "developed", "did", "directed", "done", "doubled", "drafted", "(?<!hand[-\\s])drawn", "drew", "drove", "earned", "edited",
+  const defect = "(?:bugs?|issues?|errors?|problems?|defects?|crash(?:es)?|glitch(?:es)?)";
+  const time = "(?:minute|hour|day|week|month|year)s?";
+  const few = "(?:\\d+[\\s-]+" + time + "[\\s-]+)?(?:(?!(?:the|an?|your|our|my|their|its|his|her|all|some|every|up)\\s)\\p{L}+[\\s-]+){0,2}";
+  const term = "(?:packages?|retainers?|plans?|tiers?|hours|amounts?|payment|charges?|salary|sum|total|terms|slots?|sprints?|milestones?|rounds?|deposit|" +
+    "calls?|sessions?|meetings?|availability|delivery|deliverables)";
+  const termEnd = "(?=\\s*(?:[.,;:!?)–—]|$)|\\s+(?:of|per|from|each|every|start(?:s|ing)?|and|or|only|no|is|are|available|agreed|before|until|including|" +
+    "within|for(?!\\s+(?:\\d|over\\b|more\\b)))(?!\\p{L}))";
+  const money = "(?:[$€£]\\s?\\d[\\d,.]*k?|\\d[\\d,.]*k?\\s?(?:usd|eur|gbp|€|£))";
+  const priced = "(?:(?:at\\s+)?" + money + "\\s+for\\s|" + few + term + "\\s+(?:of\\s+" + money + "|from\\sthe\\sstart" + termEnd + ")|" +
+    "(?:\\p{L}+ly\\s+(?:package|retainer|plan)s?|package|retainer)\\s+for\\s)";
+  const adverb = "(?:(?:\\p{L}+ly|also|already|just|even|then|myself|ourselves)\\s){0,2}";
+  const doer = "(?<=(?<!\\p{L}|(?:once|until)\\s)(?:i|we|he|she|they|who|team|studio)(?:'(?:ve|d)|\\s(?:have|has|had))?\\s" + adverb + ")" +
+    "(?<!\\s(?:have|has)\\s(?=\\p{L}+[\\s-]+" + few + "(?:" + price + "|" + term + ")" + termEnd + "))";
+  const described = "(?<!(?<!\\p{L})(?:an?|the|your|our|my|their|its|no|any|every|each|(?:is|are|was|were)(?:n't)?|be|being|been|gets?|stays?|remains?|comes?|" +
+    "you(?:'ve|\\shave)?|(?:once|until)\\s(?:i|we)(?:'ve|\\shave)|your\\s\\p{L}+(?:\\shas)?)[\\s-]" + adverb + ")";
+  const amount = "\\d[\\d,.]*(?![\\d,.]|[-–%]|\\s?(?:%|usd|eur|gbp|€|£)|\\s+(?:" + time + "|times|rounds?|revisions?)(?!\\p{L}))";
+  const object = "(?=\\s+(?:and\\s+\\p{L}+\\s+)?(?:the(?!\\s+(?:same|next|first|following|right|way|day|moment)(?!\\p{L}))\\s|" +
+    "an?(?!\\s+(?:" + time + "|second|bit|little|few)(?!\\p{L}))\\s|(?:our|their|his|her|my|several|many|multiple|dozens|hundreds|(?:two|three|four|five|" +
+    "six|seven|eight|nine|ten|twelve)(?!\\s+" + time + "(?!\\p{L})))\\s|(?:(?:over|about|nearly|almost|more\\sthan)\\s)?" + amount + "|\\p{L}+'s\\s))";
+  const opening = "(?<=^(?:[-•*]\\s|\\d+[.)]\\s)?(?:(?:also|then|and|even|just|have|\\p{L}+ly)\\s)?)";
+  const bare = "(?=\\s+(?!(?:by|in|on|within|and|or|to|from|for|at|with|without|as|before|after|once|twice|per|every|each|your|you|if|when|using|until|" +
+    "under|only|via|into|online|the)(?!\\p{L}))\\p{L}(?![^.!?]*\\s(?:is|are|comes?|included|includes?|available)(?!\\p{L})))";
+  const passive = "(?<=(?<!\\p{L})(?:(?:was|were)(?:n't)?|(?:had|needed)\\sto\\sbe)\\s" + adverb + ")(?=[^?]*$)";
+  const request = "(?:posts?|postings?|listings?|descriptions?|briefs?|requests?|requirements?|messages?|notes|files?|documents?|attachments?|ad|" +
+    "specs?|specifications?|scope|details|references?|scripts?|articles?|manuscripts?|pdf|wireframes?|mock-?ups?|screenshots?)";
+  const upTo = (stop: string) => "(?:the|this|these|those|both|all)\\s(?:(?!(?:and|but|so|you|your" + stop + ")(?!\\p{L}))[^\\s.,;:!?]+\\s+){0,6}?";
+  const audited = "(?=\\s+(?:and\\s+\\p{L}+\\s+)?(?:(?!(?:the|this|these|those|both|all|your|my|our|it|them|everything|nothing|what|how|each|every|some|most|" +
+    "any|by|with|in|on|before|after|once|twice|again|and|or|but|so|carefully)(?!\\p{L}))[\\p{L}\\p{N}]|" +
+    upTo("") + "(?:of|for|from|across)\\s+(?:\\d|(?:over|more|many|dozens|hundreds)\\s)|" +
+    upTo("|" + request) + "(?:of|for|from|at|by|across)\\s+an?\\s|(?:the|this|these)\\s(?:\\p{L}+'s|and)\\s+\\d))";
+  const trades = "(?:administered|assembled|configured|debugged|drafted|installed|modell?ed|negotiated|released|renovated|repaired|resolved|restored|" +
+    "solved|tutored|upgraded)";
+  const looks = "(?:coordinated|customi[sz]ed|drawn|printed|redrawn|rewritten|supervised)";
+  const states = "(?:" + trades + "|" + looks + "|fixed|drew|redrew|rewrote)";
+  const review = "(?:" + doer + "|" + described + ")reviewed" + audited;
+  const verbs = ["achieved", "advised", "analysed", "analyzed", "animated", "architected", "audited", "authored", "automated", "boosted", "branded",
+    "brought", "built", "coached", "coded", "collaborated", "completed", "composed", "conducted", "consulted", "contributed", "crafted", "created",
+    "curated", "delivered", "deployed", "designed", "developed", "did", "directed", "done", "doubled", "drove", "earned", "edited",
     "engineered", "established", "executed", "filmed", "finished",
-    did + "fixed", "(?<!\\b" + price + "\\s(?:is|are|stays?)\\s)fixed(?![\\s-]+(?:(?!(?:the|an?|your|our|my|their|its|his|her|all|some|every|up)\\s)\\p{L}+[\\s-]+){0,2}" +
-      price + "(?![\\p{L}\\p{N}]|\\s+(?:bugs?|issues?|errors?|problems?|limit\\p{L}*)))",
-    "founded", "gained", "gave", "generated", "got", "graduated", "grew", "handled", "helped", "hired", "hosted", "illustrated", "implemented",
-    "improved", "increased", "installed", "integrated", "interned", "interviewed", "invented", "joined", "landed", "launched", "learned", "learnt",
-    "led", "made", "maintained", "managed", "marketed", "mastered", "mentored", "migrated", "modeled", "modelled", "moderated", "modernized",
-    "negotiated", "optimised", "optimized", "organised", "organized", "oversaw", "owned", "painted", "partnered", "photographed", "pioneered",
-    "presented", "printed", "produced", "programmed", "promoted", "prototyped", "published", "raised", "ran", "rebranded", "rebuilt", "recorded",
-    "redesigned", "redrawn", "redrew", "reduced", "refactored", "relaunched", "released", "renovated", "repaired", "researched", "resolved",
-    "restored", "revamped", "reviewed(?!\\s+(?:your|the client['’]s)\\s+(?:site|website|product|app|store|page))", "rewritten", "rewrote", "saved",
-    "scaled", "secured", "served", "shipped", did + "shot", "shot(?=\\s+(?:the|an?|over|more|\\d))",
-    "sketched", "sold", "solved", "spearheaded", "spent", "spoke", "started", "streamlined", "studied", "supervised", "supported", "surveyed",
-    "taught", "tested", "took", "trained", "transcribed", "transformed", "translated", "tripled", "turned", "tutored", "upgraded", "used", "won",
-    "worked", "wrote", "written"];
-  const past = new RegExp("(?<![\\p{L}\\p{N}])(?:" + verbs.join("|") + ")(?![\\p{L}\\p{N}])", "giu");
+    "founded", "gained", "gave", "generated", "got", "graduated", "grew", "handled", "helped", "hired",
+    "hosted", "illustrated", "implemented", "improved", "increased", "integrated", "interned", "interviewed", "invented", "joined", "landed",
+    "launched", "learned", "learnt", "led", "made", "maintained", "managed", "marketed", "mastered", "mentored", "migrated", "moderated",
+    "modernized", "optimised", "optimized", "organised", "organized", "oversaw", "owned", "painted", "partnered", "photographed", "pioneered",
+    "presented", "produced", "programmed", "promoted", "prototyped", "published", "raised", "ran", "rebranded", "rebuilt", "recorded", "redesigned",
+    "reduced", "refactored", "relaunched", "researched", "revamped", "saved", "scaled", "secured", "served", "shipped",
+    "sketched", "sold", "spearheaded", "spent", "spoke", "started",
+    "streamlined", "studied", "supported", "surveyed", "taught", "tested", "took", "trained", "transcribed", "transformed", "translated", "tripled",
+    "turned", "used", "won", "worked", "wrote", "written"];
+  const stated = [
+    doer + "(?:" + states + "|shot(?!\\s+lists?(?!\\p{L})))", described + states + object, "(?:drew|redrew|rewrote)", opening + trades + bare,
+    opening + looks + "(?=\\s+(?!in\\s|on\\s|for\\s|across\\s)[^.,;:!?]*\\s(?:for|across)\\s+" + amount + ")",
+    opening + "fixed(?!\\s+" + few + price + "(?![\\p{L}\\p{N}]|\\s+(?:" + defect + "|limit\\p{L}*)))(?:(?!\\s+" + priced + ")" +
+      "(?=\\s[^.,;:!?]*\\s(?:(?:in|on|for|across)\\s+" + amount + "|from\\sthe\\s|(?:in|on)\\s\\p{L}+'s\\s))|" +
+      "(?!\\s+" + few + term + "(?!\\s+" + defect + "))(?=:?\\s+(?:[^\\s.,;:!?]+\\s+){0,4}" + defect + "))",
+    "(?<!(?<!\\p{L})(?:be|being|is|are|gets?)\\s" + adverb + ")(?:" + states + "|reviewed)(?=\\sby\\s(?:us|me|our|my)(?!\\p{L}))",
+    "(?<=^(?:(?:over|about|nearly|almost|more\\sthan)\\s\\d[\\d,]*|\\d[\\d,]*\\+|(?:hundreds|dozens|thousands|scores)\\sof)\\s(?:\\p{L}+\\s){1,2})(?:" + trades + "|fixed)" + "(?=\\s*(?:[.!]|$|for\\s|in\\s|since\\s|last\\s))",
+    "(?<=^\\p{L}+s\\s)(?:" + trades + "|" + looks + ")(?=\\sfor\\s(?!you)\\p{L})",
+    "(?<=(?<!\\p{L})had\\s(?:\\p{L}+\\s){1,3})(?:" + trades + "|fixed)",
+    opening + "fixed(?=\\s(?:\\p{L}+\\s)?(?:apps|sites|websites|stores|carts|bugs|storefronts|shops|themes|dashboards|pages|checkouts|servers|plugins|integrations|databases|workflows)(?!\\p{L}))",
+    "(?<=(?<!\\p{L})last\\s(?:year|month|quarter|week|spring|summer|autumn|fall|winter),?\\s)(?:" + trades + "|" + looks + ")",
+    passive + "(?:" + states + "|reviewed)", "(?<=^(?:the\\s)?" + defect + "\\s(?:is|are)(?:n't)?\\s" + adverb + ")(?:fixed|resolved|solved)",
+    "released(?=\\s+on\\s+\\d[\\d,]*\\+?\\s+(?:site|store|shop|app|page|platform)s(?!\\p{L}))", review,
+    "(?<!(?<!\\p{L})(?:an?|one|two|three|each|every|per|single|first|final|hero|product|group|wide|screen|up|the|your)\\s)shot" + object,
+  ];
+  const past = new RegExp("(?<![\\p{L}\\p{N}])(?:" + verbs.join("|") + "|(?=(?:" + states + "|reviewed|shot)(?![\\p{L}\\p{N}]))(?:" + stated.join("|") +
+    "))(?![\\p{L}\\p{N}])", "giu");
+  const pastWord = new RegExp("(?<![\\p{L}\\p{N}])(?:" + verbs.join("|") + "|" + states + "|reviewed|shot)(?![\\p{L}\\p{N}])", "iu");
+  const asks = /^(?:what|how|when|which|where|who|why|do|does|did|is|are|can|could|will|would|have|has|should)(?!\p{L}).*\?$/iu;
+  const tells = new RegExp("(?<!\\p{L})(?:you\\s(?:know|hear|heard|remember|believe|realize)|it\\s(?:true|useful)|(?:who|that|which)\\s(?:(?:have|has|had)\\s)?" +
+    adverb + pastWord.source + object + ")(?!\\p{L})", "iu");
   const counted = /^(?:\s+\p{L}+\s+of)?\s+\d/u;
   const giving = "get|receive|send|book|tell|share|choose|pick|order|message|contact|expect|start|hire|request|schedule|confirm|produce|deliver|" +
     "review|ask";
@@ -61,13 +111,15 @@ module impl {
     "\\d{1,2}(?:[./]\\d{1,2})?\\.?\\s*[-–]\\s*\\d{1,2}[./]\\d{1,2}(?!\\d))";
   const filler = "(?:\\s+(?:me|us|my|at|on|is|id|handle|username|number|no\\.?))*[\\s:–-]*";
   const phoneWord = "(?:call|(?:tele)?phone|tel|ring|sms|mobile|cell(?:phone)?|contact|(?:text|reach)\\s+(?:me|us)|(?:my|our)\\s+number|" + apps + ")";
+  const named = "(?<!(?<!\\p{L}|(?<!\\p{L})to\\s)(?:account|id|listing|item|order|job|isbn|sku|upc|ean|gtin|pixel|invoice|case|serial|part)" +
+    "(?:\\s+(?:number|no\\.?|id))?[\\s:]+)";
   export const phone = new RegExp("(?<![\\p{L}\\p{N}$#]|\\d[-–./,:])(?!" + date + ")(?:" +
     "\\+(?!\\d{1,3}(?:[ \\u00a0.]\\d{3})*[ \\u00a0.]000(?!\\d))\\s?\\(?\\d(?:" + gap + "\\d){7,14}|" +
-    "(?:1[ .–-])?(?:\\(\\d{3}\\)[ .–-]{0,2}\\d{3}[ .–-]?\\d{4}|\\d{3}[.–-]\\d{3}[.–-]\\d{4}|\\d{3} \\d{3}[.–-](?!\\d\\d00)\\d{4}|\\d{10})|" +
-    "\\(?0{1,2}[1-9](?:" + gap + "\\d){7,13}|" +
+    named + "(?:1[ .–-])?(?:\\(\\d{3}\\)[ .–-]{0,2}\\d{3}[ .–-]?\\d{4}|\\d{3}[.–-]\\d{3}[.–-]\\d{4}|\\d{3} \\d{3}[.–-](?!\\d\\d00)\\d{4}|\\d{10})|" +
+    named + "\\(?0{1,2}[1-9](?:" + gap + "\\d){7,13}|" +
     "(?:" + apps + ")" + filler + "(?:\\(\\s*@[a-z_][\\w.]{2,}\\s*\\)?|@[a-z_][\\w.]{2,})|" +
     "@[a-z_][\\w.]{2,}(?:\\s+(?:on|in|via)\\s+(?:my\\s+)?(?:" + apps + ")(?!\\p{L})|\\s*\\((?:" + apps + ")\\))|" +
-    "(?<=(?<!\\p{L})" + phoneWord + filler + "\\(?)\\d(?:" + gap + "\\d){8,14})(?!\\d)", "giu");
+    "(?<=(?<!\\p{L})" + phoneWord + filler + "\\(?)(?!\\d{3,4}(?:[ -]\\d{3,4})+\\s(?:px|pixels?|breakpoints?|widths?)(?!\\p{L}))\\d(?:" + gap + "\\d){8,14})(?!\\d)", "giu");
   const bullet = /^[-•*]\s+/u;
   const quoted = /["“][^"”]*["”]/gu;
 
@@ -76,7 +128,7 @@ module impl {
   }
 
   function squash(s: string) {
-    return normalize(s).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+    return normalize(s).normalize("NFKC").toLowerCase().replace(/https?:\/\/(?:www\.)?|(?<![\p{L}\p{N}.-])www\.(?=[\p{L}\p{N}])/gu, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
   }
 
   export function stripContact(text: string) {
@@ -94,23 +146,28 @@ module impl {
     const own = product ? new RegExp("(?<![\\p{L}\\p{N}])" + escape(product) + "(?![\\p{L}\\p{N}])", "gu") : undefined;
     const includes = st.services.list().flatMap(row => Object.values(row.packages).flatMap(pack => pack?.includes ?? []))
       .sort((a, b) => b.length - a.length);
+    const at = product ? new RegExp("(?<=(?<![\\p{L}\\p{N}])(?:[Aa]t|[Ff]rom|[Ww]ith)\\s+(?:the\\s+)?)" + escape(product) +
+      "(?![\\p{L}\\p{N}]|\\s+\\d)", "gu") : undefined;
     const catalog = includes.length ? new RegExp("(?<=[:,(]\\s*)(?:" + includes.map(escape).join("|") + ")(?=\\s*(?:[,)]|$))", "gu") : undefined;
     const titles = st.evidence.list().map(row => row.title).filter(title => title.toLowerCase() !== product.toLowerCase());
     const names = titles.length ? new RegExp("(?<![\\p{L}\\p{N}])(?:" + titles.map(escape).join("|") + ")(?![\\p{L}\\p{N}])", "iu") : undefined;
     const library = st.claims.list().flatMap(row => [squash(row.text), squash(stripContact(row.text))]);
-    const ownPast = new RegExp(past.source, "iu").test(product);
-    return { own, ownPast, catalog, names, library };
+    const ownPast = pastWord.test(product);
+    return { own, ownPast, at, catalog, names, library };
   }
   export type ClaimContext = ReturnType<typeof claimContext>;
 
   // spec/engine/gigs.md, "A sentence that states past work or credentials must be a claim the library holds"
-  export function needsClaim(unit: string, ctx: ClaimContext) {
+  export function needsClaim(unit: string, ctx: ClaimContext, asked = false) {
     const plain = normalize(unit.replace(quoted, " "));
     const more = !!ctx.own && /[\p{L}\p{N}]/u.test(plain.replace(ctx.own, " "));
-    const named = ctx.own && !(ctx.ownPast && more) ? plain.replace(ctx.own, "the studio") : plain;
+    const own = ctx.ownPast && more ? ctx.at : ctx.own;
+    const named = own ? plain.replace(own, "the studio") : plain;
     const work = ctx.catalog ? named.replace(ctx.catalog, " ") : named;
     const opener = offer.exec(work)?.[0].length;
-    const found = [...work.matchAll(past)].map(verb => ({ at: verb.index, end: verb.index + verb[0].length }));
+    const open = asked && asks.test(work) && !tells.test(work);
+    const found = [...work.matchAll(past)].map(verb => ({ at: verb.index, end: verb.index + verb[0].length }))
+      .filter(({ end }) => !open || counted.test(work.slice(end)));
     const unexcused = found.some(({ at, end }) => opener === undefined || marker.test(work.slice(opener, at)) || !describes.test(work.slice(0, at)) ||
       counted.test(work.slice(end)));
     const portfolioLine = bullet.test(unit) && (new RegExp(linkish.source, "iu").test(unit) || labelTail.test(unit));
@@ -123,8 +180,8 @@ module impl {
     return t.length > 0 && ctx.library.some(k => (" " + k + " ").includes(" " + t + " "));
   }
 
-  export function unsupported(text: string, ctx: ClaimContext, field: string) {
-    return units(text).filter(u => !sentencePasses(needsClaim(u, ctx), held(u, ctx))).map(sentence => ({ field, sentence }));
+  export function unsupported(text: string, ctx: ClaimContext, field: string, asked = false) {
+    return units(text).filter(u => !sentencePasses(needsClaim(u, ctx, asked), held(u, ctx))).map(sentence => ({ field, sentence }));
   }
 
   // spec/engine/gigs.md, "The library takes a claim only with a source and an engagement type"

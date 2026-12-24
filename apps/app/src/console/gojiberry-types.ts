@@ -122,6 +122,22 @@ export interface GojiberryPixelTotals {
   highIntentAlerts: number;
 }
 
+export type GojiberryContentFormat =
+  | "spoof"
+  | "reaction_6s"
+  | "crt_demo"
+  | "ugc_pov"
+  | "whop_clip"
+  | "short_email"
+  | "reply_suggest";
+
+export interface GojiberryClipCampaign {
+  cpmCents: number;
+  minViews: number;
+  maxPayoutPerClipCents: number;
+  budgetCapCents: number;
+}
+
 export interface GojiberryContentItem {
   id: string;
   persona: "official" | "cami-ai" | "astro-video" | "technical-blog";
@@ -132,6 +148,8 @@ export interface GojiberryContentItem {
   subject?: string | null;
   mediaPath?: string | null;
   firstReply?: string | null;
+  contentFormat?: GojiberryContentFormat | null;
+  clipCampaign?: GojiberryClipCampaign | null;
   aiDisclosed: boolean;
   complianceChecked: boolean;
   status: "pending_approval" | "approved" | "completed_by_human" | "skipped";

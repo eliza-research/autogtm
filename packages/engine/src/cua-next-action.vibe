@@ -22,6 +22,8 @@ module impl {
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { contentItemSchema } from "./project-sync.vibe";
   import { amount, id, label, product as productRecord, text } from "./records.vibe";
+  import { buildSegmentFirstColdEmailCopy } from "./segment-gepa.vibe";
+  import { enrichedLeadSchema } from "./waterfall-enrich.vibe";
 
   const opt = S.optionalKey;
 
@@ -187,30 +189,20 @@ module impl {
       || status === "skipped";
   }
 
-  function buildColdEmailCopy(params: {
+  export function buildColdEmailCopy(params: {
     projectName: string;
     projectUrl: string;
     companyName: string;
     contactName: string;
+    segment?: string | null;
+    valueProp?: string | null;
     postalAddress?: string;
     copyVariant: string;
   }) {
-    const firstName = params.contactName.split(" ")[0];
-    const alternate = params.copyVariant === "B";
-    const subject = alternate
-      ? `${params.projectName} for ${params.companyName}`
-      : `${params.companyName} × ${params.projectName} quick workflow question`;
+    const built = buildSegmentFirstColdEmailCopy(params);
     return {
-      subject,
-      exactCopy: [
-        `Hi ${firstName},`,
-        "",
-        `Would ${params.projectName} (${params.projectUrl}) be relevant to your team at ${params.companyName}?`,
-        alternate ? "Open to a short conversation next week?" : "Would you like a brief overview?",
-        "",
-        ...(params.postalAddress ? [params.postalAddress] : []),
-        "Reply STOP to opt out.",
-      ].join("\n"),
+      subject: built.subject,
+      exactCopy: built.exactCopy,
     };
   }
 
@@ -259,18 +251,26 @@ module impl {
         .list()
         .map(wave => [wave.companyDomain, wave]),
     );
+    const leadMap = new Map(
+      workspace.store.collection(productId, "gojiberry-enrichment", enrichedLeadSchema)
+        .list()
+        .map(lead => [lead.id, lead]),
+    );
 
     const candidates: CuaNextActionRecord[] = [];
 
     for (const email of nextWaves.eligibleEmails) {
       const actionId = `cua-email-${fingerprint([productId, email.companyDomain, email.slotId]).slice(0, 14)}`;
       const slot = waveMap.get(email.companyDomain)?.slots.find(s => s.id === email.slotId);
+      const lead = slot ? leadMap.get(slot.leadId) : undefined;
       const copyVariant = slot?.copyVariant ?? "A";
       const { subject, exactCopy } = buildColdEmailCopy({
         projectName: prod.brief.name,
         projectUrl: prod.brief.url,
         companyName: email.companyName,
         contactName: email.name,
+        segment: lead?.segment ?? prod.brief.audiences?.[0]?.audience ?? prod.brief.audience,
+        valueProp: prod.brief.description,
         postalAddress,
         copyVariant,
       });
@@ -609,6 +609,7 @@ module impl {
 export {
   CUA_ACTION_TYPES,
   CUA_OUTCOME_STATUSES,
+  buildColdEmailCopy,
   cuaNextActionRecordSchema,
   nextActionCommand,
   recordOutcomeCommand,

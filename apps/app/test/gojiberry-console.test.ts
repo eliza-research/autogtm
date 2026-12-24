@@ -268,6 +268,61 @@ describe("Gojiberry v2 operator console bridge", () => {
     expect(crm.prospecting.wavesCompatible).toBe(true);
     expect(crm.reconciled.approvalQueue.total).toBeGreaterThanOrEqual(1);
 
+    const demandAeoRes = await fetch(`${server.origin}/api/console/products/alpha-phone/demand-aeo`);
+    expect(demandAeoRes.status).toBe(200);
+    const demandAeo = (await demandAeoRes.json()) as {
+      ok: boolean;
+      productId: string;
+      armed: boolean;
+      autoSend: boolean;
+      liveSends: number;
+      demand: { op: string; total: number };
+      aeo: { op: string; auditedDomains: number };
+    };
+    expect(demandAeo).toMatchObject({
+      ok: true,
+      productId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      demand: { op: "list", total: 0 },
+      aeo: { op: "summary", auditedDomains: 0 },
+    });
+
+    const gepaRes = await fetch(`${server.origin}/api/console/products/alpha-phone/gepa?minSample=10`);
+    expect(gepaRes.status).toBe(200);
+    const gepa = (await gepaRes.json()) as {
+      ok: boolean;
+      op: string;
+      productId: string;
+      armed: boolean;
+      autoSend: boolean;
+      liveSends: number;
+      minSample: number;
+      status: string;
+      paretoWinners: unknown[];
+      killedLosers: unknown[];
+      adapterPlan: { preview: { freeFirstVerified: boolean; freeRoutesCostCents: number } };
+    };
+    expect(gepa).toMatchObject({
+      ok: true,
+      op: "evolve",
+      productId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      minSample: 10,
+      status: "insufficient_sample",
+      paretoWinners: [],
+      killedLosers: [],
+      adapterPlan: { preview: { freeFirstVerified: true, freeRoutesCostCents: 0 } },
+    });
+
+    const badGepaRes = await fetch(`${server.origin}/api/console/products/alpha-phone/gepa?minSample=0`);
+    expect(badGepaRes.status).toBe(400);
+    const unknownDemandRes = await fetch(`${server.origin}/api/console/products/no-such-product/demand-aeo`);
+    expect(unknownDemandRes.status).toBe(404);
+
     const bootRes = await fetch(`${server.origin}/api/console/bootstrap`);
     expect(bootRes.status).toBe(200);
     const bootstrap = (await bootRes.json()) as ConsoleBootstrap;

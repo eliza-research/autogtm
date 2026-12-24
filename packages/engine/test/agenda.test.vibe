@@ -7,6 +7,7 @@ module t {
   import { expect, onTestFinished, test } from "vitest";
   import { adResults } from "../src/ad-results.vibe";
   import { agenda } from "../src/agenda.vibe";
+  import { portfolio, renderPortfolio } from "../src/portfolio.vibe";
   import { analyticsCommand } from "../src/analytics.vibe";
   import { applications } from "../src/applications.vibe";
   import { acquisitionCommand } from "../src/brand-acquisition.vibe";
@@ -253,8 +254,14 @@ module t {
       expect(reviews(w)).toEqual([]);
       run("unlock", { reviewer, reason: "Ready" });
       expect(reviews(w)).toMatchObject([{ ref: due[0].ref }]);
+      // spec/engine/index.md, "See which products need attention in a workspace"
+      const overview = () => portfolio(w, { products: [product] });
+      expect(overview().rows).toMatchObject([{ waiting: false }]);
       run("reply", { id: "response", actionId: id, from: contact(id).profiles.email, body: "Can we meet next week?" });
       expect(reviews(w)).toMatchObject([{ reason: "reply", next: { pointer: "/replies/0" } }]);
+      expect(agenda(w, product, { limit: 1 })).toMatchObject({ items: [{ reason: "available" }], waiting: { reason: "reply" } });
+      expect(overview().rows).toMatchObject([{ waiting: true, next: { reason: "reply" } }]);
+      expect(renderPortfolio(overview())).toContain(">1 product needs you</h1>");
       run("forget", { id });
       expect(reviews(w)).toEqual([]);
     } finally {
@@ -720,6 +727,7 @@ module t {
     expect(idAt(gigStatus(), find("gig-review")?.next.pointer ?? "")).toBe(flagged.id);
     expect(idAt(gigStatus(), find("gig-approval")?.next.pointer ?? "")).toBe(change.id);
     expect(idAt(gigStatus(), find("proposal-draft")?.next.pointer ?? "")).toBe(proposal.id);
+    expect(renderPortfolio(portfolio(w, { products: [product] }))).toContain(">1 product needs you</h1>");
     expect(find("gig-low-profit")).toMatchObject({ next: { command: "gigs", input: { op: "status" }, detail: { command: "gigs", fields: ["op", "id", "lowProfitAccepted"] } } });
     expect(find("setup-open")).toMatchObject({ group: "setup", next: { command: "setup", input: { op: "questions" }, pointer: "/groups" } });
     gig({ op: "approve", by: "owner", id: change.id });

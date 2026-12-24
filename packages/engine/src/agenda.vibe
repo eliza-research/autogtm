@@ -437,6 +437,10 @@ module impl {
     return { occupied, pending, attached, usage, direct };
   }
 
+  // spec/engine/index.md, "The queue shows every application, gig and brand item waiting on the owner"
+  export const waits = new Set(["reply", "opening-ForOwner", "opening-NeedsAnswers", "opening-Uncertain", "opening-Blocked", "answer-review", "linkedin-stopped",
+    "gig-approval", "proposal-draft", "gig-low-profit", "gig-review", "brand-post-review", "brand-resource-review"]);
+
   function snapshot(w: Workspace, productId: string, query: ReturnType<typeof input>) {
     requireThat(query._tag === "Some", "Use a group, non-negative offset and a limit of 1 to 100");
     const { group: filter, offset = 0, limit = 25 } = query.value;
@@ -682,7 +686,7 @@ module impl {
       briefRevision: product.revision ?? 0, revisedAt: product.revised ?? null,
       restricted: restricted.size, optOutRequests: stopped.size, taskCounts: work?.counts ?? {},
       groups: Object.fromEntries(groups), blockers: [...blockers.values()], total: items.length, offset,
-      items: items.slice(offset, offset + limit), nextOffset: offset + limit < items.length ? offset + limit : null,
+      waiting: items.find(item => waits.has(item.reason)) ?? null, items: items.slice(offset, offset + limit), nextOffset: offset + limit < items.length ? offset + limit : null,
       guidance: "Use next.command and next.input privately with this same product and ledger. Follow the JSON pointer in that report. Refresh after any change. Detail fields require manual review.",
     };
   }
@@ -697,4 +701,4 @@ import { initCatalog } from impl;
 
 initCatalog(import.meta.url);
 
-export { type Group, agenda } from impl;
+export { type Group, agenda, waits } from impl;

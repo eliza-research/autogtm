@@ -12,7 +12,7 @@ module impl {
   import { readFileSync } from "node:fs";
   import { Schema as S } from "effect";
   import { agendaPriority, buyerQueueCommand, growthChange, growthFocus, portfolioPriority } from "../gen/engine.ts";
-  import type { Group } from "./agenda.vibe";
+  import { type Group, waits } from "./agenda.vibe";
   import type { Dashboard } from "./dashboard.vibe";
   import { advice, measures, type GrowthKey, type GrowthReport } from "./growth.vibe";
   import { direction } from "./market-run.vibe";
@@ -22,7 +22,7 @@ module impl {
   type Row = Portfolio["rows"][number];
   export type Views = { readonly dashboard?: Dashboard; readonly growth?: GrowthReport; readonly research?: MarketGaps;
     readonly buyers?: BuyerQueue; readonly drafts?: CampaignPreview; readonly roles?: RoleWatch };
-  type Reading = Omit<Row, "priority" | "next" | "pending" | "safety" | "receipts">;
+  type Reading = Omit<Row, "priority" | "next" | "pending" | "waiting" | "safety" | "receipts">;
 
   export function init(metaUrl: string) {
     const guidance = S.decodeUnknownSync(S.Record(S.String, S.Struct({ group: S.String, summary: S.String, blocked: S.Boolean })))(
@@ -124,7 +124,7 @@ module impl {
       { timing = "", subject = "", breach }: { timing?: string; subject?: string; breach?: string } = {}): Row {
       const entry = guidance[reason];
       const group = entry.group as Group;
-      return { ...reading, ...counts, next: nextCheck({ group, reason, summary: entry.summary }, subject, "", breach),
+      return { ...reading, ...counts, waiting: waits.has(reason), next: nextCheck({ group, reason, summary: entry.summary }, subject, "", breach),
         priority: portfolioPriority(counts.safety, counts.receipts, agendaPriority(group, entry.blocked, timing)) };
     }
 

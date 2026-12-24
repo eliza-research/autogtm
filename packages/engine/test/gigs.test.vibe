@@ -623,7 +623,8 @@ module t {
       "+44 (0)20 7946 0958", "Telegram @jane_d", "I am @jane_d on Telegram", "Telegram (@jane_d)", "My Telegram is @jane_d", "Telegram handle: @jane_d",
       "@jane_d (Telegram)", "My number is 98765 43210", "Mobile: 98765 43210", "Text me on 98765 43210", "WhatsApp - 98765 43210", "Cell 415 555 0134",
       "415–555–0134", "415 555-0134", "0151 23456789", "00442079460958", "0044 20 7946 0958", "06.12.34.56.78", "+34 612 345 678", "4155550134",
-      "WhatsApp id 4155550134", "Mobile: 360 390 4144"]) {
+      "WhatsApp id 4155550134", "Mobile: 360 390 4144",
+      "Happy to talk through the job: 415-555-0134.", "About your order: (415) 555-0134", "My id 415-555-0134", "For my part: 4155550134", "On this job 0151 23456789"]) {
       expect(() => run({ op: "revise", id: open.id, body: line }), line).toThrow("contact details");
     }
     for (const line of ["I have not reviewed your website yet.", "I will have reviewed your site by Friday.", "From 2026-01-05 10 concepts at 1920x1080.", "Dates 2026-01-05 10 1920.",
@@ -632,7 +633,8 @@ module t {
       "A call on 05.01 - 10.02.26", "Sizes 300 600 1200", "In packs of 250 500 1000 words", "Up to 100-150 1000 word articles", "For 200 500-1000 word articles",
       "Aim for +10 000 000 views", "Colors 000000 333333", "I have not looked closely at your website yet.", "I have reviewed your post about the website.",
       "I looked at your overall approach.", "I will clean up Google Ads account 123-456-7890.", "I will retouch the photos of Etsy listing 1234567890.",
-      "I will design the cover for ISBN 0306406152.", "Breakpoints for mobile: 360 390 414 430 pixels.", "Order number 1234567890, UPC 012345678905."]) {
+      "I will design the cover for ISBN 0306406152.", "Breakpoints for mobile: 360 390 414 430 pixels.", "Order number 1234567890, UPC 012345678905.",
+      "I will fix job 1234567890.", "Listing ID: 1234567890", "Order no. 123-456-7890"]) {
       expect(run({ op: "revise", id: open.id, body: line }).proposal.body, line).toBe(line);
     }
     const phoned = (url: string) => run({ op: "propose", gig: run({ op: "add", url, text: "Need a logo, call me on +1 415 555 0134. " + brandPost }).gig.id }).proposal;

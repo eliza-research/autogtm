@@ -113,11 +113,14 @@ module impl {
     "\\d{1,2}(?:[./]\\d{1,2})?\\.?\\s*[-–]\\s*\\d{1,2}[./]\\d{1,2}(?!\\d))";
   const filler = "(?:\\s+(?:me|us|my|at|on|is|id|handle|username|number|no\\.?))*[\\s:–-]*";
   const phoneWord = "(?:call|(?:tele)?phone|tel|ring|sms|mobile|cell(?:phone)?|contact|(?:text|reach)\\s+(?:me|us)|(?:my|our)\\s+number|" + apps + ")";
-  const named = "(?<!(?<!\\p{L}|(?<!\\p{L})to\\s)(?:account|id|listing|item|order|job|isbn|sku|upc|ean|gtin|pixel|invoice|case|serial|part)" +
-    "(?:\\s+(?:number|no\\.?|id))?[\\s:]+)";
+  const word = (names: string) => "(?<!\\p{L}|(?<!\\p{L})to\\s)(?:" + names + ")";
+  const codes = "account|isbn|sku|upc|ean|gtin|pixel|invoice|serial", things = "listing|item|order|job|case|part";
+  const tagged = word(codes + "|id|" + things) + "\\s+(?:number|no\\.?|id)[\\s:]+|" + word(codes) + "[\\s:]+";
+  const named = "(?<!" + tagged + ")", namedDigits = "(?<!" + tagged + "|" + word("id") + "[\\s:]+|" + word(things) + "\\s+)";
   export const phone = new RegExp("(?<![\\p{L}\\p{N}$#]|\\d[-–./,:])(?!" + date + ")(?:" +
     "\\+(?!\\d{1,3}(?:[ \\u00a0.]\\d{3})*[ \\u00a0.]000(?!\\d))\\s?\\(?\\d(?:" + gap + "\\d){7,14}|" +
-    named + "(?:1[ .–-])?(?:\\(\\d{3}\\)[ .–-]{0,2}\\d{3}[ .–-]?\\d{4}|\\d{3}[.–-]\\d{3}[.–-]\\d{4}|\\d{3} \\d{3}[.–-](?!\\d\\d00)\\d{4}|\\d{10})|" +
+    named + "(?:1[ .–-])?(?:\\(\\d{3}\\)[ .–-]{0,2}\\d{3}[ .–-]?\\d{4}|\\d{3}[.–-]\\d{3}[.–-]\\d{4}|\\d{3} \\d{3}[.–-](?!\\d\\d00)\\d{4})|" +
+    namedDigits + "(?:1[ .–-])?\\d{10}|" +
     named + "\\(?0{1,2}[1-9](?:" + gap + "\\d){7,13}|" +
     "(?:" + apps + ")" + filler + "(?:\\(\\s*@[a-z_][\\w.]{2,}\\s*\\)?|@[a-z_][\\w.]{2,})|" +
     "@[a-z_][\\w.]{2,}(?:\\s+(?:on|in|via)\\s+(?:my\\s+)?(?:" + apps + ")(?!\\p{L})|\\s*\\((?:" + apps + ")\\))|" +

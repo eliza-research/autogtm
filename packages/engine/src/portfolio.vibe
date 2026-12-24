@@ -106,7 +106,9 @@ function condition(row: Row) {
 }
 
 // spec/engine/index.md, "See which products need attention in a workspace"
-const needed = (row: Row) => row.locked ? checks(row) + row.receipts > 0 || row.next?.group === "safety" : row.priority <= 2;
+const waits = new Set(["reply", "opening-ForOwner", "opening-NeedsAnswers", "opening-Uncertain", "opening-Blocked"]);
+const needed = (row: Row) => row.locked ? checks(row) + row.receipts > 0 || row.next?.group === "safety"
+  : row.priority <= 2 || !!row.next && waits.has(row.next.reason);
 
 function replied({ replies, ambiguousReplies, measuredResponseBps }: Row["outreach"]) {
   return listed([count(replies), ambiguousReplies ? count(ambiguousReplies) + " unclear" : "", measuredResponseBps === null
@@ -146,7 +148,7 @@ export function renderPortfolio({ rows, asOf, simulated, selection }: Portfolio,
   pages: ReadonlyMap<string, string> = new Map(rows.map(row => [row.product, encode(row.product) + ".html"]))): string {
   const now = rows.filter(needed), next = rows.filter(row => !needed(row));
   const all = plural(rows.length, "products"), need = (now.length === 1 ? "needs" : "need") + " you";
-  const answer = !now.length ? "Nothing needs you now" : next.length ? `${count(now.length)} of ${all} ${need}` : `${all} ${need}`;
+  const answer = !now.length ? rows.some(row => row.pending > 0) ? "Nothing urgent now" : "Nothing needs you now" : next.length ? `${count(now.length)} of ${all} ${need}` : `${all} ${need}`;
   const list = (name: string, group: readonly Row[]) =>
     `<ul class="queue" aria-label="${name}">${group.map(row => queued(row, pages.get(row.product))).join("\n")}</ul>`;
   return frame(page, "Workspace overview", brand(), `<main aria-label="Workspace overview" class="wrap" ${bind("Coordinate parallel agents", "portfolioPriority")}>

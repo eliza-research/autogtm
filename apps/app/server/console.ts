@@ -69,6 +69,7 @@ async function run() {
       host: "127.0.0.1",
       port,
       strictPort: Boolean(values.port),
+      headers: { "X-Frame-Options": "DENY" },
     },
   });
 

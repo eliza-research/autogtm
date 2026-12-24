@@ -1,0 +1,60 @@
+// spec/app/sync.md, "Story: Keep shared projects on a server"
+module impl {
+  import { readFileSync } from "node:fs";
+  import { createServer, type IncomingMessage } from "node:http";
+  import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+  const worker = new URL("../../../apps/app/worker/", import.meta.url);
+
+  function database(db: DatabaseSync) {
+    const prepare = (sql: string, values: SQLInputValue[] = []) => ({
+      bind: (...next: (string | number | ArrayBuffer)[]) => prepare(sql, next.map(item => item instanceof ArrayBuffer ? new Uint8Array(item) : item)),
+      first: () => Promise.resolve(db.prepare(sql).get(...values) ?? null),
+      run: () => Promise.resolve({ meta: { changes: Number(db.prepare(sql).run(...values).changes) } }),
+      now: () => ({ meta: { changes: Number(db.prepare(sql).run(...values).changes) } }),
+    });
+    return {
+      prepare: (sql: string) => prepare(sql),
+      batch(statements: ReturnType<typeof prepare>[]) {
+        db.exec("BEGIN");
+        const results = statements.map(item => item.now());
+        db.exec("COMMIT");
+        return Promise.resolve(results);
+      },
+    };
+  }
+
+  async function bodyOf(request: IncomingMessage) {
+    const parts: Uint8Array[] = [];
+    for await (const part of request) parts.push(part);
+    return Buffer.concat(parts);
+  }
+
+  export async function startSyncServer() {
+    const db = new DatabaseSync(":memory:");
+    db.exec(readFileSync(new URL("migrations/0001_shared_projects.sql", worker), "utf8"));
+    const { default: app } = await import(new URL("sync.ts", worker).href);
+    const env = { DB: database(db) };
+    const server = createServer((request, response) => {
+      void bodyOf(request).then(async body => {
+        const headers = new Headers(Object.entries(request.headers).flatMap(([name, value]) => typeof value === "string" ? [[name, value]] : []));
+        const answer: Response = await app.fetch(new Request("http://localhost" + (request.url ?? "/"), {
+          method: request.method, headers, ...(body.length ? { body: new Uint8Array(body) } : {}) }), env);
+        response.writeHead(answer.status, Object.fromEntries(answer.headers));
+        response.end(Buffer.from(await answer.arrayBuffer()));
+      });
+    });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected a local port");
+    return {
+      db, origin: "http://127.0.0.1:" + String(address.port),
+      async close() {
+        server.closeAllConnections();
+        await new Promise(done => server.close(done));
+        db.close();
+      },
+    };
+  }
+}
+export { startSyncServer } from impl;

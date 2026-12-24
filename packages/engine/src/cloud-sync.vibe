@@ -253,6 +253,10 @@ module impl {
       sends: link.role === "sender", owner: !!access?.owner, syncedAt: link.syncedAt };
   }
 
+  export function syncStatusAll(w: Workspace) {
+    return { projects: products(w).map(productId => ({ ...syncStatus(w, productId), name: w.tables(productId).products.get(productId).brief.name })) };
+  }
+
   const invitation = (w: Workspace, productId: string) => ({ ...syncStatus(w, productId, true),
     invite: "Anyone with this ID and key can read and change this project. Send them privately." });
 
@@ -372,4 +376,4 @@ module impl {
     if (linkOf(w, productId)?.role === "sender") await syncProject(w, productId);
   }
 }
-export { joinProject, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from impl;
+export { joinProject, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus, syncStatusAll } from impl;

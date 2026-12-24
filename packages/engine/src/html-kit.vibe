@@ -20,6 +20,7 @@ module impl {
     inspection: ["core", "table", "fold", "buttons", "fields"],
     pages: ["core", "fold", "fields"],
     lab: ["core", "table", "fold", "buttons", "fields"],
+    sharing: ["core", "buttons", "fields"],
     unsubscribe: ["core", "buttons"],
     research: report,
     buyers: report,

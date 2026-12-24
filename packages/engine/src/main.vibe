@@ -36,7 +36,7 @@ module impl {
     "Simulated by default. --live uses its own ledger. Private inputs go in an owner-only @file or on stdin (-).",
     "",
     "  Start     demo  demo-launch  demo-job  demo-motions  demo-video  twins  launch-kit  launch-run",
-    "            create  sync-join (JSON with id, key and optional server)",
+    "            create  sync-join (JSON with id, key and optional server)  sync-status",
     "  Operator  projects  mcp",
     "  Simulation only     simulate-e2e",
     "  Setup     agent-skill  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
@@ -323,10 +323,11 @@ module impl {
     requireThat(out === undefined && (!joining || second === undefined), "Use " + command + " without --out");
     requireThat(joining || existsSync(file), "No ledger at " + resolve(file) + ". Check --db and --live");
     const value = joining ? json(first) : second === undefined ? {} : json(second);
-    const { joinProject, syncAll, syncCommand } = await import("./cloud-sync.vibe");
+    const { joinProject, syncAll, syncCommand, syncStatusAll } = await import("./cloud-sync.vibe");
     const w = new Workspace(file, !live);
     try {
       if (joining) return await joinProject(w, value);
+      if (command === "sync-status") return syncStatusAll(w);
       return first === undefined ? await syncAll(w) : await syncCommand(w, productOf(command, first), value);
     } finally { w.close(); }
   }
@@ -365,7 +366,7 @@ module impl {
       }
       // spec/engine/index.md, "Story: Coordinate parallel agents"
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
-      case "sync": case "sync-join": return cloudCommand(command, first, second, db, out, !!live);
+      case "sync": case "sync-join": case "sync-status": return cloudCommand(command, first, second, db, out, !!live);
       case "plan-tools": case "plan-tools-http": {
         const { planningSettings, servePlanTools } = await import("./plan-tools.vibe");
         const settings = planningSettings(command === "plan-tools-http", positionals.slice(1), db !== undefined, !!live, out !== undefined);

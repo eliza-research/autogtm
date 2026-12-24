@@ -12,6 +12,8 @@ import { createHttpConsoleClient } from "./console/client.ts";
 import { ConsoleRoot } from "./console/ConsoleRoot.tsx";
 import { libraryPage, libraryProjects } from "./console/library.ts";
 import { ProjectLibrary } from "./console/ProjectLibrary.tsx";
+import { ProjectSharing } from "./console/ProjectSharing.tsx";
+import { sharingProjects } from "./console/sharing.ts";
 import { restore } from "./page.ts";
 import "./main.css";
 
@@ -26,6 +28,20 @@ let showing: Viewer | undefined;
 
 async function renderConsole(runtime: Viewer) {
   const params = new URLSearchParams(location.search);
+  // spec/engine/sync.md, "Story: Share a project between computers"
+  if (params.has("sharing")) {
+    try {
+      const initial = await sharingProjects();
+      if (runtime !== latest) return runtime.dispose();
+      document.title = "Share projects · AutoGTM";
+      root.render(<StrictMode><ProjectSharing initial={initial} /></StrictMode>);
+    } catch {
+      root.render(<main role="alert" className="p-6">Could not read the shared projects. <a href="?hq" className="underline">Open HQ</a></main>);
+    }
+    const previous = showing;
+    showing = runtime;
+    return previous?.dispose();
+  }
   const hq = params.get("hq");
   if (hq === null) {
     try {

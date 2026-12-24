@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Providers } from "@alchemy.run/cloudflare/Providers";
+import * as D1 from "@alchemy.run/cloudflare/D1";
+import { providers } from "@alchemy.run/cloudflare/Providers";
 import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
 import type { State } from "alchemy/State/State";
@@ -11,11 +12,11 @@ import {
   resolveAlchemyStateLayer,
   resolveStage,
   verifyDeploymentEndpoints,
-  workerOnlyProviders,
 } from "vibestack/alchemy";
 
 const appDir = path.resolve(import.meta.dirname, "apps/app");
 const distDir = path.join(appDir, "dist");
+const workerDir = path.join(appDir, "worker");
 
 const VerifyApp = Alchemy.Action(
   "VerifyApp",
@@ -24,16 +25,14 @@ const VerifyApp = Alchemy.Action(
       if (!input.url) throw new Error("Deployed worker did not return a URL");
       return verifyDeploymentEndpoints(
         input.url,
-        [{ path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] }],
+        [
+          { path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] },
+          { path: "/api/sync/" + "0".repeat(32), expectedStatus: 404, expectedHeaders: { "autogtm-sync": "1" } },
+        ],
         { assetHash: input.assetHash },
       );
     }),
 );
-
-const providers = await workerOnlyProviders<Providers>({
-  from: import.meta.url,
-  includeCommands: true,
-});
 
 const state = await resolveAlchemyStateLayer<State>({
   from: import.meta.url,
@@ -43,7 +42,7 @@ const state = await resolveAlchemyStateLayer<State>({
 export default Alchemy.Stack(
   "VibestackApp",
   {
-    providers,
+    providers: providers(),
     state,
   },
   Effect.gen(function* () {
@@ -56,15 +55,22 @@ export default Alchemy.Stack(
       productionDomains: process.env.APP_DOMAIN ? [process.env.APP_DOMAIN] : [],
     });
 
+    // spec/app/sync.md, "Story: Keep shared projects on a server"
+    const database = yield* D1.Database("Sync", { migrations: path.join(workerDir, "migrations") })
+      .pipe(Alchemy.RemovalPolicy.retain(stageTarget.kind === "production"));
+
     const usePrebuilt = !ctx.dev && process.env.VIBESTACK_PREBUILT === "1" && fs.existsSync(path.join(distDir, "index.html"));
 
     if (usePrebuilt) {
       const assets = hashAssetDirectory(distDir);
       const app = yield* Workers.Worker("App", {
+        main: path.join(workerDir, "sync.ts"),
+        env: { DB: database },
         assets: {
           directory: assets.directory,
           hash: assets.hash,
           notFoundHandling: "single-page-application",
+          runWorkerFirst: ["/api/*"],
         },
         workersDev: true,
         ...(customDomain ? { domain: customDomain } : {}),
@@ -76,7 +82,9 @@ export default Alchemy.Stack(
     const Website = yield* Effect.promise(() => import("@alchemy.run/cloudflare/Website"));
     const app = yield* Website.Vite("App", {
       rootDir: appDir,
-      assets: { notFoundHandling: "single-page-application" },
+      main: "worker/sync.ts",
+      env: { DB: database },
+      assets: { notFoundHandling: "single-page-application", runWorkerFirst: ["/api/*"] },
       workersDev: true,
       ...(customDomain ? { domain: customDomain } : {}),
     }).pipe(Alchemy.AdoptPolicy.adopt(true));

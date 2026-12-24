@@ -68,7 +68,7 @@ async function begin(db: Database, request: Request, now: number) {
 
 async function receive(db: Database, body: ReadableStream<Uint8Array>, upload: string, expected: number) {
   const reader = body.getReader();
-  let part = new Uint8Array(Math.min(PART, expected));
+  const part = new Uint8Array(Math.min(PART, expected));
   let used = 0, total = 0, count = 0;
   const flush = async () => {
     await db.prepare("INSERT INTO chunks(upload, part, data) VALUES(?, ?, ?)").bind(upload, count, part.slice(0, used).buffer).run();
@@ -93,7 +93,6 @@ async function receive(db: Database, body: ReadableStream<Uint8Array>, upload: s
     }
   }
   if (used) await flush();
-  part = new Uint8Array(0);
   return total === expected;
 }
 

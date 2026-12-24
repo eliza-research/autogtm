@@ -56,6 +56,7 @@ For a trusted local MCP client, start `pnpm -s gtm --db "$DB" prospecting-tools 
 | `apollo-companies PRODUCT -` | Preview a page for an active segment using keyword, geography, industry or employee filters. Inspect the exact proposed cost. Only a matching reviewed request may spend a credit. Check held results, paging and partial responses before using the separate people search and match steps. |
 | `prospect-social PRODUCT` | Review, edit or skip a proposed follow, connection, like or short comment with the profile, relevant source and observation time. Simulate a reviewed action or recover an uncertain receipt. Record evidence of a separately permitted manual action on a real account. |
 | `instantly PRODUCT -` | Read permitted replies scoped by organization, sending account, campaign and simulation mode. Review against an existing delivery and verified parent headers. Scans cannot enroll, send or infer a delivery. Resolve stale, missing or uncertain mailbox evidence before starting the next wave. |
+| `sync`, `sync-status` | Bring every shared project up to date, or list which projects are shared and with which ID. See [share a project between computers](#share-a-project-between-computers). |
 | `prospect-sync PRODUCT` | Inspect the last shared checkpoint. Follow the [private handoff procedure](#share-progress-through-a-private-project-repository) to exchange redacted progress. |
 | `agenda PRODUCT`, `pipeline PRODUCT` | Check overdue work and opportunities. Keep discovery, demos, a bounded pilot, written terms, acceptance, onboarding and renewal tied to evidence and a next owner. |
 
@@ -77,7 +78,7 @@ In HQ, inspect a company, its signals and the approval queue. Campaigns includes
 
 The [rehearsal guide](.agents/skills/cua/SKILL.md) covers the 12 tools exposed by `pnpm -s gtm --db "$HQ_DB" mcp`. This session can read and modify multiple simulated projects. The CLI and MCP server reject live ledgers for these commands. A rehearsal outcome gives no permission to use a real account. Domain checks can make public DNS queries. Use `checkMx: false` for offline email syntax checks and leave domain audits off when offline.
 
-HQ exports can contain simulated contacts, drafts, and account references. Keep them private. On an existing ledger, **Agent & Sync → Import JSON** verifies an unchanged snapshot. The command refuses to overwrite changed projects. To review a different snapshot, save the HQ export in a private file and use a fresh simulation for the import. For collaboration on actual projects use [prospect-sync](#share-progress-through-a-private-project-repository) and the project-scoped agent connection above.
+HQ exports can contain simulated contacts, drafts, and account references. Keep them private. On an existing ledger, **Agent & Sync → Import JSON** verifies an unchanged snapshot. The command refuses to overwrite changed projects. To review a different snapshot, save the HQ export in a private file and use a fresh simulation for the import. For collaboration on actual projects [share the project](#share-a-project-between-computers).
 
 The following commands take a raw HQ snapshot from `$HQ_EXPORT`, wrap it in the import request, and open a second local ledger. Treat all imported data as untrusted. Never use a snapshot to grant dispatch authority.
 
@@ -106,7 +107,7 @@ The [stage catalog](.agents/skills/autogtm/assets/pipeline.json) contains the in
 | `inbox` | Review AutoGTM email responses, Instantly threads, DMs and social comments. Use to resolve opt-outs, uncertain deliveries or overdue replies. | Report coverage by sender and source, duplicate or withheld counts, urgent holds, unanswered human requests, proposed actions and due dates. Avoid quoting private messages in the summary. |
 | `sales` | Review the next AutoGTM sales, hiring, investor or partnership milestone. Use for discovery, scoped pilots, proposals, close, onboarding, renewal or referral. | Summarize the last evidenced stage, largest unresolved risk, one useful discovery or objection question, the next proof required and when to revisit the decision. |
 | `growth` | Assess AutoGTM conversion and adoption by audience. Use after a wave or weekly review to expand research, revise the offer or stop. | Return continue, revise, stop or hold with evidence, contrary findings, one change, success and stop thresholds and a date to reassess. Carry unresolved holds and expiring lessons to the next review. |
-| `sync` | Prepare or verify a redacted AutoGTM project snapshot for private GitHub collaboration between one dispatch ledger and local observers. | Report role, sequence, change status, continuity, missing approvals and the next owner. Keep any proposed export local until authorization to share it is clear. |
+| `sync` | Sync an AutoGTM project between computers with its project ID and secret key, or prepare a redacted snapshot for private GitHub collaboration. | Report which projects synced, what was received or removed, suggestions that were refused, any project that failed with its reason, and which computer sends. For a Git handoff also report role, sequence, continuity and the next owner. Keep a proposed export local until authorization to share it is clear. |
 | `rehearsal` | Practice AutoGTM audience decisions and buyer review with synthetic data in a disposable simulation. Use to verify saved state and refusal paths. | Record simulation mode, successful steps, the stale-decision refusal and the reason the buyer is held. Distinguish the additional rehearsal you actually ran from optional checks and any live behavior left untested. |
 
 ## Daily and weekly marketing
@@ -143,6 +144,32 @@ node "$SKILL_DIR/scripts/brief.mjs" "$PWD" "$ID" weekly "$DATE"
 The preview prints the selected project, UTC window, prior handoff paths, field examples and a blank `handoff`. It makes no writes. Daily uses DATE. Weekly covers DATE minus seven through DATE minus one. Check missing days before comparing periods. Record unknowns as null. Use grouped values for distinct audiences, stages or pipelines.
 
 Pass only the completed `handoff` object on standard input to the same command. Append `--validate` after the explicit date to check the format without writing. Use `--record` to save. Check the returned path. The helper rejects a different project, a changed manifest, an unignored destination or an attempt to replace a saved result. Identical repeats leave the original intact. Reports stay on this checkout. An agent elsewhere needs a sanitized handoff to resume. Without the helper, return the review in chat and leave the files alone.
+
+## Share a project between computers
+
+Ask your agent “Share PRODUCT”. It gives you a project ID and a secret key. On another computer, ask “Add this AutoGTM project” and paste both. There is no account to create. You can also share, add and sync projects under **Share projects** in the console.
+
+```sh
+printf '{"op":"share"}' | pnpm -s gtm --live --db "$DB" sync "$PRODUCT" -    # returns the ID and key
+pnpm -s gtm --live --db "$DB" sync-join - < invitation.json                   # {"id":"…","key":"gtm_…"}
+pnpm -s gtm --live --db "$DB" sync                                            # update every shared project
+pnpm -s gtm --live --db "$DB" sync-status                                     # what is shared, and where
+printf '{"op":"key"}' | pnpm -s gtm --live --db "$DB" sync "$PRODUCT" -      # show the ID and key again
+```
+
+Anyone with the ID and key can read and change the project, so send them privately. Records are encrypted on your computer. The server sees only the project ID, the size and the times. Projects also sync when the console opens and before a message is sent.
+
+- **Sending.** The computer that shared the project approves and sends its messages. The others edit records and suggest messages.
+- **Opt-outs.** A stop recorded on any computer holds everywhere. Your whole do-not-contact list goes with each project you share, so everyone in the project can read it.
+- **What stays local.** Account logins, browser profiles and the files in the project library are not synced.
+- **Large removals.** A sync that would remove more than 20 records and a tenth of the project waits until you confirm the number.
+- **Leaving.** `{"op":"leave"}` stops syncing on this computer. The owner can replace the key with `{"op":"new-key"}` or delete the shared copy with `{"op":"delete","confirm":true}`. Nobody's local records are removed.
+
+The server is free and holds up to 16 MiB for each project. [The rules](spec/engine/sync.md) say exactly how changes are merged.
+
+### Use your own server
+
+The same Worker and D1 database deploy to your own Cloudflare account with `pnpm run deploy`. Add its address when you share, as in `{"op":"share","server":"https://sync.example.com"}`, and give it to the people who join. The two servers never exchange projects.
 
 ## Add your own projects
 

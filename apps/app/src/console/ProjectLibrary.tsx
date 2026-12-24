@@ -182,6 +182,7 @@ export function ProjectLibrary({ projects, selected, initial }: {
             className="rounded-md px-2 py-1 text-sm hover:bg-muted aria-current:bg-secondary aria-current:font-semibold">{p.name}</a>
         )) : null}
         <span className="ml-auto rounded-full bg-ok-wash px-3 py-1 text-xs font-medium">Local · Read only</span>
+        <a className={control} href="?sharing">Share projects</a>
         <a className={control} href={"?hq=" + encodeURIComponent(selected?.product ?? "")} {...binding}>Open HQ</a>
       </header>
       {selected && initial ? <Browser key={selected.product} project={selected} initial={initial} /> : <Portfolio projects={projects} />}

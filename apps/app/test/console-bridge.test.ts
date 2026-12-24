@@ -739,4 +739,50 @@ describe("Local ledger API bridge", () => {
     expect(await post("prospecting", "x".repeat(70 * 1024))).toBe(413);
     for (const op of ["rehearse", "record", "recover", "abandon"]) expect(await post("prospect-social", op)).toBe(400);
   });
+
+  // spec/engine/sync.md, "Story: Share a project between computers"
+  it("shares a project, shows its key only when asked, and adds it to another ledger", async () => {
+    const root = mkdtempSync(join(tmpdir(), "autogtm-sharing-"));
+    vi.stubEnv("AUTOGTM_HOME", root);
+    const module = (await import(new URL("../../../packages/engine/test/sync-server.vibe", import.meta.url).href)) as {
+      startSyncServer: () => Promise<{ origin: string; close: () => Promise<void> }>;
+    };
+    const cloud = await module.startSyncServer();
+    const cache = sharedNodeCompileCacheDir();
+    const [here, there] = [join(root, "here.sqlite"), join(root, "there.sqlite")];
+    await seedLedger(here, cache, `
+      const w = new Workspace(process.argv[1], true);
+      w.create({ brief: { id: "field-notes", name: "Field Notes", url: "https://notes.example/", description: "A shared notebook",
+        audience: "Editors", markets: ["West"], goals: ["Book a pilot"], channels: ["email"] } });
+      w.close();
+    `);
+    await seedLedger(there, cache, "new Workspace(process.argv[1], true).close();");
+    const consoles = await Promise.all([here, there].map(path => startConsoleBridgeServer({ dbPath: path, port: 0 })));
+    onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await Promise.all(consoles.map(item => item.close()));
+      await cloud.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    const [first, second] = consoles.map(item => item.origin + "/api/console/sharing");
+    const post = async (url: string, body: object, origin = new URL(url).origin) => {
+      const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: JSON.stringify(body) });
+      return { status: response.status, body: (await response.json()) as Record<string, string> };
+    };
+    const list = async (url: string): Promise<unknown> => (await fetch(url)).json();
+
+    expect(await list(first)).toEqual({ projects: [{ productId: "field-notes", name: "Field Notes", shared: false }] });
+    expect((await post(first, { op: "share", productId: "field-notes", server: cloud.origin }, "http://127.0.0.1:7")).status).toBe(403);
+    expect((await post(first, { op: "delete", productId: "field-notes" })).status).toBe(400);
+    expect((await post(first, { op: "share", productId: "field-notes", server: cloud.origin })).status).toBe(200);
+    expect(await list(first)).toMatchObject({ projects: [{ shared: true, key: "hidden", sends: true }] });
+    const { id, key } = (await post(first, { op: "key", productId: "field-notes" })).body;
+    expect(key).toMatch(/^gtm_[a-f0-9]{64}$/u);
+
+    expect((await post(second, { op: "join", id, key: "gtm_short" })).status).toBe(400);
+    expect(await list(second)).toEqual({ projects: [] });
+    expect(await post(second, { op: "join", id, key, server: cloud.origin })).toMatchObject({ status: 200, body: { productId: "field-notes" } });
+    expect(await list(second)).toMatchObject({ projects: [{ name: "Field Notes", shared: true, key: "hidden", sends: false }] });
+    expect(await post(first, { op: "sync", productId: "field-notes" })).toMatchObject({ status: 200, body: { synced: true } });
+  }, 120_000);
 });

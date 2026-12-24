@@ -1,0 +1,246 @@
+// spec/engine/sync.md, "Story: Share a project between computers"
+module t {
+  import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+  import { tmpdir } from "node:os";
+  import { join } from "node:path";
+  import { expect, onTestFinished, test, vi } from "vitest";
+  import { joinProject, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from "../src/cloud-sync.vibe";
+  import { kindOf, mergeCopies, mergeValue, type Row } from "../src/cloud-records.vibe";
+  import { isSuppressed } from "../src/contacts.vibe";
+  import { reserve } from "../src/dispatch.vibe";
+  import { Workspace } from "../src/engine.vibe";
+  import { prospecting } from "../src/prospecting.vibe";
+  import { startSyncServer } from "./sync-server.vibe";
+
+  const start = Date.parse("2026-01-05T12:00:00Z");
+  const brief = {
+    id: "shared-lab", name: "Shared Studio", url: "https://shared.example/", description: "A shared offer",
+    audience: "Studio operators", markets: ["West"], goals: ["Book a pilot"], channels: ["email"],
+  };
+  const person = (id: string, email: string) => ({
+    id, name: "Contact " + id, role: "buyer", company: "Example Employer", segment: "studios",
+    profiles: { email }, sources: ["https://employer.example/about"], timeZone: "UTC", basis: "consent", permission: "Requested a demo",
+    minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true },
+  });
+  const message = (id: string, contactId: string) => ({
+    id, accountId: "desk", channel: "email", kind: "message", campaign: "demo", contactId, subject: "Requested demo",
+    source: brief.url, body: "The demo you asked for.\n1 Example Street\nReply STOP to opt out.",
+  });
+
+  interface Machine { w: Workspace; home: string; on: <T>(run: (w: Workspace) => T) => T }
+  function machine(root: string, name: string, clock = true): Machine {
+    const home = join(root, name);
+    const w = new Workspace(join(home, "simulation.sqlite"));
+    if (clock) w.startClock(start);
+    return { w, home, on(run) {
+      vi.stubEnv("AUTOGTM_HOME", home);
+      return run(w);
+    } };
+  }
+
+  async function setting() {
+    const root = mkdtempSync(join(tmpdir(), "autogtm-sync-"));
+    const server = await startSyncServer();
+    const [office, laptop] = [machine(root, "office"), machine(root, "laptop")];
+    onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      office.w.close();
+      laptop.w.close();
+      await server.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    office.w.create({ brief });
+    office.w.run(brief.id, "account", { id: "desk", channel: "email", sender: "team@shared.example", dailyCap: 4, warmupDay: 10, risk: 0,
+      suspended: false, linkFree: true, postalAddress: "1 Example Street" });
+    office.w.run(brief.id, "contact", person("ada", "ada@employer.example"));
+    return { server, office, laptop, root };
+  }
+
+  async function sharedSetting() {
+    const all = await setting();
+    const { office, laptop, server } = all;
+    await office.on(w => syncCommand(w, brief.id, { op: "share", server: server.origin }));
+    const invited = office.on(w => syncStatus(w, brief.id, true));
+    if (!invited.shared) throw new Error("Expected a shared project");
+    const code = { id: invited.id, key: invited.key, server: server.origin };
+    await laptop.on(w => joinProject(w, code));
+    return { ...all, code };
+  }
+
+  // spec/engine/sync.md, "Anyone with the project ID and secret key can join"
+  // spec/engine/sync.md, "The server never sees the project"
+  test("a second computer joins with the project ID and secret key, and the server holds only encrypted bytes", async () => {
+    const { server, office, laptop, root } = await setting();
+    const other = machine(root, "other");
+    onTestFinished(() => { other.w.close(); });
+    expect(office.on(w => syncStatus(w, brief.id))).toEqual({ productId: brief.id, shared: false });
+    await expect(office.on(w => syncCommand(w, brief.id, { op: "share", server: "http://sync.example" }))).rejects.toThrow("HTTPS");
+    const invited = await office.on(w => syncCommand(w, brief.id, { op: "share", server: server.origin }));
+    expect(invited).toMatchObject({ shared: true, sends: true, owner: true, server: server.origin });
+    const code = "key" in invited ? { id: invited.id, key: invited.key, server: server.origin } : undefined;
+    if (!code) throw new Error("Expected a key");
+    expect(office.on(w => syncStatus(w, brief.id))).toMatchObject({ key: "hidden" });
+    const file = join(office.home, "shared", code.id + ".json");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const stored = Buffer.concat(server.db.prepare("SELECT data FROM chunks ORDER BY part").all().map(item => Buffer.from(item.data as Uint8Array)));
+    expect(stored.length).toBeGreaterThan(200);
+    expect(stored.toString("latin1")).not.toMatch(/ada@|Shared Studio|shared-lab/u);
+    expect(JSON.stringify(server.db.prepare("SELECT * FROM projects").all())).not.toContain(code.key.slice(4));
+    await expect(laptop.on(w => joinProject(w, { ...code, key: "gtm_" + "0".repeat(64) }))).rejects.toThrow("No shared project matches");
+    await expect(laptop.on(w => joinProject(w, { ...code, id: "0".repeat(32) }))).rejects.toThrow("No shared project matches");
+    expect(await laptop.on(w => joinProject(w, code))).toMatchObject({ productId: brief.id, joined: true, sends: false, owner: false });
+    expect(laptop.w.tables(brief.id).contacts.get("ada").name).toBe("Contact ada");
+    expect(laptop.w.store.verify().count).toBeGreaterThan(0);
+    other.w.create({ brief });
+    await expect(other.on(w => joinProject(w, code))).rejects.toThrow("already on this computer");
+    expect(other.w.tables(brief.id).contacts.list()).toEqual([]);
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("changes from both computers meet, the same field keeps the sending copy, and a repeat changes nothing", async () => {
+    const { office, laptop } = await sharedSetting();
+    const change = (m: Machine, value: object) => prospecting(m.w, brief.id, { reviewer: "sam", revision: prospecting(m.w, brief.id).revision, ...value });
+    office.w.run(brief.id, "contact", person("grace", "grace@employer.example"));
+    laptop.w.run(brief.id, "contact", person("linus", "linus@employer.example"));
+    change(laptop, { op: "followup", contactId: "ada", owner: "sam", due: "2026-01-09", next: "Send the outline", status: "open" });
+    expect(() => change(laptop, { op: "segment", id: "studios", name: "Studios", problem: "Double bookings", roles: ["Director"],
+      pitch: "Plan one calendar.", ask: "Review it.", evidence: "Interviews" })).toThrow("changes its segments");
+    await laptop.on(w => syncProject(w, brief.id));
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ synced: true, sent: true, removed: 0 });
+    await laptop.on(w => syncProject(w, brief.id));
+    for (const { w } of [office, laptop]) {
+      expect(w.tables(brief.id).contacts.list().map(row => row.id).sort()).toEqual(["ada", "grace", "linus"]);
+      expect(w.tables(brief.id).prospectFollowups.get("ada").next).toBe("Send the outline");
+    }
+    change(office, { op: "followup", contactId: "ada", owner: "sam", due: "2026-01-09", next: "Office wording", status: "open" });
+    change(laptop, { op: "followup", contactId: "ada", owner: "sam", due: "2026-01-12", next: "Laptop wording", status: "open" });
+    await laptop.on(w => syncProject(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    for (const { w } of [office, laptop]) {
+      expect(w.tables(brief.id).prospectFollowups.get("ada")).toMatchObject({ due: "2026-01-12", next: "Office wording" });
+    }
+    expect(await office.on(w => syncAll(w))).toMatchObject({ projects: [{ received: 0, removed: 0, sent: false }], notShared: [] });
+    expect(await laptop.on(w => syncProject(w, brief.id))).toMatchObject({ received: 0, removed: 0, sent: false });
+  });
+
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("a person forgotten on one computer is forgotten and opted out on the other", async () => {
+    const { office, laptop } = await sharedSetting();
+    laptop.w.run(brief.id, "forget", { id: "ada" });
+    await laptop.on(w => syncProject(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    expect(office.w.tables(brief.id).contacts.find("ada")).toBeUndefined();
+    expect(isSuppressed(office.w.tables(brief.id), { email: "ada@employer.example" })).toBe(true);
+    await laptop.on(w => syncProject(w, brief.id));
+    expect(laptop.w.tables(brief.id).contacts.find("ada")).toBeUndefined();
+    laptop.w.run(brief.id, "pause", { reason: "Hold everything" });
+    await laptop.on(w => syncProject(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    expect(office.w.tables(brief.id).products.get(brief.id).paused).toBe(true);
+    office.w.run(brief.id, "resume", { reason: "Checked" });
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    for (const { w } of [office, laptop]) expect(w.tables(brief.id).products.get(brief.id).paused).toBe(false);
+  });
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  test("a joined copy suggests a draft, and only the sending copy approves and sends it after a fresh sync", async () => {
+    const { office, laptop } = await sharedSetting();
+    const { fingerprint } = laptop.w.run(brief.id, "draft", message("invite", "ada")) as { fingerprint: string };
+    const decision = { id: "invite", fingerprint, reviewer: "sam" };
+    expect(() => laptop.w.run(brief.id, "approve", decision)).toThrow("approves its messages");
+    expect(() => laptop.w.run(brief.id, "limits", laptop.w.tables(brief.id).products.get(brief.id).limits)).toThrow("changes its brief");
+    expect(() => laptop.w.run(brief.id, "account", { id: "mine", channel: "email", sender: "me@shared.example", dailyCap: 4, warmupDay: 10, risk: 0,
+      suspended: false, linkFree: true })).toThrow("dispatch ledger");
+    await laptop.on(w => syncProject(w, brief.id));
+    expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ received: 1 });
+    const tables = office.w.tables(brief.id);
+    const suggested = tables.actions.get("invite");
+    expect(suggested).toMatchObject({ state: { phase: "Draft" }, packet: { sender: "team@shared.example" } });
+    office.w.run(brief.id, "approve", { ...decision, fingerprint: suggested.fingerprint });
+    office.w.run(brief.id, "advance", { milliseconds: 600_001 });
+    const send = () => office.w.store.transaction(() => reserve(tables, brief.id, "invite", office.w.now(), suggested.fingerprint));
+    expect(send).toThrow("Sync this project before sending");
+    await office.on(w => syncBeforeSending(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    const theirs = laptop.w.tables(brief.id);
+    expect(theirs.actions.get("invite").state.phase).toBe("Approved");
+    expect(() => laptop.w.store.transaction(() => reserve(theirs, brief.id, "invite", laptop.w.now(), suggested.fingerprint))).toThrow("sends its messages");
+    expect(send().state.phase).toBe("Reserved");
+  });
+
+  // spec/engine/sync.md, "A large removal waits for the operator"
+  test("a sync that would remove many records waits for the exact number", async () => {
+    const { office, laptop } = await sharedSetting();
+    for (let index = 0; index < 24; index++) {
+      office.w.store.transaction(() => office.w.tables(brief.id).prospectCompanies.put("firm" + String(index) + ".example", {
+        domain: "firm" + String(index) + ".example", name: "Firm " + String(index), segment: "studios", status: "prospect", value: 50, urgency: 50,
+        evidence: "List", reviewer: "sam", at: start }, start, "test company"));
+    }
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    for (const { domain } of laptop.w.tables(brief.id).prospectCompanies.list()) {
+      laptop.w.store.transaction(() => { laptop.w.tables(brief.id).prospectCompanies.erase(domain, start); });
+    }
+    await laptop.on(w => syncProject(w, brief.id));
+    await expect(office.on(w => syncProject(w, brief.id))).rejects.toThrow("would remove 24 of");
+    expect(office.w.tables(brief.id).prospectCompanies.list()).toHaveLength(24);
+    await office.on(w => syncCommand(w, brief.id, { op: "sync", removals: 24 }));
+    expect(office.w.tables(brief.id).prospectCompanies.list()).toEqual([]);
+  });
+
+  // spec/engine/sync.md, "Only the owner can change the key or delete the shared copy"
+  test("a new key locks out the old one, a member cannot delete, and deleting leaves both records", async () => {
+    const { office, laptop, server, code } = await sharedSetting();
+    await expect(laptop.on(w => syncCommand(w, brief.id, { op: "delete", confirm: true }))).rejects.toThrow("Only the computer that shared");
+    await expect(laptop.on(w => syncCommand(w, brief.id, { op: "new-key" }))).rejects.toThrow("Only the computer that shared");
+    const renewed = await office.on(w => syncCommand(w, brief.id, { op: "new-key" }));
+    if (!("key" in renewed)) throw new Error("Expected a key");
+    expect(renewed.key).not.toBe(code.key);
+    await expect(laptop.on(w => syncProject(w, brief.id))).rejects.toThrow("no shared project for this ID and key");
+    expect(await laptop.on(w => joinProject(w, { ...code, key: renewed.key }))).toMatchObject({ joined: false, synced: true });
+    expect(await office.on(w => syncCommand(w, brief.id, { op: "delete", confirm: true }))).toMatchObject({ deleted: true });
+    expect(server.db.prepare("SELECT (SELECT count(*) FROM projects) + (SELECT count(*) FROM chunks) AS held").get()?.held).toBe(0);
+    await expect(laptop.on(w => syncProject(w, brief.id))).rejects.toThrow("no shared project");
+    await laptop.on(w => syncCommand(w, brief.id, { op: "leave" }));
+    expect(readdirSync(join(laptop.home, "shared"))).toEqual([]);
+    for (const { w } of [office, laptop]) expect(w.tables(brief.id).contacts.get("ada").company).toBe("Example Employer");
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  test("a merge keeps both sets of edits, unions lists, holds every stop and removes nothing without an agreed copy", () => {
+    const base = { name: "Firm", tags: ["a", "b"], data: { call_status: "ok", notes: ["one"] }, banned: false };
+    const sending = { ...base, name: "Firm Ltd", tags: ["b", "c"], data: { call_status: "ok", notes: ["one", "office"] } };
+    const other = { ...base, tags: ["a", "b", "d"], data: { call_status: "do_not_call", notes: ["one", "laptop"] }, banned: true };
+    expect(mergeValue("", base, sending, other)).toEqual({ name: "Firm Ltd", tags: ["b", "c", "d"],
+      data: { call_status: "do_not_call", notes: ["one", "office", "laptop"] }, banned: true });
+    expect(mergeValue("banned", true, false, true)).toBe(false);
+    expect(mergeValue("banned", true, true, false)).toBe(true);
+    const company = (key: string): Row => ["project", "prospect-company", key, { name: key }];
+    const later: Row = ["project", "future-record", "x", { a: 1 }];
+    expect(mergeCopies(true, [company("a"), company("b")], [company("a"), company("c")], [company("b"), company("d"), later]))
+      .toMatchObject({ removals: [company("a")], writes: [company("d")], upload: [company("c"), company("d"), later] });
+    expect(mergeCopies(true, [], [company("a")], [company("b")])).toMatchObject({ removals: [], writes: [company("b")] });
+    const stop = (value: Row[3]): Row => ["workspace", "suppression", "k", value];
+    expect(mergeCopies(false, [stop({ at: 1, reason: "stop" })], [stop({ at: 5, reason: "minor" })], [stop({ at: 1, reason: "stop", personalOnly: true })]).writes)
+      .toEqual([stop({ at: 1, reason: "minor" })]);
+  });
+
+  // spec/engine/sync.md, "The records of a project are shared and private machine state is not"
+  test("every record the engine keeps is classified, and secrets and machine state stay on the computer", () => {
+    const folder = new URL("../src/", import.meta.url);
+    const names = new Set(readdirSync(folder).filter(name => name.endsWith(".vibe")).flatMap(name => {
+      const source = readFileSync(new URL(name, folder), "utf8");
+      return [...source.matchAll(/collection\((?:"workspace"|[^"()]+(?:\([^()]*\))?[^"()]*),\s*"([a-z0-9-]+)"/gu),
+        ...(name === "gig-store.vibe" ? source.matchAll(/\bc\("([a-z0-9-]+)"/gu) : [])].map(match => match[1]);
+    }).filter(name => !name.endsWith("-")));
+    expect(names.size).toBeGreaterThan(150);
+    expect([...names].filter(name => kindOf("project", name) === "unknown" && kindOf("workspace", name) === "unknown")).toEqual([]);
+    for (const name of ["mode", "control", "mail-list", "unsubscribe-token", "device", "handset", "cua-run", "cloud-base", "cloud-link", "task"]) {
+      expect([kindOf("project", name), kindOf("workspace", name)]).toEqual(["kept", "kept"]);
+    }
+  });
+}

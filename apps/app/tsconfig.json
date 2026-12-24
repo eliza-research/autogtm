@@ -21,6 +21,7 @@
   "include": [
     "src",
     "server",
+    "worker",
     "test",
     "gen/*.ts",
     "gen/*.vibe",

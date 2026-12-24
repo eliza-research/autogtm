@@ -1,12 +1,14 @@
 import { Layer, ManagedRuntime } from "effect";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, onTestFinished } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { ready } from "../gen/app.react.ts";
 import { view } from "../src/browse.vibe";
 import { ConsoleRoot } from "../src/console/ConsoleRoot.tsx";
 import { ProjectLibrary } from "../src/console/ProjectLibrary.tsx";
+import { ProjectSharing } from "../src/console/ProjectSharing.tsx";
+import { type SharingProject } from "../src/console/sharing.ts";
 import { OperatorConsole } from "../src/console/OperatorConsole.tsx";
 import {
   type ConsoleBootstrap,
@@ -1016,4 +1018,61 @@ it("opens the local library by product and keeps the previous project out of its
     await expect.element(page.getByRole("link", { name: "All projects" })).toHaveAttribute("data-quint", "home");
     expect(container.textContent).not.toContain(item === projects[0] ? "press report" : "studio report");
   }
+});
+
+// spec/engine/sync.md, "Story: Share a project between computers"
+it("shares a project, keeps its key hidden until asked, and adds one from an ID and key", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  mounted.push({ container, root });
+  const story = 'spec/engine/sync.md, "Story: Share a project between computers"';
+  const key = "gtm_" + "a1".repeat(32);
+  const shared = { productId: "studio", name: "Studio", shared: true as const, id: "b2".repeat(16), key: "hidden", server: "https://autogtm.xyz",
+    sends: true, owner: true, syncedAt: Date.parse("2026-01-05T12:00:00Z") };
+  const local = { productId: "press", name: "Press", shared: false as const };
+  let projects: SharingProject[] = [shared, local];
+  const requests: unknown[] = [];
+  const answer = (value: unknown, status = 200) => Promise.resolve(Response.json(value, { status }));
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+    if (typeof init.body !== "string") return answer({ projects });
+    const body = JSON.parse(init.body) as { op: string; key?: string };
+    requests.push(body);
+    if (body.op === "key") return answer({ id: shared.id, key, server: shared.server });
+    if (body.op === "sync") return answer({ received: 0, removed: 0, sent: false });
+    if (body.op === "share") {
+      projects = [shared, { ...shared, ...local, shared: true }];
+      return answer({});
+    }
+    return body.key === key ? answer({ productId: "archive" }) : answer({ error: "No shared project matches this ID and key" }, 400);
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  root.render(<ProjectSharing initial={projects} />);
+
+  const studio = page.getByRole("region", { name: "Studio" });
+  await expect.element(studio.getByText("This computer sends the messages.")).toBeVisible();
+  expect(container.textContent).not.toContain(key);
+  const show = studio.getByRole("button", { name: "Show key" });
+  await expect.element(show).toHaveAttribute("data-story", story);
+  await expect.element(show).toHaveAttribute("data-quint", "shownKey");
+  await show.click();
+  await expect.element(studio.getByText(key)).toBeVisible();
+  await studio.getByRole("button", { name: "Hide key" }).click();
+  await expect.element(studio.getByText(key)).not.toBeInTheDocument();
+  await studio.getByRole("button", { name: "Sync now" }).click();
+  await expect.element(page.getByRole("status")).toHaveTextContent("Already up to date.");
+
+  const press = page.getByRole("region", { name: "Press" });
+  await press.getByRole("button", { name: "Share project" }).click();
+  await expect.element(press.getByRole("button", { name: "Show key" })).toBeVisible();
+
+  const add = page.getByRole("form", { name: "Add a shared project" });
+  await add.getByLabelText("Project ID").fill("c3".repeat(16));
+  await add.getByLabelText("Secret key").fill("gtm_" + "0".repeat(64));
+  await add.getByRole("button", { name: "Add project" }).click();
+  await expect.element(page.getByRole("alert")).toHaveTextContent("No shared project matches this ID and key");
+  await add.getByLabelText("Secret key").fill(key);
+  await add.getByRole("button", { name: "Add project" }).click();
+  await expect.element(page.getByRole("status")).toHaveTextContent("archive is on this computer and in step.");
+  expect(requests.at(-1)).toEqual({ op: "join", id: "c3".repeat(16), key });
 });

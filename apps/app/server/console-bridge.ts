@@ -56,6 +56,7 @@ import {
 } from "./hq-domains-meetings.ts";
 import { handleTriageGetRoute, handleTriagePostRoute } from "./hq-triage.ts";
 import { handleProjectLibraryGetRoute } from "./project-library.ts";
+import { hasSharedProjects, sharingOperation, sharingPath, sharingStatus } from "./project-sharing.ts";
 import {
   handleMetaGetRoute,
   handleMetaPostRoute,
@@ -1064,6 +1065,11 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
       return buildMutationResult(action, productId);
     });
 
+  // spec/engine/sync.md, "Story: Share a project between computers"
+  if (hasSharedProjects(dbPath)) {
+    void enqueueMutation(() => runEngine([...dbArgs(readWorkspaceMeta(dbPath).mode.simulated), "sync"])).catch(() => undefined);
+  }
+
   const handleGet = async (
     req: IncomingMessage,
     res: ServerResponse,
@@ -1072,6 +1078,10 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     const route = prospectPath.exec(pathname);
     if (route) {
       sendJson(res, 200, await prospectOperation(engineMainPath, metaContext, route));
+      return true;
+    }
+    if (pathname === sharingPath) {
+      sendJson(res, 200, await sharingStatus(metaContext, readWorkspaceMeta(dbPath).mode.simulated));
       return true;
     }
     if (
@@ -1126,6 +1136,11 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     const route = prospectPath.exec(pathname);
     if (route) {
       sendJson(res, 200, await enqueueMutation(() => prospectOperation(engineMainPath, metaContext, route, body)));
+      return true;
+    }
+    if (pathname === sharingPath) {
+      sendJson(res, 200, await sharingOperation(metaContext, readWorkspaceMeta(dbPath).mode.simulated, body,
+        (args, input) => runEngineOneShot(engineMainPath, args, input)));
       return true;
     }
     if (

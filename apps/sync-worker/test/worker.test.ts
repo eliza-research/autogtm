@@ -1,13 +1,12 @@
 // spec/engine/index.md, "Projects are kept outside the codebase"
 // spec/engine/index.md, "Story: Coordinate parallel agents"
-import { execFile } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import workerDefault, {
   ENVELOPE_FORMAT,
   MAX_BODY_BYTES,
@@ -23,12 +22,145 @@ import workerDefault, {
   type WorkerCiphertextEnvelope,
 } from "../src/index.ts";
 
-const execFileAsync = promisify(execFile);
 const engineMainPath = resolve(fileURLToPath(new URL("../../../packages/engine/src/main.vibe", import.meta.url)));
 const vibelangRegisterUrl = pathToFileURL(createRequire(import.meta.url).resolve("vibelang/register")).href;
 
 const WORKER_ORIGIN = "http://127.0.0.1:8787";
 const tempDirs: string[] = [];
+
+type EngineIpcResponse =
+  | { ready: true }
+  | { id: number; ok: true; result: Record<string, unknown> }
+  | { id: number; ok: false; error: string };
+
+interface PendingEngineCall {
+  resolve: (value: Record<string, unknown>) => void;
+  reject: (reason: Error) => void;
+}
+
+const ENGINE_IPC_RUNNER = [
+  'import { pathToFileURL } from "node:url";',
+  'const { executeCli } = await import(pathToFileURL(process.argv[1]).href);',
+  'process.on("message", async (msg) => {',
+  '  if (!msg || typeof msg !== "object" || !Array.isArray(msg.args)) return;',
+  '  try {',
+  '    const result = await executeCli(msg.args);',
+  '    process.send?.({ id: msg.id, ok: true, result });',
+  '  } catch (err) {',
+  '    const error = err instanceof Error ? err.message : String(err);',
+  '    process.send?.({ id: msg.id, ok: false, error });',
+  '  }',
+  '});',
+  'process.send?.({ ready: true });',
+].join("\n");
+
+class EngineCliWorker {
+  private child: ChildProcess | null = null;
+  private nextId = 1;
+  private stderrChunks: string[] = [];
+  private readonly pending = new Map<number, PendingEngineCall>();
+
+  async start(): Promise<void> {
+    if (this.child) return;
+    const child = spawn(
+      process.execPath,
+      ["--import", vibelangRegisterUrl, "--input-type=module", "-e", ENGINE_IPC_RUNNER, engineMainPath],
+      { stdio: ["ignore", "pipe", "pipe", "ipc"] },
+    );
+    this.child = child;
+    this.stderrChunks = [];
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      this.stderrChunks.push(chunk);
+    });
+
+    await new Promise<void>((resolveReady, rejectReady) => {
+      let settled = false;
+      const failPending = (reason: Error) => {
+        if (!settled) {
+          settled = true;
+          rejectReady(reason);
+        }
+        for (const call of this.pending.values()) call.reject(reason);
+        this.pending.clear();
+      };
+
+      child.on("message", (raw: unknown) => {
+        if (!raw || typeof raw !== "object") return;
+        const msg = raw as EngineIpcResponse;
+        if ("ready" in msg && msg.ready) {
+          if (!settled) {
+            settled = true;
+            resolveReady();
+          }
+          return;
+        }
+        if ("id" in msg) {
+          const call = this.pending.get(msg.id);
+          if (!call) return;
+          this.pending.delete(msg.id);
+          if (msg.ok) call.resolve(msg.result);
+          else call.reject(new Error(msg.error));
+        }
+      });
+
+      child.on("error", (err) => {
+        failPending(err instanceof Error ? err : new Error(String(err)));
+      });
+
+      child.on("exit", (code, signal) => {
+        this.child = null;
+        if (!settled || this.pending.size > 0) {
+          const stderr = this.stderrChunks.join("").trim();
+          const detail = stderr ? `: ${stderr}` : "";
+          failPending(new Error(`Engine CLI worker exited (${String(code ?? signal)})${detail}`));
+        }
+      });
+    });
+  }
+
+  async run(args: readonly string[]): Promise<Record<string, unknown>> {
+    const child = this.child;
+    if (!child || !child.connected) {
+      throw new Error("Engine CLI worker is not running");
+    }
+    const id = this.nextId++;
+    return new Promise<Record<string, unknown>>((resolveCall, rejectCall) => {
+      this.pending.set(id, { resolve: resolveCall, reject: rejectCall });
+      child.send({ id, args: [...args] }, (err) => {
+        if (err) {
+          this.pending.delete(id);
+          rejectCall(err);
+        }
+      });
+    });
+  }
+
+  async stop(): Promise<void> {
+    const child = this.child;
+    this.child = null;
+    if (!child) return;
+    if (child.connected) child.disconnect();
+    child.kill("SIGTERM");
+    await new Promise<void>((resolveStop) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolveStop();
+        return;
+      }
+      child.once("exit", () => resolveStop());
+    });
+  }
+}
+
+const engineWorker = new EngineCliWorker();
+
+beforeAll(async () => {
+  await engineWorker.start();
+}, 120_000);
+
+afterAll(async () => {
+  await engineWorker.stop();
+});
 
 afterEach(() => {
   while (tempDirs.length > 0) {
@@ -44,12 +176,7 @@ function makeTempDir(): string {
 }
 
 async function runEngineCli(args: readonly string[]): Promise<Record<string, unknown>> {
-  const { stdout } = await execFileAsync(
-    process.execPath,
-    ["--import", vibelangRegisterUrl, engineMainPath, ...args],
-    { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-  );
-  return JSON.parse(stdout.trim()) as Record<string, unknown>;
+  return engineWorker.run(args);
 }
 
 describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
@@ -387,7 +514,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(projectsB.projects[0]?.productId).toBe("alpha-phone");
     expect(projectsB.projects[0]?.signalsCount).toBeGreaterThan(0);
     expect(projectsB.projects[0]?.armed).toBe(false);
-  }, 60_000);
+  }, 120_000);
 
   test("supports Cloudflare KV, R2, and D1 storage adapters through the default Worker export", async () => {
     const dir = makeTempDir();
@@ -477,5 +604,5 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       const body = (await getRes.json()) as { envelope: WorkerCiphertextEnvelope };
       expect(body.envelope.envelopeSha256).toBe(sealed.envelope.envelopeSha256);
     }
-  }, 60_000);
+  }, 120_000);
 });

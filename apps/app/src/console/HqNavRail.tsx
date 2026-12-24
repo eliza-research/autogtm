@@ -13,6 +13,7 @@ export interface HqNavRailProps {
   selectedProjectName: string;
   selection: NavSelection;
   channelCounts: Readonly<Record<ChannelKey, number>>;
+  todayCount?: number;
   triageNeedsReplyCount: number;
   peopleCount: number;
   boardCount?: number;
@@ -102,6 +103,14 @@ function NavIcon({ kind }: { kind: string }) {
       </svg>
     );
   }
+  if (kind === "today") {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={base}>
+        <circle cx="8" cy="8" r="2.6" />
+        <path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" />
+      </svg>
+    );
+  }
   if (kind === "triage") {
     return (
       <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" className={base}>
@@ -156,6 +165,7 @@ export function HqNavRail({
   selectedProjectName,
   selection,
   channelCounts,
+  todayCount,
   triageNeedsReplyCount,
   peopleCount,
   boardCount,
@@ -181,6 +191,7 @@ export function HqNavRail({
   );
 
   const workspaceItems: ReadonlyArray<{ key: WorkspaceSection; label: string; count?: number }> = [
+    { key: "today", label: "Today", ...(todayCount !== undefined ? { count: todayCount } : {}) },
     { key: "triage", label: "Replies & Triage", count: triageNeedsReplyCount },
     { key: "people", label: "People", count: peopleCount },
     { key: "board", label: "Board", ...(boardCount !== undefined ? { count: boardCount } : {}) },

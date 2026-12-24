@@ -495,7 +495,10 @@ module t {
         "We received many strong applications and can't move forward with everyone. This time we've gone in another direction.",
         "Without an active security clearance, we are unable to move forward with your application.",
         "Without the required licence, we can't move forward with your application.",
-        "There was no response to our last email, which means we have decided to move forward with other candidates."]) {
+        "There was no response to our last email, which means we have decided to move forward with other candidates.",
+        "Your application has been unsuccessful.", "On this occasion your application for the Writer role was unsuccessful.",
+        "We are no longer considering your application.", "You were not successful in the screening round.",
+        "We will not be moving forward with your interview on Friday because we have chosen another candidate."]) {
         expect(await call({ op: "mail", messages: [{ from, subject, body: thanks + body }] }))
           .toEqual({ op: "mail", messages: [{ kind: "rejection", matched: "a", score: 6, stage: "ByOwner" }] });
       }
@@ -533,7 +536,10 @@ module t {
         "Your data will be deleted 12 months after your application is no longer being considered.",
         "We will delete your data six months after you are no longer under consideration.",
         "Your application was not successfully submitted. Please try again.", "Your application has not been successfully received.",
-        "Applications received after the deadline are no longer considered."]) {
+        "Applications received after the deadline are no longer considered.",
+        "You have not chosen a time slot.", "Your application was not successful in submitting, please retry.",
+        "Submission of your cover letter was unsuccessful. Please try again.",
+        "Where you have not heard from us within four weeks, your application has been unsuccessful."]) {
         expect(await call({ op: "mail", messages: [{ from, subject, body: thanks + body }] }))
           .toEqual({ op: "mail", messages: [{ kind: "confirmation", matched: "a", score: 6, stage: "Confirmed" }] });
       }
@@ -541,6 +547,34 @@ module t {
         .toMatchObject({ messages: [{ kind: "interview", matched: "a" }] });
       expect(await call({ op: "mail", messages: [{ from, subject, body: "Your Writer interview at Acme: we cannot proceed with the call on Monday. Is Tuesday free?" }] }))
         .toMatchObject({ messages: [{ kind: "interview", matched: "a" }] });
+      for (const [kind, body] of [
+        ["interview", "You have not selected a time for your interview."],
+        ["interview", "Unfortunately the interview must move to Friday."],
+        ["interview", "Unfortunately I am out sick, can we move forward with the interview on Monday?"],
+        ["interview", "Unfortunately, your interview on Friday needs to be rescheduled. Are you free on Monday?"],
+        ["interview", "Your previous application was unsuccessful, but we would like to interview you for a new role."],
+        ["interview", "Unfortunately, our recruiter cannot make Thursday. Can we move the interview to Friday?"],
+        ["interview", "We won\u2019t be moving forward with interviews until the new year. I will send you some dates then."],
+        ["interview", "Your application for travel funding was unsuccessful. Your interview on Friday goes ahead as planned."],
+        ["interview", "As you asked, we are no longer considering you for the Leeds office. Your interview stays on Monday."],
+        ["other", "Unfortunately we are not able to meet on Friday, does Tuesday work?"],
+        ["other", "Unfortunately we could not open your file. Please send it again."],
+        ["other", "Unfortunately your CV upload was unsuccessful. Please upload it again."],
+        ["other", "We cannot move forward without a completed form."],
+        ["rejection", "Unfortunately, we won't be making you an offer. Please send your travel receipts to us."],
+        ["rejection", "Thank you for your patience while we rescheduled your interview. Unfortunately, the answer is no."],
+        ["rejection", "Unfortunately, although your interview was moved to Monday, we are unable to offer you the role."],
+        ["rejection", "Unfortunately your interview has been moved off the calendar. We have hired someone else."],
+        ["rejection", "We will not be moving forward with your application without sponsorship."],
+        ["rejection", "Thank you for sending your CV, but unfortunately you have been unsuccessful on this occasion."],
+        ["rejection", "Unfortunately, we couldn't find the required experience in your CV."],
+        ["rejection", "We are unable to move forward with your interview on this occasion."],
+        ["rejection", "Unfortunately, we are out of budget for this role until next year."],
+        ["rejection", "We are sorry that you were not successful in joining our graduate scheme this year."],
+        ["rejection", "Your application has been unsuccessful, and we wish you luck."],
+      ] as const) {
+        expect(await call({ op: "mail", messages: [{ from, subject, body: "Acme, Writer role. " + body }] })).toMatchObject({ messages: [{ kind }] });
+      }
     });
 
     it("matches an employer with a one- or two-letter name only where the mail names it, and never reads an ordinary word as one", async () => {

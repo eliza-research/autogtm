@@ -12,10 +12,10 @@ module impl {
   const working = new Set(["contact", "prospect-company", "prospect-buyer", "prospect-signal", "prospect-followup", "opportunity",
     "qualification", "crm-company", "crm-contact", "crm-deal", "crm-definition", "crm-event", "crm-forgotten", "crm-import", "crm-route"]);
   const outward = new Set(["account", "account-dossier", "acquisition-contact", "acquisition-post", "acquisition-resource",
-    "acquisition-settings", "ad-report", "ad-review", "analytics-counts", "analytics-source", "answer", "answer-draft", "answer-question",
+    "acquisition-settings", "ad-report", "ad-review", "aeo-audit", "analytics-counts", "analytics-source", "answer", "answer-draft", "answer-question",
     "apollo-import", "assistant-offer", "attestation", "brief-revision", "candidacy", "capture", "chat-review", "community-comment",
-    "community-link", "community-page", "community-redaction", "cover-letter", "coverage", "creative", "creator-release", "credit", "cycle",
-    "experiment", "experiment-export", "field-proof", "gig", "gig-approval", "gig-claim", "gig-evidence", "gig-expense", "gig-listing",
+    "community-link", "community-page", "community-redaction", "cover-letter", "coverage", "creative", "creator-release", "credit", "cycle", "demand-validation",
+    "experiment", "experiment-export", "field-proof", "gepa-variant", "gig", "gig-approval", "gig-claim", "gig-evidence", "gig-expense", "gig-listing",
     "gig-payment", "gig-project", "gig-proposal", "gig-service", "gig-settings", "gig-version", "gojiberry-company-wave",
     "gojiberry-content", "gojiberry-cua-action", "gojiberry-enrichment", "gojiberry-inbox-triage", "gojiberry-signal", "gojiberry-warm-touch", "gojiberry-wow",
     "growth", "inbox-message", "inquiry", "irl-attribution", "irl-event", "job-watch", "mail", "mail-review", "market-run", "match", "media",
@@ -111,7 +111,7 @@ module impl {
   const phaseOf = (value: Value) => fields(fields(value)?.state)?.phase;
   const progress = ["Draft", "Approved", "Reserved", "Uncertain", "Cancelled", "Confirmed"];
   const further = (own: Value, offered: Value) => progress.indexOf(String(phaseOf(offered))) > progress.indexOf(String(phaseOf(own)));
-  const evidence = new Set(["attestation", "capture", "research"]);
+  const evidence = new Set(["aeo-audit", "attestation", "capture", "demand-validation", "research"]);
   const whole = new Set(["opportunity", "qualification"]);
   const guarded = new Set(["account", "permission"]);
 

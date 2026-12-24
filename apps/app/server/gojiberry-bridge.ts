@@ -171,6 +171,61 @@ export async function handleGojiberryGetRoute(
     return true;
   }
 
+  const demandAeoMatch = /^\/api\/console\/products\/([^/]+)\/demand-aeo$/u.exec(routePath ?? "");
+  if (demandAeoMatch) {
+    const productId = decodeId(demandAeoMatch[1], "product ID", ctx);
+    if (!ctx.productIds.includes(productId)) {
+      throw ctx.makeError(404, `Unknown product: ${productId}`);
+    }
+    const [demand, aeo] = await Promise.all([
+      ctx.runEngine(["demand-check", productId, JSON.stringify({ op: "list" })]),
+      ctx.runEngine(["aeo-audit", productId, JSON.stringify({ op: "summary" })]),
+    ]);
+    ctx.sendJson(res, 200, {
+      ok: true,
+      productId,
+      simulated: ctx.simulated,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      sends: 0,
+      demand,
+      aeo,
+    });
+    return true;
+  }
+
+  const gepaMatch = /^\/api\/console\/products\/([^/]+)\/gepa$/u.exec(routePath ?? "");
+  if (gepaMatch) {
+    const productId = decodeId(gepaMatch[1], "product ID", ctx);
+    if (!ctx.productIds.includes(productId)) {
+      throw ctx.makeError(404, `Unknown product: ${productId}`);
+    }
+    const params = new URLSearchParams(query);
+    const payload: Record<string, unknown> = { op: "evolve" };
+    const rawMinSample = params.get("minSample");
+    if (rawMinSample !== null && rawMinSample.trim() !== "") {
+      const parsed = Number(rawMinSample);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
+        throw ctx.makeError(400, "minSample must be an integer between 1 and 1000");
+      }
+      payload.minSample = parsed;
+    }
+    const rawGepa = await ctx.runEngine(["gepa-evolve", productId, JSON.stringify(payload)]);
+    const gepaObj = isRecord(rawGepa) ? rawGepa : {};
+    ctx.sendJson(res, 200, {
+      ...gepaObj,
+      ok: true,
+      productId,
+      simulated: ctx.simulated,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      sends: 0,
+    });
+    return true;
+  }
+
   const screenshotMatch = /^\/api\/console\/products\/([^/]+)\/gojiberry\/cua\/([^/]+)\/screenshot$/u.exec(pathname);
   if (screenshotMatch) {
     const productId = decodeId(screenshotMatch[1], "product ID", ctx);

@@ -1,0 +1,955 @@
+// spec/engine/index.md, "Story: Prepare campaign drafts"
+// spec/engine/index.md, "Story: Measure acquisition"
+module impl {
+  import { Schema as S } from "effect";
+  import { assertNoRosterSecrets } from "./account-roster.vibe";
+  import { active } from "./authority.vibe";
+  import { companyWaveSchema } from "./company-waves.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { decode, parse, requireThat } from "./ledger.vibe";
+  import { summarizePixelIntent } from "./pixel-intent.vibe";
+  import { amount, id, label, text } from "./records.vibe";
+
+  const opt = S.optionalKey;
+
+  export const FREE_DISCOVERY_PROVIDERS = [
+    "free_company_website",
+    "pattern_infer_mx",
+    "github_public",
+    "open_scrapers_jobs",
+  ] as const;
+
+  export const BYOK_DISCOVERY_PROVIDERS = [
+    "csv",
+    "apollo",
+    "pdl",
+    "clay",
+    "instantly",
+  ] as const;
+
+  export const ALL_DISCOVERY_PROVIDERS = [
+    ...FREE_DISCOVERY_PROVIDERS,
+    ...BYOK_DISCOVERY_PROVIDERS,
+  ] as const;
+
+  export type FreeDiscoveryProvider = (typeof FREE_DISCOVERY_PROVIDERS)[number];
+  export type ByokDiscoveryProvider = (typeof BYOK_DISCOVERY_PROVIDERS)[number];
+  export type DiscoveryProviderId = (typeof ALL_DISCOVERY_PROVIDERS)[number];
+
+  export interface DiscoveryAdapterSpec {
+    id: DiscoveryProviderId;
+    order: number;
+    tier: "free" | "byok_free_import" | "byok_paid";
+    requiresByokKey: boolean;
+    credentialSlot: string | null;
+    estimatedCreditsPerLead: number;
+    estimatedCostCentsPerLead: number;
+    description: string;
+  }
+
+  export const DISCOVERY_ADAPTER_REGISTRY: readonly DiscoveryAdapterSpec[] = [
+    {
+      id: "free_company_website",
+      order: 1,
+      tier: "free",
+      requiresByokKey: false,
+      credentialSlot: null,
+      estimatedCreditsPerLead: 0,
+      estimatedCostCentsPerLead: 0,
+      description: "Direct company website /team, /about, and public contact discovery (Jawad free-first route).",
+    },
+    {
+      id: "pattern_infer_mx",
+      order: 2,
+      tier: "free",
+      requiresByokKey: false,
+      credentialSlot: null,
+      estimatedCreditsPerLead: 0,
+      estimatedCostCentsPerLead: 0,
+      description: "Local company email naming-pattern inference + live DNS MX deliverability check.",
+    },
+    {
+      id: "github_public",
+      order: 3,
+      tier: "free",
+      requiresByokKey: false,
+      credentialSlot: null,
+      estimatedCreditsPerLead: 0,
+      estimatedCostCentsPerLead: 0,
+      description: "Public GitHub organization/maintainer profile and commit metadata discovery.",
+    },
+    {
+      id: "open_scrapers_jobs",
+      order: 4,
+      tier: "free",
+      requiresByokKey: false,
+      credentialSlot: null,
+      estimatedCreditsPerLead: 0,
+      estimatedCostCentsPerLead: 0,
+      description: "MIT open-scrapers and public ATS job-board hiring-signal discovery.",
+    },
+    {
+      id: "csv",
+      order: 5,
+      tier: "byok_free_import",
+      requiresByokKey: false,
+      credentialSlot: null,
+      estimatedCreditsPerLead: 0,
+      estimatedCostCentsPerLead: 0,
+      description: "User-supplied local CSV / target-list import ($0 marginal credits).",
+    },
+    {
+      id: "apollo",
+      order: 6,
+      tier: "byok_paid",
+      requiresByokKey: true,
+      credentialSlot: "byok-vault:apollo",
+      estimatedCreditsPerLead: 1,
+      estimatedCostCentsPerLead: 8,
+      description: "Optional BYOK Apollo people/organization enrichment fallback for gaps after free routes.",
+    },
+    {
+      id: "pdl",
+      order: 7,
+      tier: "byok_paid",
+      requiresByokKey: true,
+      credentialSlot: "byok-vault:pdl",
+      estimatedCreditsPerLead: 1,
+      estimatedCostCentsPerLead: 15,
+      description: "Optional BYOK People Data Labs enrichment fallback.",
+    },
+    {
+      id: "clay",
+      order: 8,
+      tier: "byok_paid",
+      requiresByokKey: true,
+      credentialSlot: "byok-vault:clay",
+      estimatedCreditsPerLead: 2,
+      estimatedCostCentsPerLead: 20,
+      description: "Optional BYOK Clay waterfall enrichment table fallback.",
+    },
+    {
+      id: "instantly",
+      order: 9,
+      tier: "byok_paid",
+      requiresByokKey: true,
+      credentialSlot: "byok-vault:instantly",
+      estimatedCreditsPerLead: 1,
+      estimatedCostCentsPerLead: 10,
+      description: "Optional BYOK Instantly SuperSearch / lead database adapter.",
+    },
+  ] as const;
+
+  const providerIdSchema = S.Literals(ALL_DISCOVERY_PROVIDERS);
+
+  export const adapterPlanRequestSchema = S.Struct({
+    targetLeads: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 10_000 }))),
+    segment: opt(label),
+    enabledProviders: opt(S.Array(providerIdSchema).check(S.isBetweenLength(1, ALL_DISCOVERY_PROVIDERS.length))),
+    byokConfigured: opt(S.Array(providerIdSchema).check(S.isMaxLength(ALL_DISCOVERY_PROVIDERS.length))),
+    maxBudgetCents: opt(amount),
+    freeCoverageEstimatePct: opt(S.Int.check(S.isBetween({ minimum: 0, maximum: 100 }))),
+  });
+
+  export interface SegmentColdEmailInput {
+    projectName: string;
+    projectUrl: string;
+    companyName: string;
+    contactName: string;
+    segment?: string | null;
+    valueProp?: string | null;
+    postalAddress?: string;
+    copyVariant: string;
+  }
+
+  function cleanWords(raw: string): string[] {
+    return raw
+      .replace(/[_/-]+/gu, " ")
+      .replace(/[^a-zA-Z0-9&\s]+/gu, " ")
+      .split(/\s+/u)
+      .map(word => word.trim())
+      .filter(Boolean);
+  }
+
+  function deriveSegmentPhrase(segment?: string | null): string {
+    const raw = (segment ?? "").trim();
+    if (!raw) return "ops";
+    const firstClause = raw.split(/[,;(|—]/u)[0] ?? raw;
+    const stripped = firstClause
+      .replace(/\b(?:teams?|leaders?|buyers?|managers?|owners?|companies|orgs?|organizations?|decision[- ]makers?)\b/giu, " ")
+      .trim();
+    const words = cleanWords(stripped || firstClause);
+    if (words.length === 0) return "ops";
+    return words.slice(0, 2).join(" ");
+  }
+
+  function deriveValueProp(projectName: string, rawValueProp?: string | null): string {
+    const trimmed = (rawValueProp ?? "").trim();
+    if (!trimmed) {
+      return `${projectName} replaces manual workflows with a fast local-first setup`;
+    }
+    const firstSentence = trimmed.split(/(?<=[.!?])\s+/u)[0] ?? trimmed;
+    const compact = firstSentence.replace(/[.!?]+$/u, "").replace(/\s+/gu, " ").trim();
+    if (compact.length <= 135) return compact;
+    const sliced = compact.slice(0, 132);
+    const space = sliced.lastIndexOf(" ");
+    return (space > 60 ? sliced.slice(0, space) : sliced).replace(/[,:;\-\s]+$/u, "");
+  }
+
+  function clampSubjectWords(words: readonly string[], maxWords = 4): string {
+    const filtered = words.filter(Boolean).slice(0, maxWords);
+    return filtered.length > 0 ? filtered.join(" ") : "Quick question";
+  }
+
+  export function buildSegmentFirstColdEmailCopy(params: SegmentColdEmailInput): {
+    subject: string;
+    exactCopy: string;
+    segmentLabel: string;
+    subjectWordCount: number;
+  } {
+    const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
+    const segmentLabel = deriveSegmentPhrase(params.segment);
+    const segWords = cleanWords(segmentLabel).slice(0, 2);
+    const projWords = cleanWords(params.projectName).slice(0, 2);
+    const variant = params.copyVariant.trim().toUpperCase();
+
+    let subject: string;
+    if (variant === "B") {
+      subject = clampSubjectWords([...segWords, "workflow"]);
+    } else if (variant === "C") {
+      subject = clampSubjectWords([...segWords, "pilot"]);
+    } else if (projWords.length + segWords.length + 1 <= 4) {
+      subject = clampSubjectWords([...projWords, "for", ...segWords]);
+    } else {
+      subject = clampSubjectWords([projWords[0] ?? params.projectName, "for", ...segWords.slice(0, 2)]);
+    }
+
+    const valueProp = deriveValueProp(params.projectName, params.valueProp);
+    const valueLine = variant === "B"
+      ? `${params.projectName} (${params.projectUrl}) is built for ${segmentLabel} teams: ${valueProp}.`
+      : variant === "C"
+        ? `Built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`
+        : `We built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`;
+
+    const ctaLine = variant === "B"
+      ? `Interested in seeing how it fits ${params.companyName}?`
+      : variant === "C"
+        ? `Open to a 2-minute look for ${params.companyName}?`
+        : `Worth a quick look for ${params.companyName}?`;
+
+    const exactCopy = [
+      `Hi ${firstName},`,
+      valueLine,
+      ctaLine,
+      "",
+      ...(params.postalAddress ? [params.postalAddress] : []),
+      "Reply STOP to opt out.",
+    ].join("\n");
+
+    const subjectWordCount = subject.trim().split(/\s+/u).filter(Boolean).length;
+    return { subject, exactCopy, segmentLabel, subjectWordCount };
+  }
+
+  function formatUsdCents(cents: number): string {
+    return `$${(cents / 100).toFixed(2)}`;
+  }
+
+  export function planDiscoveryAdapters(rawInput?: unknown) {
+    assertNoRosterSecrets(rawInput);
+    const input = parse(adapterPlanRequestSchema, rawInput ?? {});
+    const targetLeads = input.targetLeads ?? 25;
+    const freeCoveragePct = input.freeCoverageEstimatePct ?? 65;
+    const maxBudgetCents = input.maxBudgetCents;
+    const freeOnlyBudget = maxBudgetCents === 0;
+    const byokSet = new Set<DiscoveryProviderId>(input.byokConfigured ?? []);
+    const selectedSet = input.enabledProviders ? new Set<DiscoveryProviderId>(input.enabledProviders) : null;
+
+    const candidates = DISCOVERY_ADAPTER_REGISTRY
+      .filter(spec => !selectedSet || selectedSet.has(spec.id))
+      .sort((a, b) => a.order - b.order);
+
+    const activeFreeSpecs = candidates.filter(spec => spec.tier === "free" || spec.tier === "byok_free_import");
+    const hasFreeRoute = activeFreeSpecs.length > 0;
+    const estimatedFreeLeads = hasFreeRoute ? Math.round((targetLeads * freeCoveragePct) / 100) : 0;
+    let remainingAfterFree = Math.max(0, targetLeads - estimatedFreeLeads);
+
+    let estimatedPaidCredits = 0;
+    let estimatedPaidCostCents = 0;
+    let remainingBudget = maxBudgetCents ?? Number.MAX_SAFE_INTEGER;
+    let activePaidRoutesCount = 0;
+
+    const orderedPlan = candidates.map((spec, index) => {
+      if (spec.tier === "free" || spec.tier === "byok_free_import") {
+        const share = activeFreeSpecs.length > 0
+          ? Math.floor(estimatedFreeLeads / activeFreeSpecs.length) +
+            (index < estimatedFreeLeads % activeFreeSpecs.length ? 1 : 0)
+          : 0;
+        return {
+          order: index + 1,
+          provider: spec.id,
+          tier: spec.tier,
+          enabled: true,
+          requiresByokKey: false,
+          credentialSlot: spec.credentialSlot,
+          estimatedLeads: share,
+          estimatedCredits: 0,
+          estimatedCostCents: 0,
+          costDisplay: "$0.00",
+          description: spec.description,
+          status: "active_free" as const,
+        };
+      }
+
+      const explicitlyRequested = selectedSet !== null && selectedSet.has(spec.id);
+      const isConfigured = byokSet.has(spec.id);
+      if (freeOnlyBudget) {
+        return {
+          order: index + 1,
+          provider: spec.id,
+          tier: spec.tier,
+          enabled: false,
+          requiresByokKey: true,
+          credentialSlot: spec.credentialSlot,
+          estimatedLeads: 0,
+          estimatedCredits: 0,
+          estimatedCostCents: 0,
+          costDisplay: "$0.00",
+          description: spec.description,
+          status: "disabled_zero_budget" as const,
+        };
+      }
+
+      if (!isConfigured && !explicitlyRequested) {
+        return {
+          order: index + 1,
+          provider: spec.id,
+          tier: spec.tier,
+          enabled: false,
+          requiresByokKey: true,
+          credentialSlot: spec.credentialSlot,
+          estimatedLeads: 0,
+          estimatedCredits: 0,
+          estimatedCostCents: 0,
+          costDisplay: "$0.00",
+          description: spec.description,
+          status: "skipped_no_byok" as const,
+        };
+      }
+
+      const affordableLeads = spec.estimatedCostCentsPerLead > 0
+        ? Math.floor(remainingBudget / spec.estimatedCostCentsPerLead)
+        : remainingAfterFree;
+      const leadsForAdapter = Math.min(remainingAfterFree, affordableLeads);
+      const credits = leadsForAdapter * spec.estimatedCreditsPerLead;
+      const costCents = leadsForAdapter * spec.estimatedCostCentsPerLead;
+      remainingAfterFree = Math.max(0, remainingAfterFree - leadsForAdapter);
+      remainingBudget = Math.max(0, remainingBudget - costCents);
+      estimatedPaidCredits += credits;
+      estimatedPaidCostCents += costCents;
+      activePaidRoutesCount += 1;
+
+      return {
+        order: index + 1,
+        provider: spec.id,
+        tier: spec.tier,
+        enabled: true,
+        requiresByokKey: true,
+        credentialSlot: spec.credentialSlot,
+        estimatedLeads: leadsForAdapter,
+        estimatedCredits: credits,
+        estimatedCostCents: costCents,
+        costDisplay: formatUsdCents(costCents),
+        description: spec.description,
+        status: isConfigured ? ("active_byok" as const) : ("preview_requires_byok" as const),
+      };
+    });
+
+    const firstPaidIdx = orderedPlan.findIndex(step => step.tier === "byok_paid");
+    const lastFreeIdx = orderedPlan.reduce(
+      (last, step, idx) => (step.tier === "free" ? idx : last),
+      -1,
+    );
+    requireThat(firstPaidIdx === -1 || lastFreeIdx < firstPaidIdx, "Free routes must precede BYOK paid adapters");
+
+    const freeRoutesCount = orderedPlan.filter(step => step.tier === "free").length;
+    const withinBudget = maxBudgetCents === undefined || estimatedPaidCostCents <= maxBudgetCents;
+
+    return {
+      segment: input.segment?.trim() ?? null,
+      orderedPlan,
+      preview: {
+        targetLeads,
+        freeCoverageEstimatePct: freeCoveragePct,
+        freeOnlyMode: activePaidRoutesCount === 0,
+        freeRoutesCount,
+        paidRoutesCount: activePaidRoutesCount,
+        freeRoutesCostCents: 0 as const,
+        freeRoutesCredits: 0 as const,
+        estimatedFreeLeads,
+        estimatedPaidCredits,
+        estimatedPaidCostCents,
+        estimatedTotalCostCents: estimatedPaidCostCents,
+        estimatedTotalCostDisplay: formatUsdCents(estimatedPaidCostCents),
+        withinBudget,
+        freeFirstVerified: true as const,
+      },
+    };
+  }
+
+  export const DEFAULT_GEPA_MIN_SAMPLE = 10;
+
+  export const gepaVariantRecordSchema = S.Struct({
+    id,
+    productId: id,
+    variant: id,
+    segment: S.NullOr(label),
+    subject: S.NullOr(label),
+    sent: amount,
+    utmClicks: amount,
+    genuineClicks: amount,
+    filteredBotClicks: amount,
+    replies: amount,
+    meetings: amount,
+    stopped: amount,
+    bounced: amount,
+    bounced60sReasons: S.Array(text),
+    updatedAt: amount,
+  });
+
+  export type GepaVariantRecord = typeof gepaVariantRecordSchema.Type;
+
+  const gepaEvolveInputSchema = S.Struct({
+    op: opt(S.Literal("evolve")),
+    minSample: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 1_000 }))),
+    segment: opt(label),
+    targetLeads: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 10_000 }))),
+    enabledProviders: opt(S.Array(providerIdSchema).check(S.isBetweenLength(1, ALL_DISCOVERY_PROVIDERS.length))),
+    byokConfigured: opt(S.Array(providerIdSchema).check(S.isMaxLength(ALL_DISCOVERY_PROVIDERS.length))),
+    maxBudgetCents: opt(amount),
+  });
+
+  const gepaRecordInputSchema = S.Struct({
+    op: S.Literal("record"),
+    variant: id,
+    segment: opt(label),
+    subject: opt(label),
+    sentDelta: opt(amount),
+    utmClicksDelta: opt(amount),
+    genuineClicksDelta: opt(amount),
+    filteredBotClicksDelta: opt(amount),
+    repliesDelta: opt(amount),
+    meetingsDelta: opt(amount),
+    stoppedDelta: opt(amount),
+    bouncedDelta: opt(amount),
+    bounced60sReason: opt(text),
+  });
+
+  const gepaAdapterPlanInputSchema = S.Struct({
+    op: S.Literal("adapter-plan"),
+    ...adapterPlanRequestSchema.fields,
+  });
+
+  const gepaCommandSchema = S.Union([
+    gepaEvolveInputSchema,
+    gepaRecordInputSchema,
+    gepaAdapterPlanInputSchema,
+  ]);
+
+  const cuaReadSchema = S.Struct({
+    actionId: id,
+    projectId: id,
+    copyVariant: S.NullOr(id),
+    subject: S.NullOr(label),
+    status: label,
+    bounced60sReason: opt(S.NullOr(text)),
+  });
+
+  function gepaVariantCollection(workspace: Workspace, productId: string) {
+    return workspace.store.collection(productId, "gepa-variant", gepaVariantRecordSchema);
+  }
+
+  interface AggregatedVariant {
+    variant: string;
+    segment: string | null;
+    subject: string | null;
+    sampleSize: number;
+    genuineOpens: number;
+    pixelGenuineClicks: number;
+    utmClicks: number;
+    totalGenuineClicks: number;
+    filteredBotClicks: number;
+    replies: number;
+    meetings: number;
+    stopped: number;
+    bounced: number;
+    bounced60sReasons: string[];
+    clickRateBps: number | null;
+    replyRateBps: number | null;
+    meetingRateBps: number | null;
+    negativeRateBps: number | null;
+    safetyScoreBps: number | null;
+    eligibleForSelection: boolean;
+  }
+
+  export interface GepaMutationBrief {
+    nextVariantId: string;
+    parentVariant: string | null;
+    mutationAxis: "sample_collection" | "bounce_objection_fix" | "cta_friction" | "subject_angle" | "segment_reframe";
+    diagnosis: string;
+    keepConstraints: string[];
+    proposedChange: string;
+    suggestedSubject: string;
+    suggestedCta: string;
+    minSampleRequired: number;
+  }
+
+  function nextVariantLabel(existing: readonly string[]): string {
+    const used = new Set(existing.map(item => item.toUpperCase()));
+    for (const candidate of ["A", "B", "C", "D", "E", "F", "G", "H"]) {
+      if (!used.has(candidate)) return candidate;
+    }
+    return `V${existing.length + 1}`;
+  }
+
+  function pctLabel(bps: number | null): string {
+    return bps === null ? "n/a" : `${(bps / 100).toFixed(1)}%`;
+  }
+
+  function dominates(a: AggregatedVariant, b: AggregatedVariant): boolean {
+    const aM = a.meetingRateBps ?? 0;
+    const bM = b.meetingRateBps ?? 0;
+    const aR = a.replyRateBps ?? 0;
+    const bR = b.replyRateBps ?? 0;
+    const aC = a.clickRateBps ?? 0;
+    const bC = b.clickRateBps ?? 0;
+    const aS = a.safetyScoreBps ?? 0;
+    const bS = b.safetyScoreBps ?? 0;
+    const allAtLeast = aM >= bM && aR >= bR && aC >= bC && aS >= bS;
+    const strictlyBetter = aM > bM || aR > bR || aC > bC || aS > bS;
+    return allAtLeast && strictlyBetter;
+  }
+
+  function aggregateVariants(workspace: Workspace, productId: string, minSample: number): AggregatedVariant[] {
+    const buckets = new Map<string, {
+      segment: string | null;
+      subject: string | null;
+      sent: number;
+      genuineOpens: number;
+      pixelGenuineClicks: number;
+      utmClicks: number;
+      filteredBotClicks: number;
+      replies: number;
+      meetings: number;
+      stopped: number;
+      bounced: number;
+      reasons: Set<string>;
+    }>();
+
+    const ensureBucket = (variant: string) => {
+      const key = variant.trim();
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          segment: null,
+          subject: null,
+          sent: 0,
+          genuineOpens: 0,
+          pixelGenuineClicks: 0,
+          utmClicks: 0,
+          filteredBotClicks: 0,
+          replies: 0,
+          meetings: 0,
+          stopped: 0,
+          bounced: 0,
+          reasons: new Set<string>(),
+        };
+        buckets.set(key, bucket);
+      }
+      return bucket;
+    };
+
+    const pixelSummary = summarizePixelIntent(workspace, productId);
+    const pixelByAction = new Map(pixelSummary.rollups.map(rollup => [rollup.actionId, rollup]));
+    const seenActionIds = new Set<string>();
+
+    const waves = workspace.store.collection(productId, "gojiberry-company-wave", companyWaveSchema).list();
+    for (const wave of waves) {
+      for (const slot of wave.slots) {
+        if (!["sent", "replied", "stopped", "bounced"].includes(slot.status)) continue;
+        const variant = slot.copyVariant ?? "A";
+        const bucket = ensureBucket(variant);
+        bucket.sent += 1;
+        if (slot.status === "replied") bucket.replies += 1;
+        if (slot.status === "stopped") bucket.stopped += 1;
+        if (slot.status === "bounced") bucket.bounced += 1;
+        if (slot.actionId) {
+          seenActionIds.add(slot.actionId);
+          const px = pixelByAction.get(slot.actionId);
+          if (px) {
+            bucket.genuineOpens += px.genuineOpens;
+            bucket.pixelGenuineClicks += px.genuineClicks;
+            bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
+          }
+        }
+      }
+    }
+
+    const cuaRows = workspace.store
+      .collection(productId, "gojiberry-cua-action", S.Unknown)
+      .list()
+      .map(row => decode(cuaReadSchema, row));
+    for (const row of cuaRows) {
+      if (!row.copyVariant) continue;
+      const bucket = ensureBucket(row.copyVariant);
+      if (!bucket.subject && row.subject) bucket.subject = row.subject;
+      if (row.bounced60sReason && row.bounced60sReason.trim()) {
+        bucket.reasons.add(row.bounced60sReason.trim());
+      }
+      if (!seenActionIds.has(row.actionId) && ["completed_by_human", "replied", "stopped", "bounced"].includes(row.status)) {
+        bucket.sent += 1;
+        if (row.status === "replied") bucket.replies += 1;
+        if (row.status === "stopped") bucket.stopped += 1;
+        if (row.status === "bounced") bucket.bounced += 1;
+        const px = pixelByAction.get(row.actionId);
+        if (px) {
+          bucket.genuineOpens += px.genuineOpens;
+          bucket.pixelGenuineClicks += px.genuineClicks;
+          bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
+        }
+      }
+    }
+
+    const trackedRecords = gepaVariantCollection(workspace, productId).list();
+    for (const rec of trackedRecords) {
+      const bucket = ensureBucket(rec.variant);
+      if (rec.segment) bucket.segment = rec.segment;
+      if (rec.subject) bucket.subject = rec.subject;
+      bucket.sent += rec.sent;
+      bucket.utmClicks += rec.utmClicks;
+      bucket.pixelGenuineClicks += rec.genuineClicks;
+      bucket.filteredBotClicks += rec.filteredBotClicks;
+      bucket.replies += rec.replies;
+      bucket.meetings += rec.meetings;
+      bucket.stopped += rec.stopped;
+      bucket.bounced += rec.bounced;
+      for (const reason of rec.bounced60sReasons) {
+        if (reason.trim()) bucket.reasons.add(reason.trim());
+      }
+    }
+
+    return [...buckets.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([variant, b]): AggregatedVariant => {
+        const totalGenuineClicks = b.pixelGenuineClicks + b.utmClicks;
+        const sampleSize = b.sent;
+        const clickRateBps = sampleSize > 0 ? Math.min(10_000, Math.round((totalGenuineClicks / sampleSize) * 10_000)) : null;
+        const replyRateBps = sampleSize > 0 ? Math.min(10_000, Math.round((b.replies / sampleSize) * 10_000)) : null;
+        const meetingRateBps = sampleSize > 0 ? Math.min(10_000, Math.round((b.meetings / sampleSize) * 10_000)) : null;
+        const negativeRateBps = sampleSize > 0 ? Math.min(10_000, Math.round(((b.stopped + b.bounced) / sampleSize) * 10_000)) : null;
+        const safetyScoreBps = negativeRateBps !== null ? Math.max(0, 10_000 - negativeRateBps) : null;
+        return {
+          variant,
+          segment: b.segment,
+          subject: b.subject,
+          sampleSize,
+          genuineOpens: b.genuineOpens,
+          pixelGenuineClicks: b.pixelGenuineClicks,
+          utmClicks: b.utmClicks,
+          totalGenuineClicks,
+          filteredBotClicks: b.filteredBotClicks,
+          replies: b.replies,
+          meetings: b.meetings,
+          stopped: b.stopped,
+          bounced: b.bounced,
+          bounced60sReasons: [...b.reasons].sort(),
+          clickRateBps,
+          replyRateBps,
+          meetingRateBps,
+          negativeRateBps,
+          safetyScoreBps,
+          eligibleForSelection: sampleSize >= minSample,
+        };
+      });
+  }
+
+  function buildMutationBriefs(
+    variants: readonly AggregatedVariant[],
+    winners: readonly AggregatedVariant[],
+    losers: ReadonlyArray<{ variant: string; killReason: string }>,
+    holding: readonly AggregatedVariant[],
+    minSample: number,
+    segmentLabel: string,
+  ): GepaMutationBrief[] {
+    const keepConstraints = [
+      "Keep subject 1-4 words anchored on segment",
+      "Keep Shaw 3-line plain-English format (greeting, value prop, simple interest CTA)",
+      "Zero cheesy AI personalization openers",
+      "Always preserve STOP opt-out line and armed: false human review gate",
+    ];
+    const allBounceReasons = [...new Set(variants.flatMap(v => v.bounced60sReasons))].sort();
+    const nextId = nextVariantLabel(variants.map(v => v.variant));
+
+    if (winners.length === 0 && losers.length === 0) {
+      const deficits = holding.length > 0
+        ? holding.map(v => `${v.variant} needs ${Math.max(0, minSample - v.sampleSize)} more sends (${v.sampleSize}/${minSample})`).join("; ")
+        : `0 sends recorded; send at least ${minSample} human-reviewed messages per variant before killing or crowning winners`;
+      return [{
+        nextVariantId: nextId,
+        parentVariant: null,
+        mutationAxis: "sample_collection",
+        diagnosis: `Min-sample guard active (minSample=${minSample}): ${deficits}.${allBounceReasons.length > 0 ? ` Early 60s bounce notes: ${allBounceReasons.slice(0, 2).join("; ")}.` : ""}`,
+        keepConstraints,
+        proposedChange: `Continue controlled A/B batch until at least one variant reaches ${minSample} real sends; do not promote winners on zero or tiny sample size.`,
+        suggestedSubject: `${segmentLabel} workflow`,
+        suggestedCta: "Worth a quick look for your team?",
+        minSampleRequired: minSample,
+      }];
+    }
+
+    const briefs: GepaMutationBrief[] = [];
+
+    if (allBounceReasons.length > 0) {
+      const leadWinner = winners[0] ?? null;
+      briefs.push({
+        nextVariantId: nextId,
+        parentVariant: leadWinner?.variant ?? null,
+        mutationAxis: "bounce_objection_fix",
+        diagnosis: `60-second bounce interviews surfaced concrete friction: "${allBounceReasons[0]}"${allBounceReasons.length > 1 ? ` (+${allBounceReasons.length - 1} more)` : ""}.`,
+        keepConstraints,
+        proposedChange: `Mutate Line 2 of ${leadWinner ? `Pareto winner ${leadWinner.variant}` : "next batch"} to answer "${allBounceReasons[0]}" upfront in plain English before asking for interest.`,
+        suggestedSubject: `${segmentLabel} clarity`,
+        suggestedCta: "Want a 2-minute walkthrough?",
+        minSampleRequired: minSample,
+      });
+    }
+
+    if (winners.length > 0) {
+      const lead = winners[0];
+      const nextAfter = briefs.length > 0 ? nextVariantLabel([...variants.map(v => v.variant), nextId]) : nextId;
+      const hasClicksLowMeetings = (lead.clickRateBps ?? 0) >= 1_000 && (lead.meetingRateBps ?? 0) < 500;
+      briefs.push({
+        nextVariantId: nextAfter,
+        parentVariant: lead.variant,
+        mutationAxis: hasClicksLowMeetings ? "cta_friction" : "subject_angle",
+        diagnosis: `Variant ${lead.variant} leads Pareto frontier over ${lead.sampleSize} sends (clicks ${pctLabel(lead.clickRateBps)}, replies ${pctLabel(lead.replyRateBps)}, meetings ${pctLabel(lead.meetingRateBps)}, safety ${pctLabel(lead.safetyScoreBps)}).${losers.length > 0 ? ` Killed ${losers.length} clear loser(s): ${losers.map(l => l.variant).join(", ")}.` : ""}`,
+        keepConstraints,
+        proposedChange: hasClicksLowMeetings
+          ? `Preserve ${lead.variant}'s subject and value prop (driving ${pctLabel(lead.clickRateBps)} genuine clicks) and tighten Line 3 CTA to lower meeting friction.`
+          : `Clone ${lead.variant}'s winning body and test a tighter 2-3 word segment-anchored subject line against ${lead.variant} for ${minSample} sends.`,
+        suggestedSubject: `${segmentLabel} pilot`,
+        suggestedCta: hasClicksLowMeetings
+          ? "Open to a 10-minute demo this week?"
+          : "Worth a quick look?",
+        minSampleRequired: minSample,
+      });
+    } else if (losers.length > 0) {
+      briefs.push({
+        nextVariantId: nextId,
+        parentVariant: null,
+        mutationAxis: "segment_reframe",
+        diagnosis: `All ${losers.length} qualified variant(s) (${losers.map(l => l.variant).join(", ")}) underperformed over >=${minSample} sends with zero traction or high STOP/bounce rate.`,
+        keepConstraints,
+        proposedChange: `Retire underperforming angles and reframe Line 2 around a sharper verified off-X pain point for ${segmentLabel} teams before sending the next ${minSample}-lead cohort.`,
+        suggestedSubject: `${segmentLabel} pain`,
+        suggestedCta: "Is this still a bottleneck for your team?",
+        minSampleRequired: minSample,
+      });
+    }
+
+    return briefs;
+  }
+
+  export function gepaEvolveCommand(workspace: Workspace, productId: string, value?: unknown) {
+    assertNoRosterSecrets(value);
+    const input = parse(gepaCommandSchema, value ?? { op: "evolve" });
+    const tables = workspace.tables(productId);
+    const product = tables.products.get(productId);
+
+    if (input.op === "adapter-plan") {
+      const plan = planDiscoveryAdapters({
+        ...(input.targetLeads !== undefined ? { targetLeads: input.targetLeads } : {}),
+        segment: input.segment ?? product.brief.audiences?.[0]?.audience ?? product.brief.audience,
+        ...(input.enabledProviders !== undefined ? { enabledProviders: input.enabledProviders } : {}),
+        ...(input.byokConfigured !== undefined ? { byokConfigured: input.byokConfigured } : {}),
+        ...(input.maxBudgetCents !== undefined ? { maxBudgetCents: input.maxBudgetCents } : {}),
+        ...(input.freeCoverageEstimatePct !== undefined ? { freeCoverageEstimatePct: input.freeCoverageEstimatePct } : {}),
+      });
+      return {
+        op: "adapter-plan" as const,
+        ok: true as const,
+        productId,
+        armed: false as const,
+        autoSend: false as const,
+        liveSends: 0 as const,
+        sends: 0 as const,
+        ...plan,
+      };
+    }
+
+    if (input.op === "record") {
+      return workspace.store.transaction(() => {
+        requireThat(active(tables, productId), "Select an active project");
+        const now = workspace.now();
+        const col = gepaVariantCollection(workspace, productId);
+        const key = input.variant.trim();
+        const existing = col.find(key);
+        const reasons = new Set(existing?.bounced60sReasons ?? []);
+        if (input.bounced60sReason && input.bounced60sReason.trim()) {
+          reasons.add(input.bounced60sReason.trim());
+        }
+        const record: GepaVariantRecord = {
+          id: key,
+          productId,
+          variant: key,
+          segment: input.segment?.trim() ?? existing?.segment ?? null,
+          subject: input.subject?.trim() ?? existing?.subject ?? null,
+          sent: (existing?.sent ?? 0) + (input.sentDelta ?? 0),
+          utmClicks: (existing?.utmClicks ?? 0) + (input.utmClicksDelta ?? 0),
+          genuineClicks: (existing?.genuineClicks ?? 0) + (input.genuineClicksDelta ?? 0),
+          filteredBotClicks: (existing?.filteredBotClicks ?? 0) + (input.filteredBotClicksDelta ?? 0),
+          replies: (existing?.replies ?? 0) + (input.repliesDelta ?? 0),
+          meetings: (existing?.meetings ?? 0) + (input.meetingsDelta ?? 0),
+          stopped: (existing?.stopped ?? 0) + (input.stoppedDelta ?? 0),
+          bounced: (existing?.bounced ?? 0) + (input.bouncedDelta ?? 0),
+          bounced60sReasons: [...reasons].sort(),
+          updatedAt: now,
+        };
+        col.put(record.id, record, now, `gepa variant ${key} updated`);
+        return {
+          op: "record" as const,
+          ok: true as const,
+          productId,
+          armed: false as const,
+          autoSend: false as const,
+          liveSends: 0 as const,
+          sends: 0 as const,
+          record,
+        };
+      });
+    }
+
+    const minSample = input.minSample ?? DEFAULT_GEPA_MIN_SAMPLE;
+    const variants = aggregateVariants(workspace, productId, minSample);
+    const qualified = variants.filter(v => v.sampleSize >= minSample);
+    const holding = variants.filter(v => v.sampleSize < minSample);
+
+    const toxicOrZero = new Map<string, string>();
+    for (const v of qualified) {
+      if ((v.negativeRateBps ?? 0) >= 3_000) {
+        toxicOrZero.set(
+          v.variant,
+          `High STOP/bounce rate (${pctLabel(v.negativeRateBps)}) across ${v.sampleSize} sends`,
+        );
+      } else if (v.totalGenuineClicks === 0 && v.replies === 0 && v.meetings === 0) {
+        toxicOrZero.set(
+          v.variant,
+          `Zero genuine engagement (0 clicks, 0 replies, 0 meetings) across ${v.sampleSize} sends`,
+        );
+      }
+    }
+
+    const healthyQualified = qualified.filter(v => !toxicOrZero.has(v.variant));
+    const paretoWinners: AggregatedVariant[] = [];
+    const killedLosers: Array<{
+      variant: string;
+      sampleSize: number;
+      dominatedBy: string[];
+      killReason: string;
+    }> = [];
+
+    for (const candidate of healthyQualified) {
+      const dominators = healthyQualified.filter(other => other.variant !== candidate.variant && dominates(other, candidate));
+      if (dominators.length === 0) {
+        paretoWinners.push(candidate);
+      } else {
+        const topDom = dominators[0];
+        killedLosers.push({
+          variant: candidate.variant,
+          sampleSize: candidate.sampleSize,
+          dominatedBy: dominators.map(d => d.variant),
+          killReason: `Pareto-dominated by ${topDom.variant} (meetings ${pctLabel(topDom.meetingRateBps)} vs ${pctLabel(candidate.meetingRateBps)}, replies ${pctLabel(topDom.replyRateBps)} vs ${pctLabel(candidate.replyRateBps)}, clicks ${pctLabel(topDom.clickRateBps)} vs ${pctLabel(candidate.clickRateBps)})`,
+        });
+      }
+    }
+
+    for (const v of qualified) {
+      const reason = toxicOrZero.get(v.variant);
+      if (reason) {
+        killedLosers.push({
+          variant: v.variant,
+          sampleSize: v.sampleSize,
+          dominatedBy: paretoWinners.map(w => w.variant),
+          killReason: reason,
+        });
+      }
+    }
+
+    paretoWinners.sort((a, b) =>
+      (b.meetingRateBps ?? 0) - (a.meetingRateBps ?? 0) ||
+      (b.replyRateBps ?? 0) - (a.replyRateBps ?? 0) ||
+      (b.clickRateBps ?? 0) - (a.clickRateBps ?? 0) ||
+      a.variant.localeCompare(b.variant));
+    killedLosers.sort((a, b) => a.variant.localeCompare(b.variant));
+
+    const status = qualified.length === 0
+      ? ("insufficient_sample" as const)
+      : paretoWinners.length === 0
+        ? ("all_underperforming" as const)
+        : ("frontier_computed" as const);
+
+    const segmentLabel = deriveSegmentPhrase(input.segment ?? product.brief.audiences?.[0]?.audience ?? product.brief.audience);
+    const mutationBriefs = buildMutationBriefs(variants, paretoWinners, killedLosers, holding, minSample, segmentLabel);
+    const adapterPlan = planDiscoveryAdapters({
+      targetLeads: input.targetLeads ?? 25,
+      segment: input.segment ?? segmentLabel,
+      ...(input.enabledProviders !== undefined ? { enabledProviders: input.enabledProviders } : {}),
+      ...(input.byokConfigured !== undefined ? { byokConfigured: input.byokConfigured } : {}),
+      ...(input.maxBudgetCents !== undefined ? { maxBudgetCents: input.maxBudgetCents } : {}),
+    });
+
+    return {
+      op: "evolve" as const,
+      ok: true as const,
+      productId,
+      armed: false as const,
+      autoSend: false as const,
+      liveSends: 0 as const,
+      sends: 0 as const,
+      minSample,
+      status,
+      totalVariants: variants.length,
+      totalTrackedSends: variants.reduce((sum, v) => sum + v.sampleSize, 0),
+      totalFilteredBotClicks: variants.reduce((sum, v) => sum + v.filteredBotClicks, 0),
+      variants,
+      paretoWinners,
+      killedLosers,
+      holdingForSample: holding.map(v => ({
+        variant: v.variant,
+        sampleSize: v.sampleSize,
+        remainingNeeded: Math.max(0, minSample - v.sampleSize),
+      })),
+      mutationBriefs,
+      adapterPlan,
+    };
+  }
+}
+
+export {
+  ALL_DISCOVERY_PROVIDERS,
+  BYOK_DISCOVERY_PROVIDERS,
+  DEFAULT_GEPA_MIN_SAMPLE,
+  DISCOVERY_ADAPTER_REGISTRY,
+  FREE_DISCOVERY_PROVIDERS,
+  adapterPlanRequestSchema,
+  buildSegmentFirstColdEmailCopy,
+  gepaEvolveCommand,
+  gepaVariantRecordSchema,
+  planDiscoveryAdapters,
+  type ByokDiscoveryProvider,
+  type DiscoveryAdapterSpec,
+  type DiscoveryProviderId,
+  type FreeDiscoveryProvider,
+  type GepaMutationBrief,
+  type GepaVariantRecord,
+  type SegmentColdEmailInput,
+} from impl;

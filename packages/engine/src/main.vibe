@@ -39,7 +39,7 @@ module impl {
     "            create  sync-join (JSON with id, key and optional server)  sync-status",
     "  Operator  projects  mcp",
     "  Simulation only     simulate-e2e",
-    "  Setup     agent-skill  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
+    "  Setup     agent-skill  auth-status  connect  connections  channels  interfaces  plan-tools  plan-tools-http",
     "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
     "  Targets   plays  qualify  target-test  examples  board  jobs  social-examples",
     "  Creative  creative  video-create  video-edit  video-render  video-mix  video-montage",
@@ -82,7 +82,8 @@ module impl {
     "            funnel  coverage  agent-usage  dashboard",
     "  Agents    tools  tools-http  assistant-offer  assistant-offers  assistant-withdraw",
     "  HQ        signals  enrich  waves  pixel-events  approval-queue  next-action  record-outcome",
-    "            accounts  research-account  triage  activity  crm-summary",
+    "            accounts  research-account  triage  activity  crm-summary  demand-check  aeo-audit",
+    "            gepa-evolve",
     "  Safety    stop  forget  lockdown  unlock  pause  resume  limits  lease  account  account-release",
     "            challenge  resolve  advance  audit  status",
     "",
@@ -238,6 +239,9 @@ module impl {
     signals: "gtm_signals", enrich: "gtm_enrich", waves: "gtm_waves", "pixel-events": "gtm_pixel_events",
     "approval-queue": "gtm_approval_queue", "research-account": "gtm_research_account",
     "crm-summary": "gtm_crm_summary",
+    "demand-check": "gtm_demand_check",
+    "aeo-audit": "gtm_aeo_audit",
+    "gepa-evolve": "gtm_gepa_evolve",
   } as const;
 
   async function rehearsalCommand(command: keyof typeof rehearsalTools | "mcp", first: string | undefined,
@@ -357,6 +361,12 @@ module impl {
   const sending = (command: string, input?: string) =>
     sendingCommands.has(command) && (input === undefined || input === "-" || !sendsNothing(json(input)));
 
+  async function connectCliCommand(first: string | undefined, second: string | undefined, db: string | undefined, out: string | undefined, live?: boolean) {
+    requireThat(!out && second === undefined, "Use connect [JSON | @file | -] without --out");
+    const { connectCommand } = await import("./connect.vibe");
+    return connectCommand(first === undefined ? {} : json(first), { dbPath: db, live });
+  }
+
   function isRehearsalCommand(command: string): command is keyof typeof rehearsalTools | "mcp" {
     return command === "mcp" || Object.hasOwn(rehearsalTools, command);
   }
@@ -448,6 +458,7 @@ module impl {
       }
       // spec/engine/index.md, "Story: Coordinate parallel agents"
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
+      case "connect": return connectCliCommand(first, second, db, out, live);
       case "connections": {
         const { connections } = await import("./connections.vibe");
         return connections(positionals.slice(1), db !== undefined, !!live, out !== undefined);

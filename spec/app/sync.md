@@ -43,8 +43,9 @@ Check lawAnUnprovenUploadIsRefused(known of boolean, latest of boolean) when upl
 ### The free server has limits
 
 A copy can hold 16 MiB. One network address can start ten projects a day, and one project can be uploaded two
-thousand times a day. Uploads still arriving count towards what the database holds. When it holds 8 GB, new
-projects and growing ones are refused, and existing projects keep syncing.
+thousand times a day, with a separate allowance for its owner so nobody else can use it up. Uploads still arriving
+count towards what the database holds. When it holds 8 GB, new projects are refused and a project may grow by at
+most 1 MiB in one upload. At 9 GB no project may grow. A project that does not grow always syncs.
 
 ```rules
 Check copyFits(bytes of integer) when bytes is greater than 0 and bytes is at most 16777216.
@@ -53,9 +54,13 @@ Check mayStart(startedToday of integer, held of integer) when startedToday is le
 
 Check mayUpload(uploadedToday of integer) when uploadedToday is less than 2000.
 
-Check mayGrow(before of integer, after of integer, held of integer) when after is at most before plus 1048576 or held is less than 8000000000.
+Check mayGrow(before of integer, after of integer, held of integer) when after is at most before or held is less than 8000000000 or
+  (after is at most before plus 1048576 and held is less than 9000000000).
 
 Check lawAFullServerKeepsSyncing(before of integer, held of integer) when mayGrow(before, before, held).
+
+Check lawAFullServerStopsGrowing(before of integer, held of integer) when held is at least 9000000000 implies
+  not(mayGrow(before, before plus 1, held)).
 ```
 
 ### Only the owner code deletes a copy or replaces its key

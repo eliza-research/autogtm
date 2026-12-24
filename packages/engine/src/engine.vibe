@@ -34,7 +34,7 @@ module impl {
   import { campaignHealth, campaignOutcome, campaignOutcomeClaim, queuePressure } from "./spending.vibe";
   import { active, enroll, releaseAccount, invalidateDevice, lease, operator } from "./authority.vibe";
   import { addContact, block, canonical, isSuppressed, linkedKeys, receive, reviewContact, sameRecipient, sourceUrl, stopContact } from "./contacts.vibe";
-  import { approve, metaReplyRoute, propose, reserved, settle } from "./dispatch.vibe";
+  import { approve, metaReplyRoute, propose, relatedActions, reserved, settle } from "./dispatch.vibe";
   import { enrichment } from "./enrichment.vibe";
   import { fingerprint, Ledger, parse, requireThat } from "./ledger.vibe";
   import { accountInput, amount, brief, clock, collections, defaults, id, label, limits, researchUrl, target, text, product as productRecord, type Action, type Contact, type Tables } from "./records.vibe";
@@ -428,9 +428,7 @@ module impl {
               ...networkContacts(this, other, profiles).filter(row => !network || other !== productId || row.id !== contactId)
                 .map(row => ({ productId: other, contactId: row.id, network: true }))]);
             const result = { erased: true, ...(remaining.length ? { remaining } : {}) };
-            const keys = linkedKeys(tables, profiles);
-            const related = tables.actions.list().filter(({ erased, packet }) => packet.contactId ? packet.contactId === contactId :
-              !erased && [...linkedKeys(tables, metaReplyRoute(productId, packet.id))].some(route => keys.has(route)));
+            const related = relatedActions(tables, productId, contactId, profiles);
             requireThat(!related.some(reserved), "Reconcile pending actions before erasing");
             const actionIds = new Set(related.map(row => row.packet.id));
             if (network) {

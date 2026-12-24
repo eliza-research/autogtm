@@ -78,9 +78,11 @@ async function receive(db: Database, body: ReadableStream<Uint8Array>, upload: s
   const part = new Uint8Array(Math.min(PART, expected));
   let used = 0, total = 0, count = 0;
   const flush = async () => {
-    await db.prepare("INSERT INTO chunks(upload, part, data) VALUES(?, ?, ?)").bind(upload, count, part.slice(0, used).buffer).run();
+    const { meta } = await db.prepare("INSERT INTO chunks(upload, part, data) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM uploads WHERE id=?)")
+      .bind(upload, count, part.slice(0, used).buffer, upload).run();
     count++;
     used = 0;
+    return meta.changes === 1;
   };
   for (;;) {
     const { done, value } = await reader.read();
@@ -96,10 +98,13 @@ async function receive(db: Database, body: ReadableStream<Uint8Array>, upload: s
       part.set(value.subarray(offset, offset + taken), used);
       used += taken;
       offset += taken;
-      if (used === part.byteLength) await flush();
+      if (used === part.byteLength && !await flush()) {
+        await reader.cancel();
+        return false;
+      }
     }
   }
-  if (used) await flush();
+  if (used && !await flush()) return false;
   return total === expected;
 }
 
@@ -126,24 +131,25 @@ async function put(db: Database, id: string, proof: string, request: Request) {
   if (answer === 412) return changed();
   if (first && !digestPattern.test(owner)) return reply(400, "Send the owner digest with a first copy");
   if (replacement && !(digestPattern.test(replacement) && ownerOnly(!!project, project?.owner === await sha256(owner)))) return missing();
-  if (project ? !mayGrow(project.bytes, bytes, bytes > project.bytes + PART ? await held(db) : 0) : !await begin(db, request, now)) {
+  if (project ? !mayGrow(project.bytes, bytes, bytes > project.bytes ? await held(db) : 0) : !await begin(db, request, now)) {
     return reply(507, "This server is not taking more right now. Try tomorrow or use your own server");
   }
-  if (project && !await counted(db, Math.floor(now / DAY), id, mayUpload)) return reply(429, "This project synced too often today");
+  const byOwner = !!replacement;
+  if (project && !await counted(db, Math.floor(now / DAY), byOwner ? id + " owner" : id, mayUpload)) return reply(429, "This project synced too often today");
   const version = crypto.randomUUID();
-  const { meta } = await db.prepare("INSERT INTO uploads(id, project, bytes, started) SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM uploads WHERE project=?)<4")
-    .bind(version, id, bytes, now, id).run();
-  if (!meta.changes) return changed();
+  const { meta } = await db.prepare("INSERT INTO uploads(id, project, bytes, started) SELECT ?, ?, ?, ? WHERE (SELECT count(*) FROM uploads WHERE project=?)<?")
+    .bind(version, id, bytes, now, id, byOwner ? 8 : 4).run();
+  if (!meta.changes) return reply(409, "Other uploads of this project are still arriving");
   try {
     if (!await receive(db, request.body, version, bytes)) {
       await discard(db, version);
       return reply(400, "The upload was cut short");
     }
     const write = project
-      ? db.prepare("UPDATE projects SET version=?, bytes=?, updated=?, access=? WHERE id=? AND version=? AND access=?")
-        .bind(version, bytes, now, replacement || project.access, id, project.version, proof)
-      : db.prepare("INSERT INTO projects(id, access, owner, version, bytes, updated) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING")
-        .bind(id, proof, owner, version, bytes, now);
+      ? db.prepare("UPDATE projects SET version=?, bytes=?, updated=?, access=? WHERE id=? AND version=? AND access=? AND EXISTS (SELECT 1 FROM uploads WHERE id=?)")
+        .bind(version, bytes, now, replacement || project.access, id, project.version, proof, version)
+      : db.prepare("INSERT INTO projects(id, access, owner, version, bytes, updated) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM uploads WHERE id=?) ON CONFLICT(id) DO NOTHING")
+        .bind(id, proof, owner, version, bytes, now, version);
     const kept = "(SELECT version FROM projects WHERE id=?)";
     await db.batch([
       write,
@@ -152,8 +158,10 @@ async function put(db: Database, id: string, proof: string, request: Request) {
       db.prepare("DELETE FROM uploads WHERE id=?").bind(version),
     ]);
   } catch (error) {
-    if ((await find(db, id))?.version !== version) await discard(db, version);
-    throw error;
+    if ((await find(db, id))?.version !== version) {
+      await discard(db, version);
+      throw error;
+    }
   }
   if ((await find(db, id))?.version !== version) return changed();
   return Response.json({ bytes }, { status: answer, headers: { ...headers, etag: `"${version}"` } });

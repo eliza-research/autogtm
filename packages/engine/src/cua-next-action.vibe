@@ -407,7 +407,14 @@ module impl {
           (!input.actionType || candidate.actionType === input.actionType) &&
           (!input.actionId || candidate.actionId === input.actionId),
         );
-        if (candidates.length) requireSendingCopy(workspace.tables(pid), now);
+        // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+        if (candidates.length) {
+          try { requireSendingCopy(workspace.tables(pid), now); }
+          catch (error) {
+            if (requestedProduct) throw error;
+            continue;
+          }
+        }
         for (const candidate of candidates) {
           const prior = actions.find(candidate.actionId);
           if (!prior) {

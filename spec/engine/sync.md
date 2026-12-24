@@ -60,7 +60,7 @@ that side; a record changed on both is merged field by field, and where the same
 copy wins. An opportunity is taken whole from one side, so its stage, amount and history stay together. Two
 different people saved under the same ID are not mixed: the sending copy's is kept and the other is reported. A
 record removed on either side is removed on both, together with the follow-ups and opportunities of a removed
-person, so a forgotten person does not come back. A person with an unresolved delivery is forgotten once the
+person, so a forgotten person does not come back, and their ID is not used again in the project. A person with an unresolved delivery is forgotten once the
 delivery is reconciled. What both sides last agreed on is trusted only when the shared copy still descends from
 it. Otherwise a joined copy removes nothing, and the sending copy stops and asks.
 
@@ -108,10 +108,11 @@ checks every suggested draft as if it were written there, and never accepts an a
 permission it recorded. A draft it refuses stays with the copy that suggested it, with the reason. Before a shared
 project sends, it must have received the latest opt-outs within ten minutes.
 
-Sending belongs to one database file. A copy of that file does not send, and a restored one stops at its next
-sync, so nothing already sent goes out twice. The computer with the owner code can choose to send from the file it
-has: it first takes the newer deliveries from the shared copy, marks a claimed one as uncertain and turns an
-approval it did not make back into a suggestion.
+Sending belongs to one database file. The shared copy is marked before each send and updated after it. A copied,
+moved or restored file therefore stops at its next sync and changes nothing. The computer with the owner code can
+choose to send from the file it has: it first takes the newer deliveries, applications, social touches and spending
+from the shared copy, marks a claimed one as uncertain and turns an approval it did not make back into a suggestion.
+What was sent while the server could not be reached is not in the shared copy, so the operator checks sent mail first.
 
 ```rules
 Check acceptedFrom(sendingCopy of boolean, workingRecord of boolean) when not(sendingCopy) or workingRecord.
@@ -151,7 +152,8 @@ Check lawSmallRemovalsAddUp(total of integer) when total is less than 210 implie
 
 Sharing also makes an owner code, kept only on the computer that shared the project. A new key locks out
 everyone who has only the old one, from later changes and not from what they already received. Deleting removes
-the server's copy and leaves every computer's own records. Any copy can stop syncing and keep its records.
+the server's copy and leaves every computer's own records. A joined copy can stop syncing and keep its records. The
+sending copy stops sharing by deleting the shared copy.
 
 ```rules
 Check ownerChange(owner of boolean, asked of boolean) when owner and asked.

@@ -308,7 +308,8 @@ module impl {
       workspace.tables(key);
       if (tools) return await (await import("./prospecting-tools.vibe")).serveProspecting(workspace, key);
       if (command === "prospect-sync") return (await import("./prospect-sync.vibe")).prospectSync(workspace, key, value);
-      if (command === "prospect-social" && S.is(S.Struct({ op: S.Literal("review") }))(value)) {
+      if (command === "prospect-social" && S.is(S.Struct({ op: S.Literal("review") }))(value) ||
+        command === "apollo-companies" && S.is(S.Struct({ reviewer: S.String }))(value)) {
         await (await import("./cloud-sync.vibe")).syncBeforeSending(workspace, key);
       }
       if (command === "prospect-social") return await (await import("./prospect-social.vibe")).prospectSocial(workspace, key, value);
@@ -340,7 +341,9 @@ module impl {
   }
 
   const sendingCommands = new Set(["mail-send", "mail-draft", "deliver", "run-due", "member-share", "community-release", "community-broadcast",
-    "reddit", "cua-handoff", "continue-reel", "mail-confirm", "review-handoff", "simulate-publish"]);
+    "reddit", "cua-handoff", "continue-reel", "mail-confirm", "review-handoff", "simulate-publish",
+    "apollo-match"]);
+  const applies = S.is(S.Struct({ op: S.Literals(["run", "tick"]) }));
   const sendsNothing = S.is(S.Union([S.Struct({ op: S.Literals(["record", "scan", "metrics"]) }), S.Struct({ previewOnly: S.Literal(true) }),
     S.Struct({ intent: S.Literal("recover") })]));
   const sending = (command: string, input?: string) =>
@@ -1278,7 +1281,12 @@ module impl {
         default: return w.run(key, command, value);
       }
     } finally {
-      w.close();
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      try {
+        if (sending(command, second) || command === "apply" && second !== undefined && second !== "-" && applies(json(second))) {
+          await (await import("./cloud-sync.vibe")).syncAfterSending(w, productOf(command, first));
+        }
+      } finally { w.close(); }
     }
   }
 

@@ -5,7 +5,7 @@ module impl {
   import { Schema as S } from "effect";
   import { freshObservation, matchCreditsAuthorized, prospectPage } from "../gen/engine.ts";
   import { companyRequest, validApolloId, type ApolloOrganization } from "./apollo.vibe";
-  import { active, requireOwnWork } from "./authority.vibe";
+  import { active, requireOwnWork, requireSendingCopy } from "./authority.vibe";
   import { day, professionalMatch, publicEmployerPage } from "./contacts.vibe";
   import { apolloRequest, credit, creditUsage } from "./enrichment.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -90,6 +90,7 @@ module impl {
       } };
       // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
       requireOwnWork(tables, "spends its Apollo credits");
+      requireSendingCopy(tables, w.now());
       requireThat(prospectPage(!!reviewer, expected === preview, room, used), "Stale preview, previous charge or no Apollo credit room");
       request.preflight();
       credits.put(preview, { at, id: key, purpose: "companies", fingerprint: preview, reviewer, status: "reserved" },

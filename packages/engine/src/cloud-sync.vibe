@@ -8,7 +8,7 @@ module impl {
   import { cloudLink, cloudLinks, type CloudLink } from "./cloud-link.vibe";
   import { address, kindOf, mergeCopies, row, shared, type Plan, type Row } from "./cloud-records.vibe";
   import { isSuppressed, knownRoutes } from "./contacts.vibe";
-  import { propose, reserved } from "./dispatch.vibe";
+  import { propose, relatedActions, reserved } from "./dispatch.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { dispatchBinding } from "./prospect-sync-role.vibe";
@@ -30,7 +30,8 @@ module impl {
     S.Struct({ op: S.optionalKey(S.Literal("sync")), removals: S.optionalKey(S.Union([amount, S.Literal("keep")])) }),
     S.Struct({ op: S.Literal("share"), server: S.optionalKey(S.NonEmptyString) }),
     S.Struct({ op: S.Literals(["status", "key", "new-key", "leave"]) }),
-    S.Struct({ op: S.Literals(["delete", "send-here"]), confirm: S.Literal(true) }),
+    S.Struct({ op: S.Literal("delete"), confirm: S.Literal(true), unreachable: S.optionalKey(S.Literal(true)) }),
+    S.Struct({ op: S.Literal("send-here"), confirm: S.Literal(true), removals: S.optionalKey(S.Union([amount, S.Literal("keep")])) }),
   ]);
   type Choice = number | "keep";
 
@@ -158,22 +159,44 @@ module impl {
       !!erased.get(productId, item[1], item[2])) };
   }
 
-  interface Turn { choice: Choice; recover: boolean }
+  interface Turn { choice: Choice; recover: boolean; stamp: boolean }
+
+  const person = S.Struct({ profiles: S.Record(S.String, S.String) });
+  const contactOf = ([, collection, key, value]: Row) => collection === "prospect-buyer" || collection === "prospect-followup" ? key :
+    S.is(S.Struct({ contactId: S.String }))(value) ? value.contactId : undefined;
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  function withoutForgotten(w: Workspace, productId: string, agreed: readonly Row[], here: readonly Row[], there: readonly Row[]) {
+    const { suppressed } = w.tables(productId);
+    const known = new Set(agreed.map(address));
+    const people = (rows: readonly Row[]) => rows.filter(item => item[0] === "project" && item[1] === "contact" && !known.has(address(item)));
+    const [mine, theirs] = [people(here), people(there)];
+    const both = new Set(mine.map(address).filter(key => theirs.some(item => address(item) === key)));
+    const lost = new Set([...mine, ...theirs].filter(item => !both.has(address(item)) && S.is(person)(item[3]) &&
+      knownRoutes(item[3].profiles).some(key => {
+        const stop = suppressed.find(key);
+        return stop?.reason === "erased" || !!stop?.erased;
+      })).map(item => item[2]));
+    const keep = (item: Row) => item[0] !== "project" || !lost.has(item[1] === "contact" ? item[2] : contactOf(item) ?? "");
+    return lost.size ? { here: here.filter(keep), there: there.filter(keep) } : { here, there };
+  }
 
   function planFor(w: Workspace, productId: string, link: CloudLink, there: Snapshot, { choice, recover }: Turn) {
-    const here = localRows(w, productId, there.rows);
-    const agreed = agreement(w, productId, link, there, here);
+    const held = localRows(w, productId, there.rows);
+    const agreed = agreement(w, productId, link, there, held);
+    const { here, there: offered } = withoutForgotten(w, productId, agreed.rows, held, there.rows);
+    const present = new Set(here.map(address));
     const sender = link.role === "sender" || recover;
     const erased = w.store.db.prepare("SELECT 1 FROM events WHERE scope=? AND collection=? AND key=? LIMIT 1");
-    const merge = (base: readonly Row[]) => mergeCopies(sender, base, here, there.rows,
-      recover ? at => here.some(item => address(item) === address(at)) || !erased.get(productId, at[1], at[2]) : undefined);
+    const merge = (base: readonly Row[]) => mergeCopies(sender, base, here, offered,
+      recover ? { ahead: agreed.trusted, known: at => present.has(address(at)) || !erased.get(productId, at[1], at[2]) } : undefined);
     let plan = merge(agreed.rows);
     if (choice === "keep" && plan.removals.length) {
       const tables = w.tables(productId);
       const lost = new Set(plan.removals.filter(item => item[1] !== "contact" || !isSuppressed(tables, tables.contacts.get(item[2]).profiles)).map(address));
       plan = merge(agreed.rows.filter(item => !lost.has(address(item))));
     }
-    return { plan, trusted: agreed.trusted, stamp: agreed.stamp, base: agreed.rows, total: here.length };
+    return { plan, trusted: agreed.trusted, stamp: agreed.stamp, total: held.length };
   }
 
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
@@ -230,10 +253,10 @@ module impl {
 
   // spec/engine/sync.md, "Changes made on both sides are merged"
   function forgetRemoved(w: Workspace, productId: string, plan: Plan) {
-    const actions = w.tables(productId).actions.list();
+    const tables = w.tables(productId);
     const waiting: Row[] = [];
     for (const item of plan.removals.filter(removal => removal[1] === "contact")) {
-      if (actions.some(action => action.packet.contactId === item[2] && reserved(action))) waiting.push([item[0], item[1], item[2], null]);
+      if (relatedActions(tables, productId, item[2], tables.contacts.get(item[2]).profiles).some(reserved)) waiting.push([item[0], item[1], item[2], null]);
       else w.run(productId, "forget", { id: item[2] });
     }
     return waiting;
@@ -278,9 +301,12 @@ module impl {
     requireThat(copy.project === productId && copy.simulated === w.simulated, "The shared copy belongs to a different project or mode");
     takeStops(w, productId, copy);
     const sender = start.role === "sender" || turn.recover;
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireThat(sender || cloudLinks(w.store, productId).get("link").role !== "sender", older);
     const merged = w.store.transaction(() => {
       const link = activeLink(w, productId);
       requireThat(link?.cloud === start.cloud, "Sharing changed while syncing. Sync again");
+      if (link.version !== start.version) return;
       const at = w.now();
       const first = planFor(w, productId, link, copy, turn);
       // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
@@ -288,7 +314,8 @@ module impl {
       const count = affected(localRows(w, productId, copy.rows), first.plan);
       requireThat(!removalHeld(count, link.removed, first.total, turn.choice === "keep" ? 0 : turn.choice), "This sync would remove " +
         String(count) + " of " + String(first.total) + " records here, after " + String(link.removed) + " since you last confirmed. " +
-        "New opt-outs were kept and nothing else changed. To go on, sync with removals set to " + String(count) + ", or to keep to put them back");
+        "New opt-outs were kept and nothing else changed. To go on, " + (turn.recover ? "use send-here" : "sync") + " with removals set to " +
+        String(count) + ", or to keep to put them back");
       const waiting = sender ? forgetRemoved(w, productId, first.plan) : [];
       const waits = new Set(waiting.map(address));
       const { plan } = planFor(w, productId, link, copy, turn);
@@ -300,18 +327,21 @@ module impl {
         : plan.upload;
       const refused = sender ? failed : copy.refused.filter(item => rows.some(entry => entry[1] === "action" && entry[2] === item.id));
       const received = plan.writes.length + plan.drafts.length - failed.length;
-      setBase(w.store, productId, "copy", { rows: [...copy.rows, ...waiting], mark: copy.marks[0], seen: copy.sequence }, at);
-      dropBase(w.store, productId, at, ["pending"]);
-      saveLink(w, productId, { version, seen: copy.sequence, mark: copy.marks[0], stamp: copy.stamp, syncedAt: at,
-        removed: count > 0 && turn.choice === count || turn.choice === "keep" ? 0 : link.removed + count }, at);
+      const removed = count > 0 && turn.choice === count || turn.choice === "keep" ? 0 : link.removed + count;
+      if (!turn.recover) {
+        setBase(w.store, productId, "copy", { rows: [...copy.rows, ...waiting], mark: copy.marks[0], seen: copy.sequence }, at);
+        dropBase(w.store, productId, at, ["pending"]);
+        saveLink(w, productId, { version, seen: copy.sequence, mark: copy.marks[0], stamp: copy.stamp, syncedAt: at, removed }, at);
+      }
       const mark = newId();
-      const changed = turn.recover || !rowsMatch(rows, copy.rows) || sender && fingerprint(refused) !== fingerprint(copy.refused);
+      const changed = turn.recover || turn.stamp && sender || !rowsMatch(rows, copy.rows) || sender && fingerprint(refused) !== fingerprint(copy.refused);
       const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: copy.sequence + 1,
         marks: [mark, ...copy.marks].slice(0, markLimit), stamp: sender ? mark : copy.stamp, refused, rows };
       if (changed) setBase(w.store, productId, "pending", { rows: [...rows, ...waiting], mark, seen: body.sequence }, at);
       return { changed, body, waiting, cloud: link.cloud, result: { received, removed: count, refused, conflicts: plan.conflicts,
         waiting: waiting.map(item => item[2]) } };
     });
+    if (!merged) return;
     const { body, cloud, waiting, result } = merged;
     if (!merged.changed) return { ...result, sent: false };
     const response = await upload(cloud, access, body, { "if-match": '"' + version + '"' });
@@ -323,17 +353,17 @@ module impl {
       setBase(w.store, productId, "copy", { rows: [...body.rows, ...waiting], mark: body.marks[0], seen: body.sequence }, at);
       dropBase(w.store, productId, at, ["pending"]);
       saveLink(w, productId, { version: stored, seen: body.sequence, mark: body.marks[0], stamp: body.stamp,
-        ...(turn.recover ? { role: "sender" as const, binding: dispatchBinding(w.store, productId) } : {}) }, at);
+        ...(turn.recover ? { role: "sender" as const, binding: dispatchBinding(w.store, productId), syncedAt: at, removed: 0 } : {}) }, at);
     });
     return { ...result, sent: true };
   }
 
   // spec/engine/sync.md, "Story: Share a project between computers"
-  export async function syncProject(w: Workspace, productId: string, choice: Choice = 0, recover = false) {
+  export async function syncProject(w: Workspace, productId: string, choice: Choice = 0, recover = false, stamp = false) {
     const total = { received: 0, removed: 0 };
     const conflicts = new Set<string>();
     for (let count = 0; count < attempts; count++) {
-      const result = await syncOnce(w, productId, { choice, recover });
+      const result = await syncOnce(w, productId, { choice, recover, stamp });
       if (!result) continue;
       total.received += result.received;
       total.removed += result.removed;
@@ -383,15 +413,16 @@ module impl {
     const rows = w.store.snapshot(() => localRows(w, productId));
     const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: 1, marks: [mark], stamp: mark, refused: [], rows };
     saveAccess(cloud, access);
-    let response: Response;
-    try {
-      response = await upload(cloud, access, body, { "if-none-match": "*", "autogtm-owner": digest(proof(owner, access.server, cloud)) });
-    } catch (error) {
+    const response = await upload(cloud, access, body, { "if-none-match": "*", "autogtm-owner": digest(proof(owner, access.server, cloud)) })
+      .catch(() => undefined);
+    if (!response || response.status === 503) {
+      await response?.body?.cancel();
       const cleared = await call(access.server, cloud, owner, "DELETE").catch(() => undefined);
       await cleared?.body?.cancel();
-      if (!cleared) throw new Error("The server did not answer. An encrypted copy that nobody else can open may be on it. Share the project again", { cause: error });
+      requireThat(cleared && (cleared.ok || cleared.status === 404),
+        "The server did not answer. An encrypted copy that nobody else can open may be on it. Share the project again");
       dropAccess(cloud);
-      throw error;
+      throw new Error("The server could not take the project. Nothing is shared. Try again in a moment");
     }
     if (!response.ok) {
       dropAccess(cloud);
@@ -473,11 +504,17 @@ module impl {
       const mark = newId();
       const link = cloudLinks(w.store, productId).get("link");
       requireThat(!copy || copy.stamp === link.stamp, older);
-      const rows = copy?.rows ?? w.store.snapshot(() => localRows(w, productId));
+      const agreed = baseOf(w.store, productId, "copy")?.rows ?? [];
+      const waiting = agreed.filter(item => item[1] === "contact" && item[3] === null);
+      const waits = new Set(waiting.map(item => item[2]));
+      const rows = copy?.rows ?? w.store.snapshot(() => localRows(w, productId)).filter(item =>
+        item[0] !== "project" || !waits.has(item[1] === "contact" ? item[2] : contactOf(item) ?? ""));
+      const base = { rows: copy ? agreed : [...rows, ...waiting], mark, seen: (copy?.sequence ?? link.seen) + 1 };
       const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: (copy?.sequence ?? link.seen) + 1,
         marks: [mark, ...(copy?.marks ?? [link.mark])].slice(0, markLimit), stamp: mark, refused: copy?.refused ?? [], rows };
       const next = newKey();
       saveAccess(held.cloud, { ...access, next });
+      w.store.transaction(() => { setBase(w.store, productId, "pending", base, w.now()); });
       const response = await upload(held.cloud, access, body, { "if-match": '"' + version + '"',
         "autogtm-owner": proof(access.owner, access.server, held.cloud), "autogtm-access": digest(proof(next, access.server, held.cloud)) }, next);
       if (response.status === 412) {
@@ -489,8 +526,9 @@ module impl {
       saveAccess(held.cloud, { server: access.server, owner: access.owner, key: next });
       w.store.transaction(() => {
         const at = w.now();
-        if (!copy) setBase(w.store, productId, "copy", { rows, mark, seen: body.sequence }, at);
-        saveLink(w, productId, { version: stored, stamp: mark, ...(copy ? {} : { seen: body.sequence, mark }) }, at);
+        setBase(w.store, productId, "copy", base, at);
+        dropBase(w.store, productId, at, ["pending"]);
+        saveLink(w, productId, { version: stored, stamp: mark, seen: body.sequence, mark }, at);
       });
       return invitation(w, productId);
     }
@@ -498,29 +536,28 @@ module impl {
   }
 
   // spec/engine/sync.md, "Only the owner can change the key or delete the shared copy"
-  async function deleteShared(w: Workspace, productId: string, link: CloudLink) {
+  async function deleteShared(w: Workspace, productId: string, link: CloudLink, unreachable: boolean) {
     const { owner, server } = ownerAccess(link, "delete its shared copy");
-    const response = await call(server, link.cloud, owner, "DELETE");
-    await response.body?.cancel();
-    requireThat(response.ok, gone);
+    const response = await call(server, link.cloud, owner, "DELETE").catch(() => undefined);
+    await response?.body?.cancel();
+    requireThat(response ? response.ok || response.status === 404 : unreachable, "The server did not delete the shared copy. Try again. " +
+      "If that server is gone for good, delete with unreachable set to true to stop sharing without it");
     w.store.transaction(() => {
       const at = w.now();
       dropBase(w.store, productId, at);
       cloudLinks(w.store, productId).erase("link", at);
     });
     dropAccess(link.cloud);
-    return { productId, deleted: true, kept: "Every computer keeps its own records" };
+    return { productId, deleted: !!response, kept: "Every computer keeps its own records" };
   }
 
   function leave(w: Workspace, productId: string, link: CloudLink) {
-    w.store.transaction(() => {
-      const at = w.now();
-      dropBase(w.store, productId, at);
-      saveLink(w, productId, { left: true }, at);
-    });
-    if (hasAccess(link.cloud) && !readAccess(link.cloud).owner) dropAccess(link.cloud);
-    return { productId, shared: false, kept: link.role === "sender" ? "This computer keeps its records and still sends. Join again with the ID and key to sync" :
-      "This computer keeps its records and no longer syncs. The computer that shared the project still sends its messages" };
+    requireThat(link.role === "member" && !(hasAccess(link.cloud) && readAccess(link.cloud).owner),
+      "This computer shared the project, so the others depend on it. To stop sharing, delete the shared copy with op delete and confirm true");
+    w.store.transaction(() => { saveLink(w, productId, { left: true }, w.now()); });
+    dropAccess(link.cloud);
+    return { productId, shared: false,
+      kept: "This computer keeps its records and no longer syncs. The computer that shared the project still sends its messages" };
   }
 
   export async function syncCommand(w: Workspace, productId: string, value: unknown) {
@@ -533,10 +570,10 @@ module impl {
     requireThat(link, "This project is not shared. Share it first");
     if (input.op === "key") return invitation(w, productId);
     if (input.op === "new-key") return replaceKey(w, productId, link);
-    if (input.op === "delete") return deleteShared(w, productId, link);
+    if (input.op === "delete") return deleteShared(w, productId, link, "unreachable" in input);
     if (input.op === "send-here") {
       ownerAccess(link, "send its messages");
-      return { ...await syncProject(w, productId, 0, true), sends: true };
+      return { ...await syncProject(w, productId, "removals" in input ? input.removals : 0, true), sends: true };
     }
     return leave(w, productId, link);
   }
@@ -545,10 +582,15 @@ module impl {
   export async function syncBeforeSending(w: Workspace, productId: string, fresh = 0) {
     const link = activeLink(w, productId);
     if (link?.role !== "sender" || w.now() - link.syncedAt < fresh) return;
-    try { await syncProject(w, productId); }
+    try { await syncProject(w, productId, 0, false, true); }
     catch (error) {
       if (!(error instanceof Unreachable) || !maySendShared(true, true, w.now() - link.syncedAt)) throw error;
     }
   }
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export async function syncAfterSending(w: Workspace, productId: string) {
+    if (activeLink(w, productId)?.role === "sender") await syncProject(w, productId).catch(() => undefined);
+  }
 }
-export { joinProject, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus, syncStatusAll } from impl;
+export { joinProject, syncAfterSending, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus, syncStatusAll } from impl;

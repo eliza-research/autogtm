@@ -170,7 +170,7 @@ Anyone with the ID and key can read and change the project, so send them private
 - **Opt-outs.** A stop recorded on any computer holds everywhere. Your whole do-not-contact list goes with each project you share, so everyone in the project can read it.
 - **What stays local.** Account logins, browser profiles and the files in the project library are not synced.
 - **Large removals.** A sync that would remove more than 20 records and a tenth of the project waits. Confirm the number with `{"removals":24}`, or put the records back with `{"removals":"keep"}`. New opt-outs arrive either way.
-- **Leaving.** `{"op":"leave"}` stops syncing on this computer, and a joined computer still does not send. Join again with the same ID and key to resume. The owner can replace the key with `{"op":"new-key"}` or delete the shared copy with `{"op":"delete","confirm":true}`. Nobody's local records are removed.
+- **Leaving.** `{"op":"leave"}` stops syncing on this computer, and a joined computer still does not send. Join again with the same ID and key to resume. The computer that shared the project can replace the key with `{"op":"new-key"}`, or stop sharing by deleting the shared copy with `{"op":"delete","confirm":true}`. Nobody's local records are removed.
 
 The server is free and holds up to 16 MiB for each project. [The rules](spec/engine/sync.md) say exactly how changes are merged.
 

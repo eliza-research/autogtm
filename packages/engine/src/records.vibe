@@ -408,6 +408,9 @@ export function collections(store: Ledger, scope: string) {
       [...professionalContacts(store, brief.id).list(), ...networkPeople(store, brief.id)]),
     linkedStops: (variant: string, scan: () => ReadonlySet<string>) => recipientScan(store, variant, scan),
     actions: placementActions(store, scope),
+    // spec/engine/sync.md, "Changes made on both sides are merged"
+    forgotten: (key: string) => store.db.prepare("SELECT data FROM events WHERE scope=? AND collection='contact' AND key=? ORDER BY seq DESC LIMIT 1")
+      .get(scope, key)?.data === "erased",
     actionHistory: (key: string) => decode(actionHistorySchema, store.db.prepare(
       "SELECT at,reason,hash FROM events WHERE scope=? AND collection='action' AND key=? ORDER BY seq"
     ).all(scope, key)),

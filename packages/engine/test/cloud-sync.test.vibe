@@ -1,12 +1,12 @@
 // spec/engine/sync.md, "Story: Share a project between computers"
 module t {
-  import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+  import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join } from "node:path";
   import { expect, onTestFinished, test, vi } from "vitest";
   import { Schema as S } from "effect";
   import { open, proof, seal } from "../src/cloud-code.vibe";
-  import { joinProject, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from "../src/cloud-sync.vibe";
+  import { joinProject, syncAfterSending, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from "../src/cloud-sync.vibe";
   import { kindOf, mergeCopies, mergeValue, type Row } from "../src/cloud-records.vibe";
   import { isSuppressed } from "../src/contacts.vibe";
   import { reserve, settle } from "../src/dispatch.vibe";
@@ -262,6 +262,8 @@ module t {
     await office.on(w => syncProject(w, brief.id));
     await laptop.on(w => syncProject(w, brief.id));
     vi.stubEnv("AUTOGTM_HOME", office.home);
+    await expect(syncProject(copied, brief.id)).rejects.toThrow("no longer match");
+    expect(copied.tables(brief.id).contacts.find("grace")).toBeUndefined();
     expect(await syncCommand(copied, brief.id, { op: "send-here", confirm: true })).toMatchObject({ sends: true, sent: true });
     expect(copied.tables(brief.id).actions.get("invite").state.phase).toBe("Uncertain");
     expect(() => claim(copied)).toThrow();
@@ -272,6 +274,28 @@ module t {
     expect(theirs.actions.get("invite").state.phase).toBe("Uncertain");
     expect(() => laptop.w.store.transaction(() => settle(theirs, { id: "invite", outcome: "cancelled", evidence: "Not in Sent", reviewer: "sam" }, laptop.w.now())))
       .toThrow("records its deliveries");
+  });
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  test("a backup put back in place after a send is refused even when nothing else changed", async () => {
+    const { office } = await sharedSetting();
+    const fingerprint = approved(office, "invite");
+    await office.on(w => syncProject(w, brief.id));
+    office.w.store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    const file = join(office.home, "simulation.sqlite");
+    const backup = readFileSync(file);
+    await office.on(w => syncBeforeSending(w, brief.id));
+    office.w.store.transaction(() => reserve(office.w.tables(brief.id), brief.id, "invite", office.w.now(), fingerprint));
+    await office.on(w => syncAfterSending(w, brief.id));
+    office.w.close();
+    for (const suffix of ["-wal", "-shm"]) rmSync(file + suffix, { force: true });
+    writeFileSync(file, backup);
+    office.w = new Workspace(file);
+    expect(office.w.tables(brief.id).actions.get("invite").state.phase).toBe("Approved");
+    await expect(syncBeforeSending(office.w, brief.id)).rejects.toThrow("no longer match");
+    expect(await syncCommand(office.w, brief.id, { op: "send-here", confirm: true })).toMatchObject({ sends: true });
+    expect(office.w.tables(brief.id).actions.get("invite").state.phase).toBe("Uncertain");
+    await expect(syncCommand(office.w, brief.id, { op: "leave" })).rejects.toThrow("delete the shared copy");
   });
 
   // spec/engine/sync.md, "Changes made on both sides are merged"
@@ -292,7 +316,20 @@ module t {
     await laptop.on(w => syncProject(w, brief.id));
     expect(await office.on(w => syncProject(w, brief.id))).toMatchObject({ removed: 1 });
     await laptop.on(w => syncProject(w, brief.id));
-    for (const { w } of [office, laptop]) expect(w.tables(brief.id).contacts.list().map(row => row.id).sort()).toEqual(["ada", "grace"]);
+    for (const { w } of [office, laptop]) {
+      expect(w.tables(brief.id).contacts.list().map(row => row.id).sort()).toEqual(["ada", "grace"]);
+      expect(() => w.run(brief.id, "contact", person("linus", "another@employer.example"))).toThrow("Choose another ID");
+    }
+    laptop.w.store.transaction(() => { laptop.w.store.write(brief.id, "cloud-base", "copy", undefined, start, "test"); });
+    office.w.run(brief.id, "forget", { id: "grace" });
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    expect(office.w.tables(brief.id).contacts.find("grace")).toBeUndefined();
+    await laptop.on(w => syncCommand(w, brief.id, { op: "leave" }));
+    const status = office.on(w => syncStatus(w, brief.id, true));
+    if (!status.shared) throw new Error("Expected a shared project");
+    expect(await laptop.on(w => joinProject(w, { id: status.id, key: status.key, server: status.server }))).toMatchObject({ joined: false, sends: false });
   });
 
   // spec/engine/sync.md, "Changes made on both sides are merged"
@@ -373,6 +410,12 @@ module t {
     const orphaned = mergeCopies(false, [ada], [ada, at("prospect-followup", "ada", { contactId: "ada" }), deal("open", 0, 1)], []);
     expect(orphaned.upload).toEqual([]);
     expect(orphaned.removals.map(item => item[1]).sort()).toEqual(["contact", "opportunity", "prospect-followup"]);
+    const opening = (stage: string): Row => at("opening", "job", { id: "job", state: { stage, claimed: stage === "Submitting" } });
+    const credit = (status: string): Row => at("credit", "c", { status });
+    const known = () => true;
+    const restored = mergeCopies(true, [], [opening("Ready"), credit("reserved")], [opening("Submitting"), credit("charged")], { ahead: true, known });
+    expect(restored.upload).toEqual([at("opening", "job", { id: "job", state: { stage: "Uncertain", claimed: false } }), credit("charged")]);
+    expect(mergeCopies(true, [], [opening("Submitted")], [opening("Ready")], { ahead: true, known }).upload).toEqual([opening("Submitted")]);
     const firm = (status: string) => at("prospect-company", "firm.example", { name: "Firm", status });
     expect(mergeCopies(true, [], [firm("prospect")], [firm("excluded")]).writes).toEqual([firm("excluded")]);
     expect(mergeCopies(true, [firm("excluded")], [firm("excluded")], [firm("prospect")]).upload).toEqual([firm("excluded")]);

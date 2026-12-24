@@ -34,7 +34,7 @@ module impl {
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
   export function requireSendingCopy(tables: Tables, at: number) {
     const link = tables.cloud();
-    requireThat(maySendShared(!!link && !(link.left && link.role === "sender"), link?.role === "sender", at - (link?.syncedAt ?? at)),
+    requireThat(maySendShared(!!link, link?.role === "sender", at - (link?.syncedAt ?? at)),
       link?.role === "member" ? "Only the computer that shared this project sends its messages. Suggest a draft instead"
         : "Sync this project before sending, so the latest opt-outs are here");
   }

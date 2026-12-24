@@ -15,7 +15,7 @@ module impl {
   import { paidWire } from "./measurements.vibe";
   import { nonSubmission, reviewCancellation, type CancellationReview } from "./paid-guard.vibe";
   import { validateAction } from "./browser-surfaces.vibe";
-  import { checkPermission, checkRecipient, counted, day, fitBinding, isSuppressed, links, requireOwnBrand, targetFor } from "./contacts.vibe";
+  import { checkPermission, checkRecipient, counted, day, fitBinding, isSuppressed, linkedKeys, links, requireOwnBrand, targetFor } from "./contacts.vibe";
   // spec/engine/index.md, "Story: Run a local prospecting pipeline"
   import { prospectBinding, socialCapacity } from "./prospect-wave.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
@@ -262,6 +262,13 @@ module impl {
     return { "$meta-action": fingerprint([productId, actionId]) };
   }
 
+  // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+  export function relatedActions(tables: Tables, productId: string, contactId: string, profiles: Record<string, string>) {
+    const keys = linkedKeys(tables, profiles);
+    return tables.actions.list().filter(({ erased, packet }) => packet.contactId ? packet.contactId === contactId :
+      !erased && [...linkedKeys(tables, metaReplyRoute(productId, packet.id))].some(route => keys.has(route)));
+  }
+
   // spec/engine/index.md, "Story: Lease a healthy account"
   function requireCurrent(tables: Tables, productId: string, row: Action, at: number, expected: string, direct = false) {
     const { packet } = row;
@@ -426,4 +433,4 @@ module impl {
   }
 
 }
-export { reserved, summarizeCost, Refusal, recordTransition, previewAction, propose, conversationState, replyIsCurrent, metaReplyRoute, approve, recheckSend, reserve, distinctXPost, settle } from impl;
+export { reserved, summarizeCost, Refusal, recordTransition, previewAction, propose, conversationState, replyIsCurrent, metaReplyRoute, relatedActions, approve, recheckSend, reserve, distinctXPost, settle } from impl;

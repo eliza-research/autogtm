@@ -14,25 +14,25 @@ module impl {
   const outward = new Set(["account", "account-dossier", "acquisition-contact", "acquisition-post", "acquisition-resource",
     "acquisition-settings", "ad-report", "ad-review", "analytics-counts", "analytics-source", "answer", "answer-draft", "answer-question",
     "apollo-import", "assistant-offer", "attestation", "brief-revision", "candidacy", "capture", "chat-review", "community-comment",
-    "community-link", "community-page", "community-redaction", "cover-letter", "coverage", "creative", "creator-release", "cycle",
+    "community-link", "community-page", "community-redaction", "cover-letter", "coverage", "creative", "creator-release", "credit", "cycle",
     "experiment", "experiment-export", "field-proof", "gig", "gig-approval", "gig-claim", "gig-evidence", "gig-expense", "gig-listing",
     "gig-payment", "gig-project", "gig-proposal", "gig-service", "gig-settings", "gig-version", "gojiberry-company-wave",
-    "gojiberry-content", "gojiberry-enrichment", "gojiberry-inbox-triage", "gojiberry-signal", "gojiberry-warm-touch", "gojiberry-wow",
+    "gojiberry-content", "gojiberry-cua-action", "gojiberry-enrichment", "gojiberry-inbox-triage", "gojiberry-signal", "gojiberry-warm-touch", "gojiberry-wow",
     "growth", "inbox-message", "inquiry", "irl-attribution", "irl-event", "job-watch", "mail", "mail-review", "market-run", "match", "media",
     "meeting", "meta-scout", "meta-triage", "opening", "opening-schedule", "opening-schedule-listed", "openings-baseline", "optout",
     "organization-route-review", "organization-route-source", "outcome-review", "page-reel", "page-reel-plays", "page-reel-sample",
     "paid-cancellation", "paid-review", "pay-offer", "pay-quote", "performance", "permission", "pixel-event-log", "press-article",
-    "press-observation", "problem-answer", "problem-study", "prospect-import", "prospect-segment", "prospect-social-history", "reply",
+    "press-observation", "problem-answer", "problem-study", "prospect-import", "prospect-segment", "prospect-social", "prospect-social-history", "reply",
     "research", "result", "retention-coverage", "roster", "sample", "search", "search-performance", "target-list", "triage-comment",
     "triage-erased", "triage-link", "venue-audit", "video", "video-generation", "video-insight", "video-production", "video-reading-origin",
     "visibility-observation", "visibility-query"]);
   const stops = new Set(["suppression", "suppression-bridge", "alias"]);
   const kept = new Set(["account-browser", "ad-claim", "ad-receipt", "agent-invocation", "agent-proof", "analytics-seen", "answer-profile", "apollo-company-page",
-    "asset-owner", "cloud-base", "cloud-link", "community-reservation", "community-usage", "control", "coverage-claim", "credit", "cua-plan",
-    "cua-receipt", "cua-run", "device", "employer-form-lookup", "field-claim", "gmail-read", "gojiberry-account-roster", "gojiberry-cua-action",
+    "asset-owner", "cloud-base", "cloud-link", "community-reservation", "community-usage", "control", "coverage-claim", "cua-plan",
+    "cua-receipt", "cua-run", "device", "employer-form-lookup", "field-claim", "gmail-read", "gojiberry-account-roster",
     "gojiberry-live-activity", "handset", "hq-import-receipt", "inbox-proof", "inquiry-claim", "instantly-scan", "linkedin-reading", "mail-list",
     "mail-verification", "meeting-claim", "mode", "network-attribution", "network-deficits", "network-sync-state", "opening-page", "opening-switches",
-    "outcome-key", "prior-stops", "private-review-proof", "prospect-social", "prospect-sync-head", "prospect-sync-history",
+    "outcome-key", "prior-stops", "private-review-proof", "prospect-sync-head", "prospect-sync-history",
     "prospect-sync-role", "reel-processing", "retention-proof", "search-reference", "sender", "setup", "setup-finish", "social-rehearsal",
     "social-upload", "task", "triage-claim", "unsubscribe-token", "usage", "video-insight-claim"]);
 
@@ -160,7 +160,7 @@ module impl {
   // spec/engine/sync.md, "Changes made on both sides are merged"
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
   export function mergeCopies(sender: boolean, base: readonly Row[], here: readonly Row[], there: readonly Row[],
-    recover?: (at: Row) => boolean): Plan {
+    recover?: { ahead: boolean; known(at: Row): boolean }): Plan {
     const plan: Plan = { writes: [], removals: [], drafts: [], upload: [], conflicts: [] };
     const index = (rows: readonly Row[]) => new Map(rows.map(item => [address(item), item]));
     const [agreed, local, remote] = [index(base), index(here), index(there)];
@@ -205,14 +205,13 @@ module impl {
         const draft = kind === "draft" && phaseOf(own ?? offered) === "Draft";
         const fresh = prior === undefined && evidence.has(at[1]);
         if (sender) {
-          if (recover?.(at) && offered !== undefined && !guarded.has(at[1])) {
-            if (kind === "draft" ? further(own, offered) && phaseOf(offered) !== "Approved" && phaseOf(offered) !== "Draft" : own === undefined) {
-              settle(at, phaseOf(offered) === "Reserved" ? uncertain(offered) : offered, own);
-              continue;
-            }
+          if (recover && offered !== undefined && !guarded.has(at[1]) && (own === undefined ? recover.known(at) : true) &&
+            newer(at[1], own, offered, recover.ahead)) {
+            settle(at, uncertain(at[1], offered), own);
+            continue;
           }
           if (own !== undefined) settle(at, own, own);
-          else if (draft || recover?.(at) && kind === "draft" && phaseOf(offered) === "Approved") plan.drafts.push(at);
+          else if (draft || recover?.known(at) && kind === "draft" && phaseOf(offered) === "Approved") plan.drafts.push(at);
           else if (fresh && offered !== undefined) settle(at, offered, own);
         } else if (offered !== undefined) {
           if (draft && own !== undefined && prior === undefined && !same(own, offered)) plan.conflicts.push("draft " + at[2]);
@@ -224,9 +223,20 @@ module impl {
     return dropOrphans(plan, base, here);
   }
 
-  function uncertain(value: S.Json): S.Json {
-    const next = fields(value);
-    return next ? { ...next, state: { ...fields(next.state), phase: "Uncertain" } } : value;
+  const wentOut = (value: Value) => ["Submitting", "Uncertain", "Submitted", "ByOwner", "Confirmed"].includes(String(fields(fields(value)?.state)?.stage));
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  function newer(collection: string, own: Value, offered: S.Json, ahead: boolean) {
+    if (collection === "action") return further(own, offered) && phaseOf(offered) !== "Approved" && phaseOf(offered) !== "Draft";
+    if (own === undefined) return true;
+    if (collection === "opening" && wentOut(own) !== wentOut(offered)) return wentOut(offered);
+    return ahead;
+  }
+
+  function uncertain(collection: string, value: S.Json): S.Json {
+    const next = fields(value), state = fields(next?.state);
+    if (collection === "action" && state?.phase === "Reserved") return { ...next, state: { ...state, phase: "Uncertain" } };
+    return collection === "opening" && state?.stage === "Submitting" ? { ...next, state: { ...state, stage: "Uncertain", claimed: false } } : value;
   }
 
   const reviews = ["fitReview", "employerReview", "audienceRepair"];

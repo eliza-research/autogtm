@@ -39,7 +39,7 @@ export function LinkedText({
               target={seg.external ? "_blank" : undefined}
               rel={seg.external ? "noopener noreferrer" : undefined}
               title={seg.href}
-              className={`break-all ${INLINE_LINK_CLASS}`}
+              className={INLINE_LINK_CLASS}
             >
               {seg.label ?? seg.text}
             </a>

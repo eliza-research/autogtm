@@ -1,0 +1,989 @@
+// spec/engine/index.md, "Story: Prepare campaign drafts"
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Story: Qualify contacts"
+// spec/engine/index.md, "Story: Measure acquisition"
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+module t {
+  import { mkdtempSync, rmSync } from "node:fs";
+  import { tmpdir } from "node:os";
+  import { join } from "node:path";
+  import { createInterface } from "node:readline";
+  import { PassThrough } from "node:stream";
+  import { Schema as S } from "effect";
+  import { expect, onTestFinished, test } from "vitest";
+  import { researchAccountCommand } from "../src/account-research.vibe";
+  import { accountsCommand } from "../src/account-roster.vibe";
+  import { wavesCommand } from "../src/company-waves.vibe";
+  import { day } from "../src/contacts.vibe";
+  import { buildColdEmailCopy, nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
+  import { type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
+  import { outboundScorecardCommand } from "../src/deliverability-watch.vibe";
+  import { demandCheckCommand } from "../src/demand-aeo.vibe";
+  import { Workspace } from "../src/engine.vibe";
+  import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
+  import { signalsCommand } from "../src/gojiberry-signals.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { activityCommand } from "../src/live-activity.vibe";
+  import { executeCli } from "../src/main.vibe";
+  import { projectsCommand } from "../src/project-sync.vibe";
+  import {
+    buildKissFollowUpCopy,
+    buildReplyMethodEmailCopy,
+    buildSegmentFirstColdEmailCopy,
+    classifyOutboundReplyBucket,
+    lintColdEmailCopy,
+  } from "../src/reply-method.vibe";
+  import {
+    DISCOVERY_ADAPTER_REGISTRY,
+    FREE_DISCOVERY_PROVIDERS,
+    gepaEvolveCommand,
+    planDiscoveryAdapters,
+  } from "../src/segment-gepa.vibe";
+  import { enrichCommand } from "../src/waterfall-enrich.vibe";
+
+  export function register() {
+    function makeWorkspace() {
+      const dir = mkdtempSync(join(tmpdir(), "autogtm-reply-scorecard-"));
+      const db = join(dir, "sim.sqlite");
+      const w = new Workspace(db, true);
+      w.startClock(Date.UTC(2026, 11, 23, 18, 0, 0));
+      onTestFinished(() => {
+        w.close();
+        rmSync(dir, { recursive: true, force: true });
+      });
+      return { dir, db, w };
+    }
+
+    function makeMockResolver(records: {
+      mx?: Record<string, DnsMxRecord[]>;
+      txt?: Record<string, string[][]>;
+    }): DnsResolver {
+      return {
+        async resolveMx(domain: string) {
+          return records.mx?.[domain.toLowerCase()] ?? [];
+        },
+        async resolveTxt(domain: string) {
+          return records.txt?.[domain.toLowerCase()] ?? [];
+        },
+      };
+    }
+
+    test("lintColdEmailCopy passes <75w Shaw 3-line & Reply Method drafts and catches length, flattery, buzzwords, calendar links, missing STOP, and claims violations", () => {
+      const shaw = buildSegmentFirstColdEmailCopy({
+        projectName: "Alpha Phone",
+        projectUrl: "alpha.phone",
+        companyName: "Otis Elevator",
+        contactName: "Elena Vance",
+        segment: "elevator-service",
+        valueProp: "On-device agent and offline chat for zero-signal field shifts.",
+        postalAddress: "548 Market St, San Francisco, CA 94104",
+        copyVariant: "A",
+      });
+      const shawLint = lintColdEmailCopy({
+        subject: shaw.subject,
+        body: shaw.exactCopy,
+        claimsGuardrails: ["never 'offline agent'"],
+      });
+      expect(shawLint.passed).toBe(true);
+      expect(shawLint.score).toBeGreaterThanOrEqual(90);
+      expect(shawLint.wordCount).toBeLessThanOrEqual(75);
+      expect(shawLint.subjectWordCount).toBeLessThanOrEqual(4);
+      expect(shawLint.hasStopFooter).toBe(true);
+      expect(shawLint.armed).toBe(false);
+      expect(shawLint.autoSend).toBe(false);
+      expect(shawLint.liveSends).toBe(0);
+
+      const reply4 = buildReplyMethodEmailCopy({
+        projectName: "Alpha Phone",
+        projectUrl: "alpha.phone",
+        companyName: "Otis Elevator",
+        contactName: "Elena Vance",
+        segment: "elevator-service",
+        valueProp: "On-device agent and offline chat built for stock Android 10+ handhelds.",
+        triggerSummary: "hiring 12 field service technicians across Midwest depots",
+        triggerKind: "hiring_spike",
+        painProblem: "dispatch notes drop when techs step into zero-signal basements",
+        peerProof: "signed MIT Android launcher runs local offline chat with human approval cards",
+        lineLevel: "atl",
+        copyVariant: "A",
+        claimsGuardrails: ["never 'offline agent'"],
+      });
+      expect(reply4.copyStyle).toBe("reply_method_4step");
+      expect(reply4.usedFallback).toBe(false);
+      expect(reply4.lint.passed).toBe(true);
+      expect(reply4.lint.wordCount).toBeLessThanOrEqual(75);
+      expect(reply4.lint.subjectWordCount).toBeLessThanOrEqual(4);
+
+      const longFiller = Array.from({ length: 105 }, () => "word").join(" ");
+      const badDraft = lintColdEmailCopy({
+        subject: "Otis x Alpha Phone Revolutionary Partnership Idea!",
+        body: [
+          "Hi Elena,",
+          "Hope this finds you well! I saw you worked on field mobility and was impressed by your team.",
+          "Our game-changing synergy platform is a single source of truth that will revolutionize your offline agent workflow.",
+          "Pick a time on my calendar at calendly.com/demo for 15 minutes on my calendar.",
+          longFiller,
+        ].join("\n"),
+        claimsGuardrails: ["Claims rule: never 'offline agent'."],
+        touchKind: "initial",
+      });
+      expect(badDraft.passed).toBe(false);
+      expect(badDraft.grade).toBe("F");
+      const codes = badDraft.issues.map(i => i.code);
+      expect(codes).toContain("subject_word_count");
+      expect(codes).toContain("subject_pitchy");
+      expect(codes).toContain("mobile_word_limit_exceeded");
+      expect(codes).toContain("banned_flattery_opener");
+      expect(codes).toContain("corporate_buzzword");
+      expect(codes).toContain("touch1_calendar_link");
+      expect(codes).toContain("missing_stop_footer");
+      expect(codes).toContain("claims_guardrail_violation");
+    });
+
+    test("wires dual-mode copy (segment_3line default vs reply_method_4step), cleans account-research copy, and compares styles in GEPA", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+
+      demandCheckCommand(w, "alpha-phone", {
+        op: "evaluate",
+        hypothesis: "Field service crews lose job notes in zero-signal basements",
+        targetAudience: "elevator-service",
+        painThreads: [
+          {
+            platform: "reddit",
+            community: "r/HVAC",
+            title: "Offline job cards fail in mechanical rooms",
+            painSummary: "Techs lose dispatch checklists in zero-signal basements every afternoon",
+            customerPersona: "Field Ops Director",
+            willingnessToPay: true,
+            upvotesOrEngagement: 84,
+          },
+        ],
+      });
+
+      const noTriggerFallback = buildReplyMethodEmailCopy({
+        projectName: "Alpha Phone",
+        projectUrl: "alpha.phone",
+        companyName: "Quiet Corp",
+        contactName: "Sam Lee",
+        segment: "elevator-service",
+        valueProp: "On-device agent and offline chat for field crews.",
+        copyVariant: "A",
+      });
+      expect(noTriggerFallback.copyStyle).toBe("segment_3line");
+      expect(noTriggerFallback.usedFallback).toBe(true);
+
+      await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "Vertex Lifts",
+        companyDomain: "vertexlifts.example",
+        contacts: [
+          {
+            id: "vertex-vp",
+            name: "Nadia Park",
+            title: "VP Field Operations",
+            email: "nadia@vertexlifts.example",
+            segment: "elevator-service",
+          },
+        ],
+      });
+      signalsCommand(w, "alpha-phone", {
+        op: "ingest",
+        items: [
+          {
+            id: "sig-vertex-hiring",
+            kind: "hiring_spike",
+            company: "Vertex Lifts",
+            companyDomain: "vertexlifts.example",
+            personName: "Nadia Park",
+            personTitle: "VP Field Operations",
+            summary: "Hiring 8 regional field service leads for Midwest depots",
+            activelyHiring: true,
+            relevanceHint: 92,
+          },
+        ],
+      });
+      wavesCommand(w, "alpha-phone", {
+        op: "plan",
+        companyDomain: "vertexlifts.example",
+        requireWarmTouch: false,
+        copyVariant: "R",
+      });
+
+      const defaultPacket = nextActionCommand(w, {
+        projectId: "alpha-phone",
+        actionType: "cold_email_draft",
+      });
+      expect(defaultPacket.available).toBe(true);
+      expect(defaultPacket.packet?.copyStyle).toBe("segment_3line");
+      expect(defaultPacket.packet?.copyLint?.passed).toBe(true);
+
+      const { w: w2 } = makeWorkspace();
+      await projectsCommand(w2, { op: "seed-v2" });
+      await enrichCommand(w2, "alpha-phone", {
+        op: "company",
+        company: "Vertex Lifts",
+        companyDomain: "vertexlifts.example",
+        contacts: [
+          {
+            id: "vertex-vp",
+            name: "Nadia Park",
+            title: "VP Field Operations",
+            email: "nadia@vertexlifts.example",
+            segment: "elevator-service",
+          },
+        ],
+      });
+      signalsCommand(w2, "alpha-phone", {
+        op: "ingest",
+        items: [
+          {
+            id: "sig-vertex-hiring",
+            kind: "hiring_spike",
+            company: "Vertex Lifts",
+            companyDomain: "vertexlifts.example",
+            summary: "Hiring 8 regional field service leads for Midwest depots",
+            activelyHiring: true,
+            relevanceHint: 95,
+          },
+        ],
+      });
+      wavesCommand(w2, "alpha-phone", {
+        op: "plan",
+        companyDomain: "vertexlifts.example",
+        requireWarmTouch: false,
+        copyVariant: "R",
+      });
+
+      const replyPacket = nextActionCommand(w2, {
+        projectId: "alpha-phone",
+        actionType: "cold_email_draft",
+        copyStyle: "reply_method_4step",
+      });
+      expect(replyPacket.available).toBe(true);
+      expect(replyPacket.packet?.copyStyle).toBe("reply_method_4step");
+      expect(replyPacket.packet?.exactCopy).toContain("Hiring 8 regional field service leads");
+      expect(replyPacket.packet?.copyLint?.passed).toBe(true);
+
+      const completed = recordOutcomeCommand(w2, {
+        projectId: "alpha-phone",
+        actionId: replyPacket.packet?.actionId ?? "",
+        status: "completed_by_human",
+      });
+      expect(completed.waveUpdated).toBe(true);
+      expect(completed.liveSends).toBe(0);
+
+      const dossierRes = researchAccountCommand(w2, "alpha-phone", {
+        op: "research",
+        companyDomain: "vertexlifts.example",
+      });
+      if (dossierRes.op !== "research") throw new Error("Expected research dossier");
+      const suggested = dossierRes.dossier.suggestedCopyVariant;
+      expect(suggested).toBeTruthy();
+      expect(suggested?.subject).not.toMatch(/\s+x\s+/iu);
+      expect(suggested?.opener).not.toMatch(/\bnoticed\b|\breaching out regarding\b|10-minute look next week|offline agent/iu);
+      const dossierLint = lintColdEmailCopy({
+        subject: suggested?.subject ?? "",
+        body: suggested?.opener ?? "",
+        claimsGuardrails: dossierRes.dossier.claimsGuardrails,
+      });
+      expect(dossierLint.passed).toBe(true);
+
+      gepaEvolveCommand(w2, "alpha-phone", {
+        op: "record",
+        variant: "S3",
+        copyStyle: "segment_3line",
+        sentDelta: 12,
+        utmClicksDelta: 2,
+        repliesDelta: 1,
+        meetingsDelta: 0,
+      });
+      gepaEvolveCommand(w2, "alpha-phone", {
+        op: "record",
+        variant: "RM4",
+        copyStyle: "reply_method_4step",
+        sentDelta: 12,
+        utmClicksDelta: 5,
+        repliesDelta: 4,
+        meetingsDelta: 2,
+      });
+      const evolved = gepaEvolveCommand(w2, "alpha-phone", { op: "evolve", minSample: 10 });
+      if (evolved.op !== "evolve") throw new Error("Expected evolve");
+      expect(evolved.paretoWinners[0]?.variant).toBe("RM4");
+      expect(evolved.paretoWinners[0]?.copyStyle).toBe("reply_method_4step");
+    });
+
+    test("runs opt-in KISS kiss_3touch same-thread follow-ups (Day 0 -> +3 -> +7 -> stop at maxTouches) while preserving single_touch default and instant halt on reply/STOP", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+
+      await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "Apex Elevators",
+        companyDomain: "apexelevators.example",
+        contacts: [
+          {
+            id: "apex-vp",
+            name: "Claire Wu",
+            title: "VP Service Operations",
+            email: "claire.wu@apexelevators.example",
+            segment: "elevator-service",
+          },
+          {
+            id: "apex-cto",
+            name: "Omar Haddad",
+            title: "CTO",
+            email: "omar.haddad@apexelevators.example",
+            segment: "elevator-service",
+          },
+        ],
+      });
+
+      const planned = wavesCommand(w, "alpha-phone", {
+        op: "plan",
+        companyDomain: "apexelevators.example",
+        requireWarmTouch: false,
+        cadenceMode: "kiss_3touch",
+        maxTouches: 3,
+      });
+      if (planned.op !== "plan") throw new Error("Expected plan");
+      expect(planned.waves[0]?.cadenceMode).toBe("kiss_3touch");
+      expect(planned.waves[0]?.slots[0]?.maxTouches).toBe(3);
+
+      const t1Packet = nextActionCommand(w, { projectId: "alpha-phone", actionType: "cold_email_draft" }).packet;
+      expect(t1Packet?.target).toBe("claire.wu@apexelevators.example");
+      expect(t1Packet?.touchNumber).toBe(1);
+      expect(t1Packet?.touchKind).toBe("initial");
+      const initialSubject = t1Packet?.subject ?? "";
+      expect(initialSubject).not.toMatch(/^Re:/iu);
+
+      recordOutcomeCommand(w, {
+        projectId: "alpha-phone",
+        actionId: t1Packet?.actionId ?? "",
+        status: "completed_by_human",
+      });
+
+      w.run("alpha-phone", "advance", { milliseconds: 1 * day });
+      const day1 = wavesCommand(w, "alpha-phone", { op: "next", companyDomain: "apexelevators.example" });
+      if (day1.op !== "next") throw new Error("Expected next");
+      expect(day1.eligibleEmails).toHaveLength(0);
+      expect(day1.heldWaveWindow).toHaveLength(1);
+      expect(day1.heldWaveWindow[0]?.name).toBe("Claire Wu");
+
+      w.run("alpha-phone", "advance", { milliseconds: 2 * day });
+      const t2Packet = nextActionCommand(w, { projectId: "alpha-phone", actionType: "cold_email_draft" }).packet;
+      expect(t2Packet?.target).toBe("claire.wu@apexelevators.example");
+      expect(t2Packet?.touchNumber).toBe(2);
+      expect(t2Packet?.touchKind).toBe("nudge_bump");
+      expect(t2Packet?.subject).toBe(`Re: ${initialSubject}`);
+      expect(t2Packet?.exactCopy).not.toMatch(/just checking in|circling back|bumping this/iu);
+      expect(t2Packet?.copyLint?.passed).toBe(true);
+
+      recordOutcomeCommand(w, {
+        projectId: "alpha-phone",
+        actionId: t2Packet?.actionId ?? "",
+        status: "completed_by_human",
+      });
+
+      w.run("alpha-phone", "advance", { milliseconds: 4 * day });
+      const t3Packet = nextActionCommand(w, { projectId: "alpha-phone", actionType: "cold_email_draft" }).packet;
+      expect(t3Packet?.target).toBe("claire.wu@apexelevators.example");
+      expect(t3Packet?.touchNumber).toBe(3);
+      expect(t3Packet?.touchKind).toBe("proof_value_bump");
+      expect(t3Packet?.subject).toBe(`Re: ${initialSubject}`);
+      expect(t3Packet?.copyLint?.passed).toBe(true);
+
+      recordOutcomeCommand(w, {
+        projectId: "alpha-phone",
+        actionId: t3Packet?.actionId ?? "",
+        status: "completed_by_human",
+      });
+
+      w.run("alpha-phone", "advance", { milliseconds: 3 * day });
+      const stillHoldingWave2 = wavesCommand(w, "alpha-phone", { op: "next", companyDomain: "apexelevators.example" });
+      if (stillHoldingWave2.op !== "next") throw new Error("Expected next");
+      expect(stillHoldingWave2.eligibleEmails).toHaveLength(0);
+      expect(stillHoldingWave2.heldWaveWindow[0]?.name).toBe("Omar Haddad");
+
+      w.run("alpha-phone", "advance", { milliseconds: 4 * day });
+      const wave2Ready = wavesCommand(w, "alpha-phone", { op: "next", companyDomain: "apexelevators.example" });
+      if (wave2Ready.op !== "next") throw new Error("Expected next");
+      expect(wave2Ready.eligibleEmails[0]?.email).toBe("omar.haddad@apexelevators.example");
+      expect(wave2Ready.eligibleEmails[0]?.touchNumber).toBe(1);
+
+      const breakup = buildKissFollowUpCopy({
+        threadSubject: initialSubject,
+        contactName: "Claire Wu",
+        companyName: "Apex Elevators",
+        projectName: "Alpha Phone",
+        touchKind: "breakup",
+        segment: "elevator-service",
+      });
+      expect(breakup.subject).toBe(`Re: ${initialSubject}`);
+      expect(breakup.lint.passed).toBe(true);
+
+      const { w: wHalt } = makeWorkspace();
+      await projectsCommand(wHalt, { op: "seed-v2" });
+      await enrichCommand(wHalt, "alpha-phone", {
+        op: "company",
+        company: "Halt Test Co",
+        companyDomain: "halttest.example",
+        contacts: [{ id: "halt-vp", name: "Dana Ross", title: "VP Ops", email: "dana@halttest.example" }],
+      });
+      wavesCommand(wHalt, "alpha-phone", {
+        op: "plan",
+        companyDomain: "halttest.example",
+        requireWarmTouch: false,
+        cadenceMode: "kiss_3touch",
+      });
+      const firstSent = nextActionCommand(wHalt, { projectId: "alpha-phone", actionType: "cold_email_draft" }).packet;
+      recordOutcomeCommand(wHalt, { projectId: "alpha-phone", actionId: firstSent?.actionId ?? "", status: "completed_by_human" });
+      wavesCommand(wHalt, "alpha-phone", { op: "record-event", companyDomain: "halttest.example", event: "reply" });
+      wHalt.run("alpha-phone", "advance", { milliseconds: 5 * day });
+      const afterReply = wavesCommand(wHalt, "alpha-phone", { op: "next", companyDomain: "halttest.example" });
+      if (afterReply.op !== "next") throw new Error("Expected next");
+      expect(afterReply.eligibleEmails).toHaveLength(0);
+      expect(afterReply.fencedCompanies[0]?.status).toBe("paused_replied");
+    });
+
+    test("auto-pauses active company waves on cross-channel human replies, NEVER pauses on OOO auto-replies, and generates claims-safe B2B reply playbooks", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+
+      await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "CrossChannel HVAC",
+        companyDomain: "cchvac.example",
+        contacts: [
+          {
+            id: "cc-vp",
+            name: "Jordan Blake",
+            title: "VP Operations",
+            email: "jordan@cchvac.example",
+            linkedin: "https://www.linkedin.com/in/jordan-blake-hvac",
+            xHandle: "@jordan_hvac",
+          },
+          {
+            id: "cc-cto",
+            name: "Taylor Kim",
+            title: "CTO",
+            email: "taylor@cchvac.example",
+          },
+        ],
+      });
+      wavesCommand(w, "alpha-phone", {
+        op: "plan",
+        companyDomain: "cchvac.example",
+        requireWarmTouch: false,
+      });
+
+      const ooo = triageCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "email",
+        threadKey: "gmail:cc-ooo-1",
+        senderName: "Jordan Blake",
+        senderHandle: "jordan@cchvac.example",
+        subject: "Automatic reply: Out of Office",
+        snippet: "Thank you for your email. I am currently out of the office until Monday with limited access to email.",
+        status: "open",
+      });
+      if (ooo.op !== "upsert") throw new Error("Expected upsert");
+      expect(ooo.replyBucket).toBe("ooo_away");
+      expect(ooo.crossChannelPausedDomain).toBeNull();
+      expect(ooo.oooResumeHint).toMatch(/Monday|OOO/iu);
+      expect(ooo.item.suggestedReply).toBeNull();
+
+      const afterOoo = wavesCommand(w, "alpha-phone", { op: "next", companyDomain: "cchvac.example" });
+      if (afterOoo.op !== "next") throw new Error("Expected next");
+      expect(afterOoo.eligibleEmails).toHaveLength(1);
+      expect(afterOoo.fencedCompanies).toHaveLength(0);
+
+      const liReply = triageCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "linkedin",
+        threadKey: "li:cc-jordan-dm",
+        senderName: "Jordan Blake",
+        senderHandle: "https://www.linkedin.com/in/jordan-blake-hvac",
+        subject: "Field handheld pilot",
+        snippet: "Wrong person for field hardware — please talk to Dave Miller (dave@cchvac.example) who handles fleet rollouts.",
+        status: "needs_reply",
+      });
+      if (liReply.op !== "upsert") throw new Error("Expected upsert");
+      expect(liReply.replyBucket).toBe("referral_handover");
+      expect(liReply.crossChannelPausedDomain).toBe("cchvac.example");
+      expect(liReply.item.referralHint).toEqual({ name: "Dave Miller", email: "dave@cchvac.example" });
+      expect(liReply.item.suggestedReply).toContain("Dave Miller");
+      expect(liReply.item.suggestedReply?.toLowerCase()).not.toContain("offline agent");
+
+      const afterLi = wavesCommand(w, "alpha-phone", { op: "next", companyDomain: "cchvac.example" });
+      if (afterLi.op !== "next") throw new Error("Expected next");
+      expect(afterLi.eligibleEmails).toHaveLength(0);
+      expect(afterLi.fencedCompanies).toEqual([
+        expect.objectContaining({ companyDomain: "cchvac.example", status: "paused_replied" }),
+      ]);
+
+      await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "GridTech Field",
+        companyDomain: "gridtech.example",
+        contacts: [{ id: "gt-vp", name: "Priya Nair", title: "VP Ops", email: "priya@gridtech.example", xHandle: "@priya_grid" }],
+      });
+      wavesCommand(w, "alpha-phone", { op: "plan", companyDomain: "gridtech.example", requireWarmTouch: false });
+
+      const xReply = triageCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "x",
+        threadKey: "x:dm:priya",
+        senderName: "Priya Nair",
+        senderHandle: "@priya_grid",
+        subject: "DM reply",
+        snippet: "We already use ServiceTitan today — not switching this week, check back next quarter.",
+        status: "needs_reply",
+      });
+      if (xReply.op !== "upsert") throw new Error("Expected upsert");
+      expect(xReply.crossChannelPausedDomain).toBe("gridtech.example");
+      expect(xReply.replyBucket).toBe("timing_deferral");
+      expect(xReply.item.suggestedReply).toBeTruthy();
+
+      const incumbent = classifyOutboundReplyBucket({
+        channel: "email",
+        text: "We already use ServiceTitan across all field crews and are under contract.",
+        productName: "Alpha Phone",
+        senderName: "Chris",
+        claimsGuardrails: ["never 'offline agent'"],
+      });
+      expect(incumbent.bucket).toBe("incumbent_tool");
+      expect(incumbent.suggestedReply).toBeTruthy();
+      expect(incumbent.suggestedReply?.toLowerCase()).not.toContain("offline agent");
+
+      const moreInfo = classifyOutboundReplyBucket({
+        channel: "email",
+        text: "Can you send me more info and a quick overview?",
+        productName: "Alpha Phone",
+        senderName: "Morgan",
+      });
+      expect(moreInfo.bucket).toBe("send_more_info");
+      expect(moreInfo.suggestedReply).toContain("Alpha Phone");
+
+      const stop = classifyOutboundReplyBucket({
+        channel: "email",
+        text: "Please unsubscribe me and remove my address from your list.",
+      });
+      expect(stop.bucket).toBe("stop_optout");
+      expect(stop.shouldFenceStop).toBe(true);
+      expect(stop.suggestedReply).toBeNull();
+    });
+
+    test("persists Deliverability Watch DNS regressions, scores Pre-Send List Quality with verify gate, and trips bounce/STOP/warm-cap circuit-breakers", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+
+      const healthyResolver = makeMockResolver({
+        mx: { "send.alpha.example": [{ exchange: "aspmx.l.google.com", priority: 1 }] },
+        txt: {
+          "send.alpha.example": [["v=spf1 include:_spf.google.com -all"]],
+          "_dmarc.send.alpha.example": [["v=DMARC1; p=reject; pct=100; rua=mailto:dmarc@send.alpha.example"]],
+          "google._domainkey.send.alpha.example": [["v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAw1234567890"]],
+        },
+      });
+      const day1 = await outboundScorecardCommand(w, "alpha-phone", {
+        op: "record-domain-check",
+        domain: "send.alpha.example",
+        dkimSelectors: ["google"],
+      }, { resolver: healthyResolver });
+      if (day1.op !== "record-domain-check") throw new Error("Expected record-domain-check");
+      expect(day1.regressed).toBe(false);
+      expect(day1.record.watchState).toBe("green");
+      expect(day1.record.latest.score).toBe(100);
+      expect(day1.armed).toBe(false);
+      expect(day1.liveSends).toBe(0);
+
+      w.run("alpha-phone", "advance", { milliseconds: 2 * day });
+      const regressedResolver = makeMockResolver({
+        mx: { "send.alpha.example": [{ exchange: "aspmx.l.google.com", priority: 1 }] },
+        txt: {
+          "send.alpha.example": [["v=spf1 include:_spf.google.com -all"]],
+          "_dmarc.send.alpha.example": [],
+          "google._domainkey.send.alpha.example": [["v=DKIM1; p="]],
+        },
+      });
+      const day3 = await outboundScorecardCommand(w, "alpha-phone", {
+        op: "record-domain-check",
+        domain: "send.alpha.example",
+        dkimSelectors: ["google"],
+      }, { resolver: regressedResolver });
+      if (day3.op !== "record-domain-check") throw new Error("Expected record-domain-check");
+      expect(day3.regressed).toBe(true);
+      expect(day3.record.scoreDelta).toBeLessThan(0);
+      expect(day3.record.history).toHaveLength(2);
+      expect(day3.record.trend).toBe("degrading");
+      expect(day3.record.watchState).toBe("burning");
+      expect(day3.record.regressions.map(r => r.code)).toEqual(
+        expect.arrayContaining(["dmarc_regressed", "dkim_regressed", "cold_email_readiness_lost"]),
+      );
+
+      accountsCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        id: "warm-box-1",
+        platform: "gmail",
+        label: "Warm Sender Box",
+        handleOrEmail: "warm@send.alpha.example",
+        accountType: "google_workspace",
+        chromeProfile: "Warm-Profile-1",
+        owner: "nubs",
+        loginStatus: "warm",
+        vaultRef: "1password:warm-box-1",
+      });
+      const now = w.now();
+      activityCommand(w, {
+        op: "upsert-batch",
+        projectId: "alpha-phone",
+        items: Array.from({ length: 16 }, (_, idx) => ({
+          channel: "email",
+          accountLabel: "Warm Sender Box",
+          accountType: "google_workspace",
+          direction: "outbound",
+          status: "sent",
+          externalKey: `warm-cap-${idx}`,
+          fromAddr: "warm@send.alpha.example",
+          toAddr: `prospect${idx}@buyer.example`,
+          subject: "Quick check",
+          bodyPreview: "Short outbound message",
+          occurredAt: now - idx * 60_000,
+          source: "cli",
+        })),
+      });
+
+      gepaEvolveCommand(w, "alpha-phone", {
+        op: "record",
+        variant: "CB",
+        sentDelta: 100,
+        bouncedDelta: 6,
+        stoppedDelta: 2,
+      });
+
+      await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "Role Risk Co",
+        companyDomain: "rolerisk.example",
+        contacts: [{ id: "rr-1", name: "Support Desk", title: "Manager", email: "info@rolerisk.example" }],
+      });
+
+      const card = await outboundScorecardCommand(w, "alpha-phone", { op: "scorecard" });
+      if (card.op !== "scorecard") throw new Error("Expected scorecard");
+      expect(card.status).toBe("pause_recommended");
+      expect(card.watchStatus).toBe("burning");
+      expect(card.armed).toBe(false);
+      expect(card.autoSend).toBe(false);
+      expect(card.liveSends).toBe(0);
+      expect(card.sends).toBe(0);
+      expect(card.funnel.bounceRateBps).toBeGreaterThanOrEqual(500);
+      expect(card.funnel.stopRateBps).toBeGreaterThanOrEqual(150);
+      expect(card.deliverabilityWatch.mailboxes.some(m => m.id === "warm-box-1" && m.capExceeded && m.dailyCap === 15)).toBe(true);
+      expect(card.pauseReasons.some(r => /Bounce rate/i.test(r))).toBe(true);
+      expect(card.pauseReasons.some(r => /STOP\/opt-out rate/i.test(r))).toBe(true);
+      expect(card.pauseReasons.some(r => /exceeding daily ramp cap/i.test(r))).toBe(true);
+      expect(card.pauseReasons.some(r => /BURNING on send\.alpha\.example/i.test(r))).toBe(true);
+      expect(card.listQuality.verifyGatePassed).toBe(false);
+      expect(["D", "F"]).toContain(card.listQuality.grade);
+
+      await expect(outboundScorecardCommand(w, "alpha-phone", {
+        op: "lint-copy",
+        subject: "Test",
+        body: "Here is my key sk-secret1234567890abcdef",
+      })).rejects.toThrow(/secret|credential/iu);
+    });
+
+    test("executes free-first waterfall enrichment (with $0 pattern-mx + write-to-empty + ATL/BTL) and gates optional treg_pay_per_call adapter cleanly", async () => {
+      const regIds = DISCOVERY_ADAPTER_REGISTRY.map(spec => spec.id);
+      const csvIdx = regIds.indexOf("csv");
+      const tregIdx = regIds.indexOf("treg_pay_per_call");
+      const apolloIdx = regIds.indexOf("apollo");
+      expect(tregIdx).toBeGreaterThan(csvIdx);
+      expect(tregIdx).toBeLessThan(apolloIdx);
+
+      const missingByok = planDiscoveryAdapters({
+        targetLeads: 50,
+        enabledProviders: [...FREE_DISCOVERY_PROVIDERS, "csv", "treg_pay_per_call"],
+      });
+      const tregNoByok = missingByok.orderedPlan.find(s => s.provider === "treg_pay_per_call");
+      expect(tregNoByok?.enabled).toBe(false);
+      expect(tregNoByok?.status).toBe("skipped_no_byok");
+      expect(missingByok.preview.freeOnlyMode).toBe(true);
+      expect(missingByok.preview.estimatedTotalCostCents).toBe(0);
+
+      const zeroBudget = planDiscoveryAdapters({
+        targetLeads: 50,
+        byokConfigured: ["treg_pay_per_call"],
+        maxBudgetCents: 0,
+      });
+      expect(zeroBudget.orderedPlan.find(s => s.provider === "treg_pay_per_call")?.enabled).toBe(false);
+      expect(zeroBudget.orderedPlan.find(s => s.provider === "treg_pay_per_call")?.status).toBe("disabled_zero_budget");
+
+      const cappedTreg = planDiscoveryAdapters({
+        targetLeads: 100,
+        freeCoverageEstimatePct: 60,
+        byokConfigured: ["treg_pay_per_call"],
+        maxBudgetCents: 40,
+      });
+      const tregActive = cappedTreg.orderedPlan.find(s => s.provider === "treg_pay_per_call");
+      expect(tregActive?.enabled).toBe(true);
+      expect(tregActive?.status).toBe("active_byok");
+      expect(tregActive?.estimatedLeads).toBe(10);
+      expect(tregActive?.estimatedCostCents).toBe(40);
+      expect(cappedTreg.preview.withinBudget).toBe(true);
+      expect(cappedTreg.preview.freeFirstVerified).toBe(true);
+
+      expect(() => planDiscoveryAdapters({
+        segment: "api_key=sk-tregsecret1234567890",
+      })).toThrow(/secret|credential/iu);
+
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const mxResolver = makeMockResolver({
+        mx: { "skyline.example": [{ exchange: "aspmx.l.google.com", priority: 1 }] },
+      });
+
+      const firstPass = await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "Skyline Robotics",
+        companyDomain: "skyline.example",
+        useApolloEmulator: true,
+        inferPattern: true,
+        contacts: [
+          {
+            id: "sky-vp",
+            name: "Maya Patel",
+            title: "VP Field Operations",
+            email: "maya.patel@skyline.example",
+            phone: "+1-415-555-0199",
+            linkedin: "https://www.linkedin.com/in/maya-patel-skyline",
+          },
+          {
+            id: "sky-ic",
+            name: "Liam Brooks",
+            title: "Field Systems Engineer",
+            linkedin: "https://www.linkedin.com/in/liam-brooks-skyline",
+          },
+        ],
+      }, { resolver: mxResolver });
+      if (firstPass.op !== "company") throw new Error("Expected company enrichment");
+      expect(firstPass.stagesAttempted).toEqual(["public-bundle", "pattern-mx"]);
+      const maya = firstPass.leads.find(l => l.id === "sky-vp");
+      const liam = firstPass.leads.find(l => l.id === "sky-ic");
+      expect(maya?.lineLevel).toBe("atl");
+      expect(liam?.lineLevel).toBe("btl");
+      expect(liam?.email).toBe("liam.brooks@skyline.example");
+      expect(liam?.sourceStages).toEqual(["public-bundle", "pattern-mx"]);
+
+      const secondPass = await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "Skyline Robotics",
+        companyDomain: "skyline.example",
+        contacts: [
+          {
+            id: "sky-vp",
+            name: "Maya Patel",
+            title: "Overwritten Title Should Not Win",
+            email: "maya.patel@skyline.example",
+            phone: "+1-999-000-0000",
+            linkedin: "https://www.linkedin.com/in/wrong-slug",
+            xHandle: "@maya_skyline",
+          },
+        ],
+      });
+      if (secondPass.op !== "company") throw new Error("Expected company enrichment");
+      const mayaAfter = secondPass.leads.find(l => l.id === "sky-vp");
+      expect(mayaAfter?.title).toBe("VP Field Operations");
+      expect(mayaAfter?.phone).toBe("+1-415-555-0199");
+      expect(mayaAfter?.linkedin).toBe("https://www.linkedin.com/in/maya-patel-skyline");
+      expect(mayaAfter?.xHandle).toBe("@maya_skyline");
+
+      const thirdPass = await enrichCommand(w, "alpha-phone", {
+        op: "company",
+        company: "Skyline Robotics",
+        companyDomain: "skyline.example",
+        overwriteExisting: true,
+        contacts: [
+          {
+            id: "sky-vp",
+            name: "Maya Patel",
+            title: "SVP Global Field Operations",
+            email: "maya.patel@skyline.example",
+            phone: "+1-415-555-0200",
+          },
+        ],
+      });
+      if (thirdPass.op !== "company") throw new Error("Expected company enrichment");
+      expect(thirdPass.leads[0]?.title).toBe("SVP Global Field Operations");
+      expect(thirdPass.leads[0]?.phone).toBe("+1-415-555-0200");
+    });
+
+    test("exposes gtm_outbound_scorecard via MCP JSON-RPC 2.0 and CLI outbound-scorecard with zero live sends", async () => {
+      const { db, w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+
+      const input = new PassThrough();
+      const output = new PassThrough();
+      const lines = createInterface({ input: output });
+      const replies = lines[Symbol.asyncIterator]();
+      const serving = serveGojiberryMcp(w, input, output);
+      let rpcId = 0;
+
+      const decodeText = S.decodeUnknownSync(S.Struct({
+        result: S.Struct({
+          content: S.NonEmptyArray(S.Struct({ type: S.Literal("text"), text: S.String })),
+        }),
+      }));
+
+      async function request(method: string, params: unknown = {}) {
+        const reqId = ++rpcId;
+        input.write(JSON.stringify({ jsonrpc: "2.0", id: reqId, method, params }) + "\n");
+        const reply = await replies.next();
+        if (reply.done) throw new Error("Missing MCP reply");
+        return JSON.parse(reply.value) as unknown;
+      }
+
+      try {
+        await request("initialize", {
+          protocolVersion: "2025-11-25",
+          clientInfo: { name: "pr49-mcp-test", version: "1.0" },
+          capabilities: {},
+        });
+        input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }) + "\n");
+
+        const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
+        expect(list.result.tools.map(t => t.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
+        expect(list.result.tools).toHaveLength(20);
+        expect(list.result.tools.map(t => t.name)).toContain("gtm_cloud_sync");
+        expect(list.result.tools.map(t => t.name)).toContain("gtm_outbound_scorecard");
+
+        const lintReply = decodeText(await request("tools/call", {
+          name: "gtm_outbound_scorecard",
+          arguments: {
+            productId: "alpha-phone",
+            op: "lint-copy",
+            subject: "Field ops workflow",
+            body: "Hi Elena,\nWe built Alpha Phone for field ops teams.\nWorth a quick look?\n\nReply STOP to opt out.",
+          },
+        }));
+        expect(JSON.parse(lintReply.result.content[0].text)).toMatchObject({
+          op: "lint-copy",
+          passed: true,
+          armed: false,
+          autoSend: false,
+          liveSends: 0,
+        });
+
+        const playbookReply = decodeText(await request("tools/call", {
+          name: "gtm_outbound_scorecard",
+          arguments: {
+            productId: "alpha-phone",
+            op: "reply-playbook",
+            channel: "email",
+            senderName: "Alex",
+            text: "Wrong person — please talk to Dana Chen (dana@otis.com) who runs fleet ops.",
+          },
+        }));
+        expect(JSON.parse(playbookReply.result.content[0].text)).toMatchObject({
+          op: "reply-playbook",
+          bucket: "referral_handover",
+          referralHint: { name: "Dana Chen", email: "dana@otis.com" },
+          armed: false,
+          liveSends: 0,
+        });
+
+        const recordDom = decodeText(await request("tools/call", {
+          name: "gtm_outbound_scorecard",
+          arguments: {
+            productId: "alpha-phone",
+            op: "record-domain-check",
+            domain: "mail.alpha.example",
+            score: 96,
+            grade: "A+",
+            readyForColdEmail: true,
+            mxValid: true,
+            spfValid: true,
+            dmarcPresent: true,
+            dmarcValid: true,
+            dmarcPolicy: "reject",
+            dkimValid: true,
+          },
+        }));
+        expect(JSON.parse(recordDom.result.content[0].text)).toMatchObject({
+          op: "record-domain-check",
+          regressed: false,
+          armed: false,
+          liveSends: 0,
+        });
+
+        const watchList = decodeText(await request("tools/call", {
+          name: "gtm_outbound_scorecard",
+          arguments: { productId: "alpha-phone", op: "watch-list" },
+        }));
+        expect(JSON.parse(watchList.result.content[0].text)).toMatchObject({
+          op: "watch-list",
+          count: 1,
+          armed: false,
+          liveSends: 0,
+        });
+      } finally {
+        input.end();
+        await serving;
+        lines.close();
+      }
+
+      const cliScorecard = await executeCli([
+        "--db",
+        db,
+        "outbound-scorecard",
+        "alpha-phone",
+        JSON.stringify({ op: "scorecard" }),
+      ]);
+      expect(cliScorecard).toMatchObject({
+        op: "scorecard",
+        ok: true,
+        productId: "alpha-phone",
+        armed: false,
+        autoSend: false,
+        liveSends: 0,
+        sends: 0,
+      });
+    });
+
+    test("buildColdEmailCopy preserves segment_3line default and supports kiss follow-up mode", () => {
+      const initial = buildColdEmailCopy({
+        projectName: "Alpha Phone",
+        projectUrl: "alpha.phone",
+        companyName: "Otis",
+        contactName: "Elena Vance",
+        segment: "elevator-service",
+        copyVariant: "A",
+      });
+      expect(initial.copyStyle).toBe("segment_3line");
+      expect(initial.touchKind).toBe("initial");
+      expect(initial.lint.passed).toBe(true);
+
+      const bump = buildColdEmailCopy({
+        projectName: "Alpha Phone",
+        projectUrl: "alpha.phone",
+        companyName: "Otis",
+        contactName: "Elena Vance",
+        segment: "elevator-service",
+        copyVariant: "A",
+        touchKind: "nudge_bump",
+        threadSubject: initial.subject,
+      });
+      expect(bump.subject).toBe(`Re: ${initial.subject}`);
+      expect(bump.touchKind).toBe("nudge_bump");
+      expect(bump.lint.passed).toBe(true);
+    });
+  }
+}
+
+import { register } from t;
+register();

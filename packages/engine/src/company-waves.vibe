@@ -10,21 +10,34 @@ module impl {
   import { summarizePixelIntent } from "./pixel-intent.vibe";
   import { prospectingEnabled } from "./prospecting-gates.vibe";
   import { amount, id, label, type Tables } from "./records.vibe";
-  import { enrichedLeadSchema, profilesOf, recipientOwners, type EnrichedLead } from "./waterfall-enrich.vibe";
+  import {
+    KISS_TOUCH_KINDS,
+    LINE_LEVELS,
+    type KissTouchKind,
+    type LineLevel,
+  } from "./reply-method.vibe";
+  import { classifyLineLevel, enrichedLeadSchema, profilesOf, recipientOwners, type EnrichedLead } from "./waterfall-enrich.vibe";
 
   const opt = S.optionalKey;
 
+  export const CADENCE_MODES = ["single_touch", "kiss_3touch"] as const;
+  export const KISS_FOLLOWUP_DELAY_DAYS = [3, 4, 7] as const;
   export const WAVE_STATUSES = ["active", "paused_replied", "fenced_stopped", "fenced_bounced"] as const;
   export const SLOT_STATUSES = ["queued", "warm_staged", "warm_completed", "sent", "replied", "stopped", "bounced", "skipped"] as const;
   export const WARM_PLATFORMS = ["linkedin", "x"] as const;
   export const WARM_TOUCH_KINDS = ["follow", "like"] as const;
   export const WARM_STATUSES = ["staged", "approved", "completed", "skipped"] as const;
 
+  export type CadenceMode = (typeof CADENCE_MODES)[number];
   export type CompanyWaveStatus = (typeof WAVE_STATUSES)[number];
   export type WaveSlotStatus = (typeof SLOT_STATUSES)[number];
   export type WarmPlatform = (typeof WARM_PLATFORMS)[number];
   export type WarmTouchKind = (typeof WARM_TOUCH_KINDS)[number];
   export type WarmTouchStatus = (typeof WARM_STATUSES)[number];
+
+  const kissTouchKindSchema = S.Literals(KISS_TOUCH_KINDS);
+  const lineLevelSchema = S.Literals(LINE_LEVELS);
+  const cadenceModeSchema = S.Literals(CADENCE_MODES);
 
   export const waveSlotSchema = S.Struct({
     id,
@@ -36,6 +49,7 @@ module impl {
     linkedin: S.NullOr(label),
     xHandle: S.NullOr(label),
     waveTier: S.Literals([1, 2, 3]),
+    lineLevel: opt(lineLevelSchema),
     status: S.Literals(SLOT_STATUSES),
     warmTouchId: S.NullOr(id),
     warmCompletedAt: S.NullOr(amount),
@@ -44,6 +58,11 @@ module impl {
     actionId: S.NullOr(id),
     copyVariant: S.NullOr(id),
     signalScore: amount,
+    touchCount: opt(amount),
+    maxTouches: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 4 }))),
+    nextTouchAt: opt(S.NullOr(amount)),
+    threadSubject: opt(S.NullOr(label)),
+    lastTouchKind: opt(S.NullOr(kissTouchKindSchema)),
   });
 
   export const companyWaveSchema = S.Struct({
@@ -51,6 +70,7 @@ module impl {
     companyName: label,
     productId: id,
     status: S.Literals(WAVE_STATUSES),
+    cadenceMode: opt(cadenceModeSchema),
     waveWindowDays: S.Int.check(S.isBetween({ minimum: 3, maximum: 30 })),
     minPersonCooldownDays: S.Int.check(S.isBetween({ minimum: 7, maximum: 90 })),
     requireWarmTouch: S.Boolean,
@@ -96,6 +116,8 @@ module impl {
     requireWarmTouch: opt(S.Boolean),
     warmDelayHours: opt(S.Int.check(S.isBetween({ minimum: 0, maximum: 168 }))),
     copyVariant: opt(id),
+    cadenceMode: opt(cadenceModeSchema),
+    maxTouches: opt(S.Int.check(S.isBetween({ minimum: 1, maximum: 4 }))),
   });
 
   const nextRequestSchema = S.Struct({
@@ -119,6 +141,8 @@ module impl {
     slotId: id,
     actionId: opt(id),
     copyVariant: opt(id),
+    threadSubject: opt(label),
+    touchKind: opt(kissTouchKindSchema),
   });
 
   const recordEventRequestSchema = S.Struct({
@@ -208,6 +232,19 @@ module impl {
     return scores;
   }
 
+  export function nextKissTouchKind(completedTouches: number): KissTouchKind {
+    if (completedTouches <= 0) return "initial";
+    if (completedTouches === 1) return "nudge_bump";
+    if (completedTouches === 2) return "proof_value_bump";
+    return "breakup";
+  }
+
+  function kissDelayDaysAfterTouch(completedTouches: number): number {
+    if (completedTouches <= 1) return KISS_FOLLOWUP_DELAY_DAYS[0];
+    if (completedTouches === 2) return KISS_FOLLOWUP_DELAY_DAYS[1];
+    return KISS_FOLLOWUP_DELAY_DAYS[2];
+  }
+
   export function planCompanyWaves(
     workspace: Workspace,
     productId: string,
@@ -218,6 +255,8 @@ module impl {
       requireWarmTouch?: boolean;
       warmDelayHours?: number;
       copyVariant?: string;
+      cadenceMode?: CadenceMode;
+      maxTouches?: number;
     },
   ) {
     const domainFilter = options?.companyDomain ? normalizeDomainValue(options.companyDomain) : null;
@@ -250,10 +289,18 @@ module impl {
         const prior = wavesCol.find(domain);
         const priorSlots = new Map((prior?.slots ?? []).map(slot => [slot.leadId, slot]));
         const domainSignalScore = domainScores.get(domain) ?? 65;
+        const resolvedCadenceMode: CadenceMode = options?.cadenceMode ?? prior?.cadenceMode ?? "single_touch";
+        const defaultMaxTouches = resolvedCadenceMode === "kiss_3touch"
+          ? Math.min(4, Math.max(1, options?.maxTouches ?? 3))
+          : 1;
 
         const slots: WaveSlot[] = sortedLeads.map((lead, idx) => {
           const existing = priorSlots.get(lead.id);
+          const resolvedLineLevel: LineLevel = lead.lineLevel ?? classifyLineLevel(lead.waveTier);
           if (existing) {
+            const slotMaxTouches = options?.maxTouches !== undefined
+              ? (resolvedCadenceMode === "kiss_3touch" ? options.maxTouches : 1)
+              : (existing.maxTouches ?? defaultMaxTouches);
             return {
               ...existing,
               contactId: lead.contactId ?? existing.contactId,
@@ -263,8 +310,10 @@ module impl {
               linkedin: lead.linkedin,
               xHandle: lead.xHandle,
               waveTier: lead.waveTier,
+              lineLevel: resolvedLineLevel,
               copyVariant: options?.copyVariant ?? existing.copyVariant,
               signalScore: Math.max(existing.signalScore, domainSignalScore),
+              maxTouches: slotMaxTouches,
             };
           }
           return {
@@ -277,6 +326,7 @@ module impl {
             linkedin: lead.linkedin,
             xHandle: lead.xHandle,
             waveTier: lead.waveTier,
+            lineLevel: resolvedLineLevel,
             status: "queued",
             warmTouchId: null,
             warmCompletedAt: null,
@@ -285,6 +335,11 @@ module impl {
             actionId: null,
             copyVariant: options?.copyVariant ?? (idx % 2 === 0 ? "A" : "B"),
             signalScore: domainSignalScore,
+            touchCount: 0,
+            maxTouches: defaultMaxTouches,
+            nextTouchAt: null,
+            threadSubject: null,
+            lastTouchKind: null,
           };
         });
 
@@ -293,6 +348,7 @@ module impl {
           companyName: sortedLeads[0]?.company ?? domain,
           productId,
           status: prior?.status ?? "active",
+          cadenceMode: resolvedCadenceMode,
           waveWindowDays: options?.waveWindowDays ?? prior?.waveWindowDays ?? waveWindowDays,
           minPersonCooldownDays: options?.minPersonCooldownDays ?? prior?.minPersonCooldownDays ?? minPersonCooldownDays,
           requireWarmTouch: options?.requireWarmTouch ?? prior?.requireWarmTouch ?? requireWarmTouch,
@@ -331,7 +387,22 @@ module impl {
     });
   }
 
+  function selectInFlightKissSlot(wave: CompanyWave): WaveSlot | undefined {
+    if ((wave.cadenceMode ?? "single_touch") !== "kiss_3touch") return undefined;
+    const candidates = wave.slots
+      .filter(slot => slot.status === "sent")
+      .filter(slot => {
+        const count = slot.touchCount ?? 1;
+        const max = slot.maxTouches ?? 3;
+        return count < max && Boolean(slot.email && address.test(slot.email));
+      })
+      .sort((a, b) => a.waveTier - b.waveTier || b.signalScore - a.signalScore || a.id.localeCompare(b.id));
+    return candidates[0];
+  }
+
   function selectNextSlot(wave: CompanyWave): WaveSlot | undefined {
+    const kissSlot = selectInFlightKissSlot(wave);
+    if (kissSlot) return kissSlot;
     const candidates = wave.slots
       .filter(slot => slot.status === "queued" || slot.status === "warm_staged" || slot.status === "warm_completed")
       .filter(slot => (slot.email && address.test(slot.email)) ||
@@ -378,8 +449,14 @@ module impl {
       title: string;
       email: string;
       waveTier: 1 | 2 | 3;
+      lineLevel: LineLevel;
       warmCompletedAt: number | null;
       warmSkipped: boolean;
+      touchNumber: number;
+      maxTouches: number;
+      touchKind: KissTouchKind;
+      isFollowUp: boolean;
+      threadSubject: string | null;
     }> = [];
     const heldWaveWindow: Array<{
       companyDomain: string;
@@ -432,6 +509,49 @@ module impl {
       }
 
       if (!nextSlot || wave.productId !== productId || !isCurrentWave(workspace, wave, recipients)) continue;
+
+      const isKissFollowUp = (wave.cadenceMode ?? "single_touch") === "kiss_3touch" && nextSlot.status === "sent";
+      if (isKissFollowUp) {
+        const touchCount = nextSlot.touchCount ?? 1;
+        const maxTouches = nextSlot.maxTouches ?? 3;
+        const scheduledAt = nextSlot.nextTouchAt
+          ?? ((nextSlot.lastContactedAt ?? wave.lastWaveSentAt ?? now) + kissDelayDaysAfterTouch(touchCount) * day);
+        if (now < scheduledAt) {
+          heldWaveWindow.push({
+            companyDomain: wave.companyDomain,
+            companyName: wave.companyName,
+            slotId: nextSlot.id,
+            name: nextSlot.name,
+            waveTier: nextSlot.waveTier,
+            lastWaveSentAt: nextSlot.lastContactedAt ?? wave.lastWaveSentAt ?? now,
+            unlocksAt: scheduledAt,
+            remainingMs: scheduledAt - now,
+          });
+          continue;
+        }
+        if (nextSlot.email) {
+          eligibleEmails.push({
+            companyDomain: wave.companyDomain,
+            companyName: wave.companyName,
+            slotId: nextSlot.id,
+            leadId: nextSlot.leadId,
+            contactId: nextSlot.contactId,
+            name: nextSlot.name,
+            title: nextSlot.title,
+            email: nextSlot.email,
+            waveTier: nextSlot.waveTier,
+            lineLevel: nextSlot.lineLevel ?? classifyLineLevel(nextSlot.waveTier),
+            warmCompletedAt: nextSlot.warmCompletedAt,
+            warmSkipped: nextSlot.warmSkipped,
+            touchNumber: touchCount + 1,
+            maxTouches,
+            touchKind: nextKissTouchKind(touchCount),
+            isFollowUp: true,
+            threadSubject: nextSlot.threadSubject ?? null,
+          });
+        }
+        continue;
+      }
 
       if (wave.lastWaveSentAt !== null) {
         const unlocksAt = wave.lastWaveSentAt + wave.waveWindowDays * day;
@@ -510,6 +630,7 @@ module impl {
       }
 
       if (nextSlot.email) {
+        const maxTouches = nextSlot.maxTouches ?? ((wave.cadenceMode ?? "single_touch") === "kiss_3touch" ? 3 : 1);
         eligibleEmails.push({
           companyDomain: wave.companyDomain,
           companyName: wave.companyName,
@@ -520,8 +641,14 @@ module impl {
           title: nextSlot.title,
           email: nextSlot.email,
           waveTier: nextSlot.waveTier,
+          lineLevel: nextSlot.lineLevel ?? classifyLineLevel(nextSlot.waveTier),
           warmCompletedAt: nextSlot.warmCompletedAt,
           warmSkipped: nextSlot.warmSkipped,
+          touchNumber: 1,
+          maxTouches,
+          touchKind: "initial",
+          isFollowUp: false,
+          threadSubject: nextSlot.threadSubject ?? null,
         });
       }
     }
@@ -556,7 +683,7 @@ module impl {
       requireThat(wave.productId === productId && isCurrentWave(workspace, wave),
         `Company ${domain} is paused or fenced (${wave.status})`);
       const slot = selectNextSlot(wave);
-      requireThat(slot && slot.id === input.slotId && !slot.warmSkipped && slot.status !== "warm_completed",
+      requireThat(slot && slot.id === input.slotId && slot.status !== "sent" && !slot.warmSkipped && slot.status !== "warm_completed",
         "Warm touch is no longer current");
       requireThat(wave.lastWaveSentAt === null || now >= wave.lastWaveSentAt + wave.waveWindowDays * day,
         "Company wave window is active");
@@ -641,27 +768,49 @@ module impl {
       const wave = wavesCol.get(domain);
       requireThat(wave.productId === productId && isCurrentWave(workspace, wave),
         `Company ${domain} is paused or fenced (${wave.status})`);
-      if (wave.lastWaveSentAt !== null) {
-        const unlocksAt = wave.lastWaveSentAt + wave.waveWindowDays * day;
-        requireThat(now >= unlocksAt,
-          `Company wave window active for ${domain}: max 1 new contact per ${wave.waveWindowDays} days`);
-      }
       const nextEligible = selectNextSlot(wave);
       requireThat(nextEligible && nextEligible.id === input.slotId,
         `Slot ${input.slotId} is out of wave priority order for ${domain}`);
       requireThat(nextEligible.email && address.test(nextEligible.email), "Review a valid mailbox before recording a send");
-      if (nextEligible.lastContactedAt !== null) {
-        requireThat(now >= nextEligible.lastContactedAt + wave.minPersonCooldownDays * day,
-          `Person cooldown active (${wave.minPersonCooldownDays}d minimum)`);
-      }
-      const needsWarm = wave.requireWarmTouch && hasSocialRoute(nextEligible) && !nextEligible.warmSkipped;
-      if (needsWarm) {
-        requireThat(nextEligible.status === "warm_completed" && nextEligible.warmCompletedAt !== null,
-          `Warm touch prerequisite incomplete for ${nextEligible.name}`);
-        requireThat(now >= nextEligible.warmCompletedAt + wave.warmDelayHours * 3_600_000,
-          `Warm touch delay (${wave.warmDelayHours}h) has not elapsed yet`);
+
+      const cadenceMode: CadenceMode = wave.cadenceMode ?? "single_touch";
+      const isKissFollowUp = cadenceMode === "kiss_3touch" && nextEligible.status === "sent";
+      const currentTouches = isKissFollowUp ? (nextEligible.touchCount ?? 1) : 0;
+      const maxTouches = nextEligible.maxTouches ?? (cadenceMode === "kiss_3touch" ? 3 : 1);
+
+      if (isKissFollowUp) {
+        requireThat(currentTouches < maxTouches,
+          `KISS cadence maxTouches (${maxTouches}) already reached for ${nextEligible.name}`);
+        const scheduledAt = nextEligible.nextTouchAt
+          ?? ((nextEligible.lastContactedAt ?? wave.lastWaveSentAt ?? 0) + kissDelayDaysAfterTouch(currentTouches) * day);
+        requireThat(now >= scheduledAt,
+          `KISS follow-up window active for ${nextEligible.name}: next same-thread touch unlocks later`);
+      } else {
+        if (wave.lastWaveSentAt !== null) {
+          const unlocksAt = wave.lastWaveSentAt + wave.waveWindowDays * day;
+          requireThat(now >= unlocksAt,
+            `Company wave window active for ${domain}: max 1 new contact per ${wave.waveWindowDays} days`);
+        }
+        if (nextEligible.lastContactedAt !== null) {
+          requireThat(now >= nextEligible.lastContactedAt + wave.minPersonCooldownDays * day,
+            `Person cooldown active (${wave.minPersonCooldownDays}d minimum)`);
+        }
+        const needsWarm = wave.requireWarmTouch && hasSocialRoute(nextEligible) && !nextEligible.warmSkipped;
+        if (needsWarm) {
+          requireThat(nextEligible.status === "warm_completed" && nextEligible.warmCompletedAt !== null,
+            `Warm touch prerequisite incomplete for ${nextEligible.name}`);
+          requireThat(now >= nextEligible.warmCompletedAt + wave.warmDelayHours * 3_600_000,
+            `Warm touch delay (${wave.warmDelayHours}h) has not elapsed yet`);
+        }
       }
 
+      const newTouchCount = currentTouches + 1;
+      const resolvedTouchKind: KissTouchKind = input.touchKind ?? (isKissFollowUp ? nextKissTouchKind(currentTouches) : "initial");
+      const nextTouchAt = cadenceMode === "kiss_3touch" && newTouchCount < maxTouches
+        ? now + kissDelayDaysAfterTouch(newTouchCount) * day
+        : null;
+      const cleanSubject = input.threadSubject?.trim().replace(/^(?:re:\s*)+/iu, "").trim() || null;
+      const resolvedThreadSubject = nextEligible.threadSubject ?? cleanSubject;
       const nextWaveUnlockAt = now + wave.waveWindowDays * day;
       const updatedSlots = wave.slots.map(slot =>
         slot.id === nextEligible.id
@@ -671,6 +820,11 @@ module impl {
               lastContactedAt: now,
               actionId: input.actionId ?? slot.actionId,
               copyVariant: input.copyVariant ?? slot.copyVariant ?? "A",
+              touchCount: newTouchCount,
+              maxTouches,
+              nextTouchAt,
+              threadSubject: resolvedThreadSubject,
+              lastTouchKind: resolvedTouchKind,
             }
           : slot);
       const updatedWave: CompanyWave = {
@@ -688,6 +842,10 @@ module impl {
         slotId: nextEligible.id,
         waveTier: nextEligible.waveTier,
         copyVariant: input.copyVariant ?? nextEligible.copyVariant ?? "A",
+        touchCount: newTouchCount,
+        maxTouches,
+        touchKind: resolvedTouchKind,
+        nextTouchAt,
         sentAt: now,
         nextWaveUnlockAt,
         wave: updatedWave,
@@ -727,7 +885,7 @@ module impl {
 
       const updatedSlots = wave.slots.map(slot =>
         slot.id === targetSlot.id && slot.status !== "stopped" && (slot.status !== "bounced" || isStop)
-          ? { ...slot, status: nextSlotStatus } : slot);
+          ? { ...slot, status: nextSlotStatus, nextTouchAt: null } : { ...slot, nextTouchAt: null });
       const updatedWave: CompanyWave = {
         ...wave,
         status: nextCompanyStatus,
@@ -860,6 +1018,8 @@ module impl {
 }
 
 export {
+  CADENCE_MODES,
+  KISS_FOLLOWUP_DELAY_DAYS,
   SLOT_STATUSES,
   WARM_PLATFORMS,
   WARM_STATUSES,
@@ -869,6 +1029,7 @@ export {
   computeNextWaves,
   isCompanyExternallySuppressed,
   isCurrentWave,
+  nextKissTouchKind,
   planCompanyWaves,
   recordWarmTouch,
   recordWaveEvent,
@@ -878,6 +1039,7 @@ export {
   waveSlotSchema,
   waveStatus,
   wavesCommand,
+  type CadenceMode,
   type CompanyWave,
   type CompanyWaveStatus,
   type CopyVariantMetrics,

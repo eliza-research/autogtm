@@ -9,8 +9,9 @@ module impl {
   import { normalizeDomainValue, signalRecordSchema, type SignalRecord } from "./gojiberry-signals.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { amount, id, label, text, type Tables } from "./records.vibe";
+  import { buildReplyMethodEmailCopy, buildSegmentFirstColdEmailCopy } from "./reply-method.vibe";
   import { publicUrl } from "./research.vibe";
-  import { enrichedLeadSchema, profilesOf, type EnrichedLead } from "./waterfall-enrich.vibe";
+  import { classifyLineLevel, enrichedLeadSchema, profilesOf, type EnrichedLead } from "./waterfall-enrich.vibe";
 
   const opt = S.optionalKey;
 
@@ -253,43 +254,63 @@ module impl {
 
   function buildCopySuggestion(params: {
     productName: string;
+    productUrl: string;
     productDescription: string;
+    segment: string;
+    claimsGuardrails: readonly string[];
     company: string;
     domain: string;
     dm: DecisionMaker;
     signals: readonly AccountDossier["buyingSignals"][number][];
     wave: CompanyWave | undefined;
   }): AccountDossier["suggestedCopyVariant"] {
-    const firstName = params.dm.name ? (params.dm.name.split(/\s+/u)[0] ?? params.dm.name) : null;
-    const topSignal = params.signals[0];
-    const hasHiring = params.signals.some(s => /hiring|role|expand|fleet|team/iu.test(s.summary) || s.kind === "hiring_spike");
-    const variant: "A" | "B" = hasHiring || params.dm.waveTier === 1 ? "A" : "B";
-    const greeting = firstName ? `Hi ${firstName},` : `Hi ${params.company} team,`;
-    const hookText = topSignal
-      ? topSignal.summary.slice(0, 140)
-      : `your current workflow at ${params.company}`;
-    const valueLine = params.productDescription.slice(0, 160).replace(/offline agent/giu, "on-device agent");
+    const contactName = params.dm.name ?? `${params.company} team`;
+    const verifiedSignals = params.signals.filter(s => s.source !== "wave_state" && s.score > 0);
+    const topSignal = verifiedSignals[0];
+    const cleanValueProp = params.productDescription.replace(/\boffline\s+agent\b/giu, "on-device agent");
+    const hasHiring = verifiedSignals.some(s => /hiring|role|expand|fleet|team/iu.test(s.summary) || s.kind === "hiring_spike");
+    const useReplyMethod = Boolean(topSignal) && (hasHiring || params.dm.waveTier === 1);
 
-    if (variant === "A") {
+    if (useReplyMethod && topSignal) {
+      const built = buildReplyMethodEmailCopy({
+        projectName: params.productName,
+        projectUrl: params.productUrl,
+        companyName: params.company,
+        contactName,
+        segment: params.segment,
+        valueProp: cleanValueProp,
+        copyVariant: "A",
+        triggerSummary: topSignal.summary,
+        triggerKind: topSignal.kind,
+        lineLevel: classifyLineLevel(params.dm.waveTier),
+        claimsGuardrails: params.claimsGuardrails,
+      });
       return {
         variant: "A",
-        angle: "Direct signal-anchored workflow question (low-friction 1-question CTA)",
-        subject: `${params.company} x ${params.productName}`,
-        opener: `${greeting} noticed ${hookText}. We built ${params.productName} (${valueLine}). Worth sharing a 1-page breakdown?`,
-        rationale: topSignal
-          ? `Triggered by live ${topSignal.kind} signal (score ${topSignal.score}) for Wave ${params.dm.waveTier}.`
-          : `Default low-volume Copy A test for ${params.domain} Wave ${params.dm.waveTier}.`,
+        angle: "Reply Method 4-step (Trigger -> Problem -> Proof -> low-friction CTA)",
+        subject: built.subject,
+        opener: built.exactCopy,
+        rationale: `Trigger-backed ${topSignal.kind} draft (score ${topSignal.score}, lint ${built.lint.score}/100) for Wave ${params.dm.waveTier}.`,
       };
     }
 
+    const built = buildSegmentFirstColdEmailCopy({
+      projectName: params.productName,
+      projectUrl: params.productUrl,
+      companyName: params.company,
+      contactName,
+      segment: params.segment,
+      valueProp: cleanValueProp,
+      copyVariant: "B",
+    });
     return {
       variant: "B",
-      angle: "Scoped pilot brief for executive decision-maker",
-      subject: `${params.productName} pilot idea for ${params.company}`,
-      opener: `${greeting} reaching out regarding ${params.dm.title} priorities at ${params.company} — ${valueLine}. Open to a quick 10-minute look next week?`,
+      angle: "Shaw 3-line segment-first draft (plain-English value prop + soft CTA)",
+      subject: built.subject,
+      opener: built.exactCopy,
       rationale: params.wave
-        ? `Wave ${params.dm.waveTier} variant B rotation (${params.wave.slots.length} committee slots tracked).`
-        : `Executive-tier Copy B variant for ${params.domain}.`,
+        ? `Wave ${params.dm.waveTier} segment_3line variant B rotation (${params.wave.slots.length} committee slots tracked).`
+        : `Segment-first 3-line Copy B variant for ${params.domain}.`,
     };
   }
 
@@ -526,16 +547,19 @@ module impl {
       fenceReason: wave?.fenceReason ?? briefExcl ?? (externallyStopped ? "Domain or contact on global STOP suppression list" : null),
     };
 
+    const claimsGuardrails = buildClaimsGuardrails(tables, productId);
     const suggestedCopyVariant = buildCopySuggestion({
       productName: brief.name,
+      productUrl: brief.url,
       productDescription: brief.description,
+      segment: companyLeads[0]?.segment ?? brief.audiences?.[0]?.audience ?? brief.audience,
+      claimsGuardrails,
       company,
       domain,
       dm,
       signals: buyingSignals,
       wave,
     });
-    const claimsGuardrails = buildClaimsGuardrails(tables, productId);
     const cuaResearchChecklist = buildCuaChecklist({
       company,
       domain,

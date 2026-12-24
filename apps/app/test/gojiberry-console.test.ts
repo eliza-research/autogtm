@@ -15,7 +15,11 @@ import {
 } from "../server/console-bridge.ts";
 import { readSyncedFounderMeetings } from "../server/hq-domains-meetings.ts";
 import { loadHqPlaybooksForMode } from "../server/hq-roster.ts";
-import { decodeGojiberrySnapshot, deriveCloudSyncAuthToken } from "../src/console/gojiberry-client.ts";
+import {
+  decodeGojiberrySnapshot,
+  decodeOutboundScorecardResponse,
+  deriveCloudSyncAuthToken,
+} from "../src/console/gojiberry-client.ts";
 import { buildPostDeskCuts, splitPostAndFirstReply } from "../src/console/post-desk-helpers.ts";
 import {
   type CloudSyncInitResponse,
@@ -294,6 +298,24 @@ describe("Gojiberry v2 operator console bridge", () => {
 
     const gepaRes = await fetch(`${server.origin}/api/console/products/alpha-phone/gepa?minSample=10`);
     expect(gepaRes.status).toBe(200);
+
+    const scorecardRes = await fetch(`${server.origin}/api/console/products/alpha-phone/scorecard`);
+    expect(scorecardRes.status).toBe(200);
+    const scorecardRaw: unknown = await scorecardRes.json();
+    const scorecard = decodeOutboundScorecardResponse(scorecardRaw);
+    expect(scorecard).toMatchObject({
+      op: "scorecard",
+      ok: true,
+      productId: "alpha-phone",
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      sends: 0,
+    });
+    expect(scorecard.listQuality.totalLeads).toBeGreaterThanOrEqual(1);
+    expect(["green", "watch", "burning"]).toContain(scorecard.watchStatus);
+    expect((await fetch(`${server.origin}/api/console/products/missing-product/scorecard`)).status).toBe(404);
+    expect((await fetch(`${server.origin}/api/console/products/bad%20id/scorecard`)).status).toBe(400);
     const gepa = (await gepaRes.json()) as {
       ok: boolean;
       op: string;

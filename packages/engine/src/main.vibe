@@ -343,6 +343,14 @@ module impl {
   const sendingCommands = new Set(["mail-send", "mail-draft", "deliver", "run-due", "member-share", "community-release", "community-broadcast",
     "reddit", "cua-handoff", "continue-reel", "mail-confirm", "review-handoff", "simulate-publish",
     "apollo-match"]);
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  async function closeAfter(w: Workspace, command: string, first: string | undefined, second: string | undefined) {
+    try {
+      if (sending(command, second) || command === "apply" && second !== undefined && second !== "-" && applies(json(second))) {
+        await (await import("./cloud-sync.vibe")).syncAfterSending(w, productOf(command, first));
+      }
+    } finally { w.close(); }
+  }
   const applies = S.is(S.Struct({ op: S.Literals(["run", "tick"]) }));
   const sendsNothing = S.is(S.Union([S.Struct({ op: S.Literals(["record", "scan", "metrics"]) }), S.Struct({ previewOnly: S.Literal(true) }),
     S.Struct({ intent: S.Literal("recover") })]));
@@ -1281,12 +1289,7 @@ module impl {
         default: return w.run(key, command, value);
       }
     } finally {
-      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
-      try {
-        if (sending(command, second) || command === "apply" && second !== undefined && second !== "-" && applies(json(second))) {
-          await (await import("./cloud-sync.vibe")).syncAfterSending(w, productOf(command, first));
-        }
-      } finally { w.close(); }
+      await closeAfter(w, command, first, second);
     }
   }
 

@@ -4,7 +4,6 @@ import { type FormEvent, useState } from "react";
 import { type SharingProject, joinProject, revealKey, shareProject, sharingProjects, syncProject } from "./sharing.ts";
 
 const control = "rounded-md border border-input bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-50";
-const story = 'spec/engine/sync.md, "Story: Share a project between computers"';
 type Shared = Extract<SharingProject, { shared: true }>;
 
 const invite = ({ id, server }: Shared, key: string) =>
@@ -29,11 +28,11 @@ function Details({ project, busy, run }: { project: Shared; busy: boolean; run: 
         <dd className="sm:col-span-3">{project.sends ? "This computer sends the messages." : "Another computer sends. You can edit records and suggest messages."}</dd>
       </dl>
       <div className="mt-5 flex flex-wrap gap-2">
-        <button type="button" className={control} disabled={busy} data-story={story} data-quint="mergedRecord" onClick={() => run(async () => {
+        <button type="button" className={control} disabled={busy} data-story='spec/engine/sync.md, "Story: Share a project between computers"' data-quint="mergedRecord" onClick={() => run(async () => {
           const { received, removed, sent } = await syncProject(project.productId);
           return received || removed || sent ? `Synced. ${received} received, ${removed} removed.` : "Already up to date.";
         })}>Sync now</button>
-        <button type="button" className={control} disabled={busy || missing} data-story={story} data-quint="shownKey" onClick={() => {
+        <button type="button" className={control} disabled={busy || missing} data-story='spec/engine/sync.md, "Story: Share a project between computers"' data-quint="shownKey" onClick={() => {
           if (key) return setKey("");
           return run(async () => {
             setKey(await revealKey(project.productId));
@@ -97,7 +96,7 @@ export function ProjectSharing({ initial }: { initial: readonly SharingProject[]
               {project.shared ? <Details project={project} busy={busy} run={run} /> : (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <p className="text-sm text-muted-foreground">Only on this computer.</p>
-                  <button type="button" className={control} disabled={busy} data-story={story} data-quint="recordShared" onClick={() => run(async () => {
+                  <button type="button" className={control} disabled={busy} data-story='spec/engine/sync.md, "Story: Share a project between computers"' data-quint="recordShared" onClick={() => run(async () => {
                     await shareProject(project.productId);
                     return project.name + " is shared. Show its key to invite someone.";
                   })}>Share project</button>
@@ -110,7 +109,7 @@ export function ProjectSharing({ initial }: { initial: readonly SharingProject[]
             <label className="grid gap-1 text-sm font-medium">Project ID<Input name="id" required autoComplete="off" spellCheck={false} /></label>
             <label className="grid gap-1 text-sm font-medium">Secret key<Input name="key" type="password" required autoComplete="off" /></label>
             <label className="grid gap-1 text-sm font-medium">Server, if not autogtm.xyz<Input name="server" autoComplete="off" spellCheck={false} /></label>
-            <button type="submit" className={control + " justify-self-start"} disabled={busy} data-story={story} data-quint="mayJoin">Add project</button>
+            <button type="submit" className={control + " justify-self-start"} disabled={busy} data-story='spec/engine/sync.md, "Story: Share a project between computers"' data-quint="mayJoin">Add project</button>
           </form>
         </div>
       </div>

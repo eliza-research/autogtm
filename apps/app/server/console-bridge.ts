@@ -1089,9 +1089,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
     });
 
   // spec/engine/sync.md, "Story: Share a project between computers"
-  if (hasSharedProjects(dbPath)) {
-    void enqueueSync(() => runEngine([...dbArgs(readWorkspaceMeta(dbPath).mode.simulated), "sync"])).catch(() => undefined);
-  }
+  if (hasSharedProjects(dbPath)) void enqueueSync(() => runEngine([...dbArgs(readWorkspaceMeta(dbPath).mode.simulated), "sync"])).catch(() => undefined);
 
   const handleGet = async (
     req: IncomingMessage,

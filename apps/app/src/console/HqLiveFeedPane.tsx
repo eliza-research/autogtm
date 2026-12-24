@@ -1,5 +1,13 @@
 import { CloseIcon, LinkedText } from "./LinkedText.tsx";
-import { EXTERNAL_LINK_CLASS, formatCompactUrl, stripRedundantUrlLines } from "./link-helpers.ts";
+import {
+  EXTERNAL_LINK_CLASS,
+  INLINE_LINK_CLASS,
+  formatCompactUrl,
+  inferGitHubRepo,
+  resolveAccountLabelUrl,
+  resolveHandleUrl,
+  stripRedundantUrlLines,
+} from "./link-helpers.ts";
 import { formatTimestamp } from "./format.ts";
 import { type LiveActivityItem } from "./gojiberry-types.ts";
 import {
@@ -218,6 +226,12 @@ export function LiveFeedReadingPane({
   const metricsText = formatActivityMetrics(item.metrics);
   const safeExternalUrl = item.permalink && item.permalink.startsWith("https://") ? item.permalink : null;
   const cleanedBody = stripRedundantUrlLines(item.bodyPreview, safeExternalUrl);
+  const repoContext = item.channel === "github"
+    ? inferGitHubRepo(item.permalink, item.toAddr, item.subject, item.externalKey)
+    : null;
+  const linkContext = { channel: item.channel, repo: repoContext };
+  const fromLink = resolveHandleUrl(item.fromAddr, item.channel);
+  const accountLink = resolveAccountLabelUrl(item.accountLabel, item.channel, item.accountType);
   const moving = busyKey === `activity-triage:${item.id}`;
 
   return (
@@ -259,22 +273,55 @@ export function LiveFeedReadingPane({
           </div>
 
           <h1 className="break-words text-base font-semibold tracking-tight text-foreground">
-            {item.subject ?? `${formatChannelName(item.channel)} · ${item.fromAddr}`}
+            <LinkedText
+              text={item.subject ?? `${formatChannelName(item.channel)} · ${item.fromAddr}`}
+              context={linkContext}
+            />
           </h1>
 
           <dl className="mt-4 grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
             <dt className="text-muted-foreground">From</dt>
-            <dd className="min-w-0 break-words font-mono text-foreground">{item.fromAddr}</dd>
+            <dd className="min-w-0 break-words font-mono text-foreground">
+              {fromLink ? (
+                <a
+                  href={fromLink.href}
+                  target={fromLink.external ? "_blank" : undefined}
+                  rel={fromLink.external ? "noopener noreferrer" : undefined}
+                  title={fromLink.href}
+                  className={INLINE_LINK_CLASS}
+                >
+                  {item.fromAddr}
+                </a>
+              ) : (
+                <LinkedText text={item.fromAddr} context={linkContext} />
+              )}
+            </dd>
 
             {item.toAddr ? (
               <>
                 <dt className="text-muted-foreground">To</dt>
-                <dd className="min-w-0 break-words font-mono text-foreground">{item.toAddr}</dd>
+                <dd className="min-w-0 break-words font-mono text-foreground">
+                  <LinkedText text={item.toAddr} context={linkContext} />
+                </dd>
               </>
             ) : null}
 
             <dt className="text-muted-foreground">Account</dt>
-            <dd className="min-w-0 break-words text-foreground">{item.accountLabel}</dd>
+            <dd className="min-w-0 break-words text-foreground">
+              {accountLink ? (
+                <a
+                  href={accountLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={accountLink}
+                  className={INLINE_LINK_CLASS}
+                >
+                  {item.accountLabel}
+                </a>
+              ) : (
+                item.accountLabel
+              )}
+            </dd>
 
             <dt className="text-muted-foreground">Date</dt>
             <dd
@@ -312,7 +359,7 @@ export function LiveFeedReadingPane({
 
           {cleanedBody ? (
             <div className="mt-6 min-w-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-              <LinkedText text={cleanedBody} />
+              <LinkedText text={cleanedBody} context={linkContext} />
             </div>
           ) : null}
         </div>

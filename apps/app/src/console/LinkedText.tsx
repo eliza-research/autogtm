@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { formatCompactUrl, tokenizeLinks } from "./link-helpers.ts";
+import { INLINE_LINK_CLASS, type LinkContext, tokenizeLinks } from "./link-helpers.ts";
 
 export function CloseIcon({ className = "size-4" }: { className?: string }) {
   return (
@@ -19,12 +19,14 @@ export function CloseIcon({ className = "size-4" }: { className?: string }) {
 
 export function LinkedText({
   text,
+  context,
   className,
 }: {
   text: string;
+  context?: LinkContext;
   className?: string;
 }) {
-  const segments = tokenizeLinks(text);
+  const segments = tokenizeLinks(text, context);
   const cls = className ? `${className} [overflow-wrap:anywhere]` : "[overflow-wrap:anywhere]";
 
   return (
@@ -34,12 +36,12 @@ export function LinkedText({
           <Fragment key={seg.key}>
             <a
               href={seg.href}
-              target="_blank"
-              rel="noopener noreferrer"
+              target={seg.external ? "_blank" : undefined}
+              rel={seg.external ? "noopener noreferrer" : undefined}
               title={seg.href}
-              className="break-all font-medium text-info underline decoration-info/40 underline-offset-2 transition-colors hover:decoration-info"
+              className={`break-all ${INLINE_LINK_CLASS}`}
             >
-              {formatCompactUrl(seg.href)}
+              {seg.label ?? seg.text}
             </a>
             {seg.trailing}
           </Fragment>

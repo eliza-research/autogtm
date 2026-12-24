@@ -11,8 +11,11 @@ import { formatChannelName, formatProjectLabel } from "./hq-helpers.ts";
 import { CloseIcon, LinkedText } from "./LinkedText.tsx";
 import {
   EXTERNAL_LINK_CLASS,
+  INLINE_LINK_CLASS,
   extractFirstHttpUrl,
   formatCompactUrl,
+  inferGitHubRepo,
+  resolveHandleUrl,
   stripRedundantUrlLines,
 } from "./link-helpers.ts";
 
@@ -125,6 +128,11 @@ function TriageReadingPane({
 
   const externalUrl = extractFirstHttpUrl(item.notes) ?? extractFirstHttpUrl(item.snippet);
   const cleanedNotes = item.notes ? stripRedundantUrlLines(item.notes, externalUrl) : "";
+  const repoContext = item.platform === "github"
+    ? inferGitHubRepo(externalUrl, item.threadKey, item.subject, item.notes)
+    : null;
+  const linkContext = { channel: item.platform, repo: repoContext };
+  const senderLink = resolveHandleUrl(item.senderHandle, item.platform);
 
   return (
     <section aria-label="Triage thread detail" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background lg:h-full">
@@ -149,12 +157,27 @@ function TriageReadingPane({
             </button>
           </div>
 
-          <h1 className="break-words text-base font-semibold tracking-tight text-foreground">{item.subject}</h1>
+          <h1 className="break-words text-base font-semibold tracking-tight text-foreground">
+            <LinkedText text={item.subject} context={linkContext} />
+          </h1>
 
           <dl className="mt-4 grid grid-cols-[76px_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
             <dt className="text-muted-foreground">From</dt>
             <dd className="min-w-0 break-words text-foreground">
-              {item.senderName} <span className="font-mono text-muted-foreground">· {item.senderHandle}</span>
+              <LinkedText text={item.senderName} context={linkContext} />{" "}
+              {senderLink ? (
+                <a
+                  href={senderLink.href}
+                  target={senderLink.external ? "_blank" : undefined}
+                  rel={senderLink.external ? "noopener noreferrer" : undefined}
+                  title={senderLink.href}
+                  className={`font-mono ${INLINE_LINK_CLASS}`}
+                >
+                  · {item.senderHandle}
+                </a>
+              ) : (
+                <span className="font-mono text-muted-foreground">· {item.senderHandle}</span>
+              )}
             </dd>
 
             <dt className="text-muted-foreground">Channel</dt>
@@ -208,7 +231,7 @@ function TriageReadingPane({
           <div className="mt-6 min-w-0">
             <div className="mb-1.5 text-xs font-medium text-muted-foreground">Latest message</div>
             <div className="min-w-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-              <LinkedText text={item.snippet} />
+              <LinkedText text={item.snippet} context={linkContext} />
             </div>
           </div>
 
@@ -216,7 +239,7 @@ function TriageReadingPane({
             <div className="mt-5 min-w-0 border-t border-border pt-4">
               <div className="mb-1 text-xs font-medium text-muted-foreground">Notes</div>
               <p className="min-w-0 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
-                <LinkedText text={cleanedNotes} />
+                <LinkedText text={cleanedNotes} context={linkContext} />
               </p>
             </div>
           ) : null}

@@ -16,6 +16,7 @@ import {
   type TriageStatus,
 } from "./types.ts";
 import { type NavSelection, formatProjectLabel } from "./hq-helpers.ts";
+import { extractFirstHttpUrl } from "./link-helpers.ts";
 
 export interface HqBoardViewProps {
   projectId: string;
@@ -71,24 +72,49 @@ function BoardCardItem({
 }) {
   const triage = card.triageItem;
   const busy = busyKey !== null;
+  const cardExternalUrl =
+    (card.activityItem?.permalink && card.activityItem.permalink.startsWith("https://")
+      ? card.activityItem.permalink
+      : null) ??
+    extractFirstHttpUrl(triage?.notes) ??
+    extractFirstHttpUrl(triage?.snippet);
 
   return (
     <article className="rounded-lg border border-border bg-card p-3 transition-colors hover:border-input">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <button
+          type="button"
+          onClick={() => onNavigate(card.destination)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        >
+          <span aria-hidden="true" className={statusDotClass(card.statusTone)} />
+          <span className="truncate font-medium text-foreground/85">{card.channelBadge}</span>
+        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {card.timestamp > 0 ? (
+            <span className="font-mono tabular-nums">{formatBoardCardTime(card.timestamp)}</span>
+          ) : null}
+          {cardExternalUrl ? (
+            <a
+              href={cardExternalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`Open ${card.title}`}
+              title={cardExternalUrl}
+              onClick={(event) => event.stopPropagation()}
+              className="rounded px-1 text-info transition-colors hover:bg-secondary"
+            >
+              ↗
+            </a>
+          ) : null}
+        </div>
+      </div>
+
       <button
         type="button"
         onClick={() => onNavigate(card.destination)}
         className="block w-full text-left"
       >
-        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span aria-hidden="true" className={statusDotClass(card.statusTone)} />
-            <span className="truncate font-medium text-foreground/85">{card.channelBadge}</span>
-          </span>
-          {card.timestamp > 0 ? (
-            <span className="shrink-0 font-mono tabular-nums">{formatBoardCardTime(card.timestamp)}</span>
-          ) : null}
-        </div>
-
         <div className="mt-1.5 line-clamp-2 break-words text-xs font-medium leading-snug text-foreground">
           {card.title}
         </div>

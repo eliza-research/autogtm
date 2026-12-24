@@ -1,4 +1,5 @@
 import { CopyLinkButton } from "./CopyLinkButton.tsx";
+import { INLINE_LINK_CLASS, resolveAccountLinkUrl } from "./link-helpers.ts";
 import { type FormEvent, useId, useState } from "react";
 import {
   type AccountRosterEntry,
@@ -454,16 +455,29 @@ function DomainsDnsSection({
                     }
                   >
                     <th scope="row" className="truncate px-5 py-2.5 font-mono font-medium text-foreground">
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onSelectDomain(item.domain);
-                        }}
-                        className="w-full truncate text-left font-mono font-medium text-foreground hover:underline"
-                      >
-                        {item.domain}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelectDomain(item.domain);
+                          }}
+                          className="min-w-0 truncate text-left font-mono font-medium text-foreground hover:underline"
+                        >
+                          {item.domain}
+                        </button>
+                        <a
+                          href={`https://${item.domain}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open https://${item.domain}`}
+                          title={`Open https://${item.domain}`}
+                          onClick={(event) => event.stopPropagation()}
+                          className="shrink-0 text-info transition-opacity hover:opacity-80"
+                        >
+                          ↗
+                        </a>
+                      </div>
                     </th>
                     <td className="truncate px-2.5 py-2.5 text-foreground" title={`${item.projectLabel} · ${ownerLabel}`}>
                       {item.projectLabel} · <span className="text-muted-foreground">{ownerLabel}</span>
@@ -616,6 +630,7 @@ export function HqAccountsView({
                 ) : (
                   accounts.map((entry) => {
                     const accountTypeInfo = inferAccountTypeInfo(entry);
+                    const accountHref = resolveAccountLinkUrl(entry.platform, entry.handleOrEmail, entry.accountType);
                     return (
                       <tr key={entry.id} className="transition-colors hover:bg-secondary/50">
                         <th scope="row" className="px-5 py-2.5 text-left font-medium text-foreground">
@@ -628,7 +643,19 @@ export function HqAccountsView({
                           <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <div className="truncate font-mono text-foreground" title={entry.handleOrEmail}>
-                                {entry.handleOrEmail}
+                                {accountHref ? (
+                                  <a
+                                    href={accountHref.href}
+                                    target={accountHref.external ? "_blank" : undefined}
+                                    rel={accountHref.external ? "noopener noreferrer" : undefined}
+                                    title={accountHref.href}
+                                    className={INLINE_LINK_CLASS}
+                                  >
+                                    {entry.handleOrEmail}
+                                  </a>
+                                ) : (
+                                  entry.handleOrEmail
+                                )}
                               </div>
                               <div className="truncate text-muted-foreground" title={entry.label}>
                                 {entry.label}

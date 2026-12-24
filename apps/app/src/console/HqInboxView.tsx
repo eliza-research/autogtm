@@ -132,7 +132,9 @@ function MessageReadingPane({
 
           <dl className="mt-4 grid grid-cols-[88px_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-border pb-5 text-xs">
             <dt className="text-muted-foreground">To</dt>
-            <dd className="min-w-0 break-words text-foreground">{message.recipient}</dd>
+            <dd className="min-w-0 break-words text-foreground">
+              <LinkedText text={message.recipient} context={{ channel: message.channelKey }} />
+            </dd>
 
             <dt className="text-muted-foreground">Suggested account</dt>
             <dd className="min-w-0 break-words text-foreground">{fromLabel}</dd>
@@ -145,7 +147,7 @@ function MessageReadingPane({
           </dl>
 
           <div className="mt-6 min-w-0 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-            <LinkedText text={message.body} />
+            <LinkedText text={message.body} context={{ channel: message.channelKey }} />
           </div>
 
           {message.screenshotUrl ? (

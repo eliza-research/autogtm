@@ -190,6 +190,10 @@ With a prepared ledger, run `pnpm console --db "$DB"` and open the loopback addr
 
 Keep the database, operator key, private import tools and all input files outside the checkout. A private loader can use the schema above, inserting one row per item with the existing product ID, collection in `section`, source, relative path, title, lowercase SHA-256 digest, format (`text`, `json` or `binary`) and original bytes as a BLOB. Text and JSON use UTF-8. The first imported items appear first. Retain source references, mark historical copies and check the counts and digests in a transaction before committing. Library rows are read-only reference material. They grant no permissions, create no contacts and are separate from HQ snapshot exports. Protect backups of the whole database as carefully as the original.
 
+For automatic updates, run the private loader on a local schedule. Fetch and validate sources before opening the write transaction. Keep a stable numeric ID for each source record across runs, unique across products. Send explicit removals only after a complete read. A failed fetch must leave the last good snapshot intact.
+
+Inside a workspace transaction, call [`syncLibrary(db, product, expected, changes)`](apps/app/server/library-sync.ts) with the last receipt’s `sha256`. For an empty library use the SHA-256 of zero bytes. Each change is either `{ op: "put", id, section, source, path, title, digest, format, content }` with the original bytes in a `Uint8Array`, or `{ op: "delete", id }`. The function refuses stale snapshots, repeated IDs, cross-product writes, incorrect digests and invalid UTF-8 text. Replaying identical records leaves them untouched. Save the returned receipt in the same transaction when its hash changes. Let errors roll back the transaction. Keep scheduler settings, credentials, logs and checkpoints outside the shared repository.
+
 The optional engine stores its workspace in `~/.autogtm`. Set `AUTOGTM_HOME` to keep the ledger elsewhere. Project manifests above are for planning and do not enroll accounts or grant permission. Only for separately authorized live setup, add a project with its own Gmail:
 
 ```sh

@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { defaultEngineMainPath, resolveConsoleDbPath, sharedNodeCompileCacheDir, startConsoleBridgeServer, type ConsoleHttpServer } from "../server/console-bridge.ts";
+import { syncLibrary } from "../server/library-sync.ts";
 import { createHttpConsoleClient } from "../src/console/client.ts";
 import { type ConsoleBootstrap, type ConsoleMutationResponse, type ProductDetail } from "../src/console/types.ts";
 
@@ -174,6 +175,51 @@ function makeMinimalMp4(tag: string): Buffer {
   return Buffer.concat([ftyp, Buffer.from(tag.repeat(64), "utf8")]);
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
+function syncFixture(db: DatabaseSync, source: Buffer) {
+  const product = "pilot-alpha";
+  const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+  const empty = hash("");
+  const fields = { section: "Research", source: "Notebook", path: "notes/intro.html",
+    title: "Highlights", digest: hash(source), format: "text" };
+  const put = { op: "put", id: 2, ...fields, content: source };
+  const apply = (expected: string, changes: unknown[], scope = product) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = syncLibrary(db, scope, expected, changes);
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  expect(() => syncLibrary(db, product, empty, [])).toThrow(/transaction/u);
+  expect(() => apply(empty, [put], "orphan")).toThrow(/Unknown library product/u);
+  const first = apply(empty, [{ ...put, title: "Draft" }, { ...put, id: 3 }]);
+  expect(first.count).toBe(2);
+  expect(() => apply(empty, [put])).toThrow(/Stale/u);
+  const changes = [put, { op: "delete", id: 3 }];
+  const current = apply(first.sha256, changes);
+  expect(current).toEqual({
+    count: 1, bytes: source.length, sections: { Research: 1 },
+    sha256: hash(JSON.stringify({ id: 2, product, ...fields }) + "\n"),
+  });
+  const writes = () => db.prepare("SELECT total_changes() AS count").get()?.count;
+  const original = writes();
+  expect(apply(current.sha256, changes)).toEqual(current);
+  expect(writes()).toBe(original);
+  const invalid = Buffer.from([255]);
+  const erase = { op: "delete", id: 2 };
+  expect(() => apply(current.sha256, [erase, put])).toThrow(/Repeated/u);
+  expect(() => apply(current.sha256, [erase, { ...put, id: 1 }])).toThrow(/another product/u);
+  expect(() => apply(current.sha256, [{ ...erase, id: 1 }])).toThrow(/another product/u);
+  expect(() => apply(current.sha256, [{ ...put, product: "pilot-beta" }])).toThrow(/Invalid library change/u);
+  expect(() => apply(current.sha256, [{ ...put, digest: empty }])).toThrow(/digest mismatch/u);
+  expect(() => apply(current.sha256, [{ ...put, digest: hash(invalid), content: invalid }])).toThrow(/UTF-8/u);
+  expect(apply(current.sha256, [])).toEqual(current);
+}
+
 describe("Local ledger API bridge", () => {
   let tempDir = "";
   let dbPath = "";
@@ -248,7 +294,7 @@ describe("Local ledger API bridge", () => {
     const source = Buffer.from("<script>ÉTÉ 25%_off</script>");
     const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
     add.run(1, "pilot-beta", "Assets", "Second", "../file.html", "Video", digest(binary), "binary", binary);
-    add.run(2, "pilot-alpha", "Research", "Notebook", "notes/intro.html", "Highlights", digest(source), "text", source);
+    syncFixture(db, source);
     for (let id = 3; id <= 42; id++) {
       const content = Buffer.from(JSON.stringify({ id }));
       add.run(id, "pilot-alpha", "Rows", "Directory", "items.json", "Entry", digest(content), "json", content);

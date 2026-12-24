@@ -17,6 +17,7 @@ module impl {
     demandCheckCommand,
   } from "./demand-aeo.vibe";
   import { verifyEmailsCommand } from "./deliverability.vibe";
+  import { outboundScorecardCommand } from "./deliverability-watch.vibe";
   import type { Workspace } from "./engine.vibe";
   import { signalsCommand } from "./gojiberry-signals.vibe";
   import { TRIAGE_PLATFORMS, TRIAGE_PRIORITIES, TRIAGE_STATUSES, triageCommand } from "./inbox-triage.vibe";
@@ -32,6 +33,7 @@ module impl {
   import { pixelEventsCommand } from "./pixel-intent.vibe";
   import { approvalQueueCommand, projectsCommand } from "./project-sync.vibe";
   import { id } from "./records.vibe";
+  import { COPY_STYLES, KISS_TOUCH_KINDS } from "./reply-method.vibe";
   import { ALL_DISCOVERY_PROVIDERS, gepaEvolveCommand } from "./segment-gepa.vibe";
   import { runGojiberryE2E } from "./simulate-e2e.vibe";
   import { enrichCommand } from "./waterfall-enrich.vibe";
@@ -69,6 +71,7 @@ module impl {
     "gtm_aeo_audit",
     "gtm_gepa_evolve",
     "gtm_cloud_sync",
+    "gtm_outbound_scorecard",
   ] as const;
 
   const toolNameSchema = S.Literals(GOJIBERRY_MCP_TOOLS);
@@ -149,6 +152,10 @@ module impl {
           activelyHiring: { type: "boolean" },
           geography: { type: "string" },
           useApolloEmulator: { type: "boolean" },
+          forceApollo: { type: "boolean" },
+          inferPattern: { type: "boolean" },
+          checkMx: { type: "boolean" },
+          overwriteExisting: { type: "boolean" },
           syncContacts: { type: "boolean" },
           contacts: { type: "array", items: { type: "object" } },
           waveTier: { type: "integer", enum: [1, 2, 3] },
@@ -171,10 +178,13 @@ module impl {
           slotId: { type: "string" },
           action: { type: "string", enum: ["stage", "approve", "complete", "skip"] },
           platform: { type: "string", enum: ["linkedin", "x"] },
-          touchKind: { type: "string", enum: ["follow", "like"] },
+          touchKind: { type: "string", enum: ["follow", "like", ...KISS_TOUCH_KINDS] },
           reviewer: { type: "string" },
           actionId: { type: "string" },
           copyVariant: { type: "string" },
+          cadenceMode: { type: "string", enum: ["single_touch", "kiss_3touch"] },
+          maxTouches: { type: "integer" },
+          threadSubject: { type: "string" },
           event: { type: "string", enum: ["reply", "stop", "unsubscribe", "bounce", "decline", "minor"] },
           reason: { type: "string" },
           waveWindowDays: { type: "integer" },
@@ -253,6 +263,7 @@ module impl {
           productId: { type: "string" },
           preferredPlatform: { type: "string", enum: ["x", "instagram", "tiktok", "linkedin", "partiful", "reddit", "gmail", "facebook", "video-upload", "telegram", "imessage", "freefall"] },
           actionType: { type: "string", enum: ["cold_email_draft", "warm_social_touch", "social_post_draft", "video_upload_draft"] },
+          copyStyle: { type: "string", enum: [...COPY_STYLES] },
           resumePaused: { type: "boolean" },
           actionId: { type: "string" },
         },
@@ -504,6 +515,7 @@ module impl {
           op: { type: "string", enum: ["evolve", "record", "adapter-plan"] },
           minSample: { type: "integer" },
           variant: { type: "string" },
+          copyStyle: { type: "string", enum: [...COPY_STYLES] },
           segment: { type: "string" },
           subject: { type: "string" },
           sentDelta: { type: "integer" },
@@ -540,6 +552,48 @@ module impl {
           envelope: { type: "object" },
           expectedProjectId: { type: "string" },
           dryRun: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "gtm_outbound_scorecard",
+      description: "Unified Outbound Scorecard, Pre-Send List Quality Grade (A-F with non-negotiable verify gate), Deliverability Watch (persisted DNS/SPF/DMARC/DKIM regression history + >=2%/5% bounce & >=0.5%/1.5% STOP circuit-breakers + warm mailbox ramp caps), Reply Method mobile copy linter, and B2B reply playbooks (0 live sends).",
+      annotations: mutationAnnotations,
+      inputSchema: {
+        type: "object",
+        required: ["productId"],
+        properties: {
+          productId: { type: "string" },
+          op: { type: "string", enum: ["scorecard", "watch-list", "record-domain-check", "lint-copy", "reply-playbook"] },
+          domain: { type: "string" },
+          dkimSelectors: { type: "array", items: { type: "string" } },
+          checkedAt: { type: "integer" },
+          score: { type: "integer" },
+          grade: { type: "string", enum: ["A+", "A", "B", "C", "D", "F"] },
+          readyForColdEmail: { type: "boolean" },
+          mxValid: { type: "boolean" },
+          spfValid: { type: "boolean" },
+          spfQualifier: { type: ["string", "null"] },
+          dmarcPresent: { type: "boolean" },
+          dmarcValid: { type: "boolean" },
+          dmarcPolicy: { type: ["string", "null"] },
+          dkimValid: { type: "boolean" },
+          verifiedSelectors: { type: "array", items: { type: "string" } },
+          providerHint: { type: ["string", "null"] },
+          fixCount: { type: "integer" },
+          report: { type: "object" },
+          verifyStats: { type: "object" },
+          subject: { type: "string" },
+          sentSubject: { type: "string" },
+          body: { type: "string" },
+          touchKind: { type: "string", enum: [...KISS_TOUCH_KINDS] },
+          text: { type: "string" },
+          channel: { type: "string" },
+          from: { type: "string" },
+          senderName: { type: "string" },
+          headers: { type: "object" },
+          claimsGuardrails: { type: "array", items: { type: "string" } },
         },
         additionalProperties: false,
       },
@@ -587,6 +641,7 @@ module impl {
     if (name === "gtm_demand_check") return demandCheckCommand(workspace, productId, rest);
     if (name === "gtm_aeo_audit") return aeoAuditCommand(workspace, productId, rest);
     if (name === "gtm_gepa_evolve") return gepaEvolveCommand(workspace, productId, rest);
+    if (name === "gtm_outbound_scorecard") return await outboundScorecardCommand(workspace, productId, rest);
     return approvalQueueCommand(workspace, productId, rest);
   }
 

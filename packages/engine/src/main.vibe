@@ -82,7 +82,7 @@ module impl {
     "  Agents    tools  tools-http  assistant-offer  assistant-offers  assistant-withdraw",
     "  HQ        signals  enrich  waves  pixel-events  approval-queue  next-action  record-outcome",
     "            accounts  research-account  triage  activity  crm-summary  demand-check  aeo-audit",
-    "            gepa-evolve",
+    "            gepa-evolve  cloud-sync  outbound-scorecard",
     "  Safety    stop  forget  lockdown  unlock  pause  resume  limits  lease  account  account-release",
     "            challenge  resolve  advance  audit  status",
     "",
@@ -242,6 +242,7 @@ module impl {
     "aeo-audit": "gtm_aeo_audit",
     "gepa-evolve": "gtm_gepa_evolve",
     "cloud-sync": "gtm_cloud_sync",
+    "outbound-scorecard": "gtm_outbound_scorecard",
   } as const;
 
   async function rehearsalCommand(command: keyof typeof rehearsalTools | "mcp", first: string | undefined,

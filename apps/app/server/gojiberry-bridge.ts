@@ -364,6 +364,33 @@ export async function handleGojiberryGetRoute(
     return true;
   }
 
+  const scorecardMatch = /^\/api\/console\/products\/([^/]+)\/scorecard$/u.exec(routePath ?? "");
+  if (scorecardMatch) {
+    const productId = decodeId(scorecardMatch[1], "product ID", ctx);
+    if (!ctx.productIds.includes(productId)) {
+      throw ctx.makeError(404, `Unknown product: ${productId}`);
+    }
+    const params = new URLSearchParams(query);
+    const payload: Record<string, unknown> = { op: "scorecard" };
+    const rawDomain = params.get("domain");
+    if (rawDomain !== null && rawDomain.trim() !== "") {
+      payload.domain = validateLabel(rawDomain, "domain", ctx);
+    }
+    const rawScorecard = await ctx.runEngine(["outbound-scorecard", productId, JSON.stringify(payload)]);
+    const scorecardObj = isRecord(rawScorecard) ? rawScorecard : {};
+    ctx.sendJson(res, 200, {
+      ...scorecardObj,
+      ok: true,
+      productId,
+      simulated: ctx.simulated,
+      armed: false,
+      autoSend: false,
+      liveSends: 0,
+      sends: 0,
+    });
+    return true;
+  }
+
   const screenshotMatch = /^\/api\/console\/products\/([^/]+)\/gojiberry\/cua\/([^/]+)\/screenshot$/u.exec(pathname);
   if (screenshotMatch) {
     const productId = decodeId(screenshotMatch[1], "product ID", ctx);

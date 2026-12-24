@@ -5,7 +5,7 @@ description: Front-door GTM router and operator skill for AutoGTM. Start with a 
 
 # AutoGTM GTM Router & Operator Skill
 
-> **Live HQ & 15-Tool MCP Safety Contract:** Connect via `pnpm -s gtm connect` (dry-run by default; `{"apply":true}` wires Codex, Claude Code, Claude Desktop, and Antigravity to `pnpm -s gtm --live --db ~/.autogtm/live.sqlite mcp`). Always keep `armed: false`, `autoSend: false`, `liveSends: 0` — never click `Send`, `Post`, `Publish`, or `Follow` autonomously. Skills are for the humans: surface real evidence and suggest the next step; never silently execute outreach.
+> **Live HQ & 20-Tool MCP Safety Contract:** Connect via `pnpm -s gtm connect` (dry-run by default; `{"apply":true}` wires Codex, Claude Code, Claude Desktop, and Antigravity to `pnpm -s gtm --live --db ~/.autogtm/live.sqlite mcp`). Always keep `armed: false`, `autoSend: false`, `liveSends: 0` — never click `Send`, `Post`, `Publish`, or `Follow` autonomously. Skills are for the humans: surface real evidence and suggest the next step; never silently execute outreach.
 
 ## Front-door router
 
@@ -15,9 +15,12 @@ Start every new product or open-ended GTM request by routing to the smallest mat
 | --- | --- | --- |
 | New product, unclear ICP, or first session | [5-Question Founder Interview](../gtm-router/interview.md) | `launch-kit`, `create`, `gtm_projects` |
 | "What should I do today?" / daily standup | [Surface & Suggest Loop](../gtm-router/surface-and-suggest.md) | Clean HQ **Today**, `gtm_crm_summary`, `gtm_approval_queue`, `gtm_triage` |
-| Demand Check (is anyone searching or asking for this?) | [Surface & Suggest Loop](../gtm-router/surface-and-suggest.md) + `discovery` | `gtm_signals`, `problem-study`, `discovery`, `search-performance` |
-| AEO / ACO Audit (AI search & agent discovery) | `robots-audit` + `visibility` | `robots-audit`, `discovery`, `visibility`, `search-performance` |
+| Demand Check (Stage 0 off-X pain & demand gate) | [Surface & Suggest Loop](../gtm-router/surface-and-suggest.md) + `discovery` | `gtm_demand_check`, `gtm_signals`, `problem-study`, `discovery`, `search-performance` |
+| AEO / ACO Audit (AI search & agent discovery) | `robots-audit` + `visibility` | `gtm_aeo_audit`, `robots-audit`, `discovery`, `visibility`, `search-performance` |
 | Shaw's 5-Step Segment Outbound | [Shaw's 5-Step Outbound](../gtm-router/shaw-5step.md) | `prospecting`, `gtm_signals`, `gtm_enrich`, `gtm_waves`, `gtm_approval_queue` |
+| Reply Method, KISS Cadence & Outbound Scorecard | [Reply Method & Outbound Scorecard](../gtm-router/reply-method.md) | `gtm_outbound_scorecard`, `gtm_gepa_evolve`, `gtm_waves`, `gtm_triage`, `gtm_verify_email` |
+| GEPA Copy Evolution & Free-First Discovery Planner | [Reply Method & Outbound Scorecard](../gtm-router/reply-method.md) | `gtm_gepa_evolve`, `gtm_pixel_events`, `gtm_enrich` |
+| Zero-Knowledge Encrypted Team Sync (Cloudflare E2E) | Encrypted Project Sync | `gtm_cloud_sync` (`init`/`seal`/`open`/`verify`, never `nubs-personal`) |
 | Off-X Content & Spoofs (YT, TikTok, Reels, Reddit, Whop, viral cuts) | `publishing` + [Video Upload CUA](../cua/video-upload.md) | Clean HQ **Post Desk**, `cut-plan`, `video-produce`, `gtm_projects` |
 | Inbox Triage & Deals Pipeline | `inbox` + `sales` | Clean HQ **Replies & Triage** & **People → Deals Pipeline**, `gtm_triage`, `gtm_crm_summary` |
 | Wire Codex / Claude Code / Claude Desktop / Antigravity | 1-Command Agent Connect | `pnpm -s gtm connect` (dry-run), `pnpm -s gtm connect '{"apply":true}'` |

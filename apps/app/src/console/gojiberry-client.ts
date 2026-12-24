@@ -45,6 +45,9 @@ import {
   type LiveActivityMetrics,
   type LiveActivityMutationResponse,
   type LiveActivitySummary,
+  type OutboundScorecardResponse,
+  type OutboundScorecardStatus,
+  type OutboundWatchState,
   type ProviderDnsRecordBlueprint,
   type ProviderSetupBlueprint,
   type StaleActivityChannel,
@@ -801,6 +804,9 @@ export function decodeInboxTriageItem(raw: unknown): InboxTriageItem | null {
     suggestedReply: optStr(raw.suggestedReply),
     notes: optStr(raw.notes),
     stopFenceHint: decodeTriageStopFenceHint(raw.stopFenceHint),
+    ...(raw.replyBucket !== undefined ? { replyBucket: optStr(raw.replyBucket) } : {}),
+    ...(raw.oooResumeHint !== undefined ? { oooResumeHint: optStr(raw.oooResumeHint) } : {}),
+    ...(raw.crossChannelPausedDomain !== undefined ? { crossChannelPausedDomain: optStr(raw.crossChannelPausedDomain) } : {}),
     updatedAt: num(raw.updatedAt),
   };
 }
@@ -1534,5 +1540,121 @@ export function decodeCloudSyncOpenResponse(raw: unknown): CloudSyncOpenResponse
           },
         }
       : {}),
+  };
+}
+
+function decodeWatchState(value: unknown): OutboundWatchState {
+  if (value === "burning" || value === "watch") return value;
+  return "green";
+}
+
+function decodeScorecardStatus(value: unknown): OutboundScorecardStatus {
+  if (value === "pause_recommended" || value === "watch") return value;
+  return "healthy";
+}
+
+function decodeLetterGrade(value: unknown): "A" | "B" | "C" | "D" | "F" {
+  if (value === "A" || value === "B" || value === "C" || value === "D") return value;
+  return "F";
+}
+
+export function decodeOutboundScorecardResponse(raw: unknown): OutboundScorecardResponse {
+  const doc = isRec(raw) ? raw : {};
+  const listQ = isRec(doc.listQuality) ? doc.listQuality : {};
+  const breakdown = isRec(listQ.breakdown) ? listQ.breakdown : {};
+  const watch = isRec(doc.deliverabilityWatch) ? doc.deliverabilityWatch : {};
+  const funnel = isRec(doc.funnel) ? doc.funnel : {};
+  const copyLint = isRec(doc.copyLint) ? doc.copyLint : {};
+  const gepa = isRec(doc.gepaLeader) ? doc.gepaLeader : null;
+
+  return {
+    op: "scorecard",
+    ok: true,
+    productId: str(doc.productId),
+    productName: str(doc.productName),
+    ...(typeof doc.simulated === "boolean" ? { simulated: doc.simulated } : {}),
+    evaluatedAt: num(doc.evaluatedAt),
+    status: decodeScorecardStatus(doc.status),
+    watchStatus: decodeWatchState(doc.watchStatus),
+    pauseReasons: strList(doc.pauseReasons),
+    warnings: strList(doc.warnings),
+    recommendedActions: strList(doc.recommendedActions),
+    listQuality: {
+      score: num(listQ.score),
+      grade: decodeLetterGrade(listQ.grade),
+      verifyGatePassed: bool(listQ.verifyGatePassed),
+      verifyGateReasons: strList(listQ.verifyGateReasons),
+      totalLeads: num(listQ.totalLeads),
+      eligibleLeads: num(listQ.eligibleLeads),
+      withValidBusinessEmail: num(listQ.withValidBusinessEmail),
+      riskyRoleOrDisposableCount: num(listQ.riskyRoleOrDisposableCount),
+      invalidSyntaxCount: num(listQ.invalidSyntaxCount),
+      suppressedOrExcludedCount: num(listQ.suppressedOrExcludedCount),
+      atlCount: num(listQ.atlCount),
+      btlCount: num(listQ.btlCount),
+      signalBackedCompanyPct: num(listQ.signalBackedCompanyPct),
+      warmRouteCoveragePct: num(listQ.warmRouteCoveragePct),
+      breakdown: {
+        verificationScore: num(breakdown.verificationScore),
+        authorityFitScore: num(breakdown.authorityFitScore),
+        signalCoverageScore: num(breakdown.signalCoverageScore),
+        waveHygieneScore: num(breakdown.waveHygieneScore),
+      },
+    },
+    deliverabilityWatch: {
+      watchStatus: decodeWatchState(watch.watchStatus),
+      domainsTracked: num(watch.domainsTracked),
+      regressedDomains: strList(watch.regressedDomains),
+      mailboxes: Array.isArray(watch.mailboxes)
+        ? watch.mailboxes.filter(isRec).map((mb) => ({
+            id: str(mb.id),
+            label: str(mb.label),
+            handleOrEmail: str(mb.handleOrEmail),
+            loginStatus: decodeRosterStatus(mb.loginStatus),
+            dailyCap: num(mb.dailyCap),
+            sentLast24h: num(mb.sentLast24h),
+            utilizationPct: num(mb.utilizationPct),
+            capExceeded: bool(mb.capExceeded),
+            watchState: decodeWatchState(mb.watchState),
+          }))
+        : [],
+    },
+    funnel: {
+      sent: num(funnel.sent),
+      delivered: num(funnel.delivered),
+      bounced: num(funnel.bounced),
+      bounceRateBps: num(funnel.bounceRateBps),
+      stopped: num(funnel.stopped),
+      stopRateBps: num(funnel.stopRateBps),
+      genuineOpens: num(funnel.genuineOpens),
+      genuineClicks: num(funnel.genuineClicks),
+      filteredBotClicks: num(funnel.filteredBotClicks),
+      humanReplies: num(funnel.humanReplies),
+      positiveReplies: num(funnel.positiveReplies),
+      oooReplies: num(funnel.oooReplies),
+      meetings: num(funnel.meetings),
+      fencedDomains: strList(funnel.fencedDomains),
+      pausedRepliedDomains: strList(funnel.pausedRepliedDomains),
+    },
+    copyLint: {
+      auditedDrafts: num(copyLint.auditedDrafts),
+      avgScore: optNum(copyLint.avgScore),
+      passingCount: num(copyLint.passingCount),
+      failingCount: num(copyLint.failingCount),
+    },
+    gepaLeader: gepa
+      ? {
+          variant: str(gepa.variant),
+          copyStyle: gepa.copyStyle === "reply_method_4step" ? "reply_method_4step" : "segment_3line",
+          sampleSize: num(gepa.sampleSize),
+          clickRateBps: optNum(gepa.clickRateBps),
+          replyRateBps: optNum(gepa.replyRateBps),
+          meetingRateBps: optNum(gepa.meetingRateBps),
+        }
+      : null,
+    armed: false,
+    autoSend: false,
+    liveSends: 0,
+    sends: 0,
   };
 }

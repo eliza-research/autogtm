@@ -4,7 +4,9 @@ module impl {
   import { createServer, type IncomingMessage } from "node:http";
   import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
-  const worker = new URL("../../../apps/app/worker/", import.meta.url);
+  import { testUrl } from "./cli-paths.vibe";
+
+  const worker = new URL("../../../apps/app/worker/", testUrl);
 
   function database(db: DatabaseSync) {
     const prepare = (sql: string, values: SQLInputValue[] = []) => ({

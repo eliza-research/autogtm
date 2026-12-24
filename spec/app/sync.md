@@ -27,16 +27,16 @@ version is refused, so the client merges again and nobody's change is lost. A fi
 project.
 
 ```rules
-Compute uploadAnswer(known of boolean, proven of boolean, first of boolean, current of boolean) returning integer using
+Compute uploadAnswer(known of boolean, proven of boolean, first of boolean, latest of boolean) returning integer using
   if (first) (if (known) 412 else 201)
   else if (not(known) or not(proven)) 404
-  else if (current) 200 else 412.
+  else if (latest) 200 else 412.
 
 Check lawAStaleUploadIsRefused(known of boolean, proven of boolean) when uploadAnswer(known, proven, false, false) is at least 400.
 
-Check lawAFirstUploadNeverReplaces(proven of boolean, current of boolean) when uploadAnswer(true, proven, true, current) is 412.
+Check lawAFirstUploadNeverReplaces(proven of boolean, latest of boolean) when uploadAnswer(true, proven, true, latest) is 412.
 
-Check lawAnUnprovenUploadIsRefused(known of boolean, current of boolean) when uploadAnswer(known, false, false, current) is 404.
+Check lawAnUnprovenUploadIsRefused(known of boolean, latest of boolean) when uploadAnswer(known, false, false, latest) is 404.
 ```
 
 ### The free server has limits

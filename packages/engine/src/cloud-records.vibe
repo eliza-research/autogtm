@@ -7,7 +7,7 @@ module impl {
   export const row = S.Tuple([S.Literals(["project", "workspace"]), S.NonEmptyString, S.NonEmptyString, S.Json]);
   export type Row = typeof row.Type;
   type Value = S.Json | undefined;
-  type Fields = Record<string, S.Json>;
+  type Fields = typeof S.JsonObject.Type;
 
   const working = new Set(["contact", "prospect-company", "prospect-buyer", "prospect-signal", "prospect-followup", "opportunity",
     "qualification", "crm-company", "crm-contact", "crm-deal", "crm-definition", "crm-event", "crm-forgotten", "crm-import", "crm-route"]);
@@ -50,8 +50,8 @@ module impl {
 
   export const address = ([place, collection, key]: Row) => JSON.stringify([place, collection, key]);
   export const same = (a: Value, b: Value) => a === b || a !== undefined && b !== undefined && fingerprint(a) === fingerprint(b);
-  const fields = (value: Value): Fields | undefined =>
-    value && typeof value === "object" && !Array.isArray(value) ? { ...value } : undefined;
+  const isFields = S.is(S.JsonObject);
+  const fields = (value: Value): Fields | undefined => isFields(value) ? value : undefined;
 
   const marks = new Set(["minor", "banned", "takeover", "suspended", "paused"]);
   function stopped(name: string, value: Value) {

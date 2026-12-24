@@ -17,7 +17,9 @@ import {
   type DomainsAuditResponse,
   type GojiberryApprovalItem,
   type GojiberryApprovalKind,
+  type GojiberryClipCampaign,
   type GojiberryCompanyWave,
+  type GojiberryContentFormat,
   type GojiberryContentItem,
   type GojiberryCuaAction,
   type GojiberryPixelAlert,
@@ -251,6 +253,32 @@ function decodePixelAlerts(raw: unknown): GojiberryPixelAlert[] {
   }));
 }
 
+const CONTENT_FORMATS: readonly GojiberryContentFormat[] = [
+  "spoof",
+  "reaction_6s",
+  "crt_demo",
+  "ugc_pov",
+  "whop_clip",
+  "short_email",
+  "reply_suggest",
+];
+
+function decodeContentFormat(value: unknown): GojiberryContentFormat | null {
+  return typeof value === "string" && CONTENT_FORMATS.includes(value as GojiberryContentFormat)
+    ? (value as GojiberryContentFormat)
+    : null;
+}
+
+function decodeClipCampaign(value: unknown): GojiberryClipCampaign | null {
+  if (!isRec(value)) return null;
+  return {
+    cpmCents: num(value.cpmCents),
+    minViews: num(value.minViews),
+    maxPayoutPerClipCents: num(value.maxPayoutPerClipCents),
+    budgetCapCents: num(value.budgetCapCents),
+  };
+}
+
 function decodeContentQueue(raw: unknown): GojiberryContentItem[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter(isRec).map((item) => ({
@@ -263,6 +291,8 @@ function decodeContentQueue(raw: unknown): GojiberryContentItem[] {
     ...(item.subject !== undefined ? { subject: optStr(item.subject) } : {}),
     ...(item.mediaPath !== undefined ? { mediaPath: optStr(item.mediaPath) } : {}),
     ...(item.firstReply !== undefined ? { firstReply: optStr(item.firstReply) } : {}),
+    ...(item.contentFormat !== undefined ? { contentFormat: decodeContentFormat(item.contentFormat) } : {}),
+    ...(item.clipCampaign !== undefined ? { clipCampaign: decodeClipCampaign(item.clipCampaign) } : {}),
     aiDisclosed: bool(item.aiDisclosed),
     complianceChecked: bool(item.complianceChecked),
     status: decodeContentStatus(item.status),

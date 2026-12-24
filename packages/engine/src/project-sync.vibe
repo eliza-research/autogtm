@@ -18,8 +18,27 @@ module impl {
   const opt = S.optionalKey;
 
   export const CONTENT_PERSONAS = ["official", "cami-ai", "astro-video", "technical-blog"] as const;
+  export const CONTENT_FORMATS = [
+    "spoof",
+    "reaction_6s",
+    "crt_demo",
+    "ugc_pov",
+    "whop_clip",
+    "short_email",
+    "reply_suggest",
+  ] as const;
   export type ContentPersona = (typeof CONTENT_PERSONAS)[number];
+  export type ContentFormat = (typeof CONTENT_FORMATS)[number];
   export type ContentStatus = "pending_approval" | "approved" | "completed_by_human" | "skipped";
+
+  export const clipCampaignSchema = S.Struct({
+    cpmCents: amount,
+    minViews: amount,
+    maxPayoutPerClipCents: amount,
+    budgetCapCents: amount,
+  });
+
+  export type ClipCampaign = typeof clipCampaignSchema.Type;
 
   export const contentItemSchema = S.Struct({
     id,
@@ -32,6 +51,8 @@ module impl {
     subject: opt(S.NullOr(label)),
     mediaPath: opt(S.NullOr(label)),
     firstReply: opt(S.NullOr(text)),
+    contentFormat: opt(S.NullOr(S.Literals(CONTENT_FORMATS))),
+    clipCampaign: opt(S.NullOr(clipCampaignSchema)),
     aiDisclosed: S.Boolean,
     complianceChecked: S.Boolean,
     status: S.Literals(["pending_approval", "approved", "completed_by_human", "skipped"]),
@@ -141,6 +162,8 @@ module impl {
       subject: opt(S.NullOr(label)),
       mediaPath: opt(S.NullOr(label)),
       firstReply: opt(S.NullOr(text)),
+      contentFormat: opt(S.NullOr(S.Literals(CONTENT_FORMATS))),
+      clipCampaign: opt(S.NullOr(clipCampaignSchema)),
       aiDisclosed: S.Boolean,
       complianceChecked: opt(S.Boolean),
     })),
@@ -217,6 +240,8 @@ module impl {
       subject?: string | null;
       mediaPath?: string | null;
       firstReply?: string | null;
+      contentFormat?: ContentFormat | null;
+      clipCampaign?: ClipCampaign | null;
       aiDisclosed: boolean;
       complianceChecked: boolean;
     },
@@ -232,14 +257,26 @@ module impl {
       subject,
       mediaPath,
       firstReply,
+      contentFormat,
+      clipCampaign,
       aiDisclosed,
       complianceChecked,
     } = input;
+    if (clipCampaign) {
+      requireThat(
+        clipCampaign.cpmCents > 0 &&
+          clipCampaign.maxPayoutPerClipCents > 0 &&
+          clipCampaign.budgetCapCents >= clipCampaign.maxPayoutPerClipCents,
+        "clipCampaign requires positive cpmCents, maxPayoutPerClipCents, and budgetCapCents >= maxPayoutPerClipCents",
+      );
+    }
     const extras = {
       ...(recipient ? { recipient } : {}),
       ...(subject ? { subject } : {}),
       ...(mediaPath ? { mediaPath } : {}),
       ...(firstReply ? { firstReply } : {}),
+      ...(contentFormat ? { contentFormat } : {}),
+      ...(clipCampaign ? { clipCampaign } : {}),
     };
     const draft = { productId, id, persona, channel, title, body, ...extras, aiDisclosed, complianceChecked };
     return {
@@ -271,6 +308,8 @@ module impl {
     channel: id,
     title: label,
     body: text,
+    contentFormat: opt(S.NullOr(S.Literals(CONTENT_FORMATS))),
+    clipCampaign: opt(S.NullOr(clipCampaignSchema)),
     aiDisclosed: S.Boolean,
     complianceChecked: S.Boolean,
   });
@@ -866,9 +905,11 @@ module impl {
 }
 
 export {
+  CONTENT_FORMATS,
   CONTENT_PERSONAS,
   approvalQueueCommand,
   buildWowMilestones,
+  clipCampaignSchema,
   contentItemSchema,
   exportSharedState,
   importSharedState,
@@ -879,6 +920,8 @@ export {
   sharedStateExportSchema,
   wowTrackerSchema,
   type ApprovalItemKind,
+  type ClipCampaign,
+  type ContentFormat,
   type ContentPersona,
   type ContentQueueItem,
   type ContentStatus,

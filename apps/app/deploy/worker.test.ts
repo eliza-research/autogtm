@@ -73,11 +73,11 @@ test("opens a product from the overview, keeps it across a reload and returns ho
       const page = await browser.newPage();
       await page.goto(url);
       await page.getByRole("main", { name: "Workspace overview" }).waitFor();
-      const queue = page.getByRole("list", { name: "Review queue" });
-      expect(await queue.locator(":scope > li > b").allTextContents()).toEqual(["field-notes", "summit-compute", "fieldwork-seed", "paper-trail", "civic-lab"]);
-      await queue.getByRole("link", { name: "field-notes" }).click();
+      const queue = page.getByRole("main", { name: "Workspace overview" }).locator(".queue");
+      expect(await queue.locator(":scope > li > b").allTextContents()).toEqual(["Field Notes", "Summit Compute", "Fieldwork Seed", "Paper Trail", "Civic Lab"]);
+      await queue.getByRole("link", { name: "Field Notes" }).click();
       await page.getByRole("heading", { level: 1, name: "Field Notes" }).waitFor();
-      expect(await page.locator("dt", { hasText: /^Recipients$/u }).locator("+ dd").textContent()).toBe("1,248");
+      expect(await page.locator("dt", { hasText: /^Reached$/u }).locator("+ dd").textContent()).toBe("1,248");
       await page.getByRole("status").filter({ hasText: "Field Notes" }).waitFor({ state: "attached" });
       expect(await page.evaluate(() => [document.activeElement?.textContent, document.title])).toEqual(["Field Notes", "Field Notes · AutoGTM"]);
       expect(await page.evaluate(() => localStorage.getItem("view"))).toBe(JSON.stringify({ open: "field-notes" }));
@@ -85,7 +85,7 @@ test("opens a product from the overview, keeps it across a reload and returns ho
       await page.getByRole("heading", { level: 1, name: "Field Notes" }).waitFor();
       await page.getByRole("banner").getByRole("link", { name: "AutoGTM", exact: true }).click();
       await page.getByRole("main", { name: "Workspace overview" }).waitFor();
-      await page.getByRole("status").filter({ hasText: "Workspace overview" }).waitFor({ state: "attached" });
+      await page.getByRole("status").filter({ hasText: "3 of 5 products need you" }).waitFor({ state: "attached" });
       expect(await page.evaluate(() => localStorage.getItem("view"))).toBe(JSON.stringify({ open: "" }));
     } finally {
       await browser.close();

@@ -134,273 +134,251 @@
   }
 }
 
-:root { --gutter: clamp(1rem, 2.2vw, 1.75rem); --space: clamp(1rem, 1.7vw, 1.375rem); --radius-panel: 1rem }
+:root { --gutter: clamp(1.25rem, 2.6vw, 2rem); --space: clamp(1.25rem, 2.4vw, 2rem); --radius-panel: 1rem }
 * { box-sizing: border-box; min-width: 0 }
-body { margin: 0; background: var(--background); color: var(--foreground); font: .9rem/1.5 var(--font-sans); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+body { margin: 0; background: var(--background); color: var(--foreground); font: 1rem/1.6 var(--font-sans); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 h1, h2, h3, p, ul, ol, dl, dd { margin: 0 }
 svg { flex: none; display: block }
-code, pre, kbd, samp, .mono { font-family: var(--font-mono) }
-code, pre { font-size: .8rem }
+code, pre, kbd, samp { font-family: var(--font-mono) }
+code, pre { font-size: .875rem }
 [hidden] { display: none !important }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
-[title]:not(a, button, summary, label, select, input) { cursor: help }
-[title][tabindex]:focus { anchor-name: --tip }
-[title][tabindex]:focus::after { content: attr(title); position: fixed; position-anchor: --tip; position-area: top; position-try-fallbacks: flip-block, top span-right, top span-left; z-index: 9; width: max-content; max-width: min(18rem, 90vw); margin-block: .35rem; padding: .3rem .6rem; border-radius: var(--radius); background: var(--foreground); color: var(--background); font: 500 .75rem/1.35 var(--font-sans); letter-spacing: 0; white-space: normal; text-align: left; pointer-events: none }
-.wrap { width: min(73rem, 92%); margin-inline: auto }
+.wrap { width: min(64rem, 100% - 2.5rem); margin-inline: auto }
 header { background: var(--card); border-bottom: 1px solid var(--border) }
-header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1.25rem, 4vw, 4rem); min-height: 4.5rem }
-.brand { display: flex; align-items: center; gap: .5rem; color: inherit; font-size: 1.25rem; font-weight: 760; letter-spacing: -.055em; text-decoration: none }
-.brand svg { color: var(--primary) }
-header nav { display: flex; flex-wrap: wrap; gap: 0 clamp(.875rem, 2.1vw, 2rem) }
-header nav :is(a, button) { display: flex; flex: none; align-items: center; gap: .4rem; min-height: 2.75rem; white-space: nowrap; overflow-wrap: normal; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: .875rem; font-weight: 550; text-decoration: none; cursor: pointer }
-header nav :is(a:hover, [aria-current], [aria-pressed="true"]) { color: var(--primary) }
-header nav [aria-pressed="true"] { box-shadow: inset 0 -2px var(--primary) }
-.sections svg { width: 1.125rem; height: 1.125rem }
-.jump { position: relative; margin-left: auto }
-.jump > summary { display: flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: var(--radius); color: var(--muted-foreground); list-style: none; cursor: pointer }
-.jump > summary::-webkit-details-marker { display: none }
-.jump > summary:hover, .jump[open] > summary { background: var(--accent); color: var(--primary) }
-header .jump nav { position: absolute; top: 100%; right: 0; z-index: 5; display: grid; width: max-content; min-width: 11rem; margin-top: .25rem; padding: .375rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-sm) }
-header .jump nav a { min-height: 2.5rem; padding-inline: .625rem; border-radius: var(--radius); color: var(--foreground) }
-header .jump nav a:hover { background: var(--accent); color: var(--primary) }
-header .jump svg { width: 1.125rem; height: 1.125rem }
-@media (max-width: 48rem) { header .wrap > nav { order: 1; width: 100%; flex-wrap: nowrap; justify-content: space-between; overflow-x: auto; scrollbar-width: none } }
-@media (max-width: 40rem) {
-  .brand { font-size: 1.1rem }
-  .brand svg { width: 1.875rem }
-  .sections a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-  .sections svg { width: 1.25rem; height: 1.25rem }
+header .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(1.5rem, 4vw, 3rem); min-height: 4rem }
+.brand { display: flex; align-items: center; gap: .5rem; color: inherit; font-size: 1.125rem; font-weight: 700; letter-spacing: -.03em; text-decoration: none }
+.brand svg { width: 1.75rem; height: 1.5rem; color: var(--primary) }
+header nav { display: flex; flex-wrap: wrap; gap: 0 clamp(1.25rem, 2.4vw, 2rem) }
+header nav :is(a, button) { display: flex; flex: none; align-items: center; gap: .4rem; min-height: 2.75rem; white-space: nowrap; overflow-wrap: normal; padding: 0; border: 0; border-radius: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: .9375rem; text-decoration: none; cursor: pointer }
+header nav :is(a, button):hover { color: var(--primary) }
+header nav :is([aria-current], [aria-pressed="true"]) { color: var(--foreground); font-weight: 600; box-shadow: inset 0 -2px var(--primary) }
+@media (max-width: 48rem) {
+  header .wrap:has(> nav) { padding-top: .75rem }
+  header .wrap > nav { order: 1; width: 100%; column-gap: 1rem }
+  header nav :is(a, button) { font-size: .875rem }
 }
-footer.to-top { display: flex; justify-content: flex-end; padding-block: .5rem 2rem }
-footer.to-top a { display: flex; align-items: center; min-height: 2.75rem; color: var(--muted-foreground) }
-footer.to-top a:hover { color: var(--primary) }
-@media print { header nav, .jump, footer.to-top { display: none } }
-h1 { font-size: clamp(1.875rem, 3.5vw, 2.5rem); letter-spacing: -.05em; line-height: 1.15; font-weight: 710 }
-h2 { display: flex; align-items: center; gap: .625rem; font-size: 1.0625rem; font-weight: 660; letter-spacing: -.025em }
-h2 svg { width: 1.25rem; height: 1.25rem; color: var(--primary) }
-h3 { font-size: .9375rem; font-weight: 620; letter-spacing: -.02em }
-dt { color: var(--muted-foreground); font-size: .8125rem; font-weight: 500 }
-main { display: grid; gap: var(--space); padding-block: var(--space) }
+@media (max-width: 24rem) { header .wrap > nav { column-gap: .5rem } }
+@media print { header nav { display: none } }
+h1 { font-size: clamp(1.75rem, 3.4vw, 2.25rem); letter-spacing: -.03em; line-height: 1.2; font-weight: 680 }
+h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .625rem; font-size: 1.125rem; line-height: 1.4; font-weight: 640; letter-spacing: -.015em }
+h3 { font-size: 1rem; font-weight: 600; letter-spacing: -.01em }
+dt { color: var(--muted-foreground); font-size: .875rem }
+main { display: grid; gap: var(--space); padding-block: clamp(1.75rem, 4vw, 3rem) }
 section { scroll-margin-top: 1rem }
-.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--shadow-sm) }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-panel) }
 .panel > h2, .panel > .head { padding: 1.25rem var(--gutter) }
-.head, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem }
-.top > time { display: inline-flex; color: var(--muted-foreground) }
-.top svg { width: 1.125rem; height: 1.125rem }
-.pill { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; padding: .2rem .6rem; white-space: nowrap; overflow-wrap: normal; border-radius: 2rem; background: var(--accent); color: var(--primary); font-size: .78rem; font-weight: 600; letter-spacing: 0 }
-a.pill { justify-content: center; min-width: 1.5rem; min-height: 1.5rem }
-.pill.ok { background: var(--ok-wash); color: var(--ok) }
-.pill.warn { background: var(--warn-wash); color: var(--warn) }
-.pill.bad { background: var(--destructive-wash); color: var(--destructive) }
-.pill.muted { background: var(--muted); color: var(--muted-foreground) }
-:is(.pill, .info, .n) svg { width: 1rem; height: 1rem }
-.dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: currentColor }
-.dot.ok { color: var(--ok) } .dot.warn { color: var(--warn) } .dot.bad { color: var(--destructive) } .dot.active { color: var(--primary) } .dot.muted { color: var(--muted-foreground) }
-.quiet { color: var(--muted-foreground); font-size: .8125rem }
-:is(td, dd, strong, b) > .quiet:only-child { display: inline; margin: 0; font-size: inherit; font-weight: 400 }
-.info { display: inline-flex; color: var(--muted-foreground) }
-.n { display: inline-flex; align-items: center; gap: .3rem; color: var(--muted-foreground); font-weight: 620 }
-.n.on { color: var(--primary) }
-.n.on.ok { color: var(--ok) }
-.n.on.warn { color: var(--warn) }
-.n.on.bad { color: var(--destructive) }
-.n.on.muted { color: var(--muted-foreground) }
-.n.zero { color: var(--muted-foreground); font-weight: 500 }
-.alert { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .75rem 1.25rem; border-radius: var(--radius-panel); background: var(--warn-wash); color: var(--warn); font-weight: 600 }
-.alert.bad { background: var(--destructive-wash); color: var(--destructive) }
-.alert.ok { background: var(--ok-wash); color: var(--ok) }
-.alert > svg { width: 1.25rem; height: 1.25rem }
+.head, .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: .375rem 1rem; color: var(--muted-foreground); font-size: .9375rem }
+.top > h1 { flex: 1 1 100%; color: var(--foreground) }
+.lead { max-width: 44rem; font-size: 1.1875rem; line-height: 1.5; font-weight: 500; text-wrap: pretty }
+.lead + .quiet { margin-top: .375rem }
+.top + :has(.lead) { margin-top: calc(.75rem - var(--space)) }
+.quiet { color: var(--muted-foreground); font-size: .875rem }
+:is(td, dd, strong, b) > .quiet:only-child { font-size: inherit; font-weight: 400; letter-spacing: 0 }
+.dot { flex: none; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; background: var(--primary) }
+.dot.ok { background: var(--ok) } .dot.warn { background: var(--warn) } .dot.bad { background: var(--destructive) } .dot.muted { background: var(--muted-foreground) }
+.state { display: inline-flex; align-items: baseline; gap: .5rem; min-width: min-content; overflow-wrap: break-word }
+.state .dot { translate: 0 -.0625rem }
+.alert { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: 1rem 1.25rem; border-radius: var(--radius-panel); background: var(--warn-wash); color: var(--foreground); font-weight: 500 }
+.alert > svg { width: 1.25rem; height: 1.25rem; color: var(--warn) }
+.alert.bad { background: var(--destructive-wash) } .alert.bad > svg { color: var(--destructive) }
+.alert.ok { background: var(--ok-wash) } .alert.ok > svg { color: var(--ok) }
+.items { padding: 0; list-style: none }
+.items > li { display: grid; gap: .25rem; padding: 1.125rem var(--gutter); border-top: 1px solid var(--border) }
 .embedded body > header { display: none }
-svg.tile-icon { width: 2rem; height: 2rem; padding: .375rem; border-radius: var(--radius); background: var(--accent); color: var(--primary) }
 
-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .875rem; text-align: left }
-th, td { border-top: 1px solid var(--border); padding: .75rem .6rem; overflow-wrap: break-word }
-th { background: var(--background); color: var(--muted-foreground); font-size: .75rem; font-weight: 600 }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .9375rem; text-align: left }
+th, td { border-top: 1px solid var(--border); padding: .875rem .75rem; overflow-wrap: break-word; vertical-align: baseline }
+th { color: var(--muted-foreground); font-size: .8125rem; font-weight: 500 }
+td b { font-weight: 600 }
 .scroll { overflow-x: auto; overscroll-behavior-x: contain }
-.scroll > table tr > :first-child { padding-left: var(--gutter) }
-.scroll > table tr > :last-child { padding-right: var(--gutter) }
-.panel:has(table, .queue) { container-type: inline-size }
-:is(td, th) :is(code, .mono) { overflow-wrap: anywhere }
-td[data-label]::before { content: attr(data-label); display: none; margin-bottom: .15rem; color: var(--muted-foreground); font-size: .7rem; font-weight: 600; overflow-wrap: normal }
-.scroll:focus-visible [role="img"][tabindex="-1"] { width: auto; height: auto; background: none; font-size: 0 }
-.scroll:focus-visible [role="img"][tabindex="-1"]::after { content: attr(aria-label); font-size: .75rem; font-weight: 600 }
-.empty { border-top: 1px solid var(--border); padding: 1.25rem var(--gutter); color: var(--muted-foreground); font-size: .8125rem }
-.head .empty { margin-left: auto; padding: 0; border: 0 }
-.measure { display: flex; align-items: center; gap: .8rem }
-.measure .bar { flex-shrink: 1; width: 100%; min-width: 2rem; max-width: clamp(3rem, 8cqi, 6rem); background: var(--accent) }
+:where(.scroll) > table tr > :first-child { padding-left: var(--gutter) }
+:where(.scroll) > table tr > :last-child { padding-right: var(--gutter) }
+:is(.panel, .reference):has(table) { container-type: inline-size }
+:is(td, th) code { overflow-wrap: anywhere }
+td[data-label]::before { content: attr(data-label); display: none; color: var(--muted-foreground); font-size: .8125rem; font-weight: 400; overflow-wrap: normal }
+.measure { display: flex; align-items: center; gap: .75rem }
+.measure .bar { flex-shrink: 1; width: 100%; min-width: 2rem; max-width: 6rem }
 .measure b { flex: none; min-width: 3ch }
-@container (max-width: 60rem) {
-  .scroll > table:not(:has(td[data-label])) tr > :not(:first-child) { padding-inline: .4rem; white-space: nowrap; overflow-wrap: normal }
-  .scroll > table:not(:has(td[data-label])) tr > :first-child { position: sticky; left: 0; z-index: 1; min-width: 7rem; overflow-wrap: break-word }
-  .scroll > table:not(:has(td[data-label])) tr > td:first-child { background: var(--card) }
-  .panel table:has(td[data-label]), .panel table:has(td[data-label]) > tbody { display: block }
-  .panel table:has(td[data-label]) > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  .panel table:has(td[data-label]) > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr)); gap: .6rem .75rem; padding-block: .9rem; border-top: 1px solid var(--border) }
-  .scroll > table:has(td[data-label]) > tbody > tr { padding-inline: var(--gutter) }
-  .panel table:has(td[data-label]) > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; background: none; text-align: left }
-  .panel table:has(td[data-label]) > tbody > tr > :first-child { grid-column: 1 / -1 }
-  td[data-label]::before { display: block }
-  .scroll > table:has(td[data-label]) .measure { display: grid; justify-content: start; gap: .35rem }
-  .scroll > table:has(td[data-label]) .measure .bar { order: 1; width: 100%; max-width: 5rem }
+.quiet:empty { display: none }
+@container (max-width: 40rem) {
+  table, table > tbody { display: block }
+  table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: .75rem 1.25rem; padding: 1.125rem 0; border-top: 1px solid var(--border) }
+  .scroll > table > tbody > tr { padding-inline: var(--gutter) }
+  table > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; text-align: left }
+  table > tbody > tr > :first-child { grid-column: 1 / -1 }
+  table > tbody > tr > td[data-label]::before { display: block }
+  table > tbody > tr > td[data-label]:empty { display: none }
+  table > tbody > tr .measure { justify-content: flex-start }
+}
+@container (max-width: 58rem) {
+  table.wide, table.wide > tbody { display: block }
+  table.wide > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table.wide > tbody > tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr)); gap: .75rem 1.25rem; padding: 1.125rem 0; border-top: 1px solid var(--border) }
+  .scroll > table.wide > tbody > tr { padding-inline: var(--gutter) }
+  table.wide > tbody > tr > :nth-child(n) { width: auto; padding: 0; border: 0; text-align: left }
+  table.wide > tbody > tr > :first-child { grid-column: 1 / -1 }
+  table.wide > tbody > tr > td[data-label]::before { display: block }
+  table.wide > tbody > tr > td[data-label]:empty { display: none }
+  table.wide > tbody > tr .measure { justify-content: flex-start }
 }
 
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); gap: var(--space) }
-.stat { display: grid; align-content: start; gap: .6rem; padding: var(--gutter) }
-.stat h2 { gap: .375rem .5rem; padding: 0; overflow-wrap: normal; color: var(--muted-foreground); font-size: .875rem; font-weight: 600 }
-.stat strong { font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1; white-space: nowrap; font-weight: 710; letter-spacing: -.05em }
-.stat.bad strong { color: var(--destructive) }
-.stat.warn strong { color: var(--warn) }
-@media (max-width: 40rem) {
-  .stat { padding: .875rem }
-  .stat h2 { flex-direction: column; align-items: flex-start; gap: .35rem; font-size: .8rem }
-  .stat h2 svg { width: 1rem; height: 1rem }
-}
-
-svg.bar { display: block; width: 100%; height: .4rem; border-radius: 1rem; background: var(--border); color: var(--primary); overflow: hidden }
+svg.bar { display: block; width: 100%; height: .5rem; border-radius: 1rem; background: var(--muted); color: var(--primary); overflow: hidden }
 .bar :is(.ok), .bar.ok { color: var(--ok) }
 .bar :is(.warn), .bar.warn { color: var(--warn) }
 .bar :is(.bad), .bar.bad { color: var(--destructive) }
-.bar :is(.muted) { color: var(--muted-foreground) }
-dl.finance { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); gap: 1rem var(--space); padding: 0 var(--gutter) 1.25rem }
-dl.finance > div { display: grid; align-content: start; gap: .3rem }
-dl.finance dt { display: flex; align-items: center; gap: .35rem }
-dl.finance dt svg { width: 1rem; height: 1rem }
-dl.finance dd:not(.meter) { font-size: 1.125rem; font-weight: 680; letter-spacing: -.02em }
+.bar :is(.muted), .bar.muted { color: var(--muted-foreground) }
+dl.finance { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: 1.75rem var(--space); padding: 0 var(--gutter) var(--gutter) }
+dl.finance > div { display: grid; align-content: start; gap: .25rem }
+dl.finance dt { font-size: .9375rem }
+dl.finance dd:not(.track, .quiet) { font-size: 1.5rem; line-height: 1.25; font-weight: 640; letter-spacing: -.025em }
+dl.finance .track { margin-top: .375rem }
+
+.chart { display: grid; grid-template-columns: fit-content(15rem) minmax(5rem, 1fr) max-content fit-content(15rem); gap: 1rem 1.25rem; margin: 0; padding: 0 }
+.chart:not(:has(.share)) { grid-template-columns: fit-content(15rem) minmax(5rem, 1fr) max-content }
+.chart > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline }
+.chart > div > * { grid-row: 1 }
+.chart dt { grid-column: 1; color: var(--foreground); font-size: 1rem }
+.chart .track { grid-column: 2; align-self: center }
+.chart .value { grid-column: 3; font-weight: 640; text-align: right }
+.chart .share { grid-column: 4; color: var(--muted-foreground); font-size: .9375rem }
+.chart svg.bar { height: 1rem; border-radius: .25rem }
+.panel > .chart { margin: 0 var(--gutter) var(--gutter) }
+@media (max-width: 40rem) {
+  .chart, .chart:not(:has(.share)) { grid-template-columns: minmax(0, 1fr); gap: 1.25rem }
+  .chart > div { grid-template-columns: minmax(0, 1fr) fit-content(60%); gap: .375rem 1rem }
+  .chart dt { grid-area: 1 / 1 }
+  .chart .value { grid-area: 1 / 2 }
+  .chart .track { grid-area: 2 / 1 / 3 / -1 }
+  .chart .share { grid-area: 3 / 1 / 4 / -1; font-size: .875rem }
+  .chart svg.bar { height: .75rem }
+}
+
+.fold > summary { display: flex; align-items: baseline; gap: .75rem; padding-block: .625rem; color: var(--muted-foreground); cursor: pointer; list-style: none }
+.fold > summary::-webkit-details-marker { display: none }
+.fold > summary::before { content: ""; flex: none; width: .4375rem; height: .4375rem; margin-inline: .125rem; border: solid var(--primary); border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate var(--duration-base) var(--ease-standard) }
+.fold[open] > summary::before { rotate: 45deg }
+.fold > summary:hover, .fold[open] > summary { color: var(--foreground) }
+.fold > .inside { display: grid; gap: 1.25rem; padding-block: .5rem 1rem }
+.panel > .fold > summary { padding-inline: var(--gutter) }
+.panel > .fold { padding-bottom: .5rem }
+.panel > .fold > .inside > :not(.scroll, .items) { margin-inline: var(--gutter) }
+.reference { --gutter: 0rem; padding-top: 1.25rem; border-top: 1px solid var(--border) }
+.reference + .reference { margin-top: calc(var(--space) / -2) }
+@media (min-width: 48rem) {
+  .reference:has(> h2) { --aside: 14rem; display: grid; grid-template-columns: var(--aside) minmax(0, 1fr); align-items: baseline; gap: 0; padding-top: .75rem }
+  .reference > h2 ~ * { grid-column: 2 }
+  .reference > h2 ~ .fold > .inside { margin-left: calc(-1 * var(--aside)); padding-top: 1.25rem }
+}
+@media print {
+  .fold::details-content { content-visibility: visible; block-size: auto }
+  .fold > summary::before { display: none }
+}
+
+@page { margin: 14mm }
+@media print {
+  body { print-color-adjust: exact; background: var(--card); font-size: 10pt }
+  .wrap { width: 100% }
+  main { padding-block: 1rem }
+  .panel { break-inside: auto }
+  :is(tr, li, .chart > div, .finance > div) { break-inside: avoid }
+}
 
 input, select, textarea { width: 100%; padding: .5rem .8rem; border: 1px solid var(--input); border-radius: var(--radius); background: var(--card); color: var(--foreground); font: inherit }
 input:is([type="checkbox"], [type="radio"]) { flex: none; width: 1.05rem; height: 1.05rem; padding: 0; accent-color: var(--primary) }
-
-summary { cursor: pointer; list-style: none }
-summary::-webkit-details-marker { display: none }
-summary::before { content: ""; flex: none; width: .45rem; height: .45rem; border: solid var(--primary); border-width: 0 2px 2px 0; rotate: -45deg; transition: rotate var(--duration-base) var(--ease-standard) }
-details[open] > summary::before { rotate: 45deg }
 </style>
 <style>
-#plan { display: grid; gap: var(--space) }
-#plan > .panel > .head { gap: .5rem 1.25rem }
-.gauge { display: inline-flex; align-items: center; gap: .5rem }
-.gauge .bar { width: 4rem }
-.product { display: grid; gap: 1rem; padding: var(--gutter); border-top: 1px solid var(--border) }
-.product .head { gap: .5rem 1rem }
-.product .head > .row { gap: .4rem 1rem }
-svg.split { height: .6rem }
-#targets { display: grid; gap: 1rem; padding-bottom: var(--gutter) }
-#targets > :not(h2) { margin-inline: var(--gutter) }
-details { border-top: 1px solid var(--border) }
-summary { display: grid; grid-template-columns: 1rem minmax(7rem, 1fr) minmax(7rem, 2fr) 11rem; align-items: center; gap: .75rem; padding: .8rem .25rem }
-summary > :last-child { justify-self: end; flex-wrap: nowrap }
-summary:hover { background: var(--background) }
-.body { display: grid; gap: .75rem; padding: 0 .25rem 1.25rem 2rem }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1rem; align-items: center }
-.filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .75rem; padding: 0 var(--gutter) 1rem }
-.list { padding: 0 var(--gutter) }
-code { white-space: pre-wrap }
-:is(td, dd) a { color: var(--primary); text-decoration: none }
-:is(td, dd) a:hover { text-decoration: underline }
-.exchange td:first-child { min-width: 10rem }
-tbody th { background: none; color: var(--foreground); font-size: .8125rem; vertical-align: top }
-td { vertical-align: top } td code { display: block; margin-top: .2rem }
-.arms { display: grid; grid-template-columns: max-content 1fr max-content; gap: .5rem .75rem; align-items: center; padding: 0; list-style: none }
-.arms li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center }
-.arms .bar { height: .5rem }
-.meter div:first-child { display: flex; justify-content: space-between; gap: 1rem; font-weight: 600; margin-bottom: .35rem }
+main { gap: clamp(2.5rem, 6vw, 4rem) }
+main > section { display: grid; gap: 1.25rem }
+h2 { font-size: 1.375rem }
+.gap { margin-top: 1rem }
+main a { color: var(--primary); text-underline-offset: 3px }
+a.state { color: inherit }
+.note { max-width: 44rem }
+.product { display: grid; gap: .25rem; padding-block: 1.5rem }
+.product + .product { margin-top: 0 }
+.product > .quiet { max-width: 44rem; margin-bottom: .5rem }
+.finding { display: flex; flex-wrap: wrap; align-items: baseline; gap: .125rem .75rem }
+.fold > summary b { color: var(--foreground); font-weight: 600 }
+.fold .state { font-size: .9375rem }
+.inside > p { max-width: 44rem }
+.facts { display: grid; gap: .875rem 1.5rem }
+.facts > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr); align-items: baseline; gap: .125rem 1.5rem }
+.facts code { white-space: pre-wrap }
+td { max-width: 24rem }
+td b { font-weight: 500 }
+.filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .75rem }
+.filters + p { min-height: 1.6rem }
+.sites { margin-block: -.75rem -1.25rem }
+.workspace { border-top: 1px solid var(--border) }
+.workspace > .inside { padding-left: 1.5rem }
 @media (max-width: 48rem) {
-  .filters { grid-template-columns: 1fr }
-  summary { grid-template-columns: 1rem 1fr auto } summary > :nth-child(2) { grid-area: 2 / 2 / 3 / -1; justify-self: start } summary > :last-child { grid-area: 1 / 3 }
-  .body { padding-left: .25rem }
-  dl { grid-template-columns: 1fr } dt { margin-top: .4rem }
+  .filters { grid-template-columns: minmax(0, 1fr) }
+  .facts > div { grid-template-columns: minmax(0, 1fr) }
+  .workspace > .inside { padding-left: 0 }
 }
-@media print { header nav, .filters { display: none } .workspace[hidden] { display: block } details { break-inside: avoid } }
+@media print { .filters { display: none } .workspace[hidden] { display: block !important } }
 </style>
 <script>if (new URLSearchParams(location.search).has("embedded")) document.documentElement.classList.add("embedded")</script>
 </head>
 <body>
 <header><div class="wrap">
 <a class="brand" href="/" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labAccess"><svg aria-hidden="true" viewBox="0 0 36 32" width="36" height="32" fill="currentColor"><path d="M0 29 15 3h7L7 29zm11 0 13-22 4 7-9 15zm12 0 7-12 6 12z"/></svg>AutoGTM</a>
-<nav data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" class="sections" aria-label="Sections"><a data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" href="#audiences" title="Audiences"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5"/></svg><span>Audiences</span></a><a data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" href="#demo" title="Bench Notes"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6 M10 3v7L4 19q-1 2 1.5 2h13q2.5 0 1.5-2l-6-9V3 M7 15h10"/></svg><span>Bench Notes</span></a><a data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" href="#targets" title="Sample check"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z"/></svg><span>Sample check</span></a><a data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" href="#sites" title="Sites"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3q4 4.5 0 18 M12 3q-4 4.5 0 18"/></svg><span>Sites</span></a><a data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows" href="#http" title="API contracts"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5 M16 7l5 5-5 5"/></svg><span>API contracts</span></a></nav>
 </div></header>
 <main class="wrap" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">
-<h1>Launch coverage</h1>
-<section id="plan">
-      <section class="panel" aria-label="Launch totals"><div class="head">
-        <span class="n on" role="img" tabindex="-1" aria-label="204 deliverables" title="204 deliverables"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4"/></svg>204</span><span class="n on" role="img" tabindex="-1" aria-label="101 tasks" title="101 tasks"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6l2 2 4-5 M11 6h10 M2 16l2 2 4-5 M11 16h10"/></svg>101</span><span class="n on warn" role="img" tabindex="0" aria-label="No numeric goal: Field Notes" title="No numeric goal: Field Notes"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v4 M12 17h.01"/></svg></span>
-        <span class="gauge" title="18 of 45 channels assigned"><span class="n on" role="img" tabindex="0" aria-label="18 assigned channels" title="18 assigned channels of 45"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 5 21 M19 3l-4 18 M4 9h18 M2 15h18"/></svg>18</span><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="40%" height="6" rx="3" fill="currentColor"/></svg></span>
-        <span class="n on" role="img" tabindex="-1" aria-label="251 exchanges" title="251 exchanges"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15l-4-4 M20 16H5l4 4"/></svg>251</span><span class="n on" role="img" tabindex="-1" aria-label="49 workspaces" title="49 workspaces"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3q4 4.5 0 18 M12 3q-4 4.5 0 18"/></svg>49</span><span class="n on" role="img" tabindex="-1" aria-label="35 handoffs" title="35 handoffs"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5 M9 8V2 M15 8V2 M6 8h12v3a6 6 0 0 1-12 0z"/></svg>35</span>
-        <span class="n on" role="img" tabindex="0" aria-label="32 views" title="32 views · signed-in fixture layouts"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z M14 3v5h5 M9 13h6 M9 17h6"/></svg>32</span>
-        <span class="n on" role="img" tabindex="0" aria-label="9 references" title="9 references · 5 with page elements"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z M15.5 15.5 21 21"/></svg>9</span>
-      </div></section>
-      <section class="panel" id="audiences" aria-labelledby="audiences-title"><h2 id="audiences-title"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-1a5 5 0 0 1 10 0v1 M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0 M15 5a3 3 0 0 1 0 6 M16 13q5 0 5 5"/></svg>Audiences</h2>
-      <article class="product"><div class="head"><h3>Alpha Phone</h3><span class="info" role="img" tabindex="0" aria-label="Activate contributors · Measure interest in trying the phone · Book qualified enterprise pilots" title="Activate contributors · Measure interest in trying the phone · Book qualified enterprise pilots"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16v-4 M12 8h.01"/></svg></span>
-      <span class="row"><span class="n on" role="img" tabindex="-1" aria-label="45 tasks" title="45 tasks"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6l2 2 4-5 M11 6h10 M2 16l2 2 4-5 M11 16h10"/></svg>45</span><span class="n on" role="img" tabindex="-1" aria-label="28 outputs" title="28 outputs"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4"/></svg>28</span><span class="n on" role="img" tabindex="0" aria-label="100 worker turns" title="100 worker turns per day"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3"/></svg>100</span><span class="n on" role="img" tabindex="0" aria-label="10 direct sends" title="10 direct sends per day"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13 M22 2l-7 20-4-9-9-4z"/></svg>10</span>
-      <span class="n on ok" role="img" tabindex="0" aria-label="No paid spend · disarmed" title="No paid spend · disarmed"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14l4-4 M3.3 19a10 10 0 1 1 17.4 0z"/></svg></span>
-      <span class="n on warn" role="img" tabindex="0" aria-label="No agent budget" title="No agent budget"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8 M4 8h16v12H4z M2 14h2 M20 14h2 M9 13v2 M15 13v2"/></svg></span>
-      <span class="n on bad" role="img" tabindex="0" aria-label="2 exclusions" title="2 exclusions (Unverified availability, pricing or deployment claims; Unsolicited community messages)"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8 12h8"/></svg>2</span></span></div>
-      <svg class="bar split" role="img" aria-label="Outputs by audience" width="100%" height="10"><rect x="0%" width="100%" height="100%" class="" fill="currentColor"><title>Contributors · 28 outputs</title></rect></svg>
-      <details class="audience"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><b>Contributors</b>
-      <span class="pill ok" title="Success metric">Activation</span><span class="row"><span class="n on" role="img" tabindex="-1" aria-label="14 tasks" title="14 tasks"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6l2 2 4-5 M11 6h10 M2 16l2 2 4-5 M11 16h10"/></svg>14</span><span class="n on" role="img" tabindex="-1" aria-label="28 outputs" title="28 outputs"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4"/></svg>28</span></span></summary>
-      <div class="body"><p class="row">Open source contributors interested in mobile tooling<span class="info" role="img" tabindex="0" aria-label="A reproducible first build and a scoped starter issue will lead more developers to complete a first build." title="A reproducible first build and a scoped starter issue will lead more developers to complete a first build."><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16v-4 M12 8h.01"/></svg></span></p>
-      <div class="row"><span class="pill">GitHub</span><span class="pill">Discord</span><span class="pill">Email</span></div>
-      <table><thead><tr><th>Task</th><th>Outputs</th><th>Measures</th><th>Needs</th></tr></thead><tbody><tr id="task-contributors.evidence"><th scope="row">Establish a defensible product brief</th>
-      <td data-label="Outputs"><div class="row"><span class="pill">Product facts</span><span class="pill">Assumptions</span></div></td><td data-label="Measures"><div class="row"><span class="pill" title="Count distinct usable claims with a dated supporting source, scope and permission to publish. Keep proposed wording separate.">Substantiated claims</span><span class="pill" title="Count open evidence or permission gaps by owner, consequence and next verification date.">Unresolved gaps</span></div></td>
-      <td data-label="Needs"></td></tr><tr id="task-contributors.market"><th scope="row">Compare reachable customer segments</th>
-      <td data-label="Outputs"><div class="row"><span class="pill">Segment comparison</span><span class="pill">Pilot audience</span></div></td><td data-label="Measures"><div class="row"><span class="pill" title="Count unique, dated observations supporting or challenging a hypothesis. Collapse syndicated copies and disclose sampling bias.">Validated signals</span><span class="pill" title="Count open evidence or permission gaps by owner, consequence and next verification date.">Unresolved gaps</span></div></td>
-      <td data-label="Needs"><a href="#task-contributors.evidence">Establish a defensible product brief</a></td></tr></tbody></table></div>
-    </details></article></section>
-      <aside class="panel demo" id="demo" aria-label="Separate demo" title="Excluded from launch totals"><div class="head"><h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6 M10 3v7L4 19q-1 2 1.5 2h13q2.5 0 1.5-2l-6-9V3 M7 15h10"/></svg>Bench Notes</h2>
-        <span class="row"><span class="n on" role="img" tabindex="-1" aria-label="10 tasks" title="10 tasks"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6l2 2 4-5 M11 6h10 M2 16l2 2 4-5 M11 16h10"/></svg>10</span><span class="n on" role="img" tabindex="-1" aria-label="20 outputs" title="20 outputs"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4"/></svg>20</span><span class="n on" role="img" tabindex="-1" aria-label="1 Apollo credit" title="1 Apollo credit"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M18.1 10.4A6 6 0 1 1 10.4 18 M8 6h1v4"/></svg>1</span><span class="n on" role="img" tabindex="-1" aria-label="1 email" title="1 email"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v14H3z M3 6l9 7 9-7"/></svg>1</span>
-        <span class="n on" role="img" tabindex="-1" aria-label="$450.00 test pilot" title="$450.00 test pilot"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 8H5a2 2 0 0 1 0-4h12v4 M3 6v12a2 2 0 0 0 2 2h15V8 M21 12h-5a2 2 0 0 0 0 4h5z"/></svg>$450.00</span></span></div></aside>
-      <section id="targets" class="panel"><h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z"/></svg>Sample check</h2>
-      <div class="row"><span class="n on" role="img" tabindex="0" aria-label="14 days" title="14 days from Apr 1, 2030 to Apr 14, 2030"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4"/></svg>14</span>
-        <span class="n on" role="img" tabindex="0" aria-label="+2 pts minimum lift" title="+2 pts minimum lift in first walks"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17l7-7 4 4 8-9 M14 5h7v7"/></svg>+2 pts</span><span class="n on warn" role="img" tabindex="-1" aria-label="≤ 1% opt-outs per arm" title="≤ 1% opt-outs per arm"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 21a7 7 0 0 1 13 0 M8.5 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M16 11h6"/></svg>≤ 1%</span>
-        <span class="n on" role="img" tabindex="0" aria-label="30% retention on day 7" title="30% retention on day 7 · at least 100 mature registrations per month"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h4v8a3 3 0 0 0 6 0V3h4v8a7 7 0 0 1-14 0z M5 7h4 M15 7h4"/></svg>30%</span>
-        
-        <span class="n on warn" role="img" tabindex="0" aria-label="No assignment audit" title="No assignment audit"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18h3.5a4 4 0 0 0 3.3-1.7l6.4-8.6A4 4 0 0 1 18.5 6H22 M18 2l4 4-4 4 M2 6h3.5a4 4 0 0 1 3 1.4 M22 18h-3.5a4 4 0 0 1-3-1.4 M18 14l4 4-4 4"/></svg></span>
-        <span class="n on ok" role="img" tabindex="0" aria-label="Spend disarmed" title="Spend disarmed"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h20v14H2z M2 10h20 M6 15h4"/></svg></span>
-        <span class="n on" role="img" tabindex="-1" aria-label="$12.00 Instagram feed visit" title="$12.00 Instagram feed visit"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h5l12-5v16L8 15H3z M8 9v6l2 6H6l-2-6"/></svg>$12.00</span></div>
-      <div class="meter" title="1,000 per arm · product cap 10/day · 200 days needed · mailbox 8/day, 5 at warm-up day 2"><div><span>At most 140 sends</span><span class="quiet">2,000 needed</span></div><svg class="bar bad" aria-hidden="true" width="100%" height="6"><rect width="7.000000000000001%" height="6" rx="3" fill="currentColor"/></svg></div>
-      <div class="meter" title="Monthly cap $50.00"><div><span>$799.00 wire quote</span><span class="quiet">$15.00 task cap</span></div><svg class="bar bad" aria-hidden="true" width="100%" height="6"><rect width="1.877346683354193%" height="6" rx="3" fill="currentColor"/></svg></div>
-      <ul class="arms" aria-label="Example arms">
-        <li title="Control activation 10.0%"><span>Control activation</span><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="66.66666666666667%" height="6" rx="3" fill="currentColor"/></svg><b>10.0%</b></li><li title="Variant activation 15.0%"><span>Variant activation</span><svg class="bar" aria-hidden="true" width="100%" height="6"><rect width="100%" height="6" rx="3" fill="currentColor"/></svg><b>15.0%</b></li>
-        <li title="Control opt-out 0.5%"><span>Control opt-out</span><svg class="bar warn" aria-hidden="true" width="100%" height="6"><rect width="50%" height="6" rx="3" fill="currentColor"/></svg><b>0.5%</b></li><li title="Variant opt-out 0.3%"><span>Variant opt-out</span><svg class="bar warn" aria-hidden="true" width="100%" height="6"><rect width="30%" height="6" rx="3" fill="currentColor"/></svg><b>0.3%</b></li></ul>
-      </section>
-      </section>
-<section id="sites" class="panel">
-<div class="head"><h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3q4 4.5 0 18 M12 3q-4 4.5 0 18"/></svg>Sites</h2><output id="count" class="pill muted" aria-live="polite"></output></div>
-<div class="filters">
-<input type="search" id="search" aria-label="Search sites, actions or outputs" title="Search sites, actions or outputs" placeholder="Search" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">
-<select id="scope" aria-label="Show workspaces" title="Show workspaces" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">
-<option value="all">All workspaces</option><option value="assigned">Assigned</option>
-<option value="api">Provider API</option><option value="browser">Browser only</option>
-<option value="grace">Grace</option><option value="shape">Public shape</option></select></div>
-<div id="sites-list" class="list"><details class="workspace" data-groups="assigned api grace">
-        <summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><b>Instagram</b><span>Storyboard an Instagram Reel and carousel</span><span class="row"><span class="n on warn" role="img" tabindex="0" aria-label="Held" title="Hold for missing usage rights or a misleading before-and-after. No follower scraping, automated DMs or engagement exchanges."><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14 M16 5v14"/></svg></span><span class="n on" role="img" tabindex="0" aria-label="Grace + local API" title="Grace + local API"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6 M10 3v7L4 19q-1 2 1.5 2h13q2.5 0 1.5-2l-6-9V3 M7 15h10"/></svg></span></span></summary>
-        <div class="body"><div class="row"><span class="pill ok">field-notes</span></div>
-        <div class="row"><span class="pill">Publish post</span><span class="pill">Share Reel</span><span class="pill">Post comment</span><span class="pill">Send message</span><span class="pill">Send reply</span><span class="pill">Like</span><span class="pill">Save</span></div>
-        <dl><dt>Outputs</dt><dd><div class="row"><span class="pill">Reel storyboard</span><span class="pill">Carousel copy</span></div></dd><dt>Measures</dt><dd><div class="row"><span class="pill" title="Use the platform&#39;s observed save count per asset and period. Separate paid from organic.">Saves</span><span class="pill" title="Use observed shares per asset and period. Exclude brand reposts and known artificial engagement.">Shares</span><span class="pill" title="Count distinct new users reaching the predefined first-value event within the attribution window, credited once by the agreed rule. Report unattributed activations separately.">Referred activations</span></div></dd><dt>Route</dt><dd><div class="row" title="Publish reviewed images and Reels. Verify public media and ownership before release. Only the owner can continue a processed Reel before its first publish attempt."><span class="pill" title="Exact approval and an authorized provider account">reviewed provider post</span></div>
-          <code>deliver · social-metrics · community-pull · community-release · continue-reel · review-handoff · inbox-import</code></dd><dt>API</dt><dd><div class="row"><span class="pill">social + community</span><span class="n on" role="img" tabindex="-1" aria-label="32 exchanges" title="32 exchanges"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15l-4-4 M20 16H5l4 4"/></svg>32</span></div></dd><dt>Local</dt><dd><a href="/instagram/feed" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labAccess"><code>/instagram/feed</code></a></dd><dt>Handoff</dt><dd><code>https://www.instagram.com/</code></dd><dt>Reference</dt><dd><div class="row" title="Public sign-in page."><span class="pill ok">HTTP 200</span><code>https://www.instagram.com</code></div></dd></dl></div></details><details class="workspace" data-groups="assigned browser">
-        <summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><b>Discord</b><span>Plan an invited Discord office hour</span><span class="row"><span class="n on warn" role="img" tabindex="0" aria-label="Held" title="No personal account bots, member exports, private log collection, unsolicited invites or mass direct messages."><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5v14 M16 5v14"/></svg></span><span class="n on warn" role="img" tabindex="0" aria-label="Browser only" title="Browser only"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3 12h18 M12 3q4 4.5 0 18 M12 3q-4 4.5 0 18"/></svg></span></span></summary>
-        <div class="body"><div class="row"><span class="pill ok">alpha-phone / contributors</span></div>
-        <div class="row"><span class="pill">Send message</span><span class="pill">Send reply</span></div>
-        <dl><dt>Outputs</dt><dd><div class="row"><span class="pill">Moderator brief</span><span class="pill">Session agenda</span></div></dd><dt>Measures</dt><dd><div class="row"><span class="pill" title="Divide distinct attendees by confirmed registrations for one event. Report walk-ins separately.">Attendance rate</span><span class="pill" title="Count distinct new users reaching the predefined first-value event within the attribution window, credited once by the agreed rule. Report unattributed activations separately.">Referred activations</span></div></dd><dt>Route</dt><dd><div class="row" title="Check server permissions. Use only an invited channel and respect moderator decisions."><span class="pill" title="Human completion where supported">operator interface</span></div>
-          <code>plan · action · review-handoff · inbox-import</code></dd><dt>Local</dt><dd><a href="/discord/channels/studio/workshops" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labAccess"><code>/discord/channels/studio/workshops</code></a></dd><dt>Handoff</dt><dd><code>https://discord.com/channels/@me</code></dd><dt>Conversation</dt><dd><code title="Workspace fixture">/discord/web/discord/channels/launch/build-room
+<div><h1>Launch coverage</h1>
+<p class="lead gap">18 of 45 channels are assigned to a launch.</p>
+<p class="gap"><span class="state"><i class="dot warn" aria-hidden="true"></i>Field Notes has no numeric goal</span></p></div>
+<section id="audiences" aria-labelledby="audiences-title"><h2 id="audiences-title">Audiences</h2>
+<div><article class="reference product" id="product-alpha-phone"><h3>Alpha Phone</h3><p class="quiet">Activate contributors. Measure interest in trying the phone. Book qualified enterprise pilots.</p>
+      <details class="fold audience"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding"><b>Contributors</b><span>Goal: activation</span></span></summary><div class="inside"><p>Open source contributors interested in mobile tooling</p><p>A reproducible first build and a scoped starter issue will lead more developers to complete a first build.</p>
+      <p class="quiet">14 tasks and 28 outputs on GitHub, Discord, Email</p>
+      <div class="scroll"><table>
+<thead><tr><th scope="col">Task</th><th scope="col">Outputs</th><th scope="col">Measures</th><th scope="col">Needs first</th></tr></thead>
+<tbody><tr><td><b id="task-contributors.evidence">Establish a defensible product brief</b></td><td data-label="Outputs">Product facts, Assumptions</td><td data-label="Measures">Substantiated claims, Unresolved gaps</td><td data-label="Needs first"></td></tr>
+<tr><td><b id="task-contributors.market">Compare reachable customer segments</b></td><td data-label="Outputs">Segment comparison, Pilot audience</td><td data-label="Measures">Validated signals, Unresolved gaps</td><td data-label="Needs first"><a href="#task-contributors.evidence">Establish a defensible product brief</a></td></tr></tbody>
+</table></div></div></details>
+      <details class="fold limits"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding">Limits: 10 direct messages a day, no paid spend</span></summary><div class="inside"><dl class="facts"><div><dt>Worker turns</dt><dd>100 turns a day</dd></div><div><dt>Paid spend</dt><dd>Disarmed</dd></div><div><dt>Agent budget</dt><dd>Not set</dd></div><div><dt>Excluded</dt><dd>Unverified availability, pricing or deployment claims, Unsolicited community messages</dd></div></dl></div></details></article>
+<article class="reference product" id="product-supper-club"><h3>Supper Club</h3><p class="quiet">Confirm requested invitations while respecting the privacy of participants.</p>
+      <details class="fold audience"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding"><b>Gatherings</b><span>Goal: confirmed invitation</span></span></summary><div class="inside"><p>NYC adults who opt in to local gathering invitations</p><p>Sharing the format and group size up front will increase confirmed invitations.</p>
+      <p class="quiet">14 tasks and 29 outputs on Email, Events</p>
+      <div class="scroll"><table>
+<thead><tr><th scope="col">Task</th><th scope="col">Outputs</th><th scope="col">Measures</th><th scope="col">Needs first</th></tr></thead>
+<tbody><tr><td><b id="task-gatherings.evidence">Establish a defensible product brief</b></td><td data-label="Outputs">Product facts, Assumptions</td><td data-label="Measures">Substantiated claims, Unresolved gaps</td><td data-label="Needs first"></td></tr>
+<tr><td><b id="task-gatherings.market">Compare reachable customer segments</b></td><td data-label="Outputs">Segment comparison, Pilot audience</td><td data-label="Measures">Validated signals, Unresolved gaps</td><td data-label="Needs first"><a href="#task-gatherings.evidence">Establish a defensible product brief</a></td></tr></tbody>
+</table></div></div></details>
+      <details class="fold limits"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding">Limits: 10 direct messages a day, no paid spend</span></summary><div class="inside"><dl class="facts"><div><dt>Worker turns</dt><dd>50 turns a day</dd></div><div><dt>Paid spend</dt><dd>Disarmed</dd></div><div><dt>Agent budget</dt><dd>Not set</dd></div><div><dt>Excluded</dt><dd>Minors, Private membership lists, Unrequested introductions</dd></div></dl></div></details></article></div>
+<aside id="demo" aria-label="Separate demo"><details class="fold demo"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding">Bench Notes is a separate demo and is not counted above</span></summary><div class="inside"><p>10 tasks, 20 outputs, 1 email, 1 Apollo credit a day and a $450 test pilot.</p></div></details></aside></section>
+<section class="reference" id="sites" aria-labelledby="sites-title"><h2 id="sites-title">Practice sites</h2>
+<details class="fold sites"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding">2 of 2 sites are used by a launch</span></summary><div class="inside"><div class="filters">
+<input id="search" type="search" aria-label="Search sites, actions or outputs" placeholder="Search sites, actions or outputs" autocomplete="off" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows">
+<select id="scope" aria-label="Show workspaces" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><option value="all">All sites</option><option value="assigned">Assigned to a launch</option><option value="api">Provider API</option><option value="browser">Browser only</option><option value="grace">Grace</option><option value="shape">Public shape</option></select></div>
+<p id="count" class="quiet" role="status"></p>
+<div><details class="fold workspace" data-groups="assigned api grace"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding"><b>Instagram</b><span>Storyboard an Instagram Reel and carousel</span></span></summary><div class="inside"><dl class="facts"><div><dt>Assigned to</dt><dd>Field Notes</dd></div><div><dt>Actions</dt><dd>Publish post, Share Reel, Post comment, Send message, Send reply, Like, Save</dd></div><div><dt>Outputs</dt><dd>Reel storyboard, Carousel copy</dd></div><div><dt>Measures</dt><dd>Saves, Shares, Referred activations</dd></div><div><dt>Rules</dt><dd>Hold for missing usage rights or a misleading before-and-after. No follower scraping, automated DMs or engagement exchanges.</dd></div><div><dt>Runs through</dt><dd>Reviewed provider post. Publish reviewed images and Reels. Verify public media and ownership before release. Only the owner can continue a processed Reel before its first publish attempt.</dd></div><div><dt>Commands</dt><dd><code>deliver
+social-metrics
+community-pull
+community-release
+continue-reel
+review-handoff
+inbox-import</code></dd></div><div><dt>Evidence</dt><dd>Grace and local API</dd></div><div><dt>API</dt><dd>Social, Community, 32 requests</dd></div><div><dt>Practice page</dt><dd><a href="/instagram/feed" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labAccess"><code>/instagram/feed</code></a></dd></div><div><dt>Opens</dt><dd><code>https://www.instagram.com/</code></dd></div><div><dt>Reference</dt><dd><code>https://www.instagram.com</code> Public sign-in page.</dd></div></dl></div></details>
+<details class="fold workspace" data-groups="assigned browser"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding"><b>Discord</b><span>Plan an invited Discord office hour</span></span></summary><div class="inside"><dl class="facts"><div><dt>Assigned to</dt><dd>Alpha Phone, contributors</dd></div><div><dt>Actions</dt><dd>Send message, Send reply</dd></div><div><dt>Outputs</dt><dd>Moderator brief, Session agenda</dd></div><div><dt>Measures</dt><dd>Attendance rate, Referred activations</dd></div><div><dt>Rules</dt><dd>No personal account bots, member exports, private log collection, unsolicited invites or mass direct messages.</dd></div><div><dt>Runs through</dt><dd>Operator interface. Check server permissions. Use only an invited channel and respect moderator decisions.</dd></div><div><dt>Commands</dt><dd><code>plan
+action
+review-handoff
+inbox-import</code></dd></div><div><dt>Evidence</dt><dd>Browser only</dd></div><div><dt>Practice page</dt><dd><a href="/discord/channels/studio/workshops" data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labAccess"><code>/discord/channels/studio/workshops</code></a></dd></div><div><dt>Opens</dt><dd><code>https://discord.com/channels/@me</code></dd></div><div><dt>Conversation</dt><dd><code>/discord/web/discord/channels/launch/build-room
 /discord/web/discord/members
-/discord/web/discord/channels/@me</code></dd></dl></div></details></div>
+/discord/web/discord/channels/@me</code></dd></div></dl></div></details></div></div></details>
+<details class="fold measures"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding">How each measure is counted</span></summary><div class="inside"><dl class="facts"><div><dt>Attendance rate</dt><dd>Divide distinct attendees by confirmed registrations for one event. Report walk-ins separately.</dd></div><div><dt>Referred activations</dt><dd>Count distinct new users reaching the predefined first-value event within the attribution window, credited once by the agreed rule. Report unattributed activations separately.</dd></div><div><dt>Saves</dt><dd>Use the platform&#39;s observed save count per asset and period. Separate paid from organic.</dd></div><div><dt>Shares</dt><dd>Use observed shares per asset and period. Exclude brand reposts and known artificial engagement.</dd></div></dl></div></details>
 </section>
-<section id="http" class="panel"><div class="head"><h2><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5 M16 7l5 5-5 5"/></svg>API contracts</h2>
-      <span class="row"><span class="n on" role="img" tabindex="0" aria-label="206 client requests" title="206 client requests to provider fixtures"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7 M8 7h9v9"/></svg>206</span><span class="n on" role="img" tabindex="-1" aria-label="12 fixture probes" title="12 fixture probes"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg>12</span>
-        <span class="n on warn" role="img" tabindex="-1" aria-label="19 failure scenarios" title="19 failure scenarios"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3z M12 9v4 M12 17h.01"/></svg>19</span><span class="n on" role="img" tabindex="-1" aria-label="33 app requests" title="33 app requests"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5 M9 8V2 M15 8V2 M6 8h12v3a6 6 0 0 1-12 0z"/></svg>33</span>
-        <span class="n on" role="img" tabindex="-1" aria-label="61 services" title="61 services"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v7H3z M3 13h18v7H3z M7 7.5h.01 M7 16.5h.01"/></svg>61</span></span></div>
-      <div class="list"><details class="exchange"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><b title="mail">mail</b>
-        <svg class="bar split" role="img" aria-label="2 accepted, 0 refused" width="100%" height="10"><rect x="0%" width="100%" height="100%" class="ok" fill="currentColor"><title>2 accepted</title></rect><rect x="100%" width="0%" height="100%" class="bad" fill="currentColor"><title>0 refused</title></rect></svg><span class="n on" role="img" tabindex="-1" aria-label="2 exchanges" title="2 exchanges"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15l-4-4 M20 16H5l4 4"/></svg>2</span></summary>
-        <table><thead><tr><th>Scenario</th><th>Request</th><th>Response</th></tr></thead>
-        <tbody><tr><td><span class="row"><span class="info" role="img" tabindex="0" aria-label="AutoGTM client" title="AutoGTM client"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7 M8 7h9v9"/></svg></span>verify</span></td>
-        <td data-label="Request"><code>GET /gmail/v1/users/me/profile?fields=emailAddress</code><span class="quiet row"><span class="info" role="img" tabindex="0" aria-label="Fixture authorization" title="Fixture authorization"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3"/></svg></span></span></td>
-        <td data-label="Response"><span class="pill ok">HTTP 200</span><code>{&quot;emailAddress&quot;:string}</code></td></tr><tr><td><span class="row"><span class="info" role="img" tabindex="0" aria-label="AutoGTM client" title="AutoGTM client"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7 M8 7h9v9"/></svg></span>draft</span></td>
-        <td data-label="Request"><code>GET /gmail/v1/users/me/profile?fields=emailAddress</code><span class="quiet row"><span class="info" role="img" tabindex="0" aria-label="Fixture authorization" title="Fixture authorization"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3"/></svg></span></span></td>
-        <td data-label="Response"><span class="pill ok">HTTP 200</span><code>{&quot;emailAddress&quot;:string}</code></td></tr></tbody></table></details></div>
-    </section>
+<section id="targets" aria-labelledby="targets-title"><h2 id="targets-title">Example: an email test for Field Notes</h2>
+      <div class="note"><p class="lead">This test cannot give an answer.</p>
+      <p>It can send at most 140 emails in 14 days and needs 2,000. At this pace it would take 200 days.</p></div>
+      <dl class="chart" aria-label="Emails"><div><dt>Can send</dt><dd class="value">140</dd><dd class="track"><svg class="bar bad" aria-hidden="true" width="100%" height="8"><rect width="7.000000000000001%" height="100%" rx="4" fill="currentColor"/></svg></dd></div>
+<div><dt>Needs</dt><dd class="value">2,000</dd><dd class="track"><svg class="bar" aria-hidden="true" width="100%" height="8"><rect width="100%" height="100%" rx="4" fill="currentColor"/></svg></dd></div></dl>
+      <p class="note">The $799 newswire quote is over the $15 limit for one task.</p>
+      <div><details class="fold result"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding">Example result: 15.0% activated with the change, 10.0% without</span></summary><div class="inside"><dl class="chart" aria-label="Activation"><div><dt>Without the change</dt><dd class="value">10.0%</dd><dd class="track"><svg class="bar" aria-hidden="true" width="100%" height="8"><rect width="66.66666666666666%" height="100%" rx="4" fill="currentColor"/></svg></dd></div>
+<div><dt>With the change</dt><dd class="value">15.0%</dd><dd class="track"><svg class="bar" aria-hidden="true" width="100%" height="8"><rect width="100%" height="100%" rx="4" fill="currentColor"/></svg></dd></div></dl><p>Opt-outs were 0.3% with the change and 0.5% without. The limit is 1%.</p></div></details>
+      <details class="fold setup"><summary data-story='spec/engine/index.md, "Story: Rehearse the plan offline"' data-quint="labShows"><span class="finding">Setup: 1,000 people in each group and a gain of at least 2 points</span></summary><div class="inside"><dl class="facts"><div><dt>Dates</dt><dd>Apr 1, 2030 to Apr 14, 2030</dd></div><div><dt>Daily sends</dt><dd>10 for the product, 8 for the mailbox, 5 on warm-up day 2</dd></div><div><dt>Assignment audit</dt><dd>Not supplied</dd></div><div><dt>Retention goal</dt><dd>30% on day 7, from at least 100 registrations per month</dd></div><div><dt>Paid placement</dt><dd>$12 for instagram feed visit</dd></div><div><dt>Monthly cap</dt><dd>$50</dd></div><div><dt>Paid spend</dt><dd>Disarmed</dd></div></dl></div></details></div></section>
 </main>
 <script>
 const model = (() => { function labShows(scoped, inScope, matches) { return (!scoped || inScope) && matches; } return { labShows }; })();
@@ -414,7 +392,7 @@ function filter() {
     row.hidden = !model.labShows(scope.value !== "all", row.dataset.groups.split(" ").includes(scope.value), words.every(word => row.textContent.toLowerCase().includes(word)))
     if (!row.hidden) count += 1
   }
-  document.getElementById("count").textContent = count + " / " + rows.length
+  document.getElementById("count").textContent = count === rows.length ? "" : count ? count + " of " + rows.length + " sites" : "No matching sites"
 }
 search.addEventListener("input", filter)
 scope.addEventListener("change", filter)

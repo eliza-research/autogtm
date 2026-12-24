@@ -441,7 +441,18 @@ export interface HqPlaybooksSnapshot {
   projectPlaybooks: Record<string, HqProjectPlaybook>;
 }
 
+export interface CrmDirectoryContact {
+  id: string;
+  name: string;
+  company: string;
+  title: string | null;
+  email: string | null;
+  linkedin: string | null;
+  holds: string[];
+}
+
 export interface GojiberrySnapshot {
+  crmPeople?: CrmDirectoryContact[];
   productId: string;
   hasData: boolean;
   armed: false;

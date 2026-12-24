@@ -18,7 +18,7 @@ module t {
   import { marketSources } from "../src/market-run.vibe";
   import { id as identifier } from "../src/records.vibe";
   import { inspectOpportunity, motionExamples } from "../src/vertical.vibe";
-  import { label } from "../src/html-kit.vibe";
+  import { day as dated, label } from "../src/html-kit.vibe";
   import { renderRoles, type RoleWatch } from "../src/product-pages.vibe";
   import { roles as demoRoles } from "../src/demo-workspace.vibe";
   import { bound, cells, prototypePage, viewPage } from "./page-view.vibe";
@@ -72,23 +72,38 @@ module t {
     // spec/engine/index.md, "A board watch compares only complete readings"
     async function showsRoles(html: string, report: RoleWatch) {
       const sources = report.employers.flatMap(row => row.sources.map(source => ({ employer: row.employer, ...source })));
-      const openings = sources.flatMap(source => source.openings);
+      const openings = sources.flatMap(source => source.openings.map(row => ({ employer: source.employer, ...row })));
       await viewPage(html, async page => {
         const main = page.getByRole("main", { name: "Roles", exact: true }).and(bound(page, "Find openings", "watchChange"));
         expect(await main.isVisible()).toBe(true);
-        const tally = main.getByRole("group", { name: "Changes", exact: true }).and(bound(page, "Find openings", "watchChange"));
-        expect(await tally.getByRole("img").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))).toEqual(
-          (["new", "changed", "seen", "closed", "removed", "held"] as const).map(key =>
-            `${report.summary[key]} ${key} posting${report.summary[key] === 1 ? "" : "s"}`));
-        expect(await main.getByRole("region", { name: "Boards", exact: true }).and(bound(page, "Find openings", "roleReviewBoard")).isVisible()).toBe(true);
+        expect(await main.locator(".top time").getAttribute("datetime")).toBe(report.asOf);
+        const listed = await main.getByRole("region", { name: "Openings", exact: true }).and(bound(page, "Find openings", "watchMatch"))
+          .getByRole("listitem").evaluateAll(items => items.map(item => ({ title: item.querySelector("b")?.textContent ?? "",
+            change: item.querySelector(".state")?.textContent ?? "", detail: item.querySelector("p")?.textContent ?? "",
+            closes: item.lastElementChild?.textContent ?? "",
+            links: [...item.querySelectorAll("a")].map(link => [link.textContent, link.getAttribute("href")]) })));
+        expect(listed).toHaveLength(openings.length);
+        expect(listed).toEqual(expect.arrayContaining(openings.map(row => ({ title: row.title,
+          change: row.change === "new" || row.change === "changed" ? label(row.change) : "",
+          detail: row.employer + (row.signals.skills.length ? ", matches " + new Intl.ListFormat("en-GB").format(row.signals.skills) : ""),
+          closes: (row.applicationDeadline ? "Closes " + dated.format(new Date(row.applicationDeadline)) : "No closing date")
+            + (row.applyUrl === row.url ? "" : "Apply"),
+          links: [[row.title, row.url], ...row.applyUrl === row.url ? [] : [["Apply", row.applyUrl]]] }))));
+        expect(await main.getByRole("link").count()).toBe(listed.flatMap(row => row.links).length);
+        const order = listed.map(row => ["New", "Changed", ""].indexOf(row.change));
+        expect(order).toEqual([...order].sort((a, b) => a - b));
+        for (const source of sources.filter(row => row.status !== "current")) {
+          expect(await main.getByText(new RegExp(`^${source.employer} .*Its openings are left out until the next full read\\.$`, "u")).isVisible()).toBe(true);
+        }
+        const gone = report.changes.filter(row => row.change === "closed" || row.change === "removed");
+        const past = bound(page, "Find openings", "observedRemoval");
+        expect(await past.count()).toBe(gone.length ? 1 : 0);
+        for (const row of gone) expect(await past.innerText()).toContain(`${row.title}, ${row.source.employer}`);
+        const boards = main.getByRole("region", { name: "Boards", exact: true }).and(bound(page, "Find openings", "roleReviewBoard"));
+        expect(await boards.getByRole("row").count()).toBe(0);
+        await boards.locator("summary").click();
         expect(await cells(page, "Boards", 1)).toEqual(sources.map(source => source.employer));
-        expect(await cells(page, "Boards", 3)).toEqual(sources.map(source => label(source.status)));
-        const listed = main.getByRole("region", { name: "Openings", exact: true }).and(bound(page, "Find openings", "watchMatch"));
-        expect(await listed.isVisible()).toBe(true);
-        expect(await cells(page, "Openings", 1)).toEqual(openings.map(row => row.title));
-        expect(await cells(page, "Openings", 3)).toEqual(openings.map(row => label(row.change)));
-        expect(await main.getByRole("region", { name: "Changes", exact: true }).and(bound(page, "Find openings", "observedRemoval")).isVisible()).toBe(true);
-        expect(await cells(page, "Changes", 1)).toEqual(report.changes.map(row => row.title));
+        expect(await cells(page, "Boards", 5)).toEqual(sources.map(source => source.status === "current" ? "" : label(source.status)));
       });
     }
 
@@ -96,6 +111,19 @@ module t {
     it("shows the demo board watch in the roles prototype rendered from the shared sample", async () => {
       await showsRoles(prototypePage("roles.html", __metaUrl), demoRoles);
     }, 60_000);
+
+    // spec/engine/index.md, "A board watch compares only complete readings"
+    it("says openings are unknown while every board is late and never states a zero for an unread board", () => {
+      const watched = (...states: string[]) => renderRoles({ ...demoRoles, changes: [], employers: states.map((status, index) => ({ employer: "Studio " + index,
+        sources: [{ provider: "lever", board: "studio-" + index, status, lastMatched: 0, expired: 0,
+          last: { observedAt: "2026-12-09T10:05:00.000Z", complete: true, count: 7, errors: [] }, openings: [] }] })) });
+      const unknown = watched("stale", "held", "superseded");
+      expect(unknown).toContain("Openings are unknown until the boards are read again.");
+      expect(unknown).not.toMatch(/No (?:current )?openings/u);
+      expect(watched("current", "current", "stale")).toContain("No openings on the 2 boards that are up to date.");
+      expect(watched("current", "stale")).toContain("No openings on the 1 board that is up to date.");
+      expect(watched("current")).toContain("No current openings.");
+    });
 
     // spec/engine/index.md, "Resume a reviewed pilot from its offer through campaign preparation"
     // spec/engine/index.md, "Start a market run with reviewed browser results"
@@ -480,6 +508,7 @@ module t {
     it("stops between boards, Lever offsets and the final commit even when another operator resumes immediately", async () => {
       const job = { ...initial, boards: [greenhouse, { ...greenhouse, provider: "lever", board: "paged" },
         { ...greenhouse, provider: "ashby" }] };
+      w.run("job", "advance", { milliseconds: 0 });
       await view(job);
       const saved = await view(request);
       const peer = new Workspace(join(dir, "simulation.sqlite"));

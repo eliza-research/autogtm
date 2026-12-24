@@ -1064,7 +1064,7 @@ it("falls back to the classic operator console on a mismatched or empty ledger w
   );
   await expect.element(page.getByText("Live workspace")).toBeVisible();
   await expect.element(page.getByRole("tab", { name: /^Live Feed\b/u, selected: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Switch project" })).toHaveTextContent("Field Notes");
+  await expect.element(page.getByRole("button", { name: "Switch project" }).getByText("Field Notes", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /^Campaigns\b/u }).click();
   await expect.element(page.getByText("No campaigns configured for this project.")).toBeVisible();
   await expect.element(page.getByRole("region", { name: "Campaign list" }).getByRole("button")).not.toBeInTheDocument();
@@ -1748,6 +1748,10 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
       contentQueue: [],
       approvalQueue: [],
       cuaActions: [],
+      crmPeople: Array.from({ length: 101 }, (_, index) => ({
+        id: "person-" + index, name: "Researcher " + index, company: "Library", title: "Archivist",
+        email: null, linkedin: null, holds: index === 100 ? ["identity review"] : [],
+      })),
       accountRoster: liveAccounts,
       triageItems: [],
       liveActivity,
@@ -2026,6 +2030,20 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
   await doneCol.getByText(/Shipped local-first approval cards/u).click();
   await expect.element(page.getByRole("heading", { name: "X / Twitter" })).toBeVisible();
 
+  await workspaceNav.getByRole("button", { name: "People 101" }).click();
+  const directory = page.getByRole("region", { name: "People directory" });
+  await expect.element(directory).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+  await expect.element(directory).toHaveAttribute("data-quint", "open");
+  await expect.element(directory.getByText(/for research only/u)).toBeVisible();
+  await expect.element(directory.getByText("Researcher 100", { exact: true })).not.toBeInTheDocument();
+  await directory.getByRole("button", { name: /Show more people/u }).click();
+  await expect.element(directory.getByText("Researcher 100", { exact: true })).toBeVisible();
+  await directory.getByRole("searchbox", { name: "Search people" }).fill("identity review");
+  await expect.element(directory.getByText("Researcher 0", { exact: true })).not.toBeInTheDocument();
+  await directory.getByText("Researcher 100", { exact: true }).click();
+  const person = directory.getByRole("complementary", { name: "Person detail" });
+  await expect.element(person.getByText("On hold")).toBeVisible();
+  await expect.element(person.getByText("identity review")).toBeVisible();
   await workspaceNav.getByRole("button", { name: /^Accounts\b/u }).click();
   const accountsTable = page.getByRole("region", { name: "Accounts table" });
   await expect.element(accountsTable.getByText("Personal Gmail", { exact: true }).first()).toBeVisible();

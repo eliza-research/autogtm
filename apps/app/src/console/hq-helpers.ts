@@ -59,6 +59,7 @@ export interface UnifiedInboxMessage {
 }
 
 export interface PipelineLeadRow {
+  crmHolds?: readonly string[];
   id: string;
   company: string;
   companyDomain: string | null;
@@ -909,6 +910,31 @@ export function buildPipelineRows(snapshot: GojiberrySnapshot): PipelineLeadRow[
     });
   }
 
+  for (const contact of snapshot.crmPeople ?? []) {
+    const held = contact.holds.length > 0;
+    rows.push({
+      id: "crm-" + contact.id,
+      company: contact.company,
+      companyDomain: null,
+      person: contact.name,
+      title: contact.title,
+      wave: "CRM",
+      channel: contact.email ? "Email" : contact.linkedin ? "LinkedIn" : "—",
+      copyVariant: "—",
+      statusLabel: held ? "On hold" : "Research only",
+      statusTone: held ? "danger" : "neutral",
+      isHot: false,
+      irStatus: null,
+      isReplied: false,
+      isFenced: held,
+      email: contact.email,
+      linkedin: contact.linkedin,
+      xHandle: null,
+      signalSummary: null,
+      whySurfaced: [],
+      crmHolds: contact.holds,
+    });
+  }
   return rows;
 }
 

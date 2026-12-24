@@ -186,7 +186,7 @@ module impl {
     return watchReadings(w.tables(productId), productId, now).authority;
   }
 
-  function report(watch: Watch, motion: string, exclusions: string[], history: Event[], authority: ReturnType<typeof watchAuthority>, simulated: boolean) {
+  function report(watch: Watch, motion: string, exclusions: string[], history: Event[], authority: ReturnType<typeof watchAuthority>, simulated: boolean, at: number) {
     const { id, revision, selection } = watch;
     const campaign = watch.discovery?.campaign;
     const required = !!(selection.exclude?.length || exclusions.length);
@@ -218,7 +218,7 @@ module impl {
     const openings = boards.flatMap(row => row.openings);
     const count = (change: string) => changes.filter(event => event.change === change).length;
     return {
-      id, revision, simulated, motion, selection, ...(watch.discovery ? { discovery: watch.discovery } : {}),
+      id, revision, simulated, asOf: new Date(at).toISOString(), motion, selection, ...(watch.discovery ? { discovery: watch.discovery } : {}),
       employers, changes, eventCount: safeHistory.length, recent: safeHistory.slice(-100),
       summary: { boards: boards.length, current: boards.filter(row => row.status === "current").length,
         openings: openings.length, held: boards.reduce((sum, row) => sum + row.lastMatched - row.openings.length, 0),
@@ -267,7 +267,8 @@ module impl {
     requireThat(!prior || prior.brief === version, "Use a new watch ID for the revised product");
     if (input.op !== "scan") {
       requireThat(prior, "Scan this watch first");
-      const view = report(prior, motion, exclusions, history.list(), watchAuthority(w, productId, w.now()), w.simulated);
+      const at = w.now();
+      const view = report(prior, motion, exclusions, history.list(), watchAuthority(w, productId, at), w.simulated, at);
       if (input.op === "report") return { op: "report" as const, ...view };
       requireThat(active(tables, productId), "Job watch paused");
       // spec/engine/index.md, "Story: Plan a launch"
@@ -316,7 +317,7 @@ module impl {
       const watch = watches.put(input.id, { id: input.id, revision, selection: criteria, brief: version, sources,
         ...(context ? { discovery: context } : {}) }, at, "job watch observed");
       for (const item of events) history.put(fingerprint([revision, item.key]), item, at, "posting " + item.change);
-      return { op: "scan" as const, ...report(watch, motion, exclusions, history.list(), watchAuthority(w, productId, at), w.simulated) };
+      return { op: "scan" as const, ...report(watch, motion, exclusions, history.list(), watchAuthority(w, productId, at), w.simulated, at) };
     });
   }
 

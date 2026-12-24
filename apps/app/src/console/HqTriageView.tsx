@@ -109,21 +109,18 @@ function formatReadableTime(ms: number): string {
   }).format(new Date(ms));
 }
 
-function TriageReadingPane({
-  item,
-  simulated,
-  busyKey,
-  onUpdateStatus,
-  onSaveDraft,
-  onClose,
-}: {
+interface TriageReadingPaneProps {
   item: InboxTriageItem;
   simulated: boolean;
   busyKey: string | null;
   onUpdateStatus: (item: InboxTriageItem, status: TriageStatus) => void;
   onSaveDraft: (item: InboxTriageItem, suggestedReply: string | null) => void;
   onClose: () => void;
-}) {
+}
+
+function TriageReadingPane({
+  item, simulated, busyKey, onUpdateStatus, onSaveDraft, onClose,
+}: TriageReadingPaneProps) {
   const [draftReply, setDraftReply] = useState(item.suggestedReply ?? "");
   const [confirmStop, setConfirmStop] = useState(false);
   const savedReply = item.suggestedReply ?? "";

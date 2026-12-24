@@ -65,12 +65,12 @@ it("Open a product from the overview, reload, then return home", async () => {
   expect(document.querySelector('[data-quint="open"]')?.getAttribute("data-story")).toBe('spec/app/index.md, "Story: Browse the workspace"');
   expect(storedView()).toBeNull();
   expect([...document.querySelectorAll(".queue > li > b")].map((row) => row.textContent))
-    .toEqual(["field-notes", "summit-compute", "fieldwork-seed", "paper-trail", "civic-lab"]);
+    .toEqual(["Field Notes", "Summit Compute", "Fieldwork Seed", "Paper Trail", "Civic Lab"]);
 
-  await follow("field-notes", "field-notes.html");
+  await follow("Field Notes", "field-notes.html");
   await expect.poll(storedView).toEqual({ open: "field-notes" });
   await expect.poll(heading).toBe("Field Notes");
-  expect([figure("Recipients"), figure("Responders"), figure("Positive"), figure("Revenue")]).toEqual(["1,248", "234", "86", "$14,600.00"]);
+  expect([figure("Reached"), figure("Replied"), figure("Positive"), figure("Revenue")]).toEqual(["1,248", "234", "86", "$14,600"]);
   // spec/app/index.md, "Every step announces the page it shows, once"
   await expect.poll(announced).toBe("Field Notes");
   await expect.poll(focused).toBe("Field Notes");
@@ -80,8 +80,8 @@ it("Open a product from the overview, reload, then return home", async () => {
   await expect.poll(heading).toBe("Field Notes");
   await follow("AutoGTM", "index.html");
   await expect.poll(storedView).toEqual({ open: "" });
-  await expect.poll(announced).toBe("Workspace overview");
-  await expect.poll(focused).toBe("Workspace overview");
+  await expect.poll(announced).toBe("3 of 5 products need you");
+  await expect.poll(focused).toBe("3 of 5 products need you");
   expect(document.title).toBe("Workspace overview · AutoGTM");
   const status = page.getByRole("status");
   await expect.element(status).toHaveAttribute("data-quint", "home");
@@ -90,7 +90,7 @@ it("Open a product from the overview, reload, then return home", async () => {
 // spec/app/index.md, "The app shows the overview or one of a product's pages"
 it("Move between a product's pages from its tabs, then open another product's only page", async () => {
   await open();
-  await follow("field-notes", "field-notes.html");
+  await follow("Field Notes", "field-notes.html");
   await expect.poll(heading).toBe("Field Notes");
   const tabs = page.getByRole("navigation", { name: "Product pages" });
   await expect.element(tabs.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("aria-current", "page");
@@ -102,14 +102,16 @@ it("Move between a product's pages from its tabs, then open another product's on
   expect([...document.querySelectorAll('nav[aria-label="Product pages"] a')].map((link) =>
     [link.textContent, link.getAttribute("href"), link.getAttribute("data-story"), link.getAttribute("data-quint")])).toEqual(
     [["Dashboard", "field-notes.html"], ["Growth", "field-notes-growth.html"], ["Research", "field-notes-research.html"],
-      ["Buyers", "field-notes-buyers.html"], ["Drafts", "field-notes-drafts.html"]]
+      ["Buyers", "field-notes-buyers.html"], ["Audience", "field-notes-drafts.html"]]
       .map(([name, href]) => [name, href, 'spec/app/index.md, "Story: Browse the workspace"', "open"]));
-  for (const [name, title, story, quint] of [
-    ["Growth", "Growth checkpoints", "Measure acquisition", "growthComparison"], ["Research", "Research", "Research markets", "marketGapStep"],
-    ["Buyers", "Buyers", "Qualify contacts", "buyerQueueProgress"], ["Drafts", "Drafts", "Prepare campaign drafts", "campaignRoom"],
+  for (const [name, open, title, story, quint] of [
+    ["Growth", "field-notes-growth", "What changed since Dec 6", "Measure acquisition", "growthComparison"],
+    ["Research", "field-notes-research", "Research", "Research markets", "marketGapStep"],
+    ["Buyers", "field-notes-buyers", "Buyers", "Qualify contacts", "buyerQueueProgress"],
+    ["Audience", "field-notes-drafts", "Campaign audience", "Prepare campaign drafts", "campaignRoom"],
   ] as const) {
-    await follow(name, `field-notes-${name.toLowerCase()}.html`);
-    await expect.poll(storedView).toEqual({ open: "field-notes-" + name.toLowerCase() });
+    await follow(name, open + ".html");
+    await expect.poll(storedView).toEqual({ open });
     await expect.poll(heading).toBe(title);
     await expect.poll(announced).toBe(title);
     await expect.element(page.getByRole("main", { name: title })).toHaveAttribute("data-story", `spec/engine/index.md, "Story: ${story}"`);
@@ -120,7 +122,7 @@ it("Move between a product's pages from its tabs, then open another product's on
   await expect.poll(storedView).toEqual({ open: "field-notes" });
   await follow("AutoGTM", "index.html");
   await expect.poll(storedView).toEqual({ open: "" });
-  await follow("paper-trail", "paper-trail.html");
+  await follow("Paper Trail", "paper-trail.html");
   await expect.poll(storedView).toEqual({ open: "paper-trail" });
   await expect.poll(heading).toBe("Roles");
   await expect.poll(announced).toBe("Roles");
@@ -132,7 +134,7 @@ it("Move between a product's pages from its tabs, then open another product's on
   expect(document.querySelector('nav[aria-label="Product pages"]')).toBeNull();
   await follow("AutoGTM", "index.html");
   await expect.poll(storedView).toEqual({ open: "" });
-  await expect.poll(heading).toBe("Workspace overview");
+  await expect.poll(heading).toBe("3 of 5 products need you");
 });
 
 // spec/app/index.md, "The app shows the overview or one of a product's pages"
@@ -168,7 +170,7 @@ it("Model-based traversal covers pages opened, returned from and loaded again", 
     },
     teardown: cleanup,
     events: {
-      open: (event) => follow(event.product, event.product + ".html"),
+      open: (event) => follow("Field Notes", event.product + ".html"),
       home: () => follow("AutoGTM", "index.html"),
     },
     assertRefusal: async (event, state, { runtime }) => {
@@ -178,7 +180,7 @@ it("Model-based traversal covers pages opened, returned from and loaded again", 
       expect([localStorage.getItem("view"), heading(), announced()]).toEqual(before);
     },
     assertState: async (state, context, { step }) => {
-      const title = state.open ? "Field Notes" : "Workspace overview";
+      const title = state.open ? "Field Notes" : "3 of 5 products need you";
       await expect.poll(heading).toBe(title);
       if (step?.allowed) {
         context.persisted = true;

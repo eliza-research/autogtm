@@ -1,3 +1,4 @@
+// spec/app/index.md, "Story: Browse the workspace"
 import { useState } from "react";
 import { type GojiberrySnapshot } from "./gojiberry-types.ts";
 import { Input } from "@autogtm/design-system";
@@ -71,7 +72,7 @@ function PersonDetailDrawer({
           <dt className="text-muted-foreground">Channel</dt>
           <dd className="text-foreground">{person.channel}</dd>
 
-          <dt className="text-muted-foreground">Wave</dt>
+          <dt className="text-muted-foreground">{person.crmHolds ? "Source" : "Wave"}</dt>
           <dd className="tabular-nums text-foreground">{person.wave}</dd>
 
           <dt className="text-muted-foreground">Copy</dt>
@@ -84,6 +85,13 @@ function PersonDetailDrawer({
             </>
           ) : null}
 
+          {person.crmHolds && person.linkedin ? (
+            <>
+              <dt className="text-muted-foreground">LinkedIn</dt>
+              <dd className="break-all text-foreground">{person.linkedin}</dd>
+            </>
+          ) : null}
+
           {person.xHandle ? (
             <>
               <dt className="text-muted-foreground">X</dt>
@@ -91,6 +99,15 @@ function PersonDetailDrawer({
             </>
           ) : null}
         </dl>
+
+        {person.crmHolds?.length ? (
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-medium text-foreground">Recorded holds</h3>
+            <ul className="space-y-1 text-xs text-muted-foreground">
+              {person.crmHolds.map((hold) => <li key={hold}>{hold}</li>)}
+            </ul>
+          </div>
+        ) : null}
 
         {person.signalSummary ? (
           <div className="space-y-1.5">
@@ -123,6 +140,7 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  const [limit, setLimit] = useState(100);
   const allRows = buildPipelineRows(snapshot);
   const q = query.trim().toLowerCase();
 
@@ -132,7 +150,7 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
     if (filter === "replied" && !row.isReplied) return false;
     if (filter === "fenced" && !row.isFenced) return false;
     if (q) {
-      const hay = `${row.person} ${row.company} ${row.companyDomain ?? ""} ${row.title ?? ""}`.toLowerCase();
+      const hay = [row.person, row.company, row.companyDomain, row.title, row.email, row.linkedin, row.crmHolds?.join(" ")].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -149,7 +167,7 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
   ];
 
   return (
-    <section aria-label="People directory" className="flex min-h-0 min-w-0 flex-1 flex-col lg:h-full">
+    <section data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open" aria-label="People directory" className="flex min-h-0 min-w-0 flex-1 flex-col lg:h-full">
       <header className="flex h-12 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-5">
         <div className="flex items-center gap-5">
           <h1 className="font-medium text-foreground">
@@ -165,7 +183,10 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
                   role="tab"
                   data-hq-tab=""
                   aria-selected={active}
-                  onClick={() => setFilter(item.key)}
+                  onClick={() => {
+                    setLimit(100);
+                    setFilter(item.key);
+                  }}
                   className={
                     active
                       ? "py-3 text-xs font-medium text-foreground"
@@ -185,7 +206,10 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
             type="search"
             aria-label="Search people"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setLimit(100);
+              setQuery(event.target.value);
+            }}
             placeholder="Search people or companies..."
             autoCorrect="off"
             autoCapitalize="none"
@@ -194,6 +218,12 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
           />
         </search>
       </header>
+
+      {snapshot.crmPeople?.length ? (
+        <p className="border-b border-border px-5 py-2 text-xs text-muted-foreground">
+          CRM contacts ({snapshot.crmPeople.length}) are for research only. No outreach is authorized by this directory.
+        </p>
+      ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div
@@ -222,7 +252,7 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
                   </td>
                 </tr>
               ) : (
-                filtered.map((row) => {
+                filtered.slice(0, limit).map((row) => {
                   const selected = selectedPerson?.id === row.id;
                   return (
                     <tr
@@ -259,6 +289,15 @@ export function HqPeopleView({ snapshot }: HqPeopleViewProps) {
               )}
             </tbody>
           </table>
+          {filtered.length > limit ? (
+            <button
+              type="button"
+              onClick={() => setLimit(limit + 100)}
+              className="w-full border-t border-border px-5 py-3 text-xs text-foreground hover:bg-secondary"
+            >
+              Show more people · {limit} of {filtered.length}
+            </button>
+          ) : null}
         </div>
 
         {selectedPerson ? (

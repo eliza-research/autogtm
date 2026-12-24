@@ -1250,8 +1250,9 @@ Check lawRetainHumanMediaCredit(simulated of boolean, signal of string) when
 
 A private browser review opens only for the exact, supervised reservation of a healthy account, with its one
 attempt. A live manual reservation is distinct from an uncertain delivery. Copying and opening the publisher
-wait until the operator finds no earlier submission and checks identity and rights; the publisher opens once
-per view, and neither records a delivery.
+wait until the operator finds no earlier submission and checks identity and rights. The publisher opens once
+per view; the recipient, subject and body stay available to copy afterwards. Neither records a delivery. After
+opening or a stop answer, the view shows the action ID and the command that records the outcome.
 
 Each show, reopen, copy or handoff of a reserved reply rechecks the latest matched human message and competing
 claims; later human evidence makes an older answer unavailable. Clear the private view on the next protected
@@ -1269,6 +1270,9 @@ Check manualReservation(d of Dispatch, live of boolean, manual of boolean) when 
 Check handoffProceed(inspection of string, identityChecked of boolean, rightsChecked of boolean, opened of boolean) when
   inspection is "absent" and identityChecked and rightsChecked and not(opened).
 
+Check handoffCopy(inspection of string, identityChecked of boolean, rightsChecked of boolean) when
+  inspection is "absent" and identityChecked and rightsChecked.
+
 Check lawUncertainIsNotAManualReservation(d of Dispatch, live of boolean, manual of boolean) when
   (d.phase is Uncertain) implies not(manualReservation(d, live, manual)).
 
@@ -1277,6 +1281,12 @@ Check lawHandoffNeedsFreshInspection(inspection of string, opened of boolean) wh
 
 Check lawHandoffNeedsBothChecks(identityChecked of boolean, rightsChecked of boolean) when
   handoffProceed("absent", identityChecked, rightsChecked, false) implies (identityChecked and rightsChecked).
+
+Check lawCopyNeedsAbsence(inspection of string, identityChecked of boolean, rightsChecked of boolean) when
+  handoffCopy(inspection, identityChecked, rightsChecked) implies (inspection is "absent").
+
+Check lawCopyNeedsBothChecks(inspection of string, identityChecked of boolean, rightsChecked of boolean) when
+  handoffCopy(inspection, identityChecked, rightsChecked) implies (identityChecked and rightsChecked).
 ```
 
 ### Dispatch only within the product and contact limits
@@ -1482,14 +1492,16 @@ unregistered send. The usual one-message release and recovery checks apply, a ch
 outstanding approvals, and the URL and signing material stay out of reports, with quoted links masked in
 replies.
 
-The first-party collector accepts the exact path without query or fragment. GET shows a confirmation page
-before opt-out and the receipt after, without changing state; behind a trusted proxy the form may send its
+The first-party collector accepts the exact path without query or fragment. GET shows a page naming the
+product before opt-out and a confirmation after, without changing state; behind a trusted proxy the form may send its
 first-party origin as referrer, never the token. Only an exact one-click POST of a single field, URL-encoded
 or multipart, for a submitted message suppresses its recipient; cross-site submissions, extra fields and
-oversized bodies are rejected, with no redirect, measurement, tracking grant, cookie or login. Opt-outs keep
-working through a pause, lost analytics consent or a sender change, suppress aliases across products and purge
-cached matches in one transaction, and count once against the originating message. Replays succeed without
-writing, no reply or delivery is inferred, and erasure removes the token binding but keeps the block.
+oversized bodies are rejected, with no redirect, measurement, tracking grant, cookie or login. Every refusal
+shows the same page: the link did not work, and replying STOP ends the emails. It names no sender and never
+says whether a record exists. Opt-outs keep working through a pause, lost analytics consent or a sender change,
+suppress aliases across products and purge cached matches in one transaction, and count once against the
+originating message. Replays succeed without writing, no reply or delivery is inferred, and erasure removes the
+token binding but keeps the block.
 
 ```rules
 Check listMailAllowed(scoped of boolean, reviewed of boolean, linksAllowed of boolean,
@@ -2215,6 +2227,8 @@ linked outgoing message stays held until its own evidence is current. When a dom
 reviewed CSV contact without an employer domain stays restricted; when that is its only restriction and no
 action is pending, the queue shows one blocked private employer review.
 
+Items that share a reason may appear as one row that states their count. A safety or receipt row names its actions.
+
 ```rules
 Check agendaVisible(operating of boolean, category of string) when
   operating or category is "safety" or category is "receipts".
@@ -2373,6 +2387,9 @@ Check lawAnyActivityHoldsReview(verified of integer, now of integer, confirmed o
 
 A selection names one or more distinct, existing products, or nothing is shown. Rank each product by safety
 checks, then unresolved receipts, then its own first agenda item.
+
+A workspace freeze is stated once above the products, and each product still shows its own next check, naming its
+audience, action ID or channel. A product with nothing of its own to check is not counted as needing the operator.
 
 Ties break by product ID. Each product shows its own response base, opportunities, measured spend, exposure,
 sales and funds, never pooled, with unknowns kept unknown and no private names or message bodies, and the
@@ -2956,6 +2973,8 @@ campaign and route, with an owner-only review file, 1 to 10 distinct employer po
 people in total, at least one per position and none repeated across employers. Each employer and its buyers
 are rechecked together under the single-employer selection rule; a held group shows only its position and
 hold, order is preserved, and valid groups show only opaque local contact IDs, review steps and command names.
+The buyers page groups them by what they need, most urgent first. It names employers by position and shortens
+long contact IDs, and it warns against sending from the list unless outreach is permitted.
 
 Progress is checked on the exact product, buyer, destination, route and campaign, and outstanding receipts,
 restrictions and replies always point to the agenda, even for held groups. An exact outstanding attempt is
@@ -4952,9 +4971,10 @@ Value outboundBacklogLimitValues equals Set(50, 100).
 ### A board watch compares only complete readings
 
 An incomplete read holds the watch and keeps the previous baseline. A posting is removed only when a complete,
-error-free read of the same board no longer shows it. A complete read marks each posting closed or removed,
-absent, new, seen or changed. A posting matches when it is fresh, fits the role, workplace, location, contract
-and skills, and is not excluded; a workplace or contract filter matches only an explicit label.
+error-free read of the same board no longer shows it. While no board is current, openings are unknown, never
+none. A complete read marks each posting closed or removed, absent, new, seen or changed. A posting matches when
+it is fresh, fits the role, workplace, location, contract and skills, and is not excluded; a workplace or
+contract filter matches only an explicit label.
 
 An opening is open only on a reading that checked its deadline and, if it has one, only before that exclusive
 deadline.

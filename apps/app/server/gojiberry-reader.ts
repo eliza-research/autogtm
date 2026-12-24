@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  type CrmDirectoryContact,
   type GojiberryApprovalItem,
   type GojiberryCompanyWave,
   type GojiberryContentItem,
@@ -36,6 +37,54 @@ function readCollectionDocs(db: DatabaseSync, scope: string, collection: string)
     }
   }
   return docs;
+}
+
+// spec/app/index.md, "Story: Browse the workspace"
+function readCrmPeople(db: DatabaseSync, productId: string): CrmDirectoryContact[] {
+  const erased = new Set<string>();
+  const suppressed = new Set<string>();
+  for (const row of db.prepare(`
+    SELECT json_extract(r.data, '$.contactId') AS id, f.key AS forgotten, json_extract(s.data, '$.reason') AS reason
+    FROM documents r
+    LEFT JOIN documents f ON f.scope=r.scope AND f.collection='crm-forgotten' AND f.key=r.key
+    LEFT JOIN documents s ON s.scope='workspace' AND s.collection='suppression' AND s.key=r.key
+    WHERE r.scope=? AND r.collection='crm-route' AND r.version=1 AND (f.key IS NOT NULL OR s.key IS NOT NULL)
+  `).iterate(productId)) {
+    if (row.forgotten || row.reason === "erased") erased.add(str(row.id));
+    else suppressed.add(str(row.id));
+  }
+  const people: CrmDirectoryContact[] = [];
+  for (const row of db.prepare(`
+    SELECT p.data, json_extract(c.data, '$.data.name') AS company
+    FROM documents p
+    LEFT JOIN documents c ON c.scope=p.scope AND c.collection='crm-company' AND c.version=1
+      AND c.key=json_extract(p.data, '$.data.company_id')
+    LEFT JOIN documents f ON f.scope=p.scope AND f.collection='crm-forgotten' AND f.key=p.key
+    WHERE p.scope=? AND p.collection='crm-contact' AND p.version=1 AND f.key IS NULL
+    ORDER BY p.rowid
+  `).iterate(productId)) {
+    const doc: unknown = JSON.parse(str(row.data));
+    if (!isRecord(doc) || doc.erased || !isRecord(doc.data)) continue;
+    const data = doc.data;
+    const id = str(doc.id);
+    const name = str(data.name).trim();
+    if (!id || !name || data.erased || erased.has(id) || (data.id !== undefined && data.id !== id)) continue;
+    const holds = new Set<string>();
+    if (suppressed.has(id)) holds.add("Suppressed");
+    if (str(data.restriction)) holds.add(str(data.restriction).replaceAll("_", " "));
+    if (data.review_decision === "hold" || data.review_decision === "skip") holds.add("Review decision · " + data.review_decision);
+    if (Array.isArray(data.holds)) {
+      for (const hold of data.holds) {
+        const code = isRecord(hold) ? str(hold.code) : str(hold);
+        holds.add(code.replaceAll("_", " ") || "Review required");
+      }
+    }
+    people.push({
+      id, name, company: str(row.company) || str(data.company_id) || "—", title: str(data.title) || null,
+      email: str(data.email) || null, linkedin: str(data.linkedin) || null, holds: [...holds],
+    });
+  }
+  return people;
 }
 
 function parseSignals(docs: readonly Record<string, unknown>[]): GojiberrySignalItem[] {
@@ -526,6 +575,7 @@ export function readGojiberrySnapshot(dbPath: string, productId: string): Gojibe
 
     return {
       productId,
+      crmPeople: readCrmPeople(db, productId),
       hasData,
       armed: false,
       autoSend: false,

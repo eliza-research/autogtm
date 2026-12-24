@@ -1,4 +1,5 @@
 // spec/app/index.md, "Story: Browse the workspace"
+import { Input } from "@autogtm/design-system";
 import { useState } from "react";
 import { type Entry, type Listing, type Project, libraryItem, libraryPage } from "./library.ts";
 
@@ -127,7 +128,7 @@ function Browser({ project, initial }: BrowserProps) {
           const q = new FormData(event.currentTarget).get("q");
           if (!busy && typeof q === "string") void browse(section, q.trim());
         }}>
-          <input type="search" aria-label="Search project" name="q" defaultValue={query} maxLength={240}
+          <Input type="search" aria-label="Search project" name="q" defaultValue={query} maxLength={240}
             className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm" placeholder={"Search " + (section || project.name)} />
           <button className={control} disabled={busy} type="submit">Search</button>
         </form>

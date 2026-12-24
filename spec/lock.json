@@ -574,8 +574,8 @@
         "bbe156a1177f"
       ],
       "Story: Review an action before release / Review a reserved packet in a private browser": [
-        "cf59a01c477f",
-        "d2027ab41749",
+        "2c98ca13987c",
+        "421ed40dc15f",
         "bbe156a1177f"
       ],
       "Story: Review an action before release / Dispatch only within the product and contact limits": [
@@ -596,7 +596,7 @@
         "f0673a4c1377"
       ],
       "Story: Review an action before release / Honor one-click unsubscribe on a reviewed email": [
-        "96b09b6c0333",
+        "eaba86063208",
         "3dad254a83ad"
       ],
       "Story: Review an action before release / Check the current placement before suggesting release": [
@@ -668,7 +668,7 @@
         "cdecd0548ad4"
       ],
       "Story: Coordinate parallel agents / Put safety and receipts first in a read-only operator queue": [
-        "6f3a279c7dfa",
+        "ece77b080eec",
         "e1688245e435"
       ],
       "Story: Coordinate parallel agents / The queue shows every application, gig and brand item waiting on the owner": [
@@ -686,7 +686,7 @@
         "193bd703d2ea"
       ],
       "Story: Coordinate parallel agents / See which products need attention in a workspace": [
-        "900fc870b252",
+        "45bb6868ef9b",
         "200465177f2c"
       ],
       "Story: Coordinate parallel agents / Point an operator from discovery to a first campaign preview": [
@@ -751,7 +751,7 @@
         "193bd703d2ea"
       ],
       "Story: Qualify contacts / Review progress across shortlisted employers": [
-        "9faf9bf8e79b",
+        "82f1e28a6c4d",
         "12fb4917497f",
         "193bd703d2ea"
       ],
@@ -949,7 +949,7 @@
         "0889a31c2e9e"
       ],
       "Story: Find openings / A board watch compares only complete readings": [
-        "e0b2d59e666d",
+        "474074b94a6b",
         "70a65d46f3e8"
       ],
       "Story: Find openings / A role review matches preferences only on a current board and a certain quote": [

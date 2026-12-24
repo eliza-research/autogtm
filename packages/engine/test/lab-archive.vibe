@@ -5,13 +5,162 @@ module impl {
   import { gzipSync } from "node:zlib";
   import type { APIRequestContext } from "playwright";
   import { labKept } from "../gen/engine.ts";
-  import { prototype } from "../src/html-kit.vibe";
+  import { brand, embedded, escape, pageStyle } from "../src/html-kit.vibe";
   import type { LabDocument } from "../src/lab.vibe";
-  import { feeds, graceDetails, inlineModel, landings, launchSites, sites, sourceDetails } from "../src/lab-catalog.vibe";
-  import { requireThat } from "../src/ledger.vibe";
+  import { feeds, graceDetails, inlineModel, labBinding, landings, launchSites, sites, sourceDetails } from "../src/lab-catalog.vibe";
 
-  const template = prototype("pages").html;
-  requireThat(inlineModel(template) === template, "prototype/pages.html has a stale model. Run pnpm prototypes");
+  const css = `
+main { gap: 2rem }
+form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem 1.25rem }
+label:has(#page) { grid-column: 1 / -1 }
+label { display: grid; gap: .375rem; color: var(--muted-foreground); font-size: .875rem }
+select { font-size: 1rem }
+.lead { margin-top: .75rem }
+.line { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; margin-bottom: .75rem }
+#viewport { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-panel) }
+#viewport:has([hidden]) { display: none }
+iframe, pre { margin: 0; width: 100%; height: 68vh; min-height: 24rem; border: 0; display: block; background: var(--card) }
+iframe { margin: auto }
+iframe[data-size=mobile] { width: 390px; height: 844px }
+iframe[data-size=desktop] { width: 1344px; height: 870px }
+pre { padding: 1.5rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; border: 1px solid var(--border); border-radius: var(--radius-panel) }
+dl > div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); align-items: baseline; gap: .125rem 1.25rem }
+dl { display: grid; gap: .625rem }
+@media (max-width: 40rem) { dl > div { grid-template-columns: minmax(0, 1fr) } }
+`;
+  const script = inlineModel(String.raw`
+const model = null;
+const $ = id => document.getElementById(id);
+const site = $("site"), page = $("page"), mode = $("view");
+const preview = document.querySelector("iframe"), code = document.querySelector("pre");
+async function unpack() {
+  const binary = $("payload").textContent;
+  const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(binary) : Uint8Array.from(atob(binary), value => value.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(stream).json();
+}
+function parse(html) {
+  return new DOMParser().parseFromString(html, "text/html");
+}
+function setup({ workspaces, pages, media }) {
+  const ids = Object.keys(workspaces).sort((a,b) => workspaces[a].label.localeCompare(workspaces[b].label));
+  const failed = pages.filter(row => row.status >= 400).length;
+  $("result").textContent = failed ? (failed === 1 ? "One page" : failed + " pages") + " answered with an error." : "";
+  $("result").hidden = !failed;
+  $("media").textContent = String(Object.keys(media).length);
+  if (pages.some(row => row.site === "_lab")) {
+    ids.unshift("_lab");
+    workspaces._lab = { label:"Lab directory", source:"AutoGTM navigation and coverage" };
+  }
+  if (failed) site.add(new Option("Pages with errors", "_errors"));
+  for (const id of ids) site.add(new Option(workspaces[id].label, id));
+  function change() {
+    const row = pages[Number(page.value)];
+    const dom = parse(row.html);
+    const nodes = [...dom.querySelectorAll("*")];
+    const tags = new Map();
+    for (const el of nodes) tags.set(el.localName, (tags.get(el.localName) || 0) + 1);
+    $("code").textContent = "HTTP " + row.status;
+    $("error").hidden = row.status < 400;
+    $("path").textContent = row.path;
+    $("hash").textContent = row.sha256 || "Not recorded";
+    $("size").textContent = new TextEncoder().encode(row.html).byteLength.toLocaleString() + " bytes, " + nodes.length.toLocaleString() + " elements";
+    const workspace = workspaces[row.site];
+    const reference = workspace.reference;
+    const pageHash = dom.querySelector("[data-reference]")?.getAttribute("data-reference");
+    const capture = reference?.pages.find(view => view.sha256 === pageHash);
+    $("source").textContent = capture ? reference.evidence + ", " + reference.date : workspace.source;
+    $("device").disabled = mode.value !== "preview";
+    preview.hidden = mode.value !== "preview";
+    code.hidden = !preview.hidden;
+    code.textContent = "";
+    if (!preview.hidden) {
+      const policy = '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; img-src data:; media-src data:; style-src &apos;unsafe-inline&apos;; form-action &apos;none&apos;; base-uri &apos;none&apos;">';
+      preview.srcdoc = row.html.replace(/<head>/i,"<head>" + policy).replace(/<body\b/i,"<body inert")
+        .replace(/(src|poster)="\/[a-z-]+\/media\/([a-f0-9]{64})"/g, (all,key,hash) => key + '="' + (media[hash] || "") + '"');
+    } else if (mode.value === "source") code.textContent = row.html;
+    else if (mode.value === "tags") {
+      const fields = nodes.filter(el => el.attributes.length);
+      const list = fields.map(el => "<" + el.localName + [...el.attributes].map(a => " " + a.name + "=" + JSON.stringify(a.value)).join("") + ">");
+      let evidence = "";
+      if (capture) {
+        const observed = capture.observedTags;
+        const all = [...new Set([...Object.keys(observed),...tags.keys()])].sort().filter(key => key !== "html");
+        const changes = all.filter(key => (observed[key] || 0) !== (tags.get(key) || 0));
+        evidence = "Source → lab tag counts for " + capture.view + " · " + changes.length + " differences\n" +
+          changes.map(key => key + "  " + (observed[key] || 0) + " → " + (tags.get(key) || 0)).join("\n") +
+          "\nSource SHA-256  " + reference.hash + "\nSanitized markup SHA-256  " + capture.sha256 + "\n\n";
+      }
+      code.textContent = evidence + [...tags].sort().map(([name,count]) => name + " × " + count).join("    ") + "\n\n" + list.join("\n");
+    } else {
+      for (const el of dom.querySelectorAll("style,script,title")) el.remove();
+      code.textContent = dom.body.textContent.trim().replace(/[ \t]+/g," ");
+    }
+  }
+  function select() {
+    page.replaceChildren();
+    pages.forEach((row,index) => {
+      if (!model.labShows(true, site.value === "_errors" ? row.status >= 400 : row.site === site.value, true)) return;
+      const doc = parse(row.html);
+      const state = doc.querySelector("dialog[open] h2, section.story.active h1, section.story.active h2, #grace-tools span") ?? doc.querySelector("[data-phase] h1, [role=alert], article[data-state] [role=status], article h2, h1");
+      const title = state?.textContent.trim().slice(0,60) || "";
+      const path = row.path.replace(/\/[0-9a-f-]{36}$/, "");
+      page.add(new Option([title, path].filter(Boolean).join(" · "),index));
+    });
+    change();
+  }
+  page.addEventListener("change", change);
+  site.addEventListener("change", select);
+  mode.addEventListener("change", change);
+  $("device").addEventListener("change", () => { preview.dataset.size = $("device").value; });
+  select();
+}
+unpack().then(setup).catch(() => { $("result").textContent = "Unable to open this archive"; });
+`);
+  const shows = labBinding("labShows");
+  const field = (id: string, name: string, binding: string, options: readonly (readonly [string, string])[] = []) =>
+    `<label>${name}<select id="${id}" ${binding}>${options.map(([value, text]) => `<option value="${value}">${escape(text)}</option>`).join("")}</select></label>`;
+  const template = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex,nofollow">
+<title>Browser archive · AutoGTM</title>
+${pageStyle("pages", css).styles}
+${embedded}
+</head>
+<body>
+<header><div class="wrap">
+${brand()}
+</div></header>
+<main class="wrap" ${labBinding("labKept")}>
+<div><h1>Browser archive</h1>
+<p class="lead" id="result" role="status">Opening…</p></div>
+<form>
+${field("site", "Workspace", shows)}
+${field("view", "Inspect", shows, [["preview", "Rendered page"], ["source", "HTML response"], ["tags", "Tags and controls"], ["text", "Page text"]])}
+${field("device", "Preview size", shows, [["auto", "Fit to window"], ["mobile", "390 × 844"], ["desktop", "1344 × 870"]])}
+${field("page", "Captured page", labBinding("labKept"))}
+</form>
+<section aria-label="Captured response">
+<p class="line"><b id="path"></b><span class="state" id="error" hidden><i class="dot bad" aria-hidden="true"></i><span id="code"></span></span></p>
+<div id="viewport"><iframe title="Read only page" sandbox="" referrerpolicy="no-referrer"></iframe></div>
+<pre hidden tabindex="0"></pre>
+<details class="fold"><summary ${shows}>Source, size and hash</summary><div class="inside"><dl>
+<div><dt>Source</dt><dd id="source"></dd></div>
+<div><dt>Size</dt><dd id="size"></dd></div>
+<div><dt>SHA-256</dt><dd><code id="hash"></code></dd></div>
+<div><dt>Media files</dt><dd id="media"></dd></div>
+</dl></div></details>
+</section>
+</main>
+<script type="application/octet-stream" id="payload"></script>
+<script>${script}</script>
+</body>
+</html>
+`;
   const digest = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
   const scope = new Map([...launchSites, ...sites]);
   type Snapshot = LabDocument & { site: string; sha256: string };
@@ -86,9 +235,7 @@ module impl {
       const workspaces = Object.fromEntries(included.map(id => [id, { label: scope.get(id)?.label, source: provenance(id), reference: sourceDetails(id) ?? graceDetails(id) }]));
       const data = { workspaces, pages: rows, media: Object.fromEntries(assets) };
       const encoded = gzipSync(JSON.stringify(data)).toString("base64");
-      const payload = /id="payload">[A-Za-z0-9+/=]*<\/script>/;
-      if (!payload.test(template)) throw new Error("Missing archive payload");
-      return template.replace(payload, 'id="payload">' + encoded + "</script>");
+      return template.replace('id="payload"></script>', () => 'id="payload">' + encoded + "</script>");
     }
     return { record, media, includeMedia, render };
   }

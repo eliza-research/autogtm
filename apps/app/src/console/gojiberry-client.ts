@@ -479,6 +479,10 @@ export function decodeGojiberrySnapshot(raw: unknown): GojiberrySnapshot | undef
     armed: false,
     autoSend: false,
     sends: 0,
+    crmPeople: Array.isArray(raw.crmPeople) ? raw.crmPeople.filter(isRec).map((item) => ({
+      id: str(item.id), name: str(item.name), company: str(item.company), title: optStr(item.title),
+      email: optStr(item.email), linkedin: optStr(item.linkedin), holds: strList(item.holds),
+    })) : [],
     signals: decodeSignals(raw.signals),
     waves: decodeWaves(raw.waves),
     warmTouches: decodeWarmTouches(raw.warmTouches),

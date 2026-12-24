@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync 
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -14,6 +15,7 @@ import {
 } from "../server/console-bridge.ts";
 import { readSyncedFounderMeetings } from "../server/hq-domains-meetings.ts";
 import { loadHqPlaybooksForMode } from "../server/hq-roster.ts";
+import { decodeGojiberrySnapshot } from "../src/console/gojiberry-client.ts";
 import { buildPostDeskCuts, splitPostAndFirstReply } from "../src/console/post-desk-helpers.ts";
 import {
   type ConsoleBootstrap,
@@ -189,6 +191,51 @@ describe("Gojiberry v2 operator console bridge", () => {
   afterAll(async () => {
     await server?.close();
     if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("keeps research contacts scoped and excludes erased identities from the People directory", async () => {
+    const file = join(dir, "directory.sqlite");
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("CREATE TABLE documents(scope TEXT, collection TEXT, key TEXT, version INTEGER, data TEXT, PRIMARY KEY(scope,collection,key))");
+      const insert = db.prepare("INSERT INTO documents VALUES(?,?,?,1,?)");
+      const save = (scope: string, collection: string, key: string, data: object) =>
+        insert.run(scope, collection, key, JSON.stringify(data));
+      save("workspace", "mode", "clock", { simulated: true, time: 0 });
+      for (const scope of ["field-notes", "other"]) {
+        save("workspace", "product", scope, {});
+        save(scope, "crm-company", "org", { data: { name: scope + " studio" } });
+        save(scope, "crm-contact", "entry", { id: scope, data: {
+          name: "Sample", company_id: "org", restriction: "do_not_contact", holds: [{ code: "identity_review" }],
+          inferred_email: "private@example.test", notes: "withheld",
+        } });
+      }
+      save("field-notes", "crm-contact", "forgotten", { id: "forgotten", data: { name: "Removed" } });
+      save("field-notes", "crm-forgotten", "forgotten", { at: 1 });
+      save("field-notes", "crm-contact", "gone", { id: "gone", data: { name: "Forgotten route" } });
+      save("field-notes", "crm-route", "past", { contactId: "gone" });
+      save("workspace", "suppression", "past", { reason: "erased" });
+      save("field-notes", "crm-contact", "flagged", { id: "flagged", data: { name: "Erased", erased: true } });
+      save("field-notes", "crm-route", "stop", { contactId: "field-notes" });
+      save("workspace", "suppression", "stop", { reason: "stop" });
+    } finally {
+      db.close();
+    }
+    const local = await startConsoleBridgeServer({ dbPath: file, port: 0 });
+    try {
+      const result = await fetch(local.origin + "/api/console/products/field-notes/gojiberry");
+      expect(result.status).toBe(200);
+      const raw: unknown = await result.json();
+      const contacts = [{
+        id: "field-notes", name: "Sample", company: "field-notes studio", title: null,
+        email: null, linkedin: null, holds: ["Suppressed", "do not contact", "identity review"],
+      }];
+      expect(raw).toMatchObject({ crmPeople: contacts, approvalQueue: [], signals: [], waves: [] });
+      expect(JSON.stringify(raw)).not.toMatch(/private@example|withheld|Removed|Forgotten route|Erased|other studio/u);
+      expect(decodeGojiberrySnapshot(raw)?.crmPeople).toEqual(contacts);
+    } finally {
+      await local.close();
+    }
   });
 
   it("loads all five seeded projects and exposes Gojiberry pipeline telemetry with 0 live sends", async () => {

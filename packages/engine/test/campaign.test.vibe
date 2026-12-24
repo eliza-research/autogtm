@@ -24,10 +24,9 @@ module t {
   import { fingerprint as researchKey } from "../src/ledger.vibe";
   import { planLaunch, type TaskReport } from "../src/strategy.vibe";
   import { unsubscribePrototype } from "../src/unsubscribe-http.vibe";
-  import { label } from "../src/html-kit.vibe";
   import { renderDrafts, type CampaignPreview } from "../src/product-pages.vibe";
   import { drafts as demoDrafts } from "../src/demo-workspace.vibe";
-  import { bound, cells, prototypePage, viewPage } from "./page-view.vibe";
+  import { bound, prototypePage, viewPage } from "./page-view.vibe";
 
   export function register(__metaUrl: string) {
     const brief = {
@@ -55,38 +54,83 @@ module t {
     }));
     const count = S.Int;
     const previewed = S.decodeUnknownSync(S.Struct({
-      preview: S.String, drafts: S.Array(S.Unknown), held: S.Array(S.Struct({ contactId: S.String, reason: S.String })),
+      simulated: S.Boolean, asOf: S.String, preview: S.String, drafts: S.Array(S.Unknown), held: S.Array(S.Struct({ contactId: S.String, reason: S.String })),
       pacing: S.Struct({ productUsed: count, productCap: count, accountUsed: count, accountCap: count, requested: count, warmupDay: count }),
       provenance: S.Array(S.Struct({ url: S.String, observedOn: S.String, claim: S.String, origin: S.String })),
-      eligible: S.Array(S.Struct({ contactId: S.String, name: S.String, company: S.String, score: S.Number })),
+      eligible: S.Array(S.Struct({ contactId: S.String, name: S.String, company: S.String, score: S.Number,
+        packet: S.Struct({ subject: S.optionalKey(S.String), body: S.String }) })),
     }));
 
     // spec/engine/index.md, "A campaign audience needs backed sources and cap room"
     async function showsDrafts(html: string, report: CampaignPreview) {
       const { pacing, eligible, held } = report;
       await viewPage(html, async page => {
-        const main = page.getByRole("main", { name: "Drafts", exact: true }).and(bound(page, "Prepare campaign drafts", "campaignRoom"));
+        const main = page.getByRole("main", { name: "Campaign audience", exact: true }).and(bound(page, "Prepare campaign drafts", "campaignRoom"));
         expect(await main.isVisible()).toBe(true);
-        const capacity = main.getByRole("group", { name: "Capacity", exact: true }).and(bound(page, "Prepare campaign drafts", "campaignRoom"));
-        for (const [name, used, cap] of [["Product sends", pacing.productUsed, pacing.productCap], ["Account sends", pacing.accountUsed, pacing.accountCap],
-          ["Requested", 0, pacing.requested]] as const) {
-          expect(await capacity.getByRole("region", { name, exact: true }).locator("strong").textContent()).toBe(`${used + eligible.length}/${cap}`);
+        expect(await main.locator(".top time").getAttribute("datetime")).toBe(report.asOf);
+        expect(await main.getByText("Simulation", { exact: true }).count()).toBe(report.simulated ? 1 : 0);
+        const total = eligible.length + held.length;
+        const added = eligible.length;
+        const room = Math.min(pacing.accountCap - pacing.accountUsed, pacing.productCap - pacing.productUsed) - added;
+        expect(await main.getByText(`${added} of ${total} people can be contacted today.`, { exact: true }).isVisible()).toBe(true);
+        expect(await main.getByText(`${room || "No"} send${room === 1 ? "" : "s"} left today after that.`, { exact: true }).isVisible()).toBe(true);
+        const full = [pacing.accountUsed + added >= pacing.accountCap ? "account" : "", pacing.productUsed + added >= pacing.productCap ? "project" : ""].filter(Boolean);
+        const limits = main.getByRole("region", { name: /no sends left today$/u }).and(bound(page, "Prepare campaign drafts", "campaignRoom"));
+        expect(await limits.getByRole("heading").allTextContents()).toEqual(held.length && full.length
+          ? [`This ${full.join(" and ")} ${full.length === 1 ? "has" : "have"} no sends left today`] : []);
+        expect(await limits.locator("dd.value").allTextContents()).toEqual(held.length && full.length
+          ? [`${pacing.accountUsed + added} of ${pacing.accountCap}`, `${pacing.productUsed + added} of ${pacing.productCap}`] : []);
+        const { name, packet } = eligible[0];
+        const note = main.getByRole("region", { name: "Message to " + name, exact: true }).and(bound(page, "Prepare campaign drafts", "campaignRoom"));
+        expect(await note.locator(".message > *").allTextContents()).toEqual([...packet.subject ? [packet.subject] : [],
+          packet.body.replace(/https:\/\/\S+\/gtm\/unsubscribe\/\S+/u, "[link withheld]")]);
+        const reasons = [...new Set(held.map(row => row.reason))];
+        const holds = main.getByRole("region", { name: "Held", exact: true }).and(bound(page, "Prepare campaign drafts", "campaignRoom")).getByRole("listitem");
+        expect(await holds.locator(".state").allInnerTexts()).toEqual(reasons.map(reason => "Held: " + reason));
+        expect(await holds.evaluateAll(items => items.map(item => [...item.querySelectorAll("p > span")].map(id => id.textContent))))
+          .toEqual(reasons.map(reason => held.filter(row => row.reason === reason).map(row => row.contactId)));
+        const ready = main.getByRole("region", { name: "Ready", exact: true }).and(bound(page, "Prepare campaign drafts", "campaignRoom"));
+        if (eligible.length > 10) {
+          expect(await ready.getByRole("listitem").count()).toBe(0);
+          await ready.locator("summary").getByText(eligible.length + " people", { exact: true }).click();
         }
-        const recipients = main.getByRole("region", { name: "Recipients", exact: true }).and(bound(page, "Prepare campaign drafts", "campaignRoom"));
-        expect(await recipients.isVisible()).toBe(true);
-        expect(await cells(page, "Recipients", 1)).toEqual([...eligible.map(row => row.name), ...held.map(row => row.contactId)]);
-        expect(await cells(page, "Recipients", 4)).toEqual([...eligible.map(() => "Ready"), ...held.map(row => "Held: " + row.reason)]);
-        const sources = main.getByRole("region", { name: "Sources", exact: true }).and(bound(page, "Prepare campaign drafts", "sourceBacked"));
-        expect(await sources.isVisible()).toBe(true);
-        expect(await cells(page, "Sources", 2)).toEqual(report.provenance.map(row => label(row.origin)));
-        expect(await cells(page, "Sources", 4)).toEqual(report.provenance.map(row => row.claim));
-        expect(await main.getByRole("img", { name: "Preview " + report.preview, exact: true }).isVisible()).toBe(true);
+        const listed = ready.getByRole("listitem");
+        expect(await listed.locator("> :first-child").allInnerTexts()).toEqual(eligible.map(row => row.name));
+        expect(await listed.locator("> :last-child").allInnerTexts()).toEqual(eligible.map(row => row.company));
+        const sources = main.getByRole("region", { name: "Claims", exact: true }).and(bound(page, "Prepare campaign drafts", "sourceBacked"));
+        const claims = sources.getByRole("listitem");
+        expect(await claims.count()).toBe(0);
+        await sources.locator("summary").click();
+        expect(await claims.locator("p:first-child").allInnerTexts()).toEqual(report.provenance.map(row => row.claim));
+        expect(await claims.evaluateAll(rows => rows.map(row => row.textContent.includes("From your brief, not checked"))))
+          .toEqual(report.provenance.map(row => row.origin === "supplied"));
       });
     }
 
     // spec/engine/index.md, "A campaign audience needs backed sources and cap room"
     test("shows the demo campaign preview in the drafts prototype rendered from the shared sample", { timeout: 60_000 }, async () => {
       await showsDrafts(prototypePage("drafts.html", __metaUrl), demoDrafts);
+    });
+
+    // spec/engine/index.md, "A campaign audience needs backed sources and cap room"
+    // spec/engine/index.md, "Honor one-click unsubscribe on a reviewed email"
+    test("names only a full account or project, groups holds by reason, folds a long list and withholds unsubscribe links", { timeout: 60_000 }, async () => {
+      const link = "https://field.example/gtm/unsubscribe/" + "t".repeat(43);
+      const eligible = Array.from({ length: 20 }, (_, index) => ({ contactId: "person-" + index, name: "Person " + index, company: "Hall " + index, score: 80,
+        packet: { body: "Hello.\n\nUnsubscribe: " + link + "\nReply STOP to opt out." } }));
+      const held = Array.from({ length: 6 }, (_, index) => ({ contactId: "held-" + index, reason: ["Requested limit reached", "Suppressed recipient"][index % 2] }));
+      const pacing = { productUsed: 0, productCap: 50, accountUsed: 3, accountCap: 25, requested: 20, warmupDay: 9 };
+      const filled = { ...demoDrafts, eligible, held, pacing };
+      const html = renderDrafts(filled);
+      expect(html).not.toMatch(/no sends left today|A limit is full|t{43}/u);
+      await showsDrafts(html, filled);
+      const spent = { ...filled, pacing: { ...pacing, accountCap: 23 } };
+      expect(renderDrafts(spent)).toContain("This account has no sends left today");
+      expect(renderDrafts({ ...spent, held: [] })).not.toContain("has no sends left today");
+      const both = { ...spent, pacing: { ...spent.pacing, productCap: 20 } };
+      expect(renderDrafts(both)).toContain("This account and project have no sends left today");
+      await showsDrafts(renderDrafts({ ...filled, pacing: { ...pacing, productCap: 20 } }), { ...filled, pacing: { ...pacing, productCap: 20 } });
+      expect(renderDrafts({ ...filled, eligible: [] })).not.toContain("Message to");
     });
 
     type Source = TaskReport["sources"][number];
@@ -773,6 +817,15 @@ module t {
     const postForm = (body = optout, extra: Record<string, string> = {}): RequestInit =>
       ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...extra }, body, redirect: "error" });
 
+    async function refused(request: Promise<Response>) {
+      const response = await request;
+      const html = await response.text();
+      expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      expect(html).toContain("To stop these emails, reply STOP to the message you received.");
+      expect(html).not.toContain(brief.name);
+      return { status: response.status, html };
+    }
+
     // spec/engine/index.md, "Story: Review an action before release"
     // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
     // spec/engine/index.md, "Honor one-click unsubscribe on a reviewed email"
@@ -815,12 +868,17 @@ module t {
       expect(await form.text()).not.toContain(url.pathname);
       expect(form.headers.get("referrer-policy")).toBe("no-referrer");
       expect(form.headers.get("cache-control")).toContain("no-store");
-      expect((await fetch(endpoint + "?track", postForm())).status).toBe(404);
-      expect((await fetch(sibling.origin + url.pathname, postForm())).status).toBe(404);
-      expect((await fetch(endpoint, postForm(optout, { origin: "https://another.example" }))).status).toBe(403);
-      expect((await fetch(endpoint, postForm(optout + "&" + optout))).status).toBe(400);
-      expect((await fetch(endpoint, postForm("x".repeat(4097)))).status).toBe(413);
-      expect((await fetch(endpoint, postForm(optout, { "content-type": "text/plain" }))).status).toBe(415);
+      const refusals = [
+        await refused(fetch(endpoint.slice(0, -4))),
+        await refused(fetch(endpoint + "?track", postForm())),
+        await refused(fetch(sibling.origin + url.pathname, postForm())),
+        await refused(fetch(endpoint, postForm(optout, { origin: "https://another.example" }))),
+        await refused(fetch(endpoint, postForm(optout + "&" + optout))),
+        await refused(fetch(endpoint, postForm("x".repeat(4097)))),
+        await refused(fetch(endpoint, postForm(optout, { "content-type": "text/plain" }))),
+      ];
+      expect(refusals.map(row => row.status)).toEqual([404, 404, 404, 403, 400, 413, 415]);
+      expect(new Set(refusals.map(row => row.html)).size).toBe(1);
       const fields = new FormData();
       fields.append("List-Unsubscribe", "One-Click");
       fields.append("other", "data");
@@ -853,7 +911,8 @@ module t {
       run("forget", { id: "ana" });
       expect(tables.unsubscribeTokens.list()).toHaveLength(0);
       expect(other.run("contacts")).toMatchObject([{ id: "other", suppressed: true }]);
-      expect((await fetch(endpoint, postForm())).status).toBe(404);
+      expect(await refused(fetch(endpoint, postForm()))).toEqual(refusals[0]);
+      expect(await refused(fetch(endpoint))).toEqual(refusals[0]);
       expect(JSON.stringify(run("status"))).not.toContain(url.pathname);
     });
 
@@ -870,6 +929,8 @@ module t {
         expect(readFileSync(url, "utf8")).toBe(unsubscribePrototype());
         for (const route of [url.href, endpoint]) {
           await page.goto(route);
+          expect(await page.getByRole("heading", { name: "Unsubscribe from " + brief.name, exact: true }).isVisible()).toBe(true);
+          expect(await page.locator("body").innerText()).not.toContain("AutoGTM");
           const button = page.getByRole("button", { name: "Unsubscribe", exact: true });
           expect(await button.getAttribute("data-story")).toBe('spec/engine/index.md, "Story: Review an action before release"');
           expect(await button.getAttribute("data-quint")).toBe("unsubscribeAllowed");
@@ -878,12 +939,16 @@ module t {
           expect(await page.getByRole("heading", { name: "Unsubscribed", exact: true }).count()).toBe(0);
           await button.click();
           await page.getByRole("heading", { name: "Unsubscribed", exact: true }).waitFor({ timeout: 5000 });
+          expect(await page.getByText(brief.name + " will not send any more marketing email to the address that received this email.", { exact: true }).filter({ visible: true }).count()).toBe(1);
           expect(tables.optouts.list()).toHaveLength(route === endpoint ? 1 : 0);
         }
         await page.goto(endpoint);
         expect(await page.getByRole("heading", { name: "Unsubscribed", exact: true }).count()).toBe(1);
         expect(await page.getByRole("button", { name: "Unsubscribe", exact: true }).count()).toBe(0);
         expect(tables.optouts.list()).toHaveLength(1);
+        await page.goto(endpoint.slice(0, -1));
+        expect(await page.getByRole("main").innerText()).toBe("This link did not work\n\nTo stop these emails, reply STOP to the message you received.");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
       } finally { await browser.close(); }
     });
 

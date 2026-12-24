@@ -87,10 +87,15 @@ module t {
       { id: west.id, reservedCents: 0, budgetExposureCents: 500, measuredSpendCents: null, unmeasuredPlacements: 1 },
       { id: east.id, reservedCents: 400, budgetExposureCents: 400, measuredSpendCents: null, unmeasuredPlacements: 0 },
     ] });
-    const pending = html("pending").split('id="audiences"')[1].split("</section>")[0];
-    expect(pending).toContain('data-label="Measured spend"><div class="measure" title="Budget exposure $5.00"><b><span class="quiet" role="img" tabindex="-1" aria-label="Measured spend not reported" title="Measured spend not reported">—</span></b></div></td>');
-    expect(pending).toContain('data-label="Measured spend"><div class="measure" title="Budget exposure $4.00"><b><span class="quiet" role="img" tabindex="-1" aria-label="Measured spend not reported" title="Measured spend not reported">—</span></b></div></td>');
-    expect(pending).not.toContain('<b>$5.00</b>');
+    const audienceRows = (name: string) => {
+      const report = html(name);
+      const items = report.split('id="audiences"')[1].split("</section>")[0].split("<tr>").slice(2);
+      return { report, row: (audience: string) => items.find(item => item.includes(`<b>${audience}</b>`)) ?? "" };
+    };
+    const pending = audienceRows("pending");
+    expect(pending.row(west.audience)).toContain("Not reported, up to $5");
+    expect(pending.row(east.audience)).toContain("Not reported, up to $4");
+    expect(pending.row(west.audience)).not.toMatch(/>\$5/u);
     confirm(second.actionId);
     run("advance", { milliseconds: 10 });
     for (const [actionId, spentCents] of [[first.actionId, 280], [second.actionId, 0]]) {
@@ -101,7 +106,7 @@ module t {
     const events = [event];
     const preview = digest(outcomes(w, product, { events })).preview;
     expect(outcomes(w, product, { events, preview, reviewer })).toMatchObject({ added: 1 });
-    const third = { ...west, id: "new", campaign: "new-tour" };
+    const third = { ...west, id: "new", audience: "New venues", campaign: "new-tour" };
     expect(revise({ audiences: [east, third, west] })).toMatchObject({ committed: true });
     expect(outcomes(w, product, { events, preview, reviewer })).toMatchObject({ added: 0, replay: true });
     expect(() => outcomes(w, product, { events: [{ ...event, ...second }] })).toThrow(/attributed/u);
@@ -118,12 +123,12 @@ module t {
       totals: { acquisitions: 1, measuredSpendCents: 280, budgetExposureCents: 900 },
     });
     const before = w.store.verify();
-    const report = html("results");
-    const rows = report.split('id="audiences"')[1].split("</section>")[0].split("<tbody>")[1].split("</tr>");
-    expect(rows[0]).toMatch(/data-label="Measured spend"><div class="measure" title="Budget exposure \$4\.00">.*<b>\$0\.00<\/b><\/div><\/td>/u);
-    expect(rows[1]).toContain('data-label="Measured spend"><div class="measure" title="Budget exposure $0.00"><b><span class="quiet" role="img" tabindex="-1" aria-label="Measured spend not reported" title="Measured spend not reported">—</span></b></div></td>');
-    expect(rows[2]).toMatch(/data-label="Measured spend"><div class="measure" title="Budget exposure \$5\.00">.*<b>\$2\.80<\/b><\/div><\/td>/u);
-    expect(rows[2]).toContain('data-label="Goal"><span class="row"><span class="n on ok" role="img" tabindex="-1" aria-label="1 result" title="1 result">');
+    const { report, row } = audienceRows("results");
+    expect(row(east.audience)).toContain("$0 of up to $4");
+    expect(row(third.audience)).toContain("signup <b>0</b>");
+    expect(row(third.audience)).not.toContain("$");
+    expect(row(west.audience)).toContain("$2.80 of up to $5");
+    expect(row(west.audience)).toContain("signup <b>1</b>");
     for (const value of [event.proof, event.ref, event.fingerprint, address]) expect(report).not.toContain(value);
     expect(w.store.verify()).toEqual(before);
   });

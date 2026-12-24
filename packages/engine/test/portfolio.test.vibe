@@ -26,25 +26,26 @@ module t {
   import { vibelangRegister } from "./cli-paths.vibe";
 
   export function register(baseUrl: string) {
+    const names: Record<string, string> = { alpha: "Alpha Walks", beta: "Beta Tours", zeta: "Zeta Sounds" };
     const brief = {
-      name: "Private Studio", url: "https://studio.example/", description: "Private working description",
+      url: "https://studio.example/", description: "Private working description",
       audience: "Private research cohort", markets: ["West"], goals: ["Discuss a pilot"], channels: ["x"],
     };
 
     function seed(db: string) {
       const w = new Workspace(db);
       try {
-        for (const id of ["alpha", "beta", "zeta"]) w.create({ brief: { ...brief, id } });
+        for (const id of ["alpha", "beta", "zeta"]) w.create({ brief: { ...brief, id, name: names[id] } });
         w.run("beta", "advance", { milliseconds: 0 });
         w.run("beta", "account", { id: "private-account", channel: "x", sender: "private-sender", dailyCap: 4,
           warmupDay: 10, risk: 0, suspended: false, linkFree: false });
-        w.run("beta", "draft", { id: "private-post", channel: "x", accountId: "private-account", kind: "post",
+        w.run("beta", "draft", { id: "launch-post", channel: "x", accountId: "private-account", kind: "post",
           campaign: "private-campaign", target: "public", rights: "Original footage", review: "Private review",
           source: "https://studio.example/notes", body: "Private message body" });
         const tables = w.tables("beta");
-        const { fingerprint } = tables.actions.get("private-post");
-        w.run("beta", "approve", { id: "private-post", reviewer: "private-reviewer", fingerprint });
-        w.store.transaction(() => reserve(tables, "beta", "private-post", w.now(), fingerprint, { token: "private-flight" }));
+        const { fingerprint } = tables.actions.get("launch-post");
+        w.run("beta", "approve", { id: "launch-post", reviewer: "private-reviewer", fingerprint });
+        w.store.transaction(() => reserve(tables, "beta", "launch-post", w.now(), fingerprint, { token: "private-flight" }));
         w.run("zeta", "pause", { reason: "Private reason" });
         return { ledger: w.store.verify(), fingerprint };
       } finally { w.close(); }
@@ -75,8 +76,8 @@ module t {
       const summary: unknown = JSON.parse(stdout);
       expect(summary).toMatchObject({ simulated: true, selection: "all", counts: { products: 3, paused: 1, safety: 1, receipts: 1 },
         rows: [
-          { product: "zeta", priority: 0, next: { reason: "paused" }, pending: 1 },
-          { product: "beta", priority: 1, next: { group: "receipts" }, receipts: 1 },
+          { product: "zeta", name: "Zeta Sounds", priority: 0, next: { reason: "paused" }, pending: 1 },
+          { product: "beta", priority: 1, next: { group: "receipts", reason: "in-flight", subject: "launch-post", summary: "Wait for launch-post to finish. It is being delivered now." }, receipts: 1 },
           { product: "alpha", safety: 0, receipts: 0, outreach: { measuredResponseBps: null, delivered: 0 } },
         ] });
       expect(statSync(file).mode & 0o077).toBe(0);
@@ -87,7 +88,7 @@ module t {
       }
       for (const product of ["alpha", "beta", "zeta"]) {
         const dashboard = readFileSync(join(dir, product + ".html"), "utf8");
-        expect(html).toContain(`<a href="${product}.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">${product}</a>`);
+        expect(html).toContain(`<a href="${product}.html" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">${names[product]}</a>`);
         expect(dashboard).toContain('<a class="brand" href="summary.html"');
       }
       expect(JSON.parse(stdout)).toMatchObject({ dashboards: ["zeta", "beta", "alpha"].map(product => join(dir, product + ".html")) });
@@ -96,8 +97,8 @@ module t {
       const selected = await run('{"products":["alpha"]}', "--out", scoped);
       expect(JSON.parse(selected.stdout)).toMatchObject({ selection: "selected", counts: { products: 1, receipts: 0, safety: 0 } });
       expect(selected.stdout).not.toMatch(/beta|zeta/u);
-      expect(readFileSync(scoped, "utf8")).toContain('aria-label="Selected products"');
-      expect(html).not.toContain('aria-label="Selected products"');
+      expect(readFileSync(scoped, "utf8")).toContain("<span>Selected products</span>");
+      expect(html).not.toContain("Selected products");
       await expect(run("--out", file)).rejects.toMatchObject({ code: 1 });
       expect(readFileSync(file, "utf8")).toEqual(html);
       const replay = new Workspace(db);
@@ -106,20 +107,27 @@ module t {
         replay.run("alpha", "lockdown", { reason: "Do not release anything", reviewer: "operator" });
         const locked = portfolio(replay);
         expect(locked.rows.map(row => row.product)).toEqual(["alpha", "beta", "zeta"]);
-        expect(locked.rows.every(row => row.locked && row.paused && row.next?.group === "safety")).toBe(true);
+        expect(locked.rows.every(row => row.locked && row.paused && row.priority === 0)).toBe(true);
+        expect(locked.rows.map(row => row.next?.reason)).toEqual([undefined, "in-flight", "paused"]);
         expect(locked.counts).toEqual({ products: 3, paused: 3, safety: 3, receipts: 1 });
         const browser = await chromium.launch({ headless: true });
         try {
           const page = await browser.newPage({ offline: true });
           await page.setContent(renderPortfolio(locked));
-          const rows = page.getByRole("list", { name: "Review queue" }).locator(":scope > li");
-          expect(await rows.count()).toBe(3);
-          for (const row of await rows.all()) {
-            const state = row.getByRole("img", { name: "Frozen", exact: true });
-            expect(await state.isVisible()).toBe(true);
-            expect(await state.getAttribute("data-quint")).toBe("operational");
-            expect(await row.getByRole("img", { name: /^Safety: /u }).getAttribute("title")).toContain("Workspace locked");
-          }
+          expect(await page.getByRole("heading", { level: 1, name: "2 of 3 products need you", exact: true }).isVisible()).toBe(true);
+          expect(await page.getByRole("list").count()).toBe(2);
+          const rows = page.getByRole("list", { name: "Needs you", exact: true }).locator(":scope > li");
+          expect(await rows.count()).toBe(2);
+          const idle = page.getByRole("list", { name: "Up next", exact: true }).locator(":scope > li");
+          expect(await idle.locator("b").allInnerTexts()).toEqual([locked.rows[0]?.name]);
+          const alert = page.locator(".alert.bad");
+          expect(await alert.allInnerTexts()).toEqual(["This workspace is frozen. Nothing will send until you lift the freeze."]);
+          expect(await alert.getAttribute("data-quint")).toBe("operational");
+          expect(await page.getByText(/frozen/iu).count()).toBe(1);
+          expect(await rows.locator(".state").allInnerTexts()).toEqual(["Sending", "Paused"]);
+          expect(await rows.locator("p:not(.quiet)").allInnerTexts()).toEqual(["Wait for launch-post to finish. It is being delivered now.",
+            "This product is paused. Find out why before assigning or releasing work."]);
+          expect(await rows.getByText(/more checks? after this/u).count()).toBe(0);
         } finally { await browser.close(); }
       } finally { replay.close(); }
     }, 60_000);
@@ -186,8 +194,8 @@ module t {
       for (const [name, html] of pages) expect(readFileSync(file(name), "utf8")).toBe(html);
       const html = readFileSync(file("index.html"), "utf8");
       const links = [...html.matchAll(/<a href="([^"#][^"]*)"[^>]*>([^<]*)<\/a>/gu)].map(([, href, name]) => [name, href]);
-      expect(links).toEqual([["field-notes", "campaign.html"], ["paper-trail", "roles.html"]]);
-      expect(readFileSync(file("campaign.html"), "utf8")).toContain(`<h1>${sample.dashboard.product}</h1>`);
+      expect(links).toEqual([["Field Notes", "campaign.html"], ["Paper Trail", "roles.html"]]);
+      expect(readFileSync(file("campaign.html"), "utf8")).toContain(`<h1 id="title">${sample.dashboard.product}</h1>`);
       expect(sample.portfolio.rows.map(row => row.priority)).toEqual([...sample.portfolio.rows.map(row => row.priority)].sort((a, b) => a - b));
       // spec/app/index.md, "Story: Browse the workspace"
       const browser = await chromium.launch({ headless: true });
@@ -195,10 +203,10 @@ module t {
         const page = await browser.newPage({ serviceWorkers: "block", offline: true });
         await page.goto(pathToFileURL(file("index.html")).href);
         for (const [name, target, heading] of [
-          ["field-notes", "campaign.html", "Field Notes"], ["Growth", "growth.html", "Growth checkpoints"],
-          ["Research", "research.html", "Research"], ["Buyers", "buyers.html", "Buyers"], ["Drafts", "drafts.html", "Drafts"],
-          ["Dashboard", "campaign.html", "Field Notes"], ["AutoGTM", "index.html", "Workspace overview"],
-          ["paper-trail", "roles.html", "Roles"], ["AutoGTM", "index.html", "Workspace overview"],
+          ["Field Notes", "campaign.html", "Field Notes"], ["Growth", "growth.html", "What changed since Dec 6"],
+          ["Research", "research.html", "Research"], ["Buyers", "buyers.html", "Buyers"], ["Audience", "drafts.html", "Campaign audience"],
+          ["Dashboard", "campaign.html", "Field Notes"], ["AutoGTM", "index.html", "3 of 5 products need you"],
+          ["Paper Trail", "roles.html", "Roles"], ["AutoGTM", "index.html", "3 of 5 products need you"],
         ] as const) {
           const action = target === "index.html" ? "home" : "open";
           const link = page.getByRole("link", { name, exact: true }).and(page.locator(
@@ -240,62 +248,64 @@ module t {
             `[data-story='spec/engine/index.md, "Story: Coordinate parallel agents"'][data-quint="portfolioPriority"]`));
           expect(await main.isVisible()).toBe(true);
           expect(await page.locator("section#queue").count()).toBe(1);
-          expect(await page.getByRole("link", { name: "Back to top", exact: true }).getAttribute("href")).toBe("#top");
-          expect(await main.getByRole("img", { name: "Simulation", exact: true }).isVisible()).toBe(true);
-          const queue = main.getByRole("list", { name: "Review queue" }).locator(":scope > li");
-          expect(await queue.count()).toBe(proto ? 5 : 3);
+          expect(await main.getByRole("heading", { level: 1, name: proto ? "3 of 5 products need you" : "2 of 3 products need you", exact: true }).isVisible()).toBe(true);
+          expect(await main.getByText("Simulation", { exact: true }).isVisible()).toBe(true);
+          expect(await main.locator("[role=img], [title]").count()).toBe(0);
+          const urgent = main.getByRole("list", { name: "Needs you", exact: true }).locator(":scope > li");
+          const next = main.getByRole("region", { name: "Up next", exact: true }).getByRole("list", { name: "Up next", exact: true }).locator(":scope > li");
+          expect([await urgent.count(), await next.count()]).toEqual(proto ? [3, 2] : [2, 1]);
+          const queue = main.locator(".queue > li");
+          expect(await queue.locator(":scope > b").allTextContents()).toEqual(proto
+            ? ["Field Notes", "Summit Compute", "Fieldwork Seed", "Paper Trail", "Civic Lab"] : ["Zeta Sounds", "Beta Tours", "Alpha Walks"]);
           const first = queue.first();
-          expect(await first.innerText()).toContain(proto ? "field-notes" : "zeta");
-          expect(await queue.getByRole("link").count()).toBe(proto ? 2 : 3);
-          const link = first.getByRole("link", { name: proto ? "field-notes" : "zeta", exact: true });
+          expect(await queue.locator("a").count()).toBe(proto ? 2 : 3);
+          const link = first.getByRole("link", { name: proto ? "Field Notes" : "Zeta Sounds", exact: true });
           expect(await link.getAttribute("href")).toBe(proto ? "campaign.html" : "zeta.html");
           expect(await link.getAttribute("data-story")).toBe('spec/app/index.md, "Story: Browse the workspace"');
           expect(await link.getAttribute("data-quint")).toBe("open");
-          const state = first.getByRole("img", { name: proto ? "Active" : "Paused", exact: true });
+          const stopped = queue.nth(proto ? 1 : 0), receipts = queue.nth(proto ? 2 : 1);
+          const state = stopped.getByText("Paused", { exact: true });
           expect(await state.isVisible()).toBe(true);
-          expect(await state.getAttribute("title")).toBe(proto ? "Active" : "Paused");
           expect(await state.getAttribute("data-story")).toBe('spec/engine/index.md, "Story: Freeze and isolate products"');
           expect(await state.getAttribute("data-quint")).toBe("operational");
-          const lanes = [["Sends from", "Freeze and isolate products", "mayOwn"], ["Pipeline", "Advance an opportunity", "pipelineHistory"],
-            ["Outreach", "Attribute replies and honor opt-outs", "humanReply"], ["Spend & revenue", "Buy and reconcile paid placements", "capCharge"]];
-          expect(await first.getByRole("group").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")))).toEqual(lanes.map(([name]) => name));
-          for (const [lane, story, action] of lanes) {
-            const groups = main.getByRole("group", { name: lane, exact: true });
-            expect(await groups.count()).toBe(proto ? 5 : 3);
-            expect(await groups.evaluateAll(nodes => [...new Set(nodes.map(node => node.getAttribute("data-story") + " " + node.getAttribute("data-quint")))]))
-              .toEqual([`spec/engine/index.md, "Story: ${story}" ${action}`]);
-          }
-          expect(await first.getByRole("img", { name: "1 safety check", exact: true }).isVisible()).toBe(true);
-          expect(await first.getByRole("img", { name: /^Safety: /u }).getAttribute("title")).toBe(proto
-            ? "An experiment exceeded its guardrail. Keep it stopped and review the original breach in the private experiment report."
-            : "Product paused. Review the pause before assigning or releasing work.");
+          expect(await queue.locator('[data-quint="operational"]').count()).toBe(1);
+          expect(await stopped.getByText("This product is paused. Find out why before assigning or releasing work.", { exact: true }).isVisible()).toBe(true);
           if (proto) {
-            const frozen = queue.nth(1);
-            expect(await frozen.innerText()).toContain("summit-compute");
-            expect(await frozen.getByRole("link").count()).toBe(0);
-            const held = frozen.getByRole("img", { name: "Frozen", exact: true });
-            expect(await held.getAttribute("data-quint")).toBe("operational");
-            expect(await frozen.getByRole("img", { name: /^Safety: /u }).getAttribute("title"))
-              .toBe("Workspace locked. Check the operator's freeze and keep all outbound work paused.");
+            expect(await stopped.getByRole("link").count()).toBe(0);
+            expect(await first.getByText("Safety check", { exact: true }).isVisible()).toBe(true);
+            expect(await first.getByText("Stop the test on Independent markets. Too many opt-outs in the variant group.", { exact: true }).isVisible()).toBe(true);
+            expect(await first.getByText("2 more checks after this", { exact: true }).isVisible()).toBe(true);
           }
-          const receipts = queue.nth(proto ? 2 : 1);
-          expect(await receipts.innerText()).toContain(proto ? "fieldwork-seed" : "beta");
-          expect(await receipts.getByRole("img", { name: "1 receipt", exact: true }).isVisible()).toBe(true);
-          expect(await receipts.getByRole("img", { name: /^Receipts: /u }).getAttribute("title")).toMatch(/receipt/iu);
-          expect(await receipts.getByRole("img", { name: "Active", exact: true }).getAttribute("data-quint")).toBe("operational");
-          const [held, clear] = proto ? ["2", "3 clear"] : ["1", "2 clear"];
-          expect(await main.getByRole("region", { name: "Receipts", exact: true }).getByText(held, { exact: true }).isVisible()).toBe(true);
-          expect(await main.getByRole("region", { name: "Safety", exact: true }).getByRole("img", { name: held + " with safety checks · " + clear, exact: true }).isVisible()).toBe(true);
-          expect(await main.getByRole("region", { name: "Receipts", exact: true }).getByRole("img", { name: held + " with pending receipts · " + clear, exact: true }).isVisible()).toBe(true);
-          const senders = main.getByRole("group", { name: "Sends from", exact: true });
-          if (proto) expect(await senders.first().innerText()).toBe("studio@field-notes.example");
-          expect(await senders.getByRole("img", { name: "No email sender", exact: true }).first().isVisible()).toBe(true);
-          const pipeline = main.getByRole("group", { name: "Pipeline", exact: true });
-          expect(await pipeline.getByRole("img", { name: "No opportunities", exact: true }).first().isVisible()).toBe(true);
-          if (proto) expect(await pipeline.getByRole("img", { name: "4 open · 1 achieved · 2 lost", exact: true }).isVisible()).toBe(true);
-          expect(await main.getByRole("group", { name: "Outreach", exact: true }).getByRole("img", { name: "0 recipients", exact: true }).first().getAttribute("class")).toBe("n zero");
-          expect(await main.getByRole("group", { name: "Outreach" }).getByRole("img", { name: /^(No recipients|Pending review|Unknown)$/u }).first().isVisible()).toBe(true);
-          if (proto) expect(await first.getByRole("group", { name: "Spend & revenue" }).getByRole("img", { name: "Revenue $14,600.00", exact: true }).isVisible()).toBe(true);
+          expect(await receipts.getByText(proto ? "Check a send" : "Sending", { exact: true }).isVisible()).toBe(true);
+          expect(await receipts.locator("p").first().innerText()).toBe(proto
+            ? "Check whether seed-note-12 already went out. Never send it twice." : "Wait for launch-post to finish. It is being delivered now.");
+          expect(await next.locator(".state:visible").count()).toBe(0);
+          expect(await main.getByText("Check the next task and what it needs before you assign it.").count()).toBe(0);
+          expect(await next.locator("p").allInnerTexts()).toEqual(proto
+            ? ["Check the last event and its follow-up date before you apply or ask for an introduction.", "No results yet. No email sender."] : []);
+          const folds = queue.locator("details.fold");
+          expect(await folds.count()).toBe(proto ? 4 : 3);
+          expect(await folds.locator("dl:visible").count()).toBe(0);
+          expect(await folds.locator("summary").allTextContents()).toEqual(proto ? ["1,248 reached, 86 positive, $14,600 revenue",
+            "40 reached, 2 positive, $36,000 revenue", "24 reached, 3 positive, $250,000 committed, $100,000 funded",
+            "6 reached, 1 positive"] : ["No results yet", "No results yet", "No results yet"]);
+          for (const summary of await folds.locator("summary").all()) await summary.click();
+          for (const [name, story, action, total] of [["Sends from", "Freeze and isolate products", "mayOwn", proto ? 4 : 3],
+            ["Opportunities", "Advance an opportunity", "pipelineHistory", proto ? 4 : 0], ["Replied", "Attribute replies and honor opt-outs", "humanReply", proto ? 4 : 0],
+            ["Spent", "Buy and reconcile paid placements", "capCharge", proto ? 1 : 3]] as const) {
+            const lines = folds.locator(`[data-story='spec/engine/index.md, "Story: ${story}"'][data-quint="${action}"]`);
+            expect(await lines.locator("dt").allTextContents()).toEqual(Array.from({ length: total }, () => name));
+          }
+          const figures = (row: typeof first) => row.locator("dl > div").evaluateAll(nodes => nodes.map(node => [...node.children].map(part => part.textContent)));
+          if (proto) {
+            expect(await figures(first)).toEqual([["Sends from", "studio@field-notes.example"],
+              ["Replied", "234, 18.75% response rate"], ["Opportunities", "3 open"], ["Spent", "$842.50 of up to $1,020"]]);
+            expect(await figures(receipts)).toEqual([["Sends from", "founders@fieldwork.example"],
+              ["Replied", "5, 1 unclear, response rate in review"], ["Opportunities", "4 open, 1 met the goal, 2 lost, 1 with incomplete history"]]);
+            const sender = queue.last().locator(`[data-story='spec/engine/index.md, "Story: Freeze and isolate products"'][data-quint="mayOwn"]`);
+            expect(await sender.innerText()).toBe("No email sender.");
+          } else expect(await figures(queue.last())).toEqual([["Sends from", "No email sender"], ["Spent", "Not reported"]]);
+          expect(await folds.locator("dl:visible").count()).toBe(proto ? 4 : 3);
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
           expect(errors).toEqual([]);
           await page.close();

@@ -24,8 +24,27 @@ module impl {
   const answers = new Map<BrowserScenario, string>([["positive", "reply"], ["negative", "reply"], ["stop", "stop"], ["bounce", "bounce"]]);
   const passed = S.decodeUnknownSync(S.Struct({ events: S.Array(S.Struct({ type: S.String, account: S.String })) }));
 
+  const asides = new Map<BrowserScenario, string>([
+    ["positive", "I am interested. Can we set up a short call next week?"],
+    ["negative", "No thanks, we are not interested. Please close this out."],
+    ["stop", "STOP. Please unsubscribe me and do not contact me again."],
+    ["bounce", "Delivery failed. 550 5.1.1 Recipient address rejected."],
+  ]);
+  const pitched = new Map([
+    ["vc", "Yes, this fits our thesis. Could you share the deck and meet next week?"],
+    ["press", "Yes, I cover this beat. Could you share the original data and a spokesperson?"],
+  ]);
+  const answerable = ["message", "post", "reply", "comment", "submit"];
+
+  function aside({ scenario, channel, kind }: BrowserAction) {
+    if (!scenario || !answerable.includes(kind)) return;
+    if (scenario !== "positive") return asides.get(scenario);
+    return pitched.get(channel) ?? (kind === "post" ? "Sounds interesting. Can you show a practical example for a small team?" : asides.get(scenario));
+  }
+
   function scripted({ scenario, channel, kind, target }: BrowserAction): BrowserScenario | undefined {
     if (!scenario || !answers.has(scenario)) return scenario;
+    if (scenario === "positive" && pitched.has(channel)) return "silent";
     const lane = laneOf(channel);
     const reached = lane === "email" ? kind === "reply" || (kind === "message" && /^[^\s@]+@[^\s@]+$/.test(target.trim())) :
       lane && ["message", "reply", "comment"].includes(kind) && scenario !== "bounce";
@@ -247,9 +266,29 @@ module impl {
           if (events.some(row => row.type === type && row.account === account)) return;
         }
       }
+      const inboxes = new Map<string, BrowserReply[]>();
+      const stopped = new Set<string>();
+      function answerAside(action: BrowserAction, scope: string, contact: string, receipt = "") {
+        const body = aside(action);
+        if (!body) return;
+        inboxes.set(scope, [...(inboxes.get(scope) ?? []), { id: "reply-" + receipt, actionId: action.id, from: action.target, body }]);
+        if (action.scenario === "stop" || action.scenario === "bounce") stopped.add(contact);
+      }
+      async function lookup(input: BrowserAction): Promise<BrowserOutcome> {
+        const action = { ...input };
+        const error = validateAction(action);
+        if (error) return refusal(error);
+        const scope = digest([action.productId, action.accountId]);
+        const query = new URLSearchParams({ scope, key: digest([scope, action.id]), hash: actionDigest(action) });
+        return onPage(async page => {
+          await page.goto(origin + "/receipt?" + query.toString());
+          return readOutcome(page, action);
+        });
+      }
       return {
         origin,
         close,
+        lookup,
         async run(input: BrowserAction): Promise<BrowserOutcome> {
           const action = { ...input };
           const error = validateAction(action);
@@ -257,30 +296,26 @@ module impl {
           if (error || !fields) return refusal(error ?? "Unknown action");
           const scope = digest([action.productId, action.accountId]);
           const url = `${origin}/action/${action.channel}/${action.kind}?scope=${scope}${action.scenario === "takeover" ? "&challenge=1" : ""}`;
+          const contact = digest([scope, action.channel, action.target.trim().toLowerCase()]);
+          if (stopped.has(contact) && ["message", "reply"].includes(action.kind) && (await lookup(action)).state === "uncertain") {
+            return refusal("Recipient unsubscribed");
+          }
           const result = await onPage(page => submit(page, url, scope, action, fields, control));
-          if (result.state === "confirmed" && !result.replayed) await awaitAnswer(action);
+          if (result.state === "confirmed" && !result.replayed) {
+            if (scripted(action) === action.scenario) await awaitAnswer(action);
+            else answerAside(action, scope, contact, result.receipt);
+          }
           if (result.state === "confirmed" && action.kind === "generate" && (action.channel === "image" || action.channel === "video")) {
             result.artifact = await drawCreative(browser, action.channel, action.body);
           }
           return result;
-        },
-        async lookup(input: BrowserAction): Promise<BrowserOutcome> {
-          const action = { ...input };
-          const error = validateAction(action);
-          if (error) return refusal(error);
-          const scope = digest([action.productId, action.accountId]);
-          const query = new URLSearchParams({ scope, key: digest([scope, action.id]), hash: actionDigest(action) });
-          return onPage(async page => {
-            await page.goto(origin + "/receipt?" + query.toString());
-            return readOutcome(page, action);
-          });
         },
         async inbox(productId: string, accountId: string): Promise<BrowserReply[]> {
           return onPage(async page => {
             const response = await page.goto(`${origin}/inbox?scope=${digest([productId, accountId])}`);
             const inbox = page.getByRole("region", { name: "Responses", exact: true });
             if (!response?.ok() || await inbox.count() !== 1) throw new Error("Unable to verify inbox");
-            return inbox.getByRole("article").evaluateAll(rows => rows.map(row => {
+            const received = await inbox.getByRole("article").evaluateAll(rows => rows.map(row => {
               const id = row.getAttribute("data-id");
               const actionId = row.getAttribute("data-action");
               const from = row.querySelector("h2")?.textContent;
@@ -288,6 +323,7 @@ module impl {
               if (!id || !actionId || !body || !from) throw new Error("Malformed reply");
               return { id, actionId, from, body };
             }));
+            return [...received, ...(inboxes.get(digest([productId, accountId])) ?? [])];
           });
         },
         async setAccount(productId: string, accountId: string, channel: string, status: AccountState) {

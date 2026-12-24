@@ -2,7 +2,7 @@
 module t {
   import { execFile, spawnSync } from "node:child_process";
   import { randomUUID } from "node:crypto";
-  import { appendFileSync, copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+  import { appendFileSync, copyFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { dirname, isAbsolute, join } from "node:path";
   import { fileURLToPath, pathToFileURL } from "node:url";
@@ -268,7 +268,7 @@ module t {
         "apollo", "blooio", "boards", "booking", "community", "discord", "discovery", "discovery-pages", "engagement", "enrichment", "google", "google-dns", "instantly", "mail", "mail-server", "marketing", "microsoft-graph", "outreach", "page-reels", "pinterest", "professional", "reddit", "smartlead", "social", "telegram", "thenetwork", "threads", "verifier", "websites", "world",
       ]);
       expect(existsSync(join(install, "emulators/thenetwork/services/gmail-web.ts"))).toBe(true);
-      expect(existsSync(join(install, "emulators/platform"))).toBe(false);
+      expect(readdirSync(join(install, "emulators/platform")).sort()).toEqual(["graphql-language.host.ts", "graphql-language.vibe"]);
       appendFileSync(join(install, "emulators/gtm/web/lab.css"), "\n");
       refused();
     });

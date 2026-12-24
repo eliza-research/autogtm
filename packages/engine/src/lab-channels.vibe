@@ -25,7 +25,7 @@ module impl {
   import { publishThreads, threadsExample, threadsPublication } from "./threads.vibe";
 
   type Local = { origin: string };
-  type Mailbox = Pick<Awaited<ReturnType<typeof startMailEmulator>>, "messages" | "seedReply">;
+  type Mailbox = Pick<Awaited<ReturnType<typeof startMailEmulator>>, "messages" | "seedReply" | "market">;
   export const pinAlt = "Daybreak, Field Notes. Hear the city wake up. A neighborhood sound walk.";
   const previewFrom = S.decodeUnknownSync(S.Struct({ preview: S.NonEmptyString }));
 
@@ -62,6 +62,7 @@ module impl {
         return { state: "draft", receipt: saved.draftId, text: "Unsent Gmail draft" };
       }
       requireThat(packet.kind === "send", "Expected a reviewed test email");
+      mailbox.market.force(packet.target, "silent", "email");
       const result = await sendMail(workspace, product, { ...approval, intent: "rehearse", expectedOperational: true, consent: preview }, service);
       requireThat("state" in result && result.state === "Confirmed" && result.simulated && !result.sent && result.receipt,
         "No verified synthetic Sent copy");

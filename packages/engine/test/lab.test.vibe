@@ -1415,6 +1415,10 @@ module t {
 
     test.each(conversationSites)("keeps %s conversations consistent with reviewed posts, the inbox and suppression", { timeout: 120000 },
       async (id, entry, people, mail, feed) => {
+        const cleared = await fetch(lab.endpoints.world + "/__control/reset", {
+          method: "POST", headers: { "content-type": "application/json" }, body: "{}", redirect: "error",
+        });
+        expect(cleared.status).toBe(200);
         await visit(async page => {
           await enter(page, id);
           await follow(page, entry);

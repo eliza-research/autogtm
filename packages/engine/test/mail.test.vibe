@@ -751,7 +751,7 @@ module t {
     expect(service.calls.filter(call => call.includes("/messages/"))).toEqual([]);
     expect(mailReviews(workspace, product)).toEqual([]);
     const item = incoming(thread, "swap", "STOP", { Cc: foreign });
-    service.messages.push({ ...item, threadId: "foreignThread" }, item);
+    service.messages.push(item, { ...item, threadId: "foreignThread" });
     expect(await poll()).toEqual({ replies: [], review: ["swap"] });
     expect(mailReviews(workspace, product).map(row => row.reason)).toEqual(["unreadable"]);
     expect(tables.suppressed.list()).toEqual([]);
@@ -925,7 +925,7 @@ module t {
     html.payload.mimeType = "text/html";
     const broken = incoming(thread, "broken", "Yes");
     broken.payload.body = { data: "!!!" };
-    service.messages.push({ ...other, threadId: "foreign" }, other, html, broken, incoming(thread, "real", "Please stop contacting me."));
+    service.messages.push(other, { ...other, threadId: "foreign" }, html, broken, incoming(thread, "real", "Please stop contacting me."));
     const result = await record();
     expect(result.review).toEqual(["swapped", "html", "broken"]);
     expect(tables.replies.list()).toMatchObject([{ type: "stop", human: true }]);

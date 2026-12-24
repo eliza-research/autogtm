@@ -98,7 +98,7 @@
       ],
       "status": "verified",
       "contractHash": "48eb41f61a06de5a717f9f5ce72fc9bf6fb25b600322b083c2688b684d35407b",
-      "verifiedAt": "2026-12-24T07:10:04.500Z",
+      "verifiedAt": "2026-12-24T07:42:29.292Z",
       "verifiedEndpoints": [
         "GET /posting-api/job-board/example"
       ],
@@ -207,8 +207,14 @@
         "packages/engine/src/social.vibe",
         "packages/engine/src/mp4.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "68cea697010cc01e343f09b91c80d668e05a926ff12f70a0247745d782f92d03",
+      "verifiedAt": "2026-12-24T07:42:41.228Z",
+      "verifiedEndpoints": [
+        "GET /xrpc/app.bsky.actor.getProfile",
+        "GET /xrpc/app.bsky.feed.getPosts"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/bsky",
       "notes": "Rehearse bluesky via marketing at /action/{channel}/{kind}. Only public profile and post GET structures are covered. No signed-in session, browser interaction, posting or delivery is verified. Use social for API simulations."
     },
     {
@@ -522,7 +528,7 @@
       ],
       "status": "verified",
       "contractHash": "48eb41f61a06de5a717f9f5ce72fc9bf6fb25b600322b083c2688b684d35407b",
-      "verifiedAt": "2026-12-24T07:09:56.122Z",
+      "verifiedAt": "2026-12-24T07:42:27.374Z",
       "verifiedEndpoints": [
         "GET /v1/boards/open/jobs"
       ],
@@ -541,8 +547,13 @@
         "packages/engine/src/openings.vibe",
         "packages/engine/src/applications.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "eaa0cbc626f64f94609c4c67a1dee7a21f784362c72c951bb6d650c9cd2c1fcc",
+      "verifiedAt": "2026-12-24T07:42:35.219Z",
+      "verifiedEndpoints": [
+        "GET /himalayas/jobs/api"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/himalayas",
       "notes": "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."
     },
     {
@@ -631,8 +642,13 @@
         "packages/engine/src/openings.vibe",
         "packages/engine/src/applications.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "eaa0cbc626f64f94609c4c67a1dee7a21f784362c72c951bb6d650c9cd2c1fcc",
+      "verifiedAt": "2026-12-24T07:42:36.364Z",
+      "verifiedEndpoints": [
+        "GET /jobicy/api/jobs"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/jobicy",
       "notes": "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."
     },
     {
@@ -766,7 +782,7 @@
       ],
       "status": "verified",
       "contractHash": "48eb41f61a06de5a717f9f5ce72fc9bf6fb25b600322b083c2688b684d35407b",
-      "verifiedAt": "2026-12-24T07:09:59.778Z",
+      "verifiedAt": "2026-12-24T07:42:28.180Z",
       "verifiedEndpoints": [
         "GET /v0/postings/example"
       ],
@@ -901,8 +917,14 @@
         "packages/engine/src/social.vibe",
         "packages/engine/src/mp4.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "5d509637bfd7323746ebd83a0289e3cebde117ca56facd5924b14617d2406ec7",
+      "verifiedAt": "2026-12-24T07:42:44.242Z",
+      "verifiedEndpoints": [
+        "GET /api/v1/accounts/104",
+        "GET /api/v1/statuses/9000000000000001"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/mastodon",
       "notes": "Only public profile and post GET structures are covered. No signed-in session, browser interaction, posting or delivery is verified. Use social for API simulations."
     },
     {
@@ -1126,8 +1148,13 @@
         "packages/engine/src/openings.vibe",
         "packages/engine/src/applications.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "eaa0cbc626f64f94609c4c67a1dee7a21f784362c72c951bb6d650c9cd2c1fcc",
+      "verifiedAt": "2026-12-24T07:42:32.488Z",
+      "verifiedEndpoints": [
+        "GET /remoteok/api"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/remoteok",
       "notes": "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."
     },
     {
@@ -1142,8 +1169,13 @@
         "packages/engine/src/openings.vibe",
         "packages/engine/src/applications.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "eaa0cbc626f64f94609c4c67a1dee7a21f784362c72c951bb6d650c9cd2c1fcc",
+      "verifiedAt": "2026-12-24T07:42:34.135Z",
+      "verifiedEndpoints": [
+        "GET /remotive/api/remote-jobs"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/remotive",
       "notes": "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."
     },
     {
@@ -1175,8 +1207,13 @@
         "packages/engine/src/openings.vibe",
         "packages/engine/src/applications.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "eaa0cbc626f64f94609c4c67a1dee7a21f784362c72c951bb6d650c9cd2c1fcc",
+      "verifiedAt": "2026-12-24T07:42:30.079Z",
+      "verifiedEndpoints": [
+        "GET /smartrecruiters/v1/companies/examplestudio/postings"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/smartrecruiters",
       "notes": "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."
     },
     {
@@ -1369,8 +1406,13 @@
         "packages/engine/src/openings.vibe",
         "packages/engine/src/applications.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "eaa0cbc626f64f94609c4c67a1dee7a21f784362c72c951bb6d650c9cd2c1fcc",
+      "verifiedAt": "2026-12-24T07:42:38.366Z",
+      "verifiedEndpoints": [
+        "GET /weworkremotely/categories/remote-design-jobs.rss"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/weworkremotely",
       "notes": "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."
     },
     {
@@ -1402,8 +1444,13 @@
         "packages/engine/src/openings.vibe",
         "packages/engine/src/applications.vibe"
       ],
-      "status": "unverified",
+      "status": "verified",
       "contractHash": "eaa0cbc626f64f94609c4c67a1dee7a21f784362c72c951bb6d650c9cd2c1fcc",
+      "verifiedAt": "2026-12-24T07:42:30.993Z",
+      "verifiedEndpoints": [
+        "GET /workable/api/v1/widget/accounts/exampleworks"
+      ],
+      "capturesDir": "packages/emulators/.shared/emulators/gtm/fixtures/captures/workable",
       "notes": "One anonymous first-page GET only. See provider-review.json for source, fields and limits. No coverage of applications or further pages."
     },
     {

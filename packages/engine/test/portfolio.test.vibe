@@ -19,7 +19,7 @@ module t {
   import { expect, onTestFinished, test, vi } from "vitest";
   import { reserve } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
-  import { nextCheck, portfolio, renderPortfolio } from "../src/portfolio.vibe";
+  import { portfolio, renderPortfolio } from "../src/portfolio.vibe";
   import * as sample from "../src/demo-workspace.vibe";
   import { appFile, demoPages, prototypeFile } from "../src/demo-pages.vibe";
   import { ledgerIn } from "../src/project.vibe";
@@ -108,11 +108,6 @@ module t {
         expect(calm.rows[0]?.pending).toBeGreaterThan(0);
         expect(renderPortfolio(calm)).toContain(">Nothing urgent now</h1>");
         expect(renderPortfolio({ ...calm, rows: calm.rows.map(row => ({ ...row, pending: 0, next: null })) })).toContain(">Nothing needs you now</h1>");
-        for (const [group, reason] of [["contacts", "reply"], ["pipeline", "opening-ForOwner"], ["pipeline", "opening-NeedsAnswers"],
-          ["pipeline", "opening-Uncertain"], ["pipeline", "opening-Blocked"]] as const) {
-          const asking = { ...calm, rows: calm.rows.map(row => ({ ...row, next: nextCheck({ group, reason, summary: "Read it first." }, "") })) };
-          expect(renderPortfolio(asking), reason).toContain(">1 product needs you</h1>");
-        }
         replay.run("alpha", "lockdown", { reason: "Do not release anything", reviewer: "operator" });
         const locked = portfolio(replay);
         expect(locked.rows.map(row => row.product)).toEqual(["alpha", "beta", "zeta"]);

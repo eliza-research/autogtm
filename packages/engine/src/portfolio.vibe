@@ -39,20 +39,21 @@ function reading(w: Workspace, key: string, at: number) {
   const tables = w.tables(key);
   const { brief } = tables.products.get(key);
   const { totals, tasks } = snapshot(tables, key, at, w.simulated);
-  const { groups, total, paused, locked, items } = agenda(w, key, { limit: 2 });
+  const { groups, total, paused, locked, items, waiting } = agenda(w, key, { limit: 2 });
   const { open, achieved, lost, incompleteHistory } = pipeline(w, key);
   const { measuredSpendCents, budgetExposureCents, revenueCents, committedCents, fundedCents,
     delivered, replies, measuredResponseBps, positive, ambiguousReplies, unmeasuredPlacements } = totals;
   const safety = groups.safety ?? 0, receipts = groups.receipts ?? 0;
   const [first] = items;
-  const check = items.find(row => row.reason !== "lockdown");
+  const top = items.find(row => row.reason !== "lockdown");
+  const check = top && top.priority <= 2 ? top : waiting ?? top;
   const next = check ? step(w, key, check) : null;
   // spec/engine/index.md, "Each product's Gmail runs in its own signed-in browser profile"
   const senders = tables.accounts.list().filter(row => row.channel === "email")
     .map(row => ({ account: row.id, address: row.sender, browser: !!row.browser, held: row.suspended || row.takeover }));
   return {
     product: key, name: brief.name, motion: brief.target ? "custom" : brief.motion ?? "product", paused, locked,
-    priority: portfolioPriority(safety, receipts, first?.priority ?? 9), pending: total, safety, receipts, next,
+    priority: portfolioPriority(safety, receipts, first?.priority ?? 9), pending: total, waiting: waiting !== null, safety, receipts, next,
     senders,
     tasks: { ready: tasks.filter(row => row.status === "ready").length, total: tasks.length },
     pipeline: { open, achieved, lost, incompleteHistory },
@@ -106,9 +107,8 @@ function condition(row: Row) {
 }
 
 // spec/engine/index.md, "See which products need attention in a workspace"
-const waits = new Set(["reply", "opening-ForOwner", "opening-NeedsAnswers", "opening-Uncertain", "opening-Blocked"]);
 const needed = (row: Row) => row.locked ? checks(row) + row.receipts > 0 || row.next?.group === "safety"
-  : row.priority <= 2 || !!row.next && waits.has(row.next.reason);
+  : row.priority <= 2 || row.waiting;
 
 function replied({ replies, ambiguousReplies, measuredResponseBps }: Row["outreach"]) {
   return listed([count(replies), ambiguousReplies ? count(ambiguousReplies) + " unclear" : "", measuredResponseBps === null

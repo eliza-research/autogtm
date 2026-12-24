@@ -114,6 +114,7 @@ module t {
     "Over 40 apps supervised.", "Clients had apps reviewed.", "Sites repaired.", "Sites customized.", "Logos drawn for cafes.", "Last year negotiated dashboards for clients.",
     "I have often repaired checkouts.", "Hi, installed similar checkouts before.", "We carefully and quickly upgraded sites.",
     "Customized checkout flows for startups.", "Installed and configured home networks for small offices.", "Our designers repaired broken checkouts for local shops.",
+    "Our contractors repaired carts.", "Our two senior designers fixed broken checkouts.", "Our team of designers repaired broken checkouts.",
     "Coordinated product launches for startups.", "My team has often restored lost databases.", "Printed wedding invitations for local couples.",
   ];
   const offers = [
@@ -121,7 +122,8 @@ module t {
     "Every bug will be fixed by us within 24 hours.", "Your files are reviewed by our team.", "2 concepts drafted in 3 days.", "Concepts drawn for you from your brief.", "5+ pages rewritten in your brand voice.", "10+ icons drawn for your app.",
     "Also printed copies on request.", "Already printed labels can be scanned.", "If you had a logo drawn before, send it to me.", "Bugs fixed.", "Your customers had trouble with customized orders.",
     "Customized designs for your brand.", "Printed copies for every guest.", "Customized packages for startups.", "Our prices are often negotiated.",
-    "Our work is always customized for clients.", "Our logos are drawn by hand.", "Hi Jane, fixed prices start at $300.", "Your files are carefully and quickly restored.",
+    "My gig includes printed proofs.", "Our package includes customized icons.", "Our fully customized themes load fast.", "Our clients prefer printed copies.",
+    "Once restored photos look new, I send them over.", "Our work is always customized for clients.", "Our logos are drawn by hand.", "Hi Jane, fixed prices start at $300.", "Your files are carefully and quickly restored.",
     "Thanks!", "You get three logo concepts and the source files.", "I will deliver in 3 days.", "I will deliver the same day.",
     "I'll deliver edited video within 48 hours.", "We can write copy for every page.", "You get layered source files with every package.",
     "I can build it on Shopify, Webflow or Framer.", "We would ship it to you within 2 days.", "Expect the first draft within 3 business days.",
@@ -629,7 +631,7 @@ module t {
       "@jane_d (Telegram)", "My number is 98765 43210", "Mobile: 98765 43210", "Text me on 98765 43210", "WhatsApp - 98765 43210", "Cell 415 555 0134",
       "415–555–0134", "415 555-0134", "0151 23456789", "00442079460958", "0044 20 7946 0958", "06.12.34.56.78", "+34 612 345 678", "4155550134",
       "WhatsApp id 4155550134", "Mobile: 360 390 4144",
-      "Happy to talk through the job: 415-555-0134.", "About your order: (415) 555-0134", "My id 415-555-0134", "For my part: 4155550134", "On this job 0151 23456789"]) {
+      "Happy to talk through the job: 415-555-0134.", "About your order: (415) 555-0134", "My id 415-555-0134", "For my part: 4155550134", "The job: 0151 234 5678 today", "On this job 0151 23456789"]) {
       expect(() => run({ op: "revise", id: open.id, body: line }), line).toThrow("contact details");
     }
     for (const line of ["I have not reviewed your website yet.", "I will have reviewed your site by Friday.", "From 2026-01-05 10 concepts at 1920x1080.", "Dates 2026-01-05 10 1920.",
@@ -639,7 +641,7 @@ module t {
       "Aim for +10 000 000 views", "Colors 000000 333333", "I have not looked closely at your website yet.", "I have reviewed your post about the website.",
       "I looked at your overall approach.", "I will clean up Google Ads account 123-456-7890.", "I will retouch the photos of Etsy listing 1234567890.",
       "I will design the cover for ISBN 0306406152.", "Breakpoints for mobile: 360 390 414 430 pixels.", "Order number 1234567890, UPC 012345678905.",
-      "I will fix job 1234567890.", "Listing ID: 1234567890", "Order no. 123-456-7890"]) {
+      "I will fix job 1234567890.", "Listing ID: 1234567890", "I will tidy Google Ads customer ID: 123-456-7890.", "Etsy listing: 1234567890", "Listing 0151234567 needs new photos.", "Order no. 123-456-7890"]) {
       expect(run({ op: "revise", id: open.id, body: line }).proposal.body, line).toBe(line);
     }
     const phoned = (url: string) => run({ op: "propose", gig: run({ op: "add", url, text: "Need a logo, call me on +1 415 555 0134. " + brandPost }).gig.id }).proposal;

@@ -485,7 +485,7 @@ it("takes a copied thread and a copied email from arrival to a draft answer and 
       await copy("triage", { op: "upsert", platform: "linkedin", threadKey: "https://www.linkedin.com/messaging/thread/7", senderName: "Wren Hale", senderHandle: "wren-hale", subject: "Two depots",
         snippet: "Do you support two depots?", status: "hot_update", priority: "urgent" });
       await copy("activity", { op: "upsert", channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "inbound", status: "received", externalKey: "mail:7",
-        fromAddr: "pia@quay.example", toAddr: "desk@fieldnotes.example", subject: "Please stop", bodyPreview: "Please take us off your list.", permalink: "https://mail.quay.example/7" });
+        fromAddr: "pia@quay.example", toAddr: "desk@fieldnotes.example", subject: "Your note", bodyPreview: "This is not for us. Leave it there.", permalink: "https://mail.quay.example/7" });
       const api = createApi(origin);
       await api.name("maya");
       expect((await api.list()).projects[0]).toMatchObject({ toReply: 2 });
@@ -506,7 +506,7 @@ it("takes a copied thread and a copied email from arrival to a draft answer and 
       await click(page, "Move to needs reply", inboxStory, "threadList");
       await said(page, "Moved to Replies.");
       const pia = page.getByRole("article", { name: "pia", exact: true });
-      await pia.getByText("Please take us off your list.").waitFor();
+      await pia.getByText("This is not for us. Leave it there.").waitFor();
       const stop = 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"';
       await click(page, "They asked to stop", stop, "threadStop");
       await click(page, "Yes, stop for good", stop, "threadStop");
@@ -515,7 +515,17 @@ it("takes a copied thread and a copied email from arrival to a draft answer and 
       await page.getByRole("status").getByText("The stop stays", { exact: false }).waitFor();
       await pia.getByText("On the stop list. Do not write to them again.").waitFor();
 
+      await copy("triage", { op: "upsert", platform: "email", threadKey: "mail:8", senderName: "Ada", senderHandle: "ada@pier.example", subject: "Your note", snippet: "Please take us off your list." });
+      await page.reload();
+      await page.goto(origin + "/#/inbox/" + product + "/reply");
+      await page.getByRole("link", { name: /^Ada/u }).click();
+      await page.getByRole("article", { name: "Ada" }).getByText("is not on the stop list yet", { exact: false }).waitFor();
+      await click(page, "Confirm the stop", stop, "threadStop");
+      await click(page, "Yes, stop for good", stop, "threadStop");
+      await page.getByRole("status").getByText("on the stop list", { exact: false }).waitFor();
+
       const threads = documents(path, "gojiberry-inbox-triage");
+      expect(threads.find(row => row.senderName === "Ada")).toMatchObject({ status: "closed_stop", suggestedReply: null, stop: { reviewer: "maya" } });
       expect(threads.find(row => row.senderName === "Wren Hale")).toMatchObject({ status: "waiting_on_them", suggestedReply: "Yes, each depot has its own view.", priority: "urgent" });
       expect(threads.find(row => row.senderName === "pia")).toMatchObject({ projectId: product, threadKey: "activity:email:mail:7", senderHandle: "pia@quay.example", status: "needs_reply",
         stop: { reviewer: "maya" } });

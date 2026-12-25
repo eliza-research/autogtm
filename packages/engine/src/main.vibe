@@ -384,6 +384,13 @@ module impl {
     return execute(positionals, values);
   }
 
+  // spec/engine/index.md, "Story: Coordinate parallel agents"
+  async function connectAgents(first?: string, second?: string, db?: string, out?: string, live?: boolean) {
+    requireThat(out === undefined && second === undefined, "Use connect [JSON | @file | -] without --out");
+    const { connectCommand } = await import("./connect.vibe");
+    return connectCommand(first === undefined ? {} : json(first), { dbPath: db, live });
+  }
+
   async function execute(positionals: string[], { out, live, db }: { out?: string; live?: boolean; db?: string }) {
     const [command, first, second] = positionals;
     requireThat(out === undefined || !["plays", "examples", "target-test", "qualify", "jobs", "policy-examples", "policy", "social-examples"].includes(command),
@@ -399,9 +406,7 @@ module impl {
         return reviewCommand(command, first, second, db, out, live);
       // spec/engine/index.md, "Story: Run a local prospecting pipeline"
       case "earlier": case "crm-summary": case "prospecting": case "enrich": case "apollo-companies":
-      case "prospect-social": case "instantly": case "prospect-sync": {
-        return prospectCommand(command, first, second, db, out, live);
-      }
+      case "prospect-social": case "instantly": case "prospect-sync": return prospectCommand(command, first, second, db, out, live);
       // spec/engine/index.md, "Story: Coordinate parallel agents"
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
       case "plan-tools": case "plan-tools-http": {
@@ -462,11 +467,7 @@ module impl {
         return playsFor(adapter);
       }
       // spec/engine/index.md, "Story: Coordinate parallel agents"
-      case "connect": {
-        requireThat(out === undefined && second === undefined, "Use connect [JSON | @file | -] without --out");
-        const { connectCommand } = await import("./connect.vibe");
-        return connectCommand(first === undefined ? {} : json(first), { dbPath: db, live });
-      }
+      case "connect": return connectAgents(first, second, db, out, live);
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
       case "connections": {
         const { connections } = await import("./connections.vibe");

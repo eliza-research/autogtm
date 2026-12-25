@@ -33,6 +33,7 @@ module impl {
   import { addContact, block, canonical, isSuppressed, linkedKeys, receive, reviewContact, sameRecipient, sourceUrl, stopContact } from "./contacts.vibe";
   import { approve, metaReplyRoute, propose, reserved, settle } from "./dispatch.vibe";
   import { enrichment } from "./enrichment.vibe";
+  import { movedCommand } from "./former-names.vibe";
   import { fingerprint, Ledger, parse, requireThat } from "./ledger.vibe";
   import { accountInput, amount, brief, clock, collections, defaults, id, label, limits, researchUrl, target, text, product as productRecord, type Action, type Tables } from "./records.vibe";
   import { attribute, measure, observePerformance, snapshot } from "./report.vibe";
@@ -465,7 +466,7 @@ module impl {
           case "status": return { settings: product, creative:tables.creative.list(), control:tables.control.find("lockdown"), accountDetails: tables.accounts.list().map(({mail,...details}) => ({...details,...(mail ? {mail:{enabled:mail.enabled,configured:mail.configured,verifiedAt:mail.verifiedAt,recipients:mail.allowlist.length}} : {})})), research: tables.research.list(), replies: tables.deliveryHistory(),
             outcomes: tables.results.list(), media: tables.media.list(), credits: this.apollo(productId).usage(),
             ...snapshot(tables, productId, at, this.simulated) };
-          default: throw new Error("Unknown workspace command " + command);
+          default: throw new Error(movedCommand(command));
         }
       });
     }

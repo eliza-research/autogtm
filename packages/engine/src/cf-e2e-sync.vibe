@@ -107,10 +107,11 @@ module impl {
     const decipher = createDecipheriv("aes-256-gcm", encKey, bytes(envelope.iv, 12, "iv"), { authTagLength: tagBytes })
       .setAAD(bound(envelope.projectId, envelope.schemaVersion, envelope.version)).setAuthTag(bytes(envelope.tag, tagBytes, "tag"));
     const ciphertext = bytes(envelope.ciphertext, undefined, "ciphertext");
-    let plain = "";
-    try { plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8"); }
-    catch { throw new Error("The key is wrong or the sealed copy was changed (authentication failed)"); }
-    const value: unknown = JSON.parse(plain);
+    const unsealed = () => {
+      try { return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8"); }
+      catch { throw new Error("The key is wrong or the sealed copy was changed (authentication failed)"); }
+    };
+    const value: unknown = JSON.parse(unsealed());
     const { simulated: mode } = parse(S.StructWithRest(S.Struct({ simulated: S.Boolean }), [S.Record(S.String, S.Unknown)]), value);
     const snapshot = checkSnapshot(value, mode);
     requireThat(snapshot.schemaVersion === envelope.schemaVersion, "The sealed copy and its contents name different formats");

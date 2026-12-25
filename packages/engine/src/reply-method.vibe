@@ -3,7 +3,7 @@
 module impl {
   import { replyDrafted, replyEffect } from "../gen/engine.ts";
   import { classifyReply } from "./inbound.vibe";
-  import { copyStyle as copyStyles, replyBucket } from "./records.vibe";
+  import type { copyStyle as copyStyles, replyBucket } from "./records.vibe";
 
   export type CopyStyle = typeof copyStyles.Type;
   export type ReplyBucket = typeof replyBucket.Type;

@@ -33,10 +33,10 @@ module impl {
     career: "https://" + networkDomains.career + "/join",
   };
 
-  export type MetaCity = (typeof META_CITIES)[number];
-  export type MetaDoor = (typeof META_DOORS)[number];
+  type MetaCity = (typeof META_CITIES)[number];
+  type MetaDoor = (typeof META_DOORS)[number];
 
-  export interface MetaHandoffLink {
+  interface MetaHandoffLink {
     schemaVersion: "meta-handoff-link/v1";
     door: MetaDoor;
     domain: string;
@@ -235,8 +235,7 @@ module impl {
     zeroPiiVerified: S.Literal(true),
   });
 
-  export type MetaTriageItem = typeof triageRecordSchema.Type;
-  export type MetaScoutRecord = typeof scoutRecordSchema.Type;
+  type MetaTriageItem = typeof triageRecordSchema.Type;
 
   const personalContactPattern = /(?:[^\s@,;<>]+@[a-z0-9.-]+\.[a-z]{2,63}|\+?\d[\d\s().-]{7,18}\d)/iu;
   const isoDay = /(?<!\d)(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)/gu;
@@ -820,7 +819,7 @@ module impl {
     campaignId: string;
   }
 
-  export interface MetaScoutTask {
+  interface MetaScoutTask {
     taskId: string;
     category: "reddit_scan" | "irl_events" | "community_discovery" | "cua_platform";
     platform: string;
@@ -835,7 +834,7 @@ module impl {
     handoffLink: MetaHandoffLink;
   }
 
-  export interface MetaCuaHandoffTemplate {
+  interface MetaCuaHandoffTemplate {
     templateId: string;
     platform: CuaPlatform;
     skillPath: string;
@@ -1230,11 +1229,4 @@ export {
   META_DOORS,
   META_SMS_NUMBER,
   metaNetworkCommand,
-  type MetaCity,
-  type MetaCuaHandoffTemplate,
-  type MetaDoor,
-  type MetaHandoffLink,
-  type MetaScoutRecord,
-  type MetaScoutTask,
-  type MetaTriageItem,
 } from impl;

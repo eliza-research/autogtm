@@ -9,6 +9,7 @@ import { fingerprint, requireThat } from "./ledger.vibe";
 import { areaActive, companyVisible, prospectingEnabled } from "./prospecting-gates.vibe";
 import { id, label, type Contact, type Tables } from "./records.vibe";
 import { publicUrl } from "./research.vibe";
+import { hostPattern } from "./shared-hosts.vibe";
 import { crmSelection } from "./targets.vibe";
 
 const phrase = label.check(S.isBetweenLength(2, 120), S.isPattern(/^[\p{L}\p{N}][\p{L}\p{N} .,'’&()+#-]*$/u));
@@ -24,7 +25,8 @@ export const marketQuery = S.Struct({
 type Company = typeof company.Type;
 type Observation = ReturnType<Tables["research"]["list"]>[number];
 type Brief = ReturnType<Tables["products"]["get"]>["brief"];
-const blocked = /(?:^|\.)(?:gmail\.com|googlemail\.com|outlook\.com|yahoo\.com|hotmail\.com|icloud\.com|proton\.me|linkedin\.com|instagram\.com|tiktok\.com|youtube\.com|x\.com|twitter\.com|facebook\.com|github\.com|reddit\.com|apollo\.io|craigslist\.(?:org|com)|localhost|local|internal|arpa|invalid|lan|home|onion)$/u;
+const blocked = hostPattern("tiktok.com", "youtube.com", "twitter.com", "reddit.com", "apollo.io", "craigslist.org", "craigslist.com", "localhost", "local",
+  "internal", "arpa", "invalid", "lan", "home", "onion");
 const privateText = /[@＠]|%40|(?:\d[\s().+-]*){8}|password|bearer\s|(?:secret|token|api[ _-]?key|credential|authorization)\b|ignore (?:all |the )?(?:previous|prior) instructions|(?:sk-|gh[pousr]_|xox[baprs]-)[a-z0-9_-]{12,}/iu;
 const fold = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
 // spec/engine/index.md, "Shortlist companies from current first-party observations"

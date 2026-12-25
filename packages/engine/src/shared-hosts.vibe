@@ -1,0 +1,8 @@
+// spec/engine/index.md, "Review an audience before working on its companies"
+export const sharedHosts: readonly string[] = [
+  "gmail.com", "googlemail.com", "yahoo.com", "hotmail.com", "icloud.com", "outlook.com", "proton.me",
+  "linkedin.com", "instagram.com", "facebook.com", "x.com", "github.com",
+];
+
+export const hostPattern = (...more: readonly string[]) =>
+  new RegExp("(?:^|\\.)(?:" + [...sharedHosts, ...more].map(host => host.replaceAll(".", "\\.")).join("|") + ")$", "u");

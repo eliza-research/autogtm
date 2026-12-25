@@ -4,10 +4,11 @@ import { prospectDecision, prospectRecent } from "../gen/engine.ts";
 import { employerSiteStopped, excluded, excludesEmployer, personalMail, postal, publicEmployerPage, restrictedEmployerSite } from "./contacts.vibe";
 import { fingerprint, requireThat } from "./ledger.vibe";
 import type { Action, Tables, Contact } from "./records.vibe";
+import { hostPattern } from "./shared-hosts.vibe";
 
 const day = 86_400_000;
 const host = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u;
-const shared = /(?:^|\.)(?:gmail\.com|googlemail\.com|yahoo\.com|hotmail\.com|icloud\.com|outlook\.com|proton\.me|linkedin\.com|instagram\.com|facebook\.com|x\.com|github\.com|local|internal|invalid|localhost|onion)$/u;
+const shared = hostPattern("local", "internal", "invalid", "localhost", "onion");
 const normalize = (domain: string) => domain.trim().toLowerCase().replace(/^www\./u, "");
 export const firmName = (name: string) => name.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
 

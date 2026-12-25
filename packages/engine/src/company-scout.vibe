@@ -12,6 +12,7 @@ module impl {
   import { areaActive, companyVisible, prospectingEnabled, sourceActive } from "./prospecting-gates.vibe";
   import { id, label, type Tables } from "./records.vibe";
   import * as research from "./research.vibe";
+  import { sharedHosts } from "./shared-hosts.vibe";
   import { crmSelection } from "./targets.vibe";
 
   const phrase = label.check(S.isBetweenLength(2, 120), S.isPattern(/^[\p{L}\p{N}][\p{L}\p{N} .,'’&()+#-]*$/u));
@@ -49,15 +50,14 @@ module impl {
   const business = /\b(?:co|inc|llc|ltd|plc|gmbh|corp|corporation|group|systems|studios?|software|labs|tools|technologies|solutions|cloud|networks|ventures|capital|fund|partners|foundation|association|collective|university|institute|museum|theatre|theater|market|hall|gallery|cent(?:er|re)|press|publishing|news|bank|works|industries|technology|holdings|enterprises|services|company|incorporated|cooperative|science|energy|robotics|computing|semiconductor|hardware|design|digital|global)\b/iu;
   const personName = /^\p{Lu}\p{Ll}+(?: [\p{Lu}]\.?)? \p{Lu}\p{Ll}+$/u;
   const restricted = new Set([
-    "linkedin.com", "linkedin.cn", "lnkd.in", "facebook.com", "fb.com", "fb.me", "instagram.com",
-    "threads.net", "threads.com", "x.com", "twitter.com", "t.co", "tiktok.com", "youtube.com", "youtu.be",
-    "reddit.com", "redd.it", "pinterest.com", "snapchat.com", "discord.com", "discord.gg", "bsky.app",
-    "mastodon.social", "whatsapp.com", "wa.me", "t.me", "telegram.me", "github.com", "glassdoor.com",
-    "indeed.com", "crunchbase.com", "craigslist.org", "craigslist.com", "quora.com", "yelp.com", "weibo.com",
-    "snap.com", "vk.com", "apollo.io", "gmail.com", "googlemail.com", "outlook.com", "yahoo.com", "hotmail.com",
-    "icloud.com", "proton.me", "bit.ly", "tinyurl.com", "goo.gl", "linktr.ee", "linktree.com", "ow.ly",
-    "doubleclick.net", "googleadservices.com", "forms.gle", "typeform.com", "calendly.com", "substack.com",
-    "medium.com", "gravatar.com", "about.me", "beacons.ai", "patreon.com", "twitch.tv", "vimeo.com",
+    ...sharedHosts, "linkedin.cn", "lnkd.in", "fb.com", "fb.me", "threads.net", "threads.com", "twitter.com",
+    "t.co", "tiktok.com", "youtube.com", "youtu.be", "reddit.com", "redd.it", "pinterest.com", "snapchat.com",
+    "discord.com", "discord.gg", "bsky.app", "mastodon.social", "whatsapp.com", "wa.me", "t.me", "telegram.me",
+    "glassdoor.com", "indeed.com", "crunchbase.com", "craigslist.org", "craigslist.com", "quora.com",
+    "yelp.com", "weibo.com", "snap.com", "vk.com", "apollo.io", "bit.ly", "tinyurl.com", "goo.gl", "linktr.ee",
+    "linktree.com", "ow.ly", "doubleclick.net", "googleadservices.com", "forms.gle", "typeform.com",
+    "calendly.com", "substack.com", "medium.com", "gravatar.com", "about.me", "beacons.ai", "patreon.com",
+    "twitch.tv", "vimeo.com",
   ]);
   const unsafePart = /(?:^|[./_-])(?:ad|ads|adserver|referral|affiliates?|click|clicks|go|out|r|redir|redirects?|redirector|short|track|tracking|utm|links?|ref|share|cdn|media|assets?|static|images?|files?|downloads?|private|members?|staff|team|profiles?|users?|in|u|person|individuals?|bios?|resumes?|cv|directory-of-people|employees?|attendees?|staffers?|creators?|messages?|dms?|people|authors?|speakers?|personal|contact|forms?|apply|join|subscribe|booking|invite|mail|support|chat|pixel|payment|checkout|search)(?:$|[./_-])/iu;
   const landing = /^\/(?:(?:about(?:-us)?|company|products?|solutions|customers|careers|press|news|newsroom|research|services|partners|portfolio|pricing|case-studies|updates|industries|overview)\/?)?$/iu;

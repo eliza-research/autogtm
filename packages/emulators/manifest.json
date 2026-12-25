@@ -37,7 +37,7 @@
         "packages/engine/src/prospecting-gates.vibe"
       ],
       "status": "unverified",
-      "contractHash": "79db01fc80b0ef62e08a3bcaff593832c80ef2ecd4e9ed4c69d6131a40d640fc",
+      "contractHash": "a882ea887cd9109ed5f3d8496abcc96926ca5cebe545514dce2234a3e5bdc2e2",
       "notes": "Bodyless POST. Search repeats person_titles[] in the query and returns masked profiles. Match sends the selected ID and four false reveal and waterfall parameters, then checks the returned identity. Organization search accepts repeated company filters and paginates employers by domain. Each accepted page costs one synthetic credit. The loopback service accepts its synthetic X-Api-Key only. Use non-personal business search criteria. Authentication errors, injected 429 recovery and credit receipts are local checks. Live provider authentication, billing and parity remain unverified.",
       "startCommand": "node packages/emulators/service.mjs apollo",
       "port": 47834,
@@ -381,7 +381,7 @@
         "packages/engine/src/events-bridge.vibe"
       ],
       "status": "unverified",
-      "contractHash": "65c460696ec76f36bdcc51bbca458f7534af8daf699028d81933c1b8967d0298",
+      "contractHash": "e78621ff95e615261aa2b8ef19864705e6ffa9932f27471e64d9581685bc33bd",
       "notes": "Eventbrite v3 discovery API adapter. Simulation uses snapshots or the shared loopback outreach service."
     },
     {
@@ -761,7 +761,7 @@
         "packages/engine/fixtures/launch/apollo.json"
       ],
       "status": "unverified",
-      "contractHash": "5b4f0ea425b59e04b5b8cc7d958e1e48c1f4fba74525af1a1c09a6cacc2ed779",
+      "contractHash": "1668e3f43794ab5c901cd92d46b1e23070c5e588f54894d2592f2c571fe89eef",
       "notes": "Synthetic browser journeys and in-process local services. No provider credentials. Local fixtures cannot establish current upstream parity.",
       "startCommand": "node packages/emulators/service.mjs lab",
       "port": 47850,
@@ -824,7 +824,7 @@
         "packages/engine/src/cua-handoff.vibe"
       ],
       "status": "unverified",
-      "contractHash": "1f1c95720c43978dd3fd50d2c60073fcc9681c2a01ae54734e3c0b4a0cd0f6ee",
+      "contractHash": "6b73f28e47ff7155cb6a89ec39702f3c62b6dd067f13d6c462b85847c035f589",
       "notes": "Luma public calendar (lu.ma) discovery and CUA handoff URL validation. Simulation uses snapshots or the shared loopback outreach service."
     },
     {
@@ -843,7 +843,7 @@
         "packages/engine/src/cua-handoff.vibe"
       ],
       "status": "unverified",
-      "contractHash": "1f1c95720c43978dd3fd50d2c60073fcc9681c2a01ae54734e3c0b4a0cd0f6ee",
+      "contractHash": "6b73f28e47ff7155cb6a89ec39702f3c62b6dd067f13d6c462b85847c035f589",
       "notes": "Luma API (public-api.luma.com) IRL events discovery adapter. Simulation uses snapshots or the shared loopback outreach service."
     },
     {
@@ -995,7 +995,7 @@
         "packages/engine/src/community-channels.vibe"
       ],
       "status": "unverified",
-      "contractHash": "54b93551069aab9ca304bbd6e1ee80b80bf1f81e133a0d303c7e2dfdc3eb3b06",
+      "contractHash": "1829251d36cd52c144d2523ad56835e4b0519c9c14d79e650754a2d802b8e80c",
       "notes": "Job board and employer feeds, local application forms, Luma and Eventbrite discovery, Discord, Telegram and Slack receipts. Fictional job listings, events and channels. No real application, RSVP, authorization or publication. A receipt only describes the local request.",
       "startCommand": "node packages/emulators/service.mjs outreach",
       "port": 47845,
@@ -1041,7 +1041,7 @@
         "packages/engine/src/cua-handoff.vibe"
       ],
       "status": "unverified",
-      "contractHash": "1f1c95720c43978dd3fd50d2c60073fcc9681c2a01ae54734e3c0b4a0cd0f6ee",
+      "contractHash": "6b73f28e47ff7155cb6a89ec39702f3c62b6dd067f13d6c462b85847c035f589",
       "notes": "Partiful strict supervised handoff (no public write API). Read-only URL validation and human-in-the-loop checklist only."
     },
     {

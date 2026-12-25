@@ -1,6 +1,6 @@
 ---
 name: autogtm-segments
-description: Decide who a project is for and what to say to them. Use before answering any question about a project's customers, market, audience or pitch, such as "who are our customers", "who would pay for this", "what markets should we go after", "write the pitch", "focus on X", "drop X", or when a project has no approved audience yet.
+description: Decide who a project is for and what to say to them. Use before answering any question about which customers, industries, places or kinds of company fit a project best, even if the answer seems to be in the project's own files, such as "who are our customers", "who would pay for this", "which type is the best fit", "what markets should we go after", "write the pitch", "focus on X", "drop X", or when a project has no approved audience yet.
 ---
 
 # Choose the people and the pitch

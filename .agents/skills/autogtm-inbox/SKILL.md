@@ -1,6 +1,6 @@
 ---
 name: autogtm-inbox
-description: Read and answer everything that came back, on every account. Use whenever someone outside replied, asked something, bounced or opted out, such as "they wrote back", "any replies", "what did I miss", "how do I respond to this", "they said stop", "check the inbox", and before any new batch of email.
+description: Read and answer everything that came back, on every account. Use whenever someone outside replied, asked a question, bounced or opted out, and before drafting any answer to them, such as "they wrote back", "a customer is asking about X", "any replies", "what did I miss", "how do I respond to this", "they said stop", "check the inbox", and before any new batch of email.
 ---
 
 # Read what came back

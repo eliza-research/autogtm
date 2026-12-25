@@ -35,18 +35,10 @@ module impl {
   export const EXTENDED_CUA_PLATFORMS = ["gmail", "facebook", "video-upload", "telegram", "imessage", "freefall"] as const;
   export const ALL_CUA_PLATFORMS = [...CUA_PLATFORMS, ...EXTENDED_CUA_PLATFORMS] as const;
   export type CuaPlatform = (typeof CUA_PLATFORMS)[number];
-  export type ExtendedCuaPlatform = (typeof EXTENDED_CUA_PLATFORMS)[number];
-  export type AnyCuaPlatform = (typeof ALL_CUA_PLATFORMS)[number];
-  export type CuaDriver = "chrome-devtools" | "lcu";
-  export type CuaOutcomeState =
-    | "paused_login"
-    | "paused_captcha"
-    | "paused_payment"
-    | "paused_dialog"
-    | "completed"
-    | "aborted";
+  type AnyCuaPlatform = (typeof ALL_CUA_PLATFORMS)[number];
+  type CuaDriver = "chrome-devtools" | "lcu";
 
-  export interface CuaSkillSpec<P extends AnyCuaPlatform = CuaPlatform> {
+  interface CuaSkillSpec<P extends AnyCuaPlatform = CuaPlatform> {
     platform: P;
     version: number;
     path: string;
@@ -65,7 +57,7 @@ module impl {
     aiDisclosureRequired: true;
   }
 
-  export interface CuaExecutionStep {
+  interface CuaExecutionStep {
     index: number;
     phase:
       | "verify_session"
@@ -82,7 +74,7 @@ module impl {
     requiresHumanConfirm: boolean;
   }
 
-  export interface CuaPacingSnapshot {
+  interface CuaPacingSnapshot {
     platform: CuaPlatform;
     hourlyUsed: number;
     hourlyLimit: number;
@@ -94,7 +86,7 @@ module impl {
     allowed: boolean;
   }
 
-  export interface CuaBrowserProfile {
+  interface CuaBrowserProfile {
     schemaVersion: "cua-browser-profile/v1";
     productId: string;
     platform: CuaPlatform;
@@ -111,21 +103,21 @@ module impl {
     profileDigest: string;
   }
 
-  export interface CuaProfileAccountInput {
+  interface CuaProfileAccountInput {
     id: string;
     sender: string;
     channel?: string;
     productId?: string;
   }
 
-  export interface CuaBrowserProfileCheckInput {
+  interface CuaBrowserProfileCheckInput {
     profileId?: string;
     profileDir?: string;
     observedAccount?: string;
     observedAccounts?: readonly string[];
   }
 
-  export interface CuaBrowserProfilesResult {
+  interface CuaBrowserProfilesResult {
     op: "profiles";
     schemaVersion: "cua-browser-profiles/v1";
     productId: string;
@@ -137,7 +129,7 @@ module impl {
     missingPlatforms: CuaPlatform[];
   }
 
-  export interface CuaBrowserProfileCheckResult {
+  interface CuaBrowserProfileCheckResult {
     op: "profile-check";
     schemaVersion: "cua-browser-profile-check/v1";
     ok: true;
@@ -153,7 +145,7 @@ module impl {
     browserProfile: CuaBrowserProfile;
   }
 
-  export interface CuaExecutionPlan {
+  interface CuaExecutionPlan {
     schemaVersion: "cua-runner-plan/v1";
     op: "plan";
     dryRun: boolean;
@@ -206,7 +198,7 @@ module impl {
     profileRoot?: string;
   }
 
-  export interface CuaProfileResolveOptions extends CuaRunnerOptions {
+  interface CuaProfileResolveOptions extends CuaRunnerOptions {
     ensureDir?: boolean;
   }
 
@@ -413,7 +405,6 @@ module impl {
     notes: opt(text),
   });
 
-  export type CuaRunRecord = typeof cuaRunSchema.Type;
 
   const REQUIRED_SKILL_GATES = [
     "pauseOnLogin: true",
@@ -1723,22 +1714,7 @@ export {
   verifyBrowserProfileBinding,
 } from impl;
 export type {
-  AnyCuaPlatform,
-  CuaBrowserProfile,
-  CuaBrowserProfileCheckInput,
-  CuaBrowserProfileCheckResult,
-  CuaBrowserProfilesResult,
-  CuaDriver,
-  CuaExecutionPlan,
-  CuaExecutionStep,
-  CuaOutcomeState,
   CuaPlatform,
-  CuaPacingSnapshot,
-  CuaProfileAccountInput,
-  CuaProfileResolveOptions,
-  CuaRunRecord,
   CuaRunnerOptions,
-  CuaSkillSpec,
-  ExtendedCuaPlatform,
 } from impl;
 export const { loadCuaSkill, loadAllCuaSkills, loadAllExtendedCuaSkills, cuaRunnerCommand } = init(moduleUrl);

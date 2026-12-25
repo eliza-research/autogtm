@@ -14,11 +14,10 @@ module impl {
   import { amount, id, label, text, type Tables } from "./records.vibe";
   import { publicUrl } from "./research.vibe";
 
-  export type EventsProvider = "luma" | "eventbrite" | "partiful";
-  export type AttendanceMode = "in-person" | "hybrid" | "online" | "unknown";
-  export type RsvpStatus = "rsvp_interested" | "rsvp_confirmed" | "checked_in" | "attended" | "no_show" | "cancelled";
-  export type EventsHttpRequest = CommunityHttpRequest;
-  export type EventsHttpResponse = CommunityHttpResponse;
+  type EventsProvider = "luma" | "eventbrite" | "partiful";
+  type AttendanceMode = "in-person" | "hybrid" | "online" | "unknown";
+  type EventsHttpRequest = CommunityHttpRequest;
+  type EventsHttpResponse = CommunityHttpResponse;
   export type EventsHttpTransport = CommunityHttpTransport;
 
   const opt = S.optionalKey;
@@ -154,10 +153,9 @@ module impl {
 
   const commandSchema = S.Union([discoverSchema, importSchema, partifulHandoffSchema, attributeSchema, listSchema]);
 
-  export type IrlEventCandidate = typeof eventCandidateSchema.Type;
-  export type StoredIrlEvent = typeof storedEventSchema.Type;
-  export type IrlAttribution = typeof attributionSchema.Type;
-  export type PartifulSupervisedHandoff = typeof handoffSchema.Type;
+  type IrlEventCandidate = typeof eventCandidateSchema.Type;
+  type StoredIrlEvent = typeof storedEventSchema.Type;
+  type PartifulSupervisedHandoff = typeof handoffSchema.Type;
 
   const METROS = [
     {
@@ -805,14 +803,5 @@ export {
   eventsBridgeCommand,
   forgetEventAttributions,
   validateEventUrl,
-  type AttendanceMode,
-  type EventsHttpRequest,
-  type EventsHttpResponse,
   type EventsHttpTransport,
-  type EventsProvider,
-  type IrlAttribution,
-  type IrlEventCandidate,
-  type PartifulSupervisedHandoff,
-  type RsvpStatus,
-  type StoredIrlEvent,
 } from impl;

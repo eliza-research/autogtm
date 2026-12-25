@@ -12,6 +12,7 @@ import { inPlaceSense } from "./market-map.vibe";
 import { listOpportunities } from "./opportunities.vibe";
 import { amount, id, label, type Tables } from "./records.vibe";
 import { revisionHash } from "./revisions.vibe";
+import { hostPattern } from "./shared-hosts.vibe";
 import { planLaunch } from "./strategy.vibe";
 import { inspectOpportunity } from "./vertical.vibe";
 
@@ -44,7 +45,8 @@ type Citations = Partial<Record<Field, Citation>>;
 const fold = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
 const distinct = (values: readonly string[]) => new Set(values.map(fold)).size === values.length;
 const sensitive = /@|%40|(?:\d[\s().+-]*){8}|password|bearer\s|secret|token|api[ _-]?key|credential|authorization|session|ignore (?:all |the )?(?:previous|prior) instructions|(?:sk-|gh[pousr]_|xox[baprs]-)[a-z0-9_-]{12,}/iu;
-const blockedHost = /(?:^|\.)(?:gmail\.com|googlemail\.com|hotmail\.com|outlook\.com|yahoo\.com|icloud\.com|proton\.me|linkedin\.com|lnkd\.in|instagram\.com|facebook\.com|tiktok\.com|youtube\.com|x\.com|twitter\.com|github\.com|reddit\.com|crunchbase\.com|apollo\.io|craigslist\.(?:org|com)|localhost|local|localdomain|internal|lan|home|arpa|onion|invalid)$/u;
+const blockedHost = hostPattern("lnkd.in", "tiktok.com", "youtube.com", "twitter.com", "reddit.com", "crunchbase.com", "apollo.io", "craigslist.org",
+  "craigslist.com", "localhost", "local", "localdomain", "internal", "lan", "home", "arpa", "onion", "invalid");
 
 function publicHost(raw: string) {
   const url = URL.parse(raw);

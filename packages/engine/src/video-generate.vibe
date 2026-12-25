@@ -26,8 +26,7 @@ module impl {
   export const TARGET_FPS = 30;
   export const VIDEO_STUDIOS = ["cold-open", "hyperframes", "launch-videos", "export"] as const;
   export const VIDEO_ASPECTS = ["9:16", "16:9", "4:3"] as const;
-  export type VideoStudio = (typeof VIDEO_STUDIOS)[number];
-  export type VideoAspect = (typeof VIDEO_ASPECTS)[number];
+  type VideoAspect = (typeof VIDEO_ASPECTS)[number];
 
   export const ASPECT_DIMENSIONS: Readonly<Record<VideoAspect, { width: number; height: number }>> = {
     "9:16": { width: TARGET_WIDTH, height: TARGET_HEIGHT },
@@ -38,7 +37,7 @@ module impl {
   const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
   const opt = S.optionalKey;
 
-  export interface VideoExecResult {
+  interface VideoExecResult {
     stdout: string;
     stderr: string;
   }
@@ -576,8 +575,5 @@ export {
   TARGET_WIDTH,
   VIDEO_ASPECTS,
   VIDEO_STUDIOS,
-  type VideoAspect,
-  type VideoExecResult,
   type VideoExecRunner,
-  type VideoStudio,
 } from impl;

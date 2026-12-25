@@ -400,6 +400,7 @@ export const activityItem = S.Struct({
   subject: S.NullOr(label), bodyPreview: text, permalink: S.NullOr(S.String.check(S.isBetweenLength(1, 2048))),
   metrics: S.NullOr(S.Struct({ views: opt(amount), likes: opt(amount), reposts: opt(amount), replies: opt(amount), bookmarks: opt(amount) })),
   occurredAt: amount, syncedAt: amount, source: S.Literals(["chrome-live-sync", "cli", "manual"]), updatedAt: amount,
+  reading: opt(S.Literals(["stop", "bounce", "none", "hold"])),
 });
 export type ActivityItem = typeof activityItem.Type;
 // spec/engine/index.md, "Move a project between ledgers without its people"

@@ -12,7 +12,7 @@ module impl {
   import { summarizePixelIntent } from "./pixel-intent.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { addressUsable } from "./prospect-routes.vibe";
-  import { restrictedPerson } from "./prospect-wave.vibe";
+  import { prospectHistory, restrictedPerson } from "./prospect-wave.vibe";
   import { currentSignal, readOnce } from "./prospecting-gates.vibe";
   import { amount, id, label, text, type Tables } from "./records.vibe";
   import { fourStepCopy, lintColdEmail, readReply } from "./reply-method.vibe";
@@ -134,8 +134,10 @@ module impl {
     const tables = w.tables(productId), uses = copyUses(tables), clicks = summarizePixelIntent(w, productId).totals;
     const typed = w.store.collection(productId, "gepa-variant", gepaVariantRecordSchema).list();
     const add = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0);
-    const sent = add([...uses, ...typed].map(row => row.sent));
-    const bounced = add([...uses.map(row => Number(row.bounced)), ...typed.map(row => row.bounced)]);
+    // spec/engine/index.md, "Mark an address bounced from a copied notice"
+    const { copies } = prospectHistory(tables, new Map(tables.contacts.list().map(person => [person.id, person])), w.now());
+    const sent = add(uses.map(row => row.sent)) + Math.max(copies.sent, add(typed.map(row => row.sent)));
+    const bounced = add(uses.map(row => Number(row.bounced))) + Math.max(copies.bounced, add(typed.map(row => row.bounced)));
     const stopped = add([...uses.map(row => Number(row.stopped)), ...typed.map(row => row.stopped)]);
     const rate = (value: number) => sent > 0 ? Math.min(10_000, Math.round(value / sent * 10_000)) : 0;
     const threads = tables.triage.list(), kinds = (bucket: string) => threads.filter(row => row.replyBucket === bucket).length;

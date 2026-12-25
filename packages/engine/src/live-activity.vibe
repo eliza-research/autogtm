@@ -9,7 +9,7 @@ module impl {
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { activityItem, amount, id, product, type ActivityItem } from "./records.vibe";
-  import { activityHeld, senderErased, senderMarks, threadSender } from "./thread-sender.vibe";
+  import { activityHeld, activityReading, senderErased, senderMarks, threadSender } from "./thread-sender.vibe";
 
   const opt = S.optionalKey;
   const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
@@ -88,7 +88,8 @@ module impl {
   function holding(row: ActivityItem) {
     const names = row.direction === "inbound" ? activityHeld(row) ? [row.fromAddr] : [] :
       row.direction === "outbound" && row.status !== "draft" ? row.toAddr?.split(/[,;]/u) ?? [] : [];
-    return names.flatMap(name => senderMarks(threadSender(row.channel, name)).map(mark => row.direction + " " + mark));
+    return names.flatMap(name => senderMarks(threadSender(row.channel, name)).map(mark => row.direction + " " + mark +
+      (row.direction === "outbound" ? " " + String(row.occurredAt) : "")));
   }
 
   function keepContact(agent: boolean, before: ActivityItem, after?: ActivityItem) {
@@ -105,9 +106,10 @@ module impl {
     const matched = tables.activity.list().find(row => row.channel === input.channel && row.externalKey.toLowerCase() === same);
     const existing = matched ?? (wanted ? tables.activity.find(wanted) : undefined);
     const link = cleanPermalink(permalink);
+    const heading = subject === undefined ? existing?.subject ?? null : subject || null;
     const row: ActivityItem = {
-      ...fields, projectId, id: existing?.id ?? wanted ?? "act-" + input.channel + "-" + fingerprint([projectId, input.channel, same]).slice(0, 12),
-      toAddr: toAddr === undefined ? existing?.toAddr ?? null : toAddr || null, subject: subject === undefined ? existing?.subject ?? null : subject || null,
+      ...fields, ...(input.direction === "inbound" ? { reading: activityReading({ ...input, subject: heading }) } : {}), projectId, id: existing?.id ?? wanted ?? "act-" + input.channel + "-" + fingerprint([projectId, input.channel, same]).slice(0, 12),
+      toAddr: toAddr === undefined ? existing?.toAddr ?? null : toAddr || null, subject: heading,
       permalink: link === undefined ? existing?.permalink ?? null : link,
       metrics: numbers === undefined ? existing?.metrics ?? null : numbers && Object.keys(numbers).length ? numbers : null,
       occurredAt: occurredAt ?? existing?.occurredAt ?? at, syncedAt: syncedAt ?? at, source: origin ?? existing?.source ?? "cli", updatedAt: at,

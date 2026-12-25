@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 // spec/engine/index.md, "Give every person and company a stage"
 module impl {
-  import { prospectListed, prospectStage, prospectStageRank, testerReasonCounted, threadWaits } from "../gen/engine.ts";
+  import { prospectHeard, prospectListed, prospectStage, prospectStageRank, testerReasonCounted, threadWaits } from "../gen/engine.ts";
   import { active, sendingHold } from "./authority.vibe";
   import { counted, day, excluded, fitBinding, postal } from "./contacts.vibe";
   import { conversationState, reserved } from "./dispatch.vibe";
@@ -39,7 +39,7 @@ module impl {
       const sender = threadSender(row.platform, row.senderHandle), person = owner(sender);
       const stopped = senderStopped(tables, sender) || !!person && restrictedPerson(tables, person);
       return { row, contactId: person?.id, waiting: threadWaits(row.status) && !stopped,
-        toConfirm: row.status === "closed_stop" && !stopped && senderReachable(sender) };
+        toConfirm: row.status === "closed_stop" && !stopped, unnamed: !senderReachable(sender) };
     });
   }
 
@@ -56,7 +56,8 @@ module impl {
       actionId: row.packet.id, accountId: row.packet.accountId, channel: row.packet.channel, phase: row.state.phase,
     }));
     return { unanswered: threads.length + known, uncertain: receipts.length, threads, receipts, review, triage: { total: copied.length,
-      known, unknown: copied.filter(item => item.waiting && !item.contactId).length, stopsToConfirm: copied.filter(item => item.toConfirm).length } };
+      known, unknown: copied.filter(item => item.waiting && !item.contactId).length, stopsToConfirm: copied.filter(item => item.toConfirm).length,
+      unnamedStops: copied.filter(item => item.toConfirm && item.unnamed).map(({ row }) => row.senderName + " on " + row.platform) } };
   }
 
   function conversations(tables: Tables) {
@@ -183,9 +184,9 @@ module impl {
       const domain = domainOf(person), firm = firms.get(domain), row = standing.get(contactId);
       const keys = [...keysOf(person)];
       const mail = prior.emails(keys).some(item => item.email), replied = keys.some(key => prior.replied.has(key));
-      facts.set(contactId, { emailed: mail, replied, met: met.has(contactId) });
+      const heard = prospectHeard(replied, keys.some(key => prior.wrote.has(key)));
+      facts.set(contactId, { emailed: mail, replied: heard, met: met.has(contactId) });
       const setAside = !!firm && firm.status !== "prospect";
-      const heard = replied || keys.some(key => prior.wrote.has(key));
       const block = person.minor || person.banned ? "Restricted contact" : keys.some(key => prior.bounced.has(key)) ? "The address bounced" :
         restrictedPerson(tables, person) ? "Opted out or suppressed" : excluded(tables, productId, person) ? "Excluded by the project brief" :
         setAside ? "This company is set aside" : "";

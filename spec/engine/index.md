@@ -1803,7 +1803,10 @@ once. A thread from a known person appears in that person's conversation, and an
 holds a first email to them. A copied message that was already sent to someone counts as contact with them, once.
 
 Marking a thread STOP records the opt-out only when a named person confirms it and the sender has an address, a
-handle or a company site to stop. Until then the thread asks for that confirmation and outreach stays on hold.
+handle or a company site to stop. Until then the thread asks for that confirmation and outreach stays on hold. A thread marked STOP whose sender has
+none of these is counted too, and the next step names the sender so that a person can find them. In a project
+without segments, a new message is refused to someone a copied message already reached or whose copied conversation
+is open. A company that asked not to be contacted is refused in every project.
 Changing the thread later never lifts a recorded stop. The project's own accounts are never stopped. Passwords, tokens and cookies are refused before anything
 is saved, and forgetting a person erases their threads and activity in every project.
 
@@ -1832,6 +1835,24 @@ Check lawArchivingIsNotAStop(confirmed of boolean, reachable of boolean) when no
 Check lawCopyingNeverReopensAStop(newer of boolean) when threadKept("closed_stop", newer).
 Check lawNewerMessageReopensAThread(status of string) when threadKept(status, true) implies (status is "closed_stop").
 Check lawCopiedMessageCountsOnce(outgoing of boolean, draft of boolean) when not(copiedContact(outgoing, draft, true)).
+```
+
+### Count a copied message once
+
+Each copied message matches at most one message on record to the same person, sent within two days of it. Two copied
+messages to one person are two contacts. An agent cannot change the date of a copied message that was sent, because
+the next email waits for that date.
+
+### Mark an address bounced from a copied notice
+
+A copied delivery notice that names an address on record marks that address as bounced. It counts once in the
+person's history, in the scorecard and toward the two bounces that hold a company. A notice that names nobody on
+record asks a person which email failed.
+
+```rules
+Check noticeBounces(failed of boolean, known of boolean, counted of boolean) when failed and known and not(counted).
+Check lawBounceCountsOnce(failed of boolean, known of boolean) when not(noticeBounces(failed, known, true)).
+Check lawUnknownAddressIsNotBounced(failed of boolean, counted of boolean) when not(noticeBounces(failed, false, counted)).
 ```
 
 ### Erase a person from every saved record
@@ -3236,7 +3257,13 @@ list with their owner, browser profile and sign-in state. A login is named only 
 ordinary name with a number, such as `chrome-profile-1`, is fine. Refuse any field that looks like a password, a key,
 a code or a recovery phrase, and never repeat it.
 
+An account is never saved with the address or handle of someone in the records or on the stop list. Only an
+enrolled sender, or an account a person saved, counts as the project's own when someone asks to stop. An account an
+agent saved protects nobody, and an agent cannot remove or readdress an account a person saved.
+
 ```rules
+Check senderOwned(enrolled of boolean, agent of boolean) when enrolled or not(agent).
+Check lawAgentAccountStopsNobodysOptOut(agent of boolean) when agent implies not(senderOwned(false, agent)).
 Check accountProfileKept(reference of boolean, secret of boolean) when reference and not(secret).
 Check lawProfileHoldsNoSecret(reference of boolean) when not(accountProfileKept(reference, true)).
 ```
@@ -7387,7 +7414,8 @@ Check lawSupportNeverDecides(small of boolean, wanted of boolean) when titleRank
 Compute a person's stage from the records. The furthest of Found, Enriched, Warming, Ready, Emailed,
 Replied, Meeting and Closed applies, and Do not contact overrides them all. Enriched needs a verified route
 and a buying role. Warming lasts 14 days after a social touch or while an invitation is pending. Every
-company appears with a stage. Unless someone there can be contacted now, it also says why not.
+company appears with a stage. The results of a segment or a signal count a reply the same way as the stage does, from
+a matched email or a copied thread. Unless someone there can be contacted now, it also says why not.
 
 ```rules
 Compute prospectStage(blocked of boolean, closed of boolean, meeting of boolean, replied of boolean, emailed of boolean, ready of boolean, warming of boolean, enriched of boolean) returning string using
@@ -7397,6 +7425,9 @@ Compute prospectStageRank(stage of string) returning integer using
   if (stage is "Closed") 8 else if (stage is "Meeting") 7 else if (stage is "Replied") 6 else if (stage is "Emailed") 5
   else if (stage is "Ready") 4 else if (stage is "Warming") 3 else if (stage is "Enriched") 2 else if (stage is "Found") 1 else 0.
 Check prospectListed(stage of string, ready of boolean, explained of boolean) when stage is not "" and (ready or explained).
+Check prospectHeard(matched of boolean, copied of boolean) when matched or copied.
+Check lawResultsCountTheRepliedStage(blocked of boolean, closed of boolean, meeting of boolean, matched of boolean, copied of boolean, emailed of boolean, ready of boolean) when
+  prospectStage(blocked, closed, meeting, prospectHeard(matched, copied), emailed, ready, false, false) is "Replied" implies (matched or copied).
 Check lawProspectBlockedOverrides(closed of boolean, meeting of boolean, replied of boolean, emailed of boolean, ready of boolean, warming of boolean, enriched of boolean) when
   prospectStage(true, closed, meeting, replied, emailed, ready, warming, enriched) is "Do not contact".
 Check lawProspectNobodyVanishes(closed of boolean, meeting of boolean, replied of boolean, emailed of boolean, ready of boolean, warming of boolean, enriched of boolean) when

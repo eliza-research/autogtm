@@ -7,6 +7,9 @@ module t {
   import { expect, onTestFinished, test } from "vitest";
   import { accountProfiles } from "../src/account-profiles.vibe";
   import { Workspace } from "../src/engine.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { activityCommand } from "../src/live-activity.vibe";
+  import { prospecting } from "../src/prospecting.vibe";
   import { brief, desk, product } from "./outreach-fixture.vibe";
 
   const row = { id: "field-x", channel: "x", sender: "@field_guide", profile: "Field Guide", owner: "robin", vaultItem: "Field Guide X", login: "ready" };
@@ -50,6 +53,37 @@ module t {
     }
     expect(() => accountProfiles(w, product, { ...row, password: "hunter" })).toThrow(/Never send a password/u);
     expect(() => accountProfiles(w, product, { ...row, accountType: "fax" })).toThrow();
+    expect(w.store.verify()).toEqual(before);
+  });
+
+  // spec/engine/index.md, "Keep copied threads and activity in one inbox"
+  test("an account cannot carry someone else's address, and one an agent saved protects nobody from a stop", () => {
+    const w = workspace(true), before = () => accountProfiles(w, product).accounts.map(item => item.id);
+    const thread = { op: "upsert", projectId: product, platform: "email", threadKey: "t", senderName: "Wren", senderHandle: "wren@weir.example", subject: "Hello", snippet: "What does it cost?" };
+    const mail = (id: string, sender: string) => ({ id, channel: "email", sender });
+    accountProfiles(w, product, mail("early", "wren@weir.example"), true);
+    triageCommand(w, thread);
+    expect(triageCommand(w, { ...thread, status: "closed_stop", confirmStop: true, reviewer: "robin" })).toMatchObject({ stopRecorded: true, item: { suppressed: true } });
+    for (const agent of [true, false]) expect(() => accountProfiles(w, product, mail("theirs", "wren@weir.example"), agent)).toThrow(/belongs to someone/u);
+    activityCommand(w, { op: "upsert", projectId: "second", channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound", status: "sent", externalKey: "m", fromAddr: desk.sender,
+      toAddr: "ada@harbor.example", bodyPreview: "Hello" });
+    expect(() => accountProfiles(w, product, mail("ada", "ada@harbor.example"))).toThrow(/belongs to someone/u);
+    accountProfiles(w, product, mail("team", "team@field.example"));
+    expect(() => accountProfiles(w, product, mail("team", "other@field.example"), true)).toThrow(/A person saved this account/u);
+    expect(() => accountProfiles(w, product, { op: "remove", id: "team" }, true)).toThrow(/until a person lifts it/u);
+    accountProfiles(w, product, { ...mail("team", "team@field.example"), login: "ready" }, true);
+    expect(before()).toEqual(["early", "team"]);
+    expect(() => triageCommand(w, { ...thread, threadKey: "own", senderHandle: "team@field.example", status: "closed_stop", confirmStop: true, reviewer: "robin" })).toThrow(/your own accounts/u);
+  });
+
+  test("keys, session cookies and sign-in links of every kind are refused in accounts, reviews and the inbox", () => {
+    const w = workspace(false), before = w.store.verify(), hex = "a1b2c3d4".repeat(8);
+    for (const secret of ["sk_" + "live_" + hex.slice(0, 24), "rk_" + "live_" + hex.slice(0, 24), "AIza" + hex.slice(0, 35), "xapp-" + "1-A1-" + hex.slice(0, 24), "https://hooks.slack.com/services/T1/B1/x1", "glpat-" + hex.slice(0, 20),
+      "SG." + hex.slice(0, 22) + "." + hex.slice(0, 43), "npm_" + hex.slice(0, 36), "gtm_" + hex, "own_" + hex, "li_at=" + hex.slice(0, 30), "sessionid=" + hex.slice(0, 20), "https://robin:hunter2x@mail.example/inbox"]) {
+      expect(() => accountProfiles(w, product, { ...row, notes: secret }), secret).toThrow(/password manager/u);
+      expect(() => prospecting(w, product, { op: "signal", domain: "harbor.example", kind: "Hiring", source: "https://harbor.example/", observedOn: "2026-01-02", evidence: secret, reviewer: "robin", revision: "a".repeat(64) }), secret).toThrow(/Refused/u);
+      expect(() => triageCommand(w, { op: "upsert", projectId: product, platform: "email", threadKey: "t", senderName: "Wren", senderHandle: "wren@weir.example", subject: "Hello", snippet: secret }), secret).toThrow(/Refused/u);
+    }
     expect(w.store.verify()).toEqual(before);
   });
 

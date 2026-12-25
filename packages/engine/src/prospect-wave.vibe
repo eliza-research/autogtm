@@ -1,8 +1,8 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 // spec/engine/index.md, "Rank each company once and preserve the first pass"
-import { copiedContact, followupOpen, prospectBounceHold, prospectFirst, prospectFollowup, prospectFollowupWait, prospectRank, suppress } from "../gen/engine.ts";
+import { copiedContact, followupOpen, noticeBounces, prospectBounceHold, prospectFirst, prospectFollowup, prospectFollowupWait, prospectRank, suppress } from "../gen/engine.ts";
 import { active } from "./authority.vibe";
-import { canonical, checkPermission, counted, currentFit, day, excludesEmployer, fitBinding, isSuppressed, linkedKeys, personalMail, postal, targetFor } from "./contacts.vibe";
+import { canonical, checkPermission, counted, currentFit, day, employerSiteStopped, excludesEmployer, fitBinding, isSuppressed, linkedKeys, personalMail, postal, targetFor } from "./contacts.vibe";
 import { earlierTouches } from "./earlier-records.vibe";
 import { fingerprint, requireThat } from "./ledger.vibe";
 import { inboxClear } from "./native-mail-status.vibe";
@@ -12,7 +12,7 @@ import { addressUsable } from "./prospect-routes.vibe";
 import { areaActive, companyActive, contactCompany, currentSignal, firmName, prospectingEnabled, readOnce } from "./prospecting-gates.vibe";
 import type { Action, Contact, Tables } from "./records.vibe";
 import { publicUrl } from "./research.vibe";
-import { activityHeld, threadHeld, threadSender } from "./thread-sender.vibe";
+import { activityHeld, bouncedAddresses, threadHeld, threadSender } from "./thread-sender.vibe";
 
 type Packet = Action["packet"];
 type Row = {
@@ -135,7 +135,8 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
       for (const key of firms) last.set(key, Math.max(last.get(key) ?? 0, reached));
     }
   }
-  const wrote = new Set<string>();
+  const wrote = new Set<string>(), outside = new Set<string>();
+  const hold = (key: string) => { answered.add(key); outside.add(key); };
   const reach = (id: string, keys: Iterable<string>, first: First) => {
     for (const key of keys) sentTo.set(key, new Map([...sentTo.get(key) ?? [], [id, first]]));
   };
@@ -145,7 +146,7 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
     const same = [...contacts.values()].filter(person => person.id === contactId ||
       !!name && firmName(person.name) === firmName(name) && contactCompany(tables, person) === domain);
     const keys = new Set([...linkedKeys(tables, profiles), ...same.flatMap(person => [...personKeys(person)])]);
-    if (past.answered) for (const key of [...keys, firm]) answered.add(key);
+    if (past.answered) for (const key of [...keys, firm]) hold(key);
     if (past.replied) for (const key of keys) wrote.add(key);
     if (past.bounced) {
       for (const key of keys) bounced.add(key);
@@ -160,7 +161,7 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
   for (const { people, companies, held } of tables.movedHistory.list()) {
     for (const { id, keys, at: reached, email } of people) reach(id, keys, { at: reached, email, copied: true, before: true });
     for (const { key, at: reached } of companies) last.set(key, Math.max(last.get(key) ?? 0, reached));
-    for (const key of held) answered.add(key);
+    for (const key of held) hold(key);
   }
   // spec/engine/index.md, "Keep copied threads and activity in one inbox"
   const owners = new Map([...contacts.values()].flatMap(person => [...personKeys(person)].map(key => [key, person] as const)));
@@ -175,22 +176,39 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
     const { person, site } = threadSender(platform, senderHandle);
     const keys = linkedKeys(tables, person);
     const host = site?.slice(8) ?? person.email?.split("@")[1];
-    for (const key of [...keys, ...firmOf(keys), ...(host && !personalMail.test(host) ? [employer(host)] : [])]) answered.add(key);
+    for (const key of [...keys, ...firmOf(keys), ...(host && !personalMail.test(host) ? [employer(host)] : [])]) hold(key);
     if (status !== "closed_stop") for (const key of keys) wrote.add(key);
   }
-  for (const row of tables.activity.list()) {
+  // spec/engine/index.md, "Count a copied message once"
+  const own = new Set([...sentTo.values()].flatMap(touches => [...touches.keys()])), matched = new Set<string>(), copies = { sent: 0, bounced: 0 };
+  for (const row of [...tables.activity.list()].sort((a, b) => a.occurredAt - b.occurredAt)) {
     const { id, channel, direction, status, fromAddr, toAddr, occurredAt } = row;
     if (direction === "inbound") {
-      if (activityHeld(row)) for (const key of linkedKeys(tables, threadSender(channel, fromAddr).person)) answered.add(key);
+      if (activityHeld(row)) for (const key of linkedKeys(tables, threadSender(channel, fromAddr).person)) hold(key);
       continue;
     }
+    let fresh = false;
     for (const target of direction === "outbound" && toAddr ? toAddr.split(/[,;]/u) : []) {
       const keys = linkedKeys(tables, threadSender(channel, target).person);
-      const recorded = [...keys].some(key => [...sentTo.get(key)?.values() ?? []].some(item => Math.abs(item.at - occurredAt) < 2 * day));
-      if (!copiedContact(true, status === "draft", recorded)) continue;
+      const near = [...new Map([...keys].flatMap(key => [...sentTo.get(key) ?? []]))].filter(([sent, item]) => own.has(sent) && !matched.has(sent) && Math.abs(item.at - occurredAt) < 2 * day)
+        .sort(([, a], [, b]) => Math.abs(a.at - occurredAt) - Math.abs(b.at - occurredAt)).at(0)?.[0];
+      if (near !== undefined) matched.add(near);
+      if (!copiedContact(true, status === "draft", near !== undefined)) continue;
+      fresh ||= keys.size > 0;
       reach(id, keys, { at: occurredAt, email: channel === "email", copied: true });
       for (const firm of firmOf(keys)) last.set(firm, Math.max(last.get(firm) ?? 0, occurredAt));
     }
+    if (fresh && channel === "email") copies.sent++;
+  }
+  // spec/engine/index.md, "Mark an address bounced from a copied notice"
+  const onRecord = (email: string) => [...linkedKeys(tables, { email })].some(key => owners.has(key) || sentTo.has(key));
+  for (const { addresses, at: seen } of [...tables.triage.list().map(row => ({ addresses: bouncedAddresses(row), at: row.lastMessageAt })),
+    ...tables.activity.list().map(row => ({ addresses: bouncedAddresses(row), at: row.occurredAt }))]) for (const email of addresses) {
+    const keys = [...linkedKeys(tables, { email })], host = email.split("@")[1];
+    if (!noticeBounces(true, onRecord(email), keys.some(key => bounced.has(key)))) continue;
+    copies.bounced++;
+    for (const key of keys) bounced.add(key);
+    for (const firm of new Set([...firmOf(keys), ...(personalMail.test(host) ? [] : [employer(host)])])) bounces.set(firm, new Map([...bounces.get(firm) ?? [], ["notice " + email, seen]]));
   }
   const emails = (keys: Iterable<string>) => [...new Map([...keys].flatMap(key => [...sentTo.get(key) ?? []])).values()]
     .sort((a, b) => a.at - b.at);
@@ -198,7 +216,7 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
     const list = [...bounces.get(employer(domain))?.values() ?? []];
     return prospectBounceHold(list.length, list.length > 1 && (reviewed ?? tables.evidenceSequence("prospect-company", domain)) > Math.max(0, ...list));
   };
-  return { employer, pending, answered, replied, wrote, bounced, touched: sentTo, emails, last, sent, engaged, bounceHeld };
+  return { employer, pending, answered, outside, replied, wrote, bounced, copies, onRecord, touched: sentTo, emails, last, sent, engaged, bounceHeld };
 }
 
 export function matchesEmployer(person: Contact, domain: string, target: string) {
@@ -361,10 +379,19 @@ function consentIssue(tables: Tables, productId: string, buyer: ReturnType<Table
 }
 
 // spec/engine/index.md, "Count contact an earlier version recorded"
-function contactedBefore(tables: Tables, contactId: string, at: number) {
-  if (!earlierTouches(tables).length && !tables.movedHistory.list().length) return false;
-  const contacts = new Map(tables.contacts.list().map(person => [person.id, person])), person = contacts.get(contactId);
-  return !!person && prospectHistory(tables, contacts, at).emails(prospectKeys(tables, person)).some(item => item.before);
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+function recordedElsewhere(tables: Tables, person: Contact, at: number) {
+  const host = person.profiles.email?.split("@").at(1), domain = contactCompany(tables, person);
+  const sites = [...(domain ? [domain] : []), ...(host && !personalMail.test(host) ? [host] : [])];
+  if (sites.some(site => employerSiteStopped(tables, "https://" + site))) return "This company asked not to be contacted";
+  if (prospectingEnabled(tables)) return "";
+  if (![earlierTouches(tables), tables.movedHistory.list(), tables.triage.list(), tables.activity.list()].some(rows => rows.length)) return "";
+  const prior = prospectHistory(tables, new Map(tables.contacts.list().map(row => [row.id, row])), at), keys = [...prospectKeys(tables, person)];
+  const touches = prior.emails(keys);
+  if (touches.some(item => item.before)) return "An earlier version already wrote to this person";
+  if (touches.some(item => item.copied)) return "Someone already wrote to this person from the project's own accounts";
+  return keys.some(key => prior.bounced.has(key)) ? "The address bounced" :
+    [...keys, ...sites.map(prior.employer)].some(key => prior.outside.has(key)) ? "Review the copied conversation with this person or company first" : "";
 }
 
 export function prospectBinding(tables: Tables, productId: string,
@@ -372,10 +399,10 @@ export function prospectBinding(tables: Tables, productId: string,
   selection?: ReadonlyMap<string, Row>): Pick<Packet, "prospectHash"|"prospectEmployer"> {
   const { contactId } = packet;
   if (packet.kind !== "message" && !(packet.kind === "comment" && contactId)) return {};
-  if (!prospectingEnabled(tables)) {
-    if (contactId && packet.kind === "message") requireThat(!contactedBefore(tables, contactId, at), "An earlier version already wrote to this person");
-    return {};
-  }
+  const reached = contactId && packet.kind === "message" ? tables.contacts.find(contactId) : undefined;
+  const elsewhere = reached ? recordedElsewhere(tables, reached, at) : "";
+  requireThat(!elsewhere, elsewhere);
+  if (!prospectingEnabled(tables)) return {};
   requireThat(contactId, "Select a reviewed decision maker");
   const person = tables.contacts.get(contactId);
   const buyer = tables.prospectBuyers.find(contactId);

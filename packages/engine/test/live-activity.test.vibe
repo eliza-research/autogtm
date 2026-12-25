@@ -3,10 +3,12 @@
 module t {
   import { expect, onTestFinished, test } from "vitest";
   import { accountProfiles } from "../src/account-profiles.vibe";
+  import { block } from "../src/contacts.vibe";
   import { checkDomainDeliverability, type DnsMxRecord } from "../src/deliverability.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
   import { activityCommand, cleanPermalink } from "../src/live-activity.vibe";
   import { refuseSecrets } from "../src/private-text.vibe";
-  import { brief, firm, liveLedger, outreach, product as projectId } from "./outreach-fixture.vibe";
+  import { brief, desk, firm, footer, liveLedger, outreach, product as projectId } from "./outreach-fixture.vibe";
 
   const still = { armed: false, autoSend: false, liveSends: 0, sends: 0, zeroSecretsVerified: true };
   const mail = { channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound", status: "sent", fromAddr: "desk@field.example" };
@@ -80,6 +82,47 @@ module t {
     advance(30);
     expect([draft("canal"), draft("north")]).toEqual([undefined, undefined]);
     expect(row("canal")?.ready).toBe(false);
+  });
+
+  // spec/engine/index.md, "Count a copied message once"
+  // spec/engine/index.md, "Leave every hold to a person"
+  test("each copied email matches one email on record, and an agent cannot move its date to open a follow-up", () => {
+    const { w, open, add, change, view, send, advance } = outreach();
+    onTestFinished(() => { w.close(); });
+    open();
+    change({ op: "company", ...firm("canal.example") });
+    add({ id: "canal", domain: "canal.example", authority: "buyer" });
+    expect(send("canal")).toBe(true);
+    const at = w.now(), row = () => view().wave.find(item => item.contactId === "canal");
+    const copy = (externalKey: string, occurredAt: number, agent = false) => activityCommand(w, { op: "upsert", projectId, ...mail, externalKey, toAddr: "canal@canal.example", bodyPreview: "Hello", occurredAt }, agent);
+    copy("one", at);
+    advance(20);
+    expect(row()).toMatchObject({ ready: true, pass: 2 });
+    copy("two", at + 60_000);
+    expect(row()).toMatchObject({ ready: false, reason: expect.stringContaining("follow-up was sent") });
+    expect(() => copy("two", at - 90 * 86_400_000, true)).toThrow(/until a person lifts it/u);
+    copy("two", at + 60_000, true);
+    copy("two", at + 120_000);
+  });
+
+  // spec/engine/index.md, "Keep copied threads and activity in one inbox"
+  test("a project without segments refuses a message to someone a copied message reached, whose thread is open or whose company said stop", () => {
+    const { w, run } = outreach();
+    onTestFinished(() => { w.close(); });
+    const write = (id: string, domain: string) => {
+      if (!w.tables(projectId).contacts.find(id)) run("contact", { id, name: "Guide " + id, company: domain, segment: "guides", role: "buyer", profiles: { email: id + "@" + domain }, sources: ["https://" + domain + "/team"],
+        timeZone: "UTC", basis: "business", permission: "Published business route", minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true } });
+      return () => run("draft", { id: "note-" + id, accountId: desk.id, channel: "email", kind: "message", contactId: id, campaign: "guides", source: "https://" + domain + "/team", subject: "A calendar",
+        body: "Could we show the schedule?\n\n" + footer });
+    };
+    const copied = write("ada", "harbor.example"), open = write("bo", "pier.example"), stopped = write("cy", "quay.example"), free = write("di", "lane.example");
+    activityCommand(w, { op: "upsert", projectId, ...mail, externalKey: "one", toAddr: "ada@harbor.example", bodyPreview: "Hello" });
+    triageCommand(w, { op: "upsert", projectId, platform: "email", threadKey: "t", senderName: "Bo", senderHandle: "bo@pier.example", subject: "Hello", snippet: "Can we talk on Tuesday?" });
+    w.store.transaction(() => { block(w.tables(projectId), { website: "https://quay.example" }, w.now(), "stop"); });
+    expect(copied).toThrow(/already wrote to this person/u);
+    expect(open).toThrow(/copied conversation/u);
+    expect(stopped).toThrow(/asked not to be contacted/u);
+    expect(free()).toMatchObject({ state: { phase: "Draft" } });
   });
 
   // spec/engine/index.md, "Say only what a domain check read"

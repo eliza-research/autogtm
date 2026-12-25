@@ -3,15 +3,19 @@
 module impl {
   import { Schema as S } from "effect";
   import { accountProfileKept } from "../gen/engine.ts";
-  import { canonical, personalMail, senderKeys } from "./contacts.vibe";
+  import { keepHold, requireOwnWork } from "./authority.vibe";
+  import { canonical, personalMail, sameRecipient, senderKeys } from "./contacts.vibe";
+  import { earlierPeople } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
   import { requireThat } from "./ledger.vibe";
+  import { secretText } from "./private-text.vibe";
   import { accountType, id, label, product, text, type Tables } from "./records.vibe";
+  import { senderMarks, senderStopped, threadSender } from "./thread-sender.vibe";
 
   const login = S.Literals(["ready", "needs-login", "warming", "unknown"]);
   const profile = S.Struct({
     id, channel: id, sender: label, profile: S.NullOr(label), owner: S.NullOr(label), vaultItem: S.NullOr(label), login,
-    accountType: S.optionalKey(accountType), label: S.optionalKey(label), notes: S.optionalKey(text),
+    accountType: S.optionalKey(accountType), label: S.optionalKey(label), notes: S.optionalKey(text), agent: S.optionalKey(S.Literal(true)),
   });
   export type AccountProfile = typeof profile.Type;
   const blank = <T>(schema: S.Codec<T>) => S.optionalKey(S.NullOr(schema));
@@ -22,7 +26,7 @@ module impl {
       vaultItem: blank(label), login: S.optionalKey(login), accountType: blank(accountType), label: blank(label), notes: blank(text) }),
   ]), { onExcessProperty: "error" });
 
-  const issued = /(?:^|\b)(?:sk[-_]|gh[pousr]_|github_pat_|AKIA[A-Z0-9]{16}|xox[baprs]-|eyJ[\w-]{8}|bearer\s)|-----BEGIN|\b(?:pass(?:word|wd|code|phrase)?|pwd|pin|secret|token|api[ _-]?key|recovery|otp|2fa|totp)\b\s*[:=]/iu;
+  const issued = /\bbearer\s|-----BEGIN|\b(?:pass(?:word|wd|code|phrase)?|pwd|pin|secret|token|api[ _-]?key|recovery|otp|2fa|totp)\b\s*[:=]/iu;
   const mixed = /(?=\S*[^\w\s.@/-])(?=\S*\d)(?=\S*[a-z])\S{8,}|^\d{4,}$|^(?:[a-z]{3,8} ){11,}[a-z]{3,8}$/iu;
   const plainName = /^\d{0,2}[a-z]+\d{0,4}$|^\d{0,4}$/iu;
   const random = (value: string) => mixed.test(value) || (value.match(/\S{10,}/gu) ?? []).some(run =>
@@ -83,28 +87,48 @@ module impl {
   }
 
   export const accountSenders = (w: Workspace, productId: string) =>
-    [...rows(w, productId).list, ...w.tables(productId).accounts.list()].map(({ channel, sender }) => ({ channel, sender }));
+    [...rows(w, productId).list.map(({ channel, sender, agent }) => ({ channel, sender, enrolled: false, agent: !!agent })),
+      ...w.tables(productId).accounts.list().map(({ channel, sender }) => ({ channel, sender, enrolled: true, agent: false }))];
 
-  export function accountProfiles(w: Workspace, productId: string, value: unknown = {}) {
+  // spec/engine/index.md, "Keep account profiles without their secrets"
+  function someoneElse(w: Workspace, channel: string, sender: string) {
+    const wanted = threadSender(channel, sender), marks = new Set(senderMarks(wanted)), projects = w.store.collection("workspace", "product", product).list().map(row => row.brief.id);
+    const same = (platform: string, raw: string) => senderMarks(threadSender(platform, raw)).some(mark => marks.has(mark));
+    return projects.some(key => {
+      const tables = w.tables(key);
+      return senderStopped(tables, wanted) || sameRecipient(tables, wanted.person).length > 0 || tables.triage.list().some(row => same(row.platform, row.senderHandle)) ||
+        tables.activity.list().some(row => row.direction === "inbound" ? same(row.channel, row.fromAddr) : row.direction === "outbound" && !!row.toAddr?.split(/[,;]/u).some(raw => same(row.channel, raw))) ||
+        earlierPeople(tables).some(({ profiles }) => Object.entries(profiles).some(([platform, value]) => same(platform, value)));
+    });
+  }
+
+  export function accountProfiles(w: Workspace, productId: string, value: unknown = {}, agent = false) {
     const parsed = read(value);
     requireThat(parsed._tag === "Some", "Save an account with id, channel, sender, profile, owner, vaultItem and login. Never send a password");
     const input = parsed.value;
     if (!("id" in input)) return list(w, productId);
     return w.store.transaction(() => {
       const at = w.now();
+      const tables = w.tables(productId), prior = rows(w, productId).list.find(item => item.id === input.id);
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      requireOwnWork(tables, "changes its accounts");
       if (input.op === "remove") {
-        requireThat(rows(w, productId).list.some(row => row.id === input.id), "No saved account with this ID");
+        requireThat(prior, "No saved account with this ID");
+        keepHold(agent, !prior.agent, false);
         drop(w, w.tables(productId), productId, input.id, at);
         return list(w, productId);
       }
-      w.tables(productId);
-      const prior = rows(w, productId).list.find(item => item.id === input.id);
+      const kept = !!prior && prior.channel === input.channel && canonical(prior.channel, prior.sender) === canonical(input.channel, input.sender);
+      requireThat(!agent || !prior || prior.agent || kept, "A person saved this account. Ask them to change its sender");
+      const enrolled = tables.accounts.find(input.id);
+      requireThat(kept || enrolled?.sender === input.sender || !someoneElse(w, input.channel, input.sender),
+        "This address or handle belongs to someone in the records, or it is on the stop list. Save only the project's own accounts");
       const [kind, name, notes] = [input.accountType === undefined ? prior?.accountType : input.accountType,
         input.label === undefined ? prior?.label : input.label, input.notes === undefined ? prior?.notes : input.notes] as const;
       const row: AccountProfile = { id: input.id, channel: input.channel, sender: input.sender, profile: input.profile ?? null, owner: input.owner ?? null,
         vaultItem: input.vaultItem ?? null, login: input.login ?? "unknown",
-        ...(kind ? { accountType: kind } : {}), ...(name ? { label: name } : {}), ...(notes ? { notes } : {}) };
-      const secret = [row.id, row.sender, row.profile, row.vaultItem, row.owner, name, notes].some(field => !!field && issued.test(field)) ||
+        ...(agent && !(kept && !prior.agent) ? { agent: true as const } : {}), ...(kind ? { accountType: kind } : {}), ...(name ? { label: name } : {}), ...(notes ? { notes } : {}) };
+      const secret = [row.id, row.sender, row.profile, row.vaultItem, row.owner, name, notes].some(field => !!field && (secretText(field) || issued.test(field))) ||
         [row.profile, row.vaultItem, row.owner, name].some(field => !!field && !field.startsWith("op://") && random(field));
       requireThat(accountProfileKept(row.vaultItem === null || reference(row.vaultItem), secret),
         "One of these fields looks like a password, key or code. Nothing was saved. Give only the item's name in your password manager");

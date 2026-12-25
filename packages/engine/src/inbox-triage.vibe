@@ -8,10 +8,10 @@ module impl {
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
-  import { prospectKeys } from "./prospect-wave.vibe";
+  import { prospectHistory, prospectKeys } from "./prospect-wave.vibe";
   import { readReply } from "./reply-method.vibe";
   import { amount, id, personAlias, product, threadPriority, threadStatus, triageThread, type Tables, type TriageThread } from "./records.vibe";
-  import { contactOwners, ownSenders, senderErased, senderMarks, senderReachable, senderStopped, threadHeld, threadSender } from "./thread-sender.vibe";
+  import { bouncedAddresses, contactOwners, ownSenders, senderErased, senderMarks, senderReachable, senderStopped, threadHeld, threadSender } from "./thread-sender.vibe";
 
   const opt = S.optionalKey;
   const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
@@ -139,7 +139,7 @@ module impl {
 
   function upsert(w: Workspace, input: Extract<Input, { op: "upsert" }>, reason = "inbox thread saved", agent = false) {
     const { op: _op, id: wanted, projectId, platform: channel, threadKey, suggestedReply, notes, status, priority, lastMessageAt, ...fields } = input;
-    const rows = w.tables(projectId).triage;
+    const tables = w.tables(projectId), rows = tables.triage;
     const same = threadKey.toLowerCase();
     const matched = rows.list().find(row => row.platform === channel && row.threadKey.toLowerCase() === same);
     const existing = matched ?? (wanted ? rows.find(wanted) : undefined);
@@ -148,12 +148,17 @@ module impl {
       status: "needs_reply", priority: "normal", lastMessageAt: w.now(), suggestedReply: null, notes: null, updatedAt: w.now() };
     const kept = existing && !fields.confirmStop && threadKept(existing.status, (lastMessageAt ?? 0) > existing.lastMessageAt);
     const reply = read(w, { ...base, ...fields, platform: channel }, !!existing && threadHeld(existing));
-    const chosen = reply.effect === "stop" ? "closed_stop" as const : status ?? (reply.effect === "none" && !existing ? "seen" as const : undefined);
+    // spec/engine/index.md, "Mark an address bounced from a copied notice"
+    const failed = reply.effect === "bounce" ? bouncedAddresses({ ...base, ...fields, ...reply.kept }) : [];
+    const { onRecord } = failed.length ? prospectHistory(tables, new Map(tables.contacts.list().map(person => [person.id, person])), w.now()) : { onRecord: () => false };
+    const bounced = failed.filter(onRecord);
+    const chosen = reply.effect === "stop" ? "closed_stop" as const : status ?? ((reply.effect === "none" || bounced.length) && !existing ? "seen" as const : undefined);
     const saved = save(w, { ...base, platform: channel, threadKey }, given({ ...fields, ...reply.kept, ...(kept ? {} : { status: chosen, priority }),
       lastMessageAt: existing ? Math.max(existing.lastMessageAt, lastMessageAt ?? 0) : lastMessageAt,
       suggestedReply: suggestedReply || base.suggestedReply || reply.suggestedReply || undefined, notes: notes || undefined }), reason, agent);
     return { op: "upsert" as const, ...still, projectId, created: !existing, deduped: !!matched, stopFenceHint: saved.item.stopFenceHint,
-      playbookNotes: reply.playbookNotes, ...saved };
+      playbookNotes: reply.playbookNotes, ...saved, ...(reply.effect === "bounce" ? { bounced, next: bounced.length ? "Marked as bounced: " + bounced.join(", ") + ". Check another person at this company" :
+        "No address on record is named here. Find which email failed, then save the notice with that address" } : {}) };
   }
 
   function update(w: Workspace, { op: _op, id: key, projectId, suggestedReply, notes, ...fields }: Extract<Input, { op: "update" }>, agent: boolean) {

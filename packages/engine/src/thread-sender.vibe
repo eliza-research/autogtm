@@ -1,11 +1,11 @@
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module impl {
-  import { replyEffect, threadHolds } from "../gen/engine.ts";
+  import { replyEffect, senderOwned, threadHolds } from "../gen/engine.ts";
   import { accountSenders } from "./account-profiles.vibe";
   import { address, employerDomain, employerSiteStopped, isSuppressed, linkedKeys, matchingStops, personalMail, personErased, privateEmployerHost, senderKeys } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
-  import { classifyReply } from "./inbound.vibe";
+  import { classifyReply, mailSystem } from "./inbound.vibe";
   import { headerAddress } from "./network-bridge-crypto.vibe";
   import { product, type ActivityItem, type Contact, type Tables, type TriageThread } from "./records.vibe";
 
@@ -32,8 +32,22 @@ module impl {
   export const threadHeld = ({ status, heard, replyBucket, crossChannelPausedDomain }: TriageThread) => status === "closed_stop" ||
     threadHolds(heard === false || replyBucket === "ooo_away" ? "none" : "hold", !!heard || !!crossChannelPausedDomain);
 
-  export const activityHeld = ({ channel, status, subject, bodyPreview }: ActivityItem) => threadHolds(replyEffect(classifyReply({ channel, text: bodyPreview,
-    ...(subject ? { subject } : {}) })), status === "replied" || status === "needs_reply");
+  const effects = ["stop", "bounce", "none"] as const;
+  export function activityReading({ channel, subject, bodyPreview, fromAddr }: Pick<ActivityItem, "channel"|"subject"|"bodyPreview"|"fromAddr">) {
+    const effect = replyEffect(classifyReply({ channel, text: bodyPreview, from: fromAddr, ...(subject ? { subject } : {}) }));
+    return effects.find(name => name === effect) ?? "hold" as const;
+  }
+
+  export const activityHeld = (row: ActivityItem) => threadHolds(row.reading ?? activityReading(row), row.status === "replied" || row.status === "needs_reply");
+
+  // spec/engine/index.md, "Mark an address bounced from a copied notice"
+  const named = (text: string) => [...new Set((text.match(/[^\s<>()[\]{},;:"'`@]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,6}/giu) ?? []).map(value => value.toLowerCase()))];
+
+  export function bouncedAddresses(row: ActivityItem | TriageThread) {
+    if ("snippet" in row) return row.replyBucket === "bounce" || !row.replyBucket && (mailSystem.test(row.senderHandle) || mailSystem.test(row.senderName)) &&
+      replyEffect(classifyReply({ channel: row.platform, text: row.snippet, subject: row.subject, from: row.senderHandle })) === "bounce" ? named(row.subject + "\n" + row.snippet) : [];
+    return row.direction === "inbound" && (row.reading ?? activityReading(row)) === "bounce" ? named((row.subject ?? "") + "\n" + row.bodyPreview) : [];
+  }
 
   const keys = ({ person }: Sender) => Object.entries(person).flatMap(([channel, value]) => senderKeys(channel, value));
 
@@ -41,7 +55,7 @@ module impl {
 
   export function ownSenders(w: Workspace) {
     const own = new Set(w.store.collection("workspace", "product", product).list()
-      .flatMap(row => accountSenders(w, row.brief.id)).flatMap(({ channel, sender }) => keys(threadSender(channel, sender))));
+      .flatMap(row => accountSenders(w, row.brief.id)).filter(row => senderOwned(row.enrolled, row.agent)).flatMap(({ channel, sender }) => keys(threadSender(channel, sender))));
     return (sender: Sender) => /[@.]local$/u.test(sender.person.email ?? "") || keys(sender).some(key => own.has(key));
   }
 
@@ -50,4 +64,4 @@ module impl {
     return (sender: Sender) => [...linkedKeys(tables, sender.person)].flatMap(key => owners.get(key) ?? []).at(0);
   }
 }
-export { activityHeld, contactOwners, ownSenders, senderErased, senderMarks, senderReachable, senderStopped, threadHeld, threadSender } from impl;
+export { activityHeld, activityReading, bouncedAddresses, contactOwners, ownSenders, senderErased, senderMarks, senderReachable, senderStopped, threadHeld, threadSender } from impl;

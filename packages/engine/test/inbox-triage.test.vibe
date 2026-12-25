@@ -3,6 +3,7 @@
 module t {
   import { expect, onTestFinished, test } from "vitest";
   import { isSuppressed } from "../src/contacts.vibe";
+  import { outboundScorecardCommand } from "../src/deliverability-watch.vibe";
   import { inferEmailPattern, verifyEmailsCommand, type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
   import { triageCommand } from "../src/inbox-triage.vibe";
   import { activityCommand } from "../src/live-activity.vibe";
@@ -125,6 +126,69 @@ module t {
     expect(() => save({ projectId: "second", threadKey: "again", senderHandle: "sam@north.example" })).toThrow(/erased/u);
     expect(activityCommand(w, { op: "upsert-batch", projectId: "second", items: [{ channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound",
       status: "sent", externalKey: "m2", fromAddr: "desk@second.example", toAddr: "sam@north.example", bodyPreview: "Hello" }] })).toMatchObject({ count: 0, leftOutErased: 1 });
+  });
+
+  test("a STOP whose sender has no handle is counted and named until a person finds them", () => {
+    const { view, save, triage } = desk();
+    const { item } = save({ platform: "linkedin", threadKey: "li:avery", senderName: "Avery Vee", senderHandle: "Avery Vee", snippet: "Stop." });
+    expect(item.status).toBe("closed_stop");
+    expect(view()).toMatchObject({ inbox: { triage: { stopsToConfirm: 1 } }, next: expect.stringContaining("Avery Vee on linkedin") });
+    triage({ op: "update", id: item.id, senderHandle: "avery-vee", status: "closed_stop", confirmStop: true, reviewer });
+    expect(view()).toMatchObject({ inbox: { triage: { stopsToConfirm: 0 } } });
+  });
+
+  // spec/engine/index.md, "Mark an address bounced from a copied notice"
+  test("a copied delivery notice marks the address it names, counts once and holds a company after two", async () => {
+    const { w, open, add, change, view, save, person, send, draft } = desk();
+    open();
+    for (const domain of ["canal.example", "north.example"]) change({ op: "company", ...firm(domain) });
+    for (const id of ["robin", "noa", "lee"]) add({ id, domain: "canal.example", authority: id === "robin" ? "buyer" : "champion" });
+    const sent = (to: string, key: string) => activityCommand(w, { op: "upsert", projectId, channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound", status: "sent",
+      externalKey: key, fromAddr: mailbox.sender, toAddr: to, bodyPreview: "Hello" });
+    sent("robin@canal.example", "m1");
+    const notice = (address: string, key: string) => ({ threadKey: key, senderName: "Mail Delivery Subsystem", senderHandle: "mailer-daemon@mail.example", subject: "Delivery Status Notification (Failure)",
+      snippet: "550 5.1.1 The email account " + address + " that you tried to reach does not exist" });
+    expect(save(notice("robin@canal.example", "dsn-1"))).toMatchObject({ bounced: ["robin@canal.example"], item: { replyBucket: "bounce", status: "seen" }, next: expect.stringContaining("robin@canal.example") });
+    expect(save(notice("someone@else.example", "dsn-2"))).toMatchObject({ bounced: [], next: expect.stringContaining("Find which email failed") });
+    expect(person("robin")).toMatchObject({ stage: "Do not contact", reason: "The address bounced" });
+    const funnel = async () => { const card = await outboundScorecardCommand(w, projectId); return "funnel" in card ? card.funnel : undefined; };
+    expect(await funnel()).toMatchObject({ sent: 1, bounced: 1 });
+    save(notice("robin@canal.example", "dsn-1"));
+    save(notice("robin@canal.example", "dsn-3"));
+    expect(await funnel()).toMatchObject({ bounced: 1 });
+    expect(view().companies.find(row => row.domain === "canal.example")?.held ?? "").not.toContain("Two emails bounced");
+    activityCommand(w, { op: "upsert", projectId, channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "inbound", status: "received", externalKey: "m2",
+      fromAddr: "postmaster@canal.example", subject: "Undelivered mail returned to sender", bodyPreview: "noa@canal.example: user unknown" });
+    expect(view().wave.find(row => row.contactId === "lee")?.reason).toContain("Two emails bounced here");
+    expect([send("lee"), draft("noa")]).toEqual([false, undefined]);
+  });
+
+  // spec/engine/index.md, "Give every person and company a stage"
+  test("the results of a segment count a copied answer the same way the Replied stage does", () => {
+    const { open, add, change, view, save, send, person } = desk();
+    open();
+    change({ op: "company", ...firm("canal.example") });
+    add({ id: "robin", domain: "canal.example", authority: "buyer" });
+    expect(send("robin")).toBe(true);
+    save({ senderHandle: "robin@canal.example" });
+    expect(person("robin")).toMatchObject({ stage: "Replied" });
+    expect(view()).toMatchObject({ counts: { Replied: 1 }, results: [{ kind: "segment", emailed: 1, replied: 1 }] });
+  });
+
+  test("a long run of address-like text is read in time, and a row that holds it can be changed and removed", () => {
+    const { w, save, triage, view } = desk();
+    const began = performance.now();
+    for (const [index, unit] of ["a@", "aa@aa", "a@ ", "<a@b> ", "x.", "- ", "a:", "a@b:"].entries()) {
+      const snippet = unit.repeat(Math.floor(19_000 / unit.length)) + " x";
+      const { item } = save({ threadKey: "long:" + index, snippet });
+      triage({ op: "update", id: item.id, status: "resolved" });
+      const saved = activityCommand(w, { op: "upsert", projectId, channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "inbound", status: "received",
+        externalKey: "long:" + index, fromAddr: "n@odd.example", bodyPreview: snippet });
+      if (saved.op !== "upsert") throw new Error("Expected a saved message");
+      view();
+      activityCommand(w, { op: "remove", projectId, id: saved.item.id });
+    }
+    expect(performance.now() - began).toBeLessThan(5_000);
   });
 
   test("a live ledger refuses practice threads and starts empty", () => {

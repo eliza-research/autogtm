@@ -7,6 +7,7 @@ import { instantlySummary } from "./instantly.vibe";
 import { earlierCounts } from "./earlier-records.vibe";
 import { fingerprint, requireThat, sha256Hex } from "./ledger.vibe";
 import { nativeMailStatus } from "./native-mail-status.vibe";
+import { refuseSecrets } from "./private-text.vibe";
 import { socialSummary } from "./prospect-social.vibe";
 import { emailFields, prospectEmails, reviewOpener } from "./prospect-message.vibe";
 import { inboxView, ownerAliases, prospectView, testerView } from "./prospect-view.vibe";
@@ -171,7 +172,8 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
     !active(tables, productId) ? "Resolve the project hold before starting new work." :
     inbox.uncertain || social.pending ? "Reconcile pending receipts before attempting another action." :
     inbox.review || !nativeMail.clear || instantly.some(item => item.status !== "clear") ? "Check incomplete inbox coverage and resolve possible opt-outs." :
-    inbox.triage.stopsToConfirm ? "Confirm each thread marked STOP. It is not on the stop list yet." :
+    inbox.triage.stopsToConfirm ? "Confirm each thread marked STOP. It is not on the stop list yet." +
+      (inbox.triage.unnamedStops.length ? " Find the address or handle of " + inbox.triage.unnamedStops.join(", ") + " first." : "") :
     inbox.unanswered ? "Review unanswered conversations and assign the next step." :
     due ? "Review the follow-up assigned to " + due.owner + " for " + due.due + "." :
     !segments.length ? "Propose a segment with evidence, buying roles, pitch and ask." :
@@ -190,6 +192,7 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
 }
 
 export function prospecting(w: Workspace, productId: string, value: unknown = {}) {
+  refuseSecrets(value);
   const input = decode(value);
   requireThat(input._tag === "Some", "Supply a valid prospecting review for one segment, employer, buyer, signal or next step");
   const run = () => {

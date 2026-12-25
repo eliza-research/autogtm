@@ -165,7 +165,7 @@ module impl {
     { ...write, name: "gtm_accounts", required: ["op"], fields: { op: choice(["list", "save", "remove"]), id, channel: id, sender: line, profile: line, owner: line,
       vaultItem: line, login: choice(["ready", "needs-login", "warming", "unknown"]), accountType: choice(accountType.literals), label: line, notes: words },
       purpose: "List or save which browser profile, sender and owner each account uses. Name the password manager item only.",
-      run: (w, project, args) => accountProfiles(w, project, args) },
+      run: (w, project, args) => accountProfiles(w, project, args, true) },
     { ...read, name: "gtm_earlier", fields: { op: choice(["list", "rows"]), collection: id },
       purpose: "Read company waves, leads, signals, posts and site actions saved by an earlier version, and who was already contacted. rows shows one collection as it was saved.",
       run: (w, project, args) => earlierCommand(w, project, args) },

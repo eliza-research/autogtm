@@ -135,7 +135,7 @@ function disclosesMinor(text: string, lines: string[] = []): boolean {
   return !!graduation && 2000 + Number(graduation[1]) > year && !/\b(?:college|university|undergrad|mba|phd|grad)\b/.test(own);
 }
 
-const noticeStart = String.raw`(?<![^\n]{40}[\p{L}\p{N},']\n *)^[ *#]*(?:(?:(?:re|fwd?|error|reason):|<?[^\s:<>]+@[^\s:<>]+>?:?) *)*[\d. \-]*(?:(?:your|the|this) )?(?:(?:mail|message|e-?mail) (?:(?:to|for|from) <?[^\s@]+@\S+ )?)?(?:(?:was|is|has been) )?`;
+const noticeStart = String.raw`(?<![^\n]{40}[\p{L}\p{N},']\n *)^[ *#]*(?:(?:(?:re|fwd?|error|reason):|<?[^\s:<>@]{1,254}@[^\s:<>@]{1,254}(?:>:?|:|(?=[ \n]|$))) *){0,20}[\d. \-]*(?:(?:your|the|this) )?(?:(?:mail|message|e-?mail) (?:(?:to|for|from) <?[^\s@]+@\S+ )?)?(?:(?:was|is|has been) )?`;
 const noticeEnd = String.raw`(?: (?:mail|message|e-?mail))?(?= *(?:$|[:.;*()\u2013\u2014-])| (?:to|for) (?:<?[^\s@]+@|(?:the |these |this |following |intended )+(?:recipient|address))| (?:permanently|because|due to|after|returned|here|in (?:virtual|local|relay))\b| \d)`;
 
 function delivery(text: string, daemon: boolean, headers: ReadonlyMap<string, string>): "bounce" | "delay" | undefined {

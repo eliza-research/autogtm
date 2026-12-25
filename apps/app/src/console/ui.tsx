@@ -167,27 +167,32 @@ export function Leaving({ store, state }: { store: Store; state: ConsoleState })
 }
 
 export function Ask({ binding, title, yes, final: last = false, forever = false, trigger, onYes }: {
-  binding: Binding; title: string; yes: string; final?: boolean; forever?: boolean; trigger: (open: () => void) => ReactNode; onYes: () => unknown;
+  binding: Binding; title: string; yes: string; final?: boolean; forever?: boolean; trigger: (open: () => void) => ReactNode; onYes: () => Promise<string>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState("");
   const answer = async () => {
     if (saving) return;
     setSaving(true);
-    await onYes();
+    setProblem("");
+    const refused = await onYes();
     setSaving(false);
-    dialogRef.current?.close();
+    setProblem(refused);
+    if (!refused) dialogRef.current?.close();
   };
   return (
     <>
       {trigger(() => {
+        setProblem("");
         dialogRef.current?.showModal();
         if (forever) cancelRef.current?.focus();
       })}
       <dialog ref={dialogRef} aria-label={title} className={dialog} onCancel={event => { if (saving) event.preventDefault(); }}>
         <div className="grid gap-2">
           <h2 className="pb-3 text-lg font-semibold">{title}</h2>
+          {problem ? <p role="alert" className="pb-3 text-destructive wrap-anywhere">{problem}</p> : null}
           <button {...binding} type="button" className={last || forever ? final : primary} aria-disabled={saving} onClick={single(() => void answer())}>{saving ? "Saving" : yes}</button>
           {saving ? null : <button type="button" className={button} ref={cancelRef} onClick={() => dialogRef.current?.close()}>Cancel</button>}
         </div>
@@ -208,7 +213,7 @@ export function HoldButton({ store, state, project }: { store: Store; state: Con
   const op: HoldOp = project ? row?.paused ? "resume" : "pause" : lockdown ? "unlock" : "lockdown";
   const [title, yes] = holdWords[op];
   return (
-    <Ask binding={operational} title={row ? title.replace("this project", row.name) : title} yes={yes} final={op === "lockdown"} onYes={() => store.hold(op, project)}
+    <Ask binding={operational} title={row ? title.replace("this project", row.name) : title} yes={yes} final={op === "lockdown"} onYes={() => store.hold(op, project).then(() => "")}
       trigger={open => (
         <button type="button" className={op === "lockdown" ? danger : button} ref={project ? undefined : focusIfLost} onClick={open}
           data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">{op === "lockdown" ? <span>Stop<span className="max-sm:sr-only"> everything</span></span> : yes}</button>

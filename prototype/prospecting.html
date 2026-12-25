@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-33MZFptVvlfEeLnHaU/lzS4jtgyjeI79H8sPRmWSr08='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-+trtGl+95zmV/W/BRELRbqKkeC2uM7u8g1SYfq3v7iw='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tbP0wSsSieTYXR0C5bwHXEgC4RqO5e9H89Ead6SITsU='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-+trtGl+95zmV/W/BRELRbqKkeC2uM7u8g1SYfq3v7iw='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -266,7 +266,7 @@ button:enabled:hover { border-color: var(--primary) }
   <section id="today" class="panel" aria-label="Today" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">
     <h1>Today</h1>
     <div class="project"><h2>Field Notes</h2>
-      <div class="row"><span class="summary" id="paused" hidden>Paused</span><div class="row" id="waiting"><a class="button" href="#messages" data-count="check" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 may have been sent</a><a class="button" href="#messages" data-count="reply" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">2 to answer</a><a class="button" href="#messages" data-count="approve" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to approve</a><a class="button" href="#messages" data-count="click" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to send by hand</a></div></div></div>
+      <div class="row"><span class="summary" id="paused" hidden>Paused</span><div class="row" id="waiting"><a class="button" href="#messages" data-count="check" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 may have been sent</a><a class="button" href="#messages" data-count="reply" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">3 to answer</a><a class="button" href="#messages" data-count="approve" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to approve</a><a class="button" href="#messages" data-count="click" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to send by hand</a></div><a class="quiet" id="unsaved" href="#messages" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">Someone asked to stop and is not on the stop list yet.</a></div></div>
     <p id="clear" hidden>Nothing waits for you.</p>
     <div class="project"><h2>Harbor Desk</h2><a class="quiet" href="#segments" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">Add who you want to reach.</a></div>
   </section>
@@ -344,7 +344,14 @@ button:enabled:hover { border-color: var(--primary) }
       <p>This looks useful. Can you send the checklist before Friday?</p>
       <div class="row" id="choices"><button type="button" class="primary" value="answered" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Answered</button><button type="button" value="later" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Later</button><button type="button" value="ask" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button></div>
       <div class="row" id="days" role="group" aria-label="When should it come back?" hidden><button type="button" value="19 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Tomorrow</button><button type="button" value="21 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">In 3 days</button><button type="button" value="25 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Next week</button></div>
-      <div class="row" id="stopping" role="group" aria-label="Stop writing to this person?" hidden><p>Stop writing to this person? This cannot be undone here.</p>
+      <div class="row" data-ask role="group" aria-label="Stop writing to this person?" hidden><p>Stop writing to this person? This cannot be undone here.</p>
+        <button type="button" value="stop" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">Stop writing</button><button type="button" value="cancel" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">Cancel</button></div>
+    </article>
+    <article id="lee" aria-label="Lee North">
+      <h3>Lee North asked to stop</h3>
+      <p>Please take us off your list.</p>
+      <div class="row"><button type="button" value="ask" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button></div>
+      <div class="row" data-ask role="group" aria-label="Stop writing to this person?" hidden><p>Stop writing to this person? This cannot be undone here.</p>
         <button type="button" value="stop" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">Stop writing</button><button type="button" value="cancel" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">Cancel</button></div>
     </article>
     <article id="comment" aria-label="Public comment">
@@ -450,8 +457,8 @@ byId("followup").addEventListener("submit", event => {
   byId("timing").textContent = "Next step by " + dayName.format(new Date(new FormData(event.currentTarget).get("due")));
 });
 const messages = byId("messages");
-const names = { drew: "Drew Lane", blair: "Blair Fox", comment: "Public comment", noor: "Noor Ellis" };
-const places = { drew: "check", blair: "reply", comment: "reply", noor: "approve" };
+const names = { drew: "Drew Lane", blair: "Blair Fox", lee: "Lee North", comment: "Public comment", noor: "Noor Ellis" };
+const places = { drew: "check", blair: "reply", lee: "reply", comment: "reply", noor: "approve" };
 const order = ["check", "reply", "approve", "click", "started"];
 let open = "todo", paused = false;
 function show() {
@@ -478,6 +485,7 @@ function show() {
     link.textContent = count + " " + labels[link.dataset.count];
     link.hidden = !count;
   }
+  part("unsaved", places.lee === "reply");
   part("clear", !waiting.length);
   part("paused", paused);
 }
@@ -493,8 +501,8 @@ messages.addEventListener("click", event => {
     byId("rewrite").elements.body.value = byId("body").textContent;
     return byId("rewrite").elements.body.focus();
   }
-  if (act === "why" || act === "later" || act === "ask") return part({ why: "reasons", later: "days", ask: "stopping" }[act], true);
-  if (act === "cancel") return part("stopping", false);
+  if (act === "why" || act === "later") return part({ why: "reasons", later: "days" }[act], true);
+  if (act === "ask" || act === "cancel") return void (byId(id).querySelector("[data-ask]").hidden = act === "cancel");
   const steps = {
     approve: ["click", "Approved: " + name], skip: ["gone", "Skipped: " + name], start: ["started", "Ready to send: " + name],
     sent: ["sent", "Marked as sent: " + name], gone: ["gone", "Closed without sending: " + name], check: ["check", "Check later: " + name],

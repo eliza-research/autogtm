@@ -82,7 +82,7 @@ export function harborDesk(): PipelineView {
 
 const row = (id: string, name: string, view: PipelineView, extra: Partial<ProjectRow> = {}): ProjectRow => ({
   id, name, simulated: true, paused: false, next: view.next, step: view.segments.length ? "email" : "segments", toCheck: 0, toReply: 0, toApprove: 0, toClick: 0,
-  signedOut: [], error: null, ...extra,
+  stopsHere: 0, stopsElsewhere: 0, signedOut: [], error: null, ...extra,
 });
 export const projects = (): PipelineList => ({
   simulated: true, operator: "maya", lockdown: null,

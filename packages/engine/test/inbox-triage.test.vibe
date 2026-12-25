@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module t {
-  import { expect, onTestFinished, test } from "vitest";
+  import { expect, onTestFinished, test, vi } from "vitest";
   import { isSuppressed } from "../src/contacts.vibe";
   import { inferEmailPattern, verifyEmailsCommand, type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
   import { triageCommand } from "../src/inbox-triage.vibe";
@@ -103,6 +103,31 @@ module t {
     expect(() => save({ projectId: "second", threadKey: "again", senderHandle: "sam@north.example" })).toThrow(/erased/u);
     expect(activityCommand(w, { op: "upsert-batch", projectId: "second", items: [{ channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound",
       status: "sent", externalKey: "m2", fromAddr: "desk@second.example", toAddr: "sam@north.example", bodyPreview: "Hello" }] })).toMatchObject({ count: 0, leftOutErased: 1 });
+  });
+
+  // spec/app/index.md, "A next step takes a reply off the list"
+  test("a reply put off until tomorrow rests on the evening before, on the operator's own calendar", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    const { w, open, add, change, view, save, triage, run } = desk();
+    open();
+    change({ op: "company", ...firm("canal.example") });
+    add({ id: "robin", domain: "canal.example", authority: "buyer" });
+    const { item } = save({ senderHandle: "robin@canal.example", senderName: "Robin" });
+    const until = (time: string) => { run("advance", { milliseconds: Date.parse(time) - w.now() }); };
+    until("2026-01-06T04:00:00Z");
+    change({ op: "followup", contactId: "robin", owner: reviewer, due: "2026-01-06", next: "Answer their reply", status: "open" });
+    expect(view().inbox.unanswered).toBe(1);
+    until("2026-01-06T07:59:59Z");
+    expect(view().next).not.toMatch(/unanswered|next step is due/u);
+    until("2026-01-06T08:00:00Z");
+    expect(view().next).toBe("Answer the unanswered replies first.");
+    change({ op: "followup", contactId: "robin", owner: reviewer, due: "2026-01-07", next: "Send the plan", status: "open" });
+    triage({ op: "update", id: item.id, status: "waiting_on_them" });
+    until("2026-01-07T07:59:59Z");
+    expect(view().next).not.toContain("next step is due");
+    until("2026-01-07T08:00:00Z");
+    expect(view().next).toBe("A next step is due. It is with " + reviewer + " for 2026-01-07.");
   });
 
   test("a live ledger refuses practice threads and starts empty", () => {

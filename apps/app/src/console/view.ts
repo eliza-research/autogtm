@@ -94,7 +94,8 @@ export const pipelineList = S.Struct({
   simulated: S.Boolean, operator: reason, lockdown,
   projects: list(S.Struct({
     id: S.String, name: S.String, simulated: S.Boolean, paused: S.Boolean, next: S.String,
-    step: S.Literals(["segments", "companies", "people", "email"]), toCheck: S.Int, toReply: S.Int, toApprove: S.Int, toClick: S.Int, signedOut: list(S.Struct({ id: S.String, channel: S.String, sender: S.String })), error: reason,
+    step: S.Literals(["segments", "companies", "people", "email"]), toCheck: S.Int, toReply: S.Int, toApprove: S.Int, toClick: S.Int,
+    stopsHere: S.Int, stopsElsewhere: S.Int, signedOut: list(S.Struct({ id: S.String, channel: S.String, sender: S.String })), error: reason,
   })),
 });
 

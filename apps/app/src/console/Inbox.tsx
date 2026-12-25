@@ -274,7 +274,11 @@ function Skip({ state, pane, setPane, act, decide, item, opener }: PaneProps & {
 function StopWriting({ store, route, next, save }: Pick<PaneProps, "store" | "route" | "next"> & { save: () => Promise<boolean> }) {
   return (
     <Ask binding={{ "data-story": 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"', "data-quint": "suppress" }} forever yes="Stop writing"
-      title="Stop writing to this person? This cannot be undone here." onYes={async () => { if (await save() && store.get().route === route) store.go(next); }}
+      title="Stop writing to this person? This cannot be undone here." onYes={async () => {
+        if (!await save()) return store.get().problem;
+        if (store.get().route === route) store.go(next);
+        return "";
+      }}
       trigger={open => <button type="button" className={danger + " border-transparent"} onClick={open}
         data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button>} />
   );

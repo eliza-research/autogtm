@@ -1,5 +1,5 @@
 // spec/app/index.md, "Story: Approve messages and answer replies"
-import { inboxList, nextItem, replyOverdue, replyWaits } from "../../gen/app.ts";
+import { answersOwed, inboxList, needsPerson, nextItem, replyOverdue, replyWaits } from "../../gen/app.ts";
 import { readPost } from "./post.ts";
 import { type InboxTab, inboxTabs, type Route, toInbox, toProject } from "./route.ts";
 import type { Comment, Draft, Message, PipelineView, ProjectRow, SignedOut } from "./view.ts";
@@ -42,13 +42,25 @@ export function waitingReplies({ asOf, drafts, messages, followups, inbox, peopl
     const known = newest.get(message.actionId ?? message.id);
     if (!known || message.at >= known.at) newest.set(message.actionId ?? message.id, message);
   }
-  const stops = messages.filter(row => row.answered && row.type === "stop" && !row.actionId &&
+  const stops = messages.filter(row => row.answered && unsavedStop(row) &&
     people.some(one => one.contactId === row.contactId && one.stage !== "Do not contact")).map(row => ({ ...row, overdue: false }));
   return [...stops, ...[...newest.values()].flatMap(row => {
     const { at, open, day } = step(row);
     return replyWaits(row.answered, row.at, at, open, day, today) ? [{ ...row, overdue: at >= row.at && replyOverdue(open, day, today) }] : [];
   })].sort((a, b) => a.at - b.at);
 }
+
+const unsavedStop = ({ type, actionId }: Message) => type === "stop" && !actionId;
+
+// spec/app/index.md, "A project asks for a person while anything waits"
+export function unsavedStops(view: PipelineView) {
+  const { stopsToConfirm } = view.inbox.triage;
+  const stopsHere = Math.min(stopsToConfirm, waitingReplies(view).filter(unsavedStop).length);
+  return { stopsHere, stopsElsewhere: stopsToConfirm - stopsHere };
+}
+type Work = Pick<ProjectRow, "toCheck" | "toReply" | "toApprove" | "toClick" | "stopsElsewhere">;
+export const workOf = ({ toCheck, toReply, toApprove, toClick, stopsElsewhere }: Work) => [toCheck, answersOwed(toReply, stopsElsewhere), toApprove, toClick] as const;
+export const asksForPerson = (row: Work) => needsPerson(...workOf(row));
 
 export const waitingComment = ({ status }: { readonly status: string }) => status === "pending_approval";
 

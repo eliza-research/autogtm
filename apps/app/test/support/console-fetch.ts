@@ -1,6 +1,6 @@
 // spec/app/index.md, "Story: Approve messages and answer replies"
 import { Schema as S } from "effect";
-import { inboxItems } from "../../src/console/messages.ts";
+import { inboxItems, unsavedStops } from "../../src/console/messages.ts";
 import {
   accountDraft, type AccountRow, type Desk, type DomainRow, type Draft, type DraftDecision, draftDecision, type NewAccount, type PipelineView, type ReplyAnswer,
   replyAnswer,
@@ -38,7 +38,7 @@ export function consoleFetch() {
     const view = views[row.id];
     if (row.error || !view) return row;
     const size = (tab: "check" | "reply" | "approve" | "click") => inboxItems(tab, view, desks[row.id]?.metaCua?.triageItems ?? []).length;
-    return { ...row, toCheck: size("check"), toReply: size("reply"), toApprove: size("approve"), toClick: size("click") };
+    return { ...row, toCheck: size("check"), toReply: size("reply"), toApprove: size("approve"), toClick: size("click"), ...unsavedStops(view) };
   }) });
   function change(view: PipelineView, body: Body) {
     const id = view.productId;
@@ -91,7 +91,8 @@ export function consoleFetch() {
     }
     if (view.messages.some(row => row.contactId === contactId && row.at > input.seenAt)) return refuse("They wrote again. Read the new reply first.");
     const later = input.action === "later";
-    return save(view.productId, { followups: [{ contactId, owner: "maya", due: later ? input.due : "2027-03-10", next: "Answer their reply", status: later ? "open" : "done", at: view.asOf }] });
+    const { owner, next } = view.followups.find(row => row.contactId === contactId && row.status === "open") ?? { owner: "maya", next: "Answer their reply" };
+    return save(view.productId, { followups: [{ contactId, owner, due: later ? input.due : "2027-03-10", next, status: later ? "open" : "done", at: view.asOf }] });
   }
   function hold(body: Body) {
     const locks = body.op === "lockdown" || body.op === "unlock";
@@ -103,7 +104,7 @@ export function consoleFetch() {
     const name = String(body.name), id = slug(name);
     views[id] = { ...harborDesk(), productId: id };
     list = { ...list, projects: [...list.projects, { id, name, simulated: true, paused: false, next: "Add who you want to reach.", step: "segments",
-      toCheck: 0, toReply: 0, toApprove: 0, toClick: 0, signedOut: [], error: null }] };
+      toCheck: 0, toReply: 0, toApprove: 0, toClick: 0, stopsHere: 0, stopsElsewhere: 0, signedOut: [], error: null }] };
     return json({ ok: true, id });
   }
   function keepAccount(project: string, { id, seen: _seen, ...body }: NewAccount) {

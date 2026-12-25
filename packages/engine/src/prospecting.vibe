@@ -146,12 +146,13 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
   const pipeline = prospectView(w, tables, productId, asOf);
   const { wave, companies, pass, drafts } = pipeline;
   const social = socialSummary(w, productId);
-  const due = followups.find(item => item.status === "open" && Date.parse(item.due) <= asOf);
   // spec/app/index.md, "A next step takes a reply off the list"
+  const today = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(asOf);
+  const due = followups.find(item => item.status === "open" && item.due <= today);
   const planned = new Map(followups.map(row => [row.contactId, row]));
   const toAnswer = [...inbox.threads, ...pipeline.messages.filter(row => !row.actionId && !row.answered)].some(({ contactId, at }) => {
     const step = planned.get(contactId ?? "");
-    return !step || step.at < at || step.status === "open" && Date.parse(step.due) <= asOf;
+    return !step || step.at < at || step.status === "open" && step.due <= today;
   });
   const waiting = drafts.filter(item => item.state === "to-approve").length;
   const next = observer ? "This is a shared copy. Read the last handoff. Only the main ledger sends." :

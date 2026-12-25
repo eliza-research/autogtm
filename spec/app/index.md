@@ -83,8 +83,10 @@ opens the step where that work happens, and so does the project's name. Work is 
 in four groups: messages that may have been sent, replies to answer, messages to approve and messages to send by hand. A
 message that may have been sent is never counted as one to send. A public comment that waits counts as a reply. Each
 number is the size of the same group in the inbox. An account that a person last saved as signed out is named too.
-Someone who asked to stop and is not on the stop list yet is always mentioned, whatever else waits. A reply that nobody
-checked may be a request to stop, and the sentence says so. Message text and money stay inside the project.
+Someone who asked to stop and is not on the stop list yet is always mentioned, whatever else waits. The sentence opens the
+Reply list when that person waits there. For anyone else the console has no button, so the sentence says to ask an agent, and
+the project counts one more reply. A reply that nobody checked may be a request to stop, and the sentence says so. Message
+text and money stay inside the project.
 
 ```rules
 Compute waiting(unsure of integer, replies of integer, approvals of integer, clicks of integer) returning integer using unsure plus replies plus approvals plus clicks.
@@ -96,6 +98,12 @@ Check lawOneReplyNeedsAPerson(unsure of integer, replies of integer, approvals o
 
 Check lawAnUncertainSendNeedsAPerson(unsure of integer, replies of integer, approvals of integer, clicks of integer) when
   (unsure is greater than 0 and replies is at least 0 and approvals is at least 0 and clicks is at least 0) implies needsPerson(unsure, replies, approvals, clicks).
+
+Compute answersOwed(replies of integer, stopsElsewhere of integer) returning integer using replies plus stopsElsewhere.
+
+Check lawAnUnsavedStopNeedsAPerson(unsure of integer, replies of integer, stopsElsewhere of integer, approvals of integer, clicks of integer) when
+  (stopsElsewhere is greater than 0 and unsure is at least 0 and replies is at least 0 and approvals is at least 0 and clicks is at least 0) implies
+  needsPerson(unsure, answersOwed(replies, stopsElsewhere), approvals, clicks).
 ```
 
 ### The project that needs a person first is on top
@@ -195,8 +203,9 @@ Check lawAHeldMessageStaysInItsGroup(approved of boolean) when
 
 A reply waits until an answer is on record or a person writes down who does what next, and by when. An open next step
 puts the reply off until its due date. On that day the reply waits again, and after it the reply is overdue. A finished
-next step takes the reply off for good. Answering keeps a next step that a person planned for a later day. A newer reply
-from the same person always waits. Days are counted on the operator's own calendar.
+next step takes the reply off for good. Answering keeps a next step that a person planned for a later day. Putting a reply
+off moves the day of an open next step and keeps its owner. A newer reply from the same person always waits. Days are
+counted on the operator's own calendar.
 
 ```rules
 Check replyWaits(answered of boolean, repliedAt of integer, nextStepAt of integer, pending of boolean, dueDay of integer, today of integer) when

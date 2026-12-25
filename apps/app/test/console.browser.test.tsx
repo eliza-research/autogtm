@@ -84,6 +84,34 @@ it("shows what each project waits for, where to go next and nothing private", as
   expect(location.hash).toBe("#/inbox/field-notes/approve");
 });
 
+it("opens the replies for a stop that waits there, and says what to do about a stranger's without a link", async () => {
+  const none = fieldNotes(), [reply] = none.messages;
+  if (!reply) throw new Error("The fixture has no reply");
+  const stops = (stopsToConfirm: number) => ({ ...none.inbox, receipts: [], threads: [], triage: { ...none.inbox.triage, stopsToConfirm } });
+  server.desks["field-notes"] = desk("harbor-desk");
+  server.setView("field-notes", { drafts: [], inbox: stops(2), messages: [{ ...reply, id: "thread-drew", actionId: null, contactId: "drew", type: "stop", text: "Please stop.", answered: true }] });
+  open();
+  const today = page.getByRole("region", { name: "Projects today" });
+  const listed = today.getByRole("link", { name: "Someone asked to stop and is not on the stop list yet." });
+  const stranger = today.getByText("Someone asked to stop, but you cannot save that here. Ask your agent to put them on the stop list.");
+  const calm = today.getByText("Nothing waits for you.");
+  await expect.element(listed).toHaveAttribute("data-quint", "needsPerson");
+  await expect.element(stranger).toBeVisible();
+  await listed.click();
+  expect(location.hash).toBe("#/inbox/field-notes/reply");
+  await expect.element(page.getByRole("heading", { name: "Drew Lane asked to stop" })).toBeVisible();
+  server.setView("field-notes", { messages: [], inbox: stops(1) });
+  open();
+  await expect.element(stranger).toBeVisible();
+  expect(stranger.element().querySelector("a")).toBeNull();
+  await expect.element(listed).not.toBeInTheDocument();
+  await expect.element(calm).not.toBeInTheDocument();
+  server.setView("field-notes", { inbox: stops(0) });
+  comeBack();
+  await expect.element(calm).toBeVisible();
+  await expect.element(stranger).not.toBeInTheDocument();
+});
+
 it("names a signed-out account until somebody signs in again", async () => {
   const [first, second] = projects().projects;
   if (!first || !second) throw new Error("The fixture has no projects");
@@ -527,10 +555,12 @@ it("sends a confirmed stop at once while another save runs, and says so when the
   await expect.element(question.getByRole("button", { name: "Cancel" })).toHaveFocus();
   refuseOnce(replies, "The ledger is busy. Try again.");
   await question.getByRole("button", { name: "Stop writing" }).click();
-  await expect.element(link("Sam Reed: The ledger is busy. Try again.")).toBeVisible();
+  const refused = "Not on the stop list yet. Sam Reed: The ledger is busy. Try again.";
+  await expect.element(link(refused)).toBeVisible();
+  await expect.element(question.getByRole("alert")).toHaveTextContent(refused);
+  await expect.element(question.getByRole("button", { name: "Cancel" })).toBeVisible();
   await expect.element(row("Sam Reed")).toBeVisible();
   const answer = server.wait(replies);
-  await button("They asked to stop").click();
   await question.getByRole("button", { name: "Stop writing" }).click();
   await expect.element(question.getByRole("button", { name: "Saving" })).toBeVisible();
   await expect.element(question.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
@@ -559,10 +589,14 @@ it("asks once before a stop, takes it without a name, and takes a name inside th
   expect(sent(replies)).toEqual([{ action: "stop", contactId: "sam" }]);
   await expect.element(row("Public comment").getByText("The text is not kept here. Open the thread to read it.")).toBeVisible();
   await expect.element(button("Approve reply")).not.toBeInTheDocument();
+  refuseOnce(comments + "/dismiss", "The ledger is busy. Try again.");
   await button("They asked to stop").click();
   await inDialog("Stop writing to this person?", "Stop writing").click();
+  await expect.element(page.getByRole("dialog").getByText("Not on the stop list yet. Public comment: The ledger is busy. Try again.")).toBeVisible();
+  await inDialog("Stop writing to this person?", "Stop writing").click();
   await seen("This person will not be contacted again.");
-  expect(sent(comments + "/dismiss")).toEqual([{ draftFingerprint: "b".repeat(64), suppressAuthor: true, reason: "Asked to stop" }]);
+  const stop = { draftFingerprint: "b".repeat(64), suppressAuthor: true, reason: "Asked to stop" };
+  expect(sent(comments + "/dismiss")).toEqual([stop, stop]);
   await page.getByRole("link", { name: /^Noor Ellis/u }).click();
   await expect.element(button("Approve")).not.toBeInTheDocument();
   await box("Your name, kept with every decision").fill("maya");
@@ -738,6 +772,28 @@ it("fits a phone on every screen, also a small one with large text, and keeps ev
       const small = page.getByRole("button").elements().filter(node => node.tagName === "BUTTON" && node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().height < 36);
       expect(small.map(node => node.textContent)).toEqual([]);
     }
+  }
+});
+
+it("says what was saved without covering a word or a control, and without moving the page", async () => {
+  for (const [width, height] of [[1440, 900], [1280, 800], [1024, 768], [390, 844]] as const) {
+    await page.viewport(width, height);
+    server = consoleFetch();
+    vi.stubGlobal("fetch", server.fetch);
+    open("#/inbox/field-notes/approve/prospect-noor");
+    await expect.element(row("Noor Ellis")).toBeVisible();
+    const top = document.querySelector("main")?.getBoundingClientRect().top;
+    await button("Approve").click();
+    await expect.element(row("Kit Marsh")).toBeVisible();
+    const notice = page.getByText("Approved: Noor Ellis", { exact: true });
+    await expect.element(notice).toBeInViewport();
+    expect(document.querySelector("main")?.getBoundingClientRect().top).toBe(top);
+    const box = notice.element().getBoundingClientRect();
+    const over = [...document.querySelectorAll("a, button, h1, h2, h3, p, span, main")].filter(node => {
+      const { left, right, top: from, bottom, width: wide, height: tall } = node.getBoundingClientRect();
+      return wide > 1 && tall > 1 && !node.contains(notice.element()) && !notice.element().contains(node) && left < box.right && right > box.left && from < box.bottom && bottom > box.top;
+    });
+    expect({ width, over: over.map(node => node.outerHTML.slice(0, 80)) }).toEqual({ width, over: [] });
   }
 });
 

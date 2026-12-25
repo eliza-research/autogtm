@@ -2,7 +2,7 @@
 // spec/engine/index.md, "Review an audience before working on its companies"
 module t {
   import { Schema as S } from "effect";
-  import { expect, onTestFinished, test } from "vitest";
+  import { expect, onTestFinished, test, vi } from "vitest";
   import { Workspace } from "../src/engine.vibe";
   import { prospecting } from "../src/prospecting.vibe";
 
@@ -139,6 +139,8 @@ module t {
 
   // spec/engine/index.md, "Reconcile a mailbox within its project"
   test("due work can be reassigned and closed without inventing a reply or retaining an erased contact", () => {
+    vi.stubEnv("TZ", "UTC");
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     const { w, read, review, run, enroll } = setup();
     enroll();
     const contactId = "alex";

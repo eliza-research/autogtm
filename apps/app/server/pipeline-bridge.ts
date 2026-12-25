@@ -1,8 +1,8 @@
 // spec/app/index.md, "Story: See what every project needs today"
 // spec/app/index.md, "Story: Approve messages and answer replies"
 import { Schema as S } from "effect";
-import { approvalReady, clickOutcome, needsPerson, projectPlace, keepsStep } from "../gen/app.ts";
-import { answerNext, dayNumber, inboxItems, localDate, mailCause } from "../src/console/messages.ts";
+import { approvalReady, clickOutcome, projectPlace, keepsStep } from "../gen/app.ts";
+import { answerNext, asksForPerson, dayNumber, inboxItems, localDate, mailCause, unsavedStops, workOf } from "../src/console/messages.ts";
 import {
   draftDecision, pipelineChange, pipelineView, type DraftDecision, type PipelineList, type PipelineView, type ProjectRow, type ReplyAnswer, replyAnswer,
 } from "../src/console/view.ts";
@@ -67,7 +67,6 @@ const unread = ({ nativeMail, instantly }: PipelineView) =>
 
 // spec/app/index.md, "A project asks for a person while anything waits"
 function sentence(view: PipelineView, held: boolean, waits: boolean) {
-  if (view.inbox.triage.stopsToConfirm) return "Someone asked to stop and is not on the stop list yet.";
   if (held) return "";
   if (view.hold && unread(view)) return mailCause(view);
   return waits ? "" : view.next;
@@ -84,20 +83,16 @@ async function projectRow(current: Scope, project: Project, locked: boolean): Pr
   try {
     const view = await readView(current, id);
     const size = (list: Parameters<typeof inboxItems>[0]) => inboxItems(list, view, []).length;
-    const work = [size("check"), size("reply") + commentsWaiting(current.dbPath, id), size("approve"), size("click")] as const;
-    const [toCheck, toReply, toApprove, toClick] = work;
-    return {
-      ...base, next: sentence(view, locked || paused, needsPerson(...work)), step: nextStep(view), toCheck, toReply, toApprove, toClick, error: null,
-    };
+    const work = { toCheck: size("check"), toReply: size("reply") + commentsWaiting(current.dbPath, id), toApprove: size("approve"), toClick: size("click"), ...unsavedStops(view) };
+    return { ...base, ...work, next: sentence(view, locked || paused, asksForPerson(work)), step: nextStep(view), error: null };
   } catch (error) {
     const message = error instanceof Error ? error.message : "This project could not be read.";
-    return { ...base, next: "", step: "segments", toCheck: 0, toReply: 0, toApprove: 0, toClick: 0, error: message };
+    return { ...base, next: "", step: "segments", toCheck: 0, toReply: 0, toApprove: 0, toClick: 0, stopsHere: 0, stopsElsewhere: 0, error: message };
   }
 }
 
 // spec/app/index.md, "The project that needs a person first is on top"
-const rowPlace = ({ error, paused, toCheck, toReply, toApprove, toClick }: ProjectRow) =>
-  projectPlace(error !== null, paused, toCheck, toReply, toApprove, toClick);
+const rowPlace = (row: ProjectRow) => projectPlace(row.error !== null, row.paused, ...workOf(row));
 
 const readLock = ({ dbPath }: PipelineContext) => {
   const { lockdown } = readWorkspaceMeta(dbPath);
@@ -191,8 +186,7 @@ async function answerReply(current: Scope, project: string, input: ReplyAnswer) 
   const today = localDate(view.asOf);
   if (input.action === "later" && !(dayNumber(input.due) > dayNumber(today))) return refuse(400, "Choose a day after today.");
   const open = view.followups.find(row => row.contactId === contactId && row.status === "open");
-  const step = input.action === "later" ? { owner, due: input.due, next: open?.next ?? answerNext }
-    : { owner: open?.owner ?? owner, due: open?.due ?? today, next: open?.next ?? answerNext };
+  const step = { owner: open?.owner ?? owner, due: input.action === "later" ? input.due : open?.due ?? today, next: open?.next ?? answerNext };
   const save = async (status: "open" | "done", revision: string) => {
     const saved = await engine.write([...flags, "prospecting", project], { op: "followup", contactId, ...step, status, revision, reviewer: owner });
     return isRecord(saved) ? str(saved.revision) : "";

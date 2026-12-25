@@ -172,7 +172,7 @@ it("puts a reply off, refuses an early day and an answer to an older reply, and 
   const waiting = async () => (await api.list()).projects[0]?.toReply;
   expect(messages.map(row => [row.contactId, row.address]).sort()).toEqual([["kit", "kit@quarry.example"], ["sam", "sam@hillworks.example"]]);
   expect(await waiting()).toBe(4);
-  expect((await api.list()).projects[0]?.next).toBe("Someone asked to stop and is not on the stop list yet.");
+  expect((await api.list()).projects[0]).toMatchObject({ next: "", stopsHere: 1, stopsElsewhere: 1 });
   await expect(api.answer(product, { action: "answered", contactId: "sam", seenAt })).rejects.toThrow("Add your name first");
   await api.answer(product, { action: "stop", contactId: "kit" });
   expect((await api.view(product)).people.find(row => row.contactId === "kit")?.stage).toBe("Do not contact");
@@ -182,6 +182,7 @@ it("puts a reply off, refuses an early day and an answer to an older reply, and 
   await expect(api.answer(product, { action: "later", contactId: "sam", seenAt: seenAt - 1, due: day(3) })).rejects.toThrow("They wrote again");
   expect(await waiting()).toBe(2);
   expect((await api.view(product)).inbox.triage).toMatchObject({ stopsToConfirm: 1 });
+  expect((await api.list()).projects[0]).toMatchObject({ next: "", stopsHere: 0, stopsElsewhere: 1 });
   await seedLedger(dbPath, sharedNodeCompileCacheDir(), `
     const { triageCommand } = await import(new URL("inbox-triage.vibe", engine));
     const w = new Workspace(process.argv[1], true);
@@ -189,7 +190,7 @@ it("puts a reply off, refuses an early day and an answer to an older reply, and 
       for (const { id } of triageCommand(w, { op: "list", status: "closed_stop" }).items) triageCommand(w, { op: "update", id, status: "closed_stop", confirmStop: true, reviewer: "maya" });
     } finally { w.close(); }
   `);
-  expect((await api.list()).projects[0]?.next).toBe("");
+  expect((await api.list()).projects[0]).toMatchObject({ next: "", stopsHere: 0, stopsElsewhere: 0 });
   expect(await engineNext()).toBe("Answer the unanswered replies first.");
   const later = await api.answer(product, { action: "later", contactId: "sam", seenAt, due: day(3) });
   expect(await engineNext()).not.toContain("unanswered");
@@ -202,6 +203,7 @@ it("puts a reply off, refuses an early day and an answer to an older reply, and 
   const step = { owner: "ines", due: day(5), next: "Send the contract", status: "open" as const };
   await api.change(product, revision, { op: "followup", contactId: "sam", ...step });
   expect((await api.answer(product, { action: "answered", contactId: "sam", seenAt }))?.followups).toMatchObject([step]);
+  expect((await api.answer(product, { action: "later", contactId: "sam", seenAt, due: day(7) }))?.followups).toMatchObject([{ ...step, due: day(7) }]);
   expect(await waiting()).toBe(1);
 }, 90_000);
 

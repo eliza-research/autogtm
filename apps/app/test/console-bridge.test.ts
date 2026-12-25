@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { resolveConsoleDbPath, sharedNodeCompileCacheDir, startConsoleBridgeServer, type ConsoleHttpServer } from "../server/console-bridge.ts";
 import { createApi } from "../src/console/api.ts";
+import { localDate } from "../src/console/messages.ts";
 import { type ConsoleBootstrap, type ConsoleMutationResponse, type ProductDetail } from "../src/console/types.ts";
 import type { PipelineChange } from "../src/console/view.ts";
 import { seedLedger } from "./support/ledger.ts";
@@ -497,7 +498,7 @@ describe("Local ledger API bridge", () => {
     expect(await api.social(product)).toEqual([skipped]);
     const refreshed = await api.view(product);
     expect(refreshed.social).toMatchObject({ skipped: 1, reviewed: 0, recorded: 0 });
-    const due = new Date(refreshed.asOf).toISOString().slice(0, 10);
+    const due = localDate(refreshed.asOf);
     const step = { op: "followup" as const, contactId, owner: "sales", due, next: "Review their production schedule" };
     const assigned = await change(product, refreshed.revision, { ...step, status: "open" });
     expect(assigned.followups).toMatchObject([{ contactId, owner: step.owner, due, next: step.next, status: "open" }]);

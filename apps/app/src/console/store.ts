@@ -40,6 +40,7 @@ const samePlace = (a: Route, b: Route) => a.screen === b.screen && (a.screen ===
   (a.screen !== "project" || b.screen !== "project" || a.section === b.section) &&
   (a.screen !== "inbox" || b.screen !== "inbox" || (a.tab === "sent") === (b.tab === "sent"));
 const words = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Refresh, then try again.";
+const unsaved = (action: string) => action === "stop" ? "Not on the stop list yet. " : "";
 export const saving = ({ busy }: ConsoleState, id: string) => busy.endsWith(":" + id);
 
 export function createStore(api: Api, page: Page) {
@@ -233,7 +234,7 @@ export function createStore(api: Api, page: Page) {
         if (!contactId) return undefined;
         return settle(project, await api.answer(project, choice.action === "stop" ? { action: "stop", contactId } : { ...choice, contactId, seenAt: at }), done);
       };
-      const about = { title, href: toItem(item) };
+      const about = { title: unsaved(choice.action) + title, href: toItem(item) };
       return choice.action === "stop" ? finish(save, about, project) : work("reply:" + item.id, save, about, project);
     },
     async hold(op: Hold, id?: string) {
@@ -291,7 +292,7 @@ export function createStore(api: Api, page: Page) {
         void refreshList();
         return action === "approve" ? "Reply approved." : action === "stop" ? "This person will not be contacted again." : "Closed without a reply.";
       };
-      const about = { title: "Public comment", href: toInbox(id, "reply", item.id) };
+      const about = { title: unsaved(action) + "Public comment", href: toInbox(id, "reply", item.id) };
       return action === "stop" ? finish(save, about, id) : work("comment:" + item.id, save, about, id);
     },
   };

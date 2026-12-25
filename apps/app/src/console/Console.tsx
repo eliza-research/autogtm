@@ -38,7 +38,7 @@ function ProjectLink({ row, current }: { row: ProjectRow; current: boolean }) {
 }
 
 function Rail({ store, state }: ScreenProps) {
-  const { route, list } = state;
+  const { route, list, notice } = state;
   const projects = list?.projects ?? [];
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-2 py-1.5 lg:w-60 lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-4 lg:border-r lg:border-b-0 lg:p-3">
@@ -51,6 +51,9 @@ function Rail({ store, state }: ScreenProps) {
       <nav aria-label="Projects" className="hidden min-h-0 flex-1 flex-col gap-1 overflow-y-auto border-t border-border pt-4 lg:flex">
         {projects.map(row => <ProjectLink key={row.id} row={row} current={route.screen === "project" && route.project === row.id} />)}
       </nav>
+      <p role="status" className="flex h-5 min-w-0 items-center max-sm:order-last max-sm:w-full sm:flex-1 sm:justify-center lg:h-24 lg:flex-none lg:items-end lg:justify-start">
+        {notice ? <span key={notice} className="max-w-full animate-[leave_300ms_ease-in_6s_forwards] rounded-md bg-foreground px-2 text-xs/5 font-medium text-background max-lg:truncate lg:px-3 lg:py-1.5"><span className="wrap-anywhere lg:line-clamp-4">{notice}</span></span> : null}
+      </p>
       <div className="ml-auto flex items-center gap-2 lg:ml-0 lg:justify-between lg:pl-3">
         {list ? <span className={list.simulated ? "text-xs text-muted-foreground" : "rounded-md bg-warn px-2 py-1 text-xs font-semibold text-background"}>
           {list.simulated ? "Practice" : "Live"}</span> : null}
@@ -63,7 +66,7 @@ function Rail({ store, state }: ScreenProps) {
 const bar = "flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 lg:px-6 ";
 
 function Notices({ store, state }: ScreenProps) {
-  const { problem, problemLink, notice, list, unread, updatedAt } = state;
+  const { problem, problemLink, list, unread, updatedAt } = state;
   const lockdown = list?.lockdown;
   const read = unread && updatedAt ? "Not refreshed since " + when(updatedAt) + "." : "";
   const refresh = <button type="button" className={button} onClick={() => void store.refresh()}>Refresh</button>;
@@ -84,9 +87,8 @@ function Notices({ store, state }: ScreenProps) {
           </span>
         </div>
       ) : null}
-      <div role="status" className="relative">
+      <div role="status">
         {read && !problem ? <div className={bar + "bg-warn-wash text-warn"}><p>{read}</p>{refresh}</div> : null}
-        {notice ? <p key={notice} className="pointer-events-none absolute inset-x-4 top-3 z-10 mx-auto w-fit animate-[leave_300ms_ease-in_6s_forwards] rounded-md bg-foreground px-4 py-2 text-background shadow-md wrap-anywhere">{notice}</p> : null}
         {list || problem ? null : <p className="px-4 py-24 text-center text-muted-foreground">Reading your projects</p>}
       </div>
     </>

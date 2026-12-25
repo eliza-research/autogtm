@@ -1,22 +1,25 @@
 // spec/app/index.md, "Story: See what every project needs today"
-import { needsPerson } from "../../gen/app.ts";
 import type { ScreenProps } from "./Console.tsx";
-import { toHome, toSetup } from "./route.ts";
+import { asksForPerson } from "./messages.ts";
+import { toHome, toInbox, toSetup } from "./route.ts";
 import { focusTitle } from "./screen.ts";
 import { column, Dot, Empty, primary, SignedOut, textLink, WorkButtons } from "./ui.tsx";
 import type { ProjectRow } from "./view.ts";
 
-const waits = (row: ProjectRow) => !!row.error || needsPerson(row.toCheck, row.toReply, row.toApprove, row.toClick);
+const waits = (row: ProjectRow) => !!row.error || asksForPerson(row);
 
-function Unread({ error }: { error: string }) {
-  return <p role="alert" className="flex items-start gap-2 text-destructive"><span className="mt-1.5 flex"><Dot tone="bad" /></span>{error}</p>;
-}
+const bad = "flex items-start gap-2 text-destructive";
+const Mark = () => <span className="mt-1.5 flex"><Dot tone="bad" /></span>;
+const Unread = ({ error }: { error: string }) => <p role="alert" className={bad}><Mark />{error}</p>;
 
 function Why({ row }: { row: ProjectRow }) {
   if (row.error) return <Unread error={row.error} />;
   return (
     <>
       <WorkButtons row={row} />
+      {row.stopsHere ? <p><a className={textLink + " gap-2 text-destructive"} href={toInbox(row.id, "reply")}
+        data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson"><Dot tone="bad" />Someone asked to stop and is not on the stop list yet.</a></p> : null}
+      {row.stopsElsewhere ? <p className={bad}><Mark />Someone asked to stop, but you cannot save that here. Ask your agent to put them on the stop list.</p> : null}
       <SignedOut project={row.id} accounts={row.signedOut} />
       {row.next ? <p><a className={textLink + " text-muted-foreground hover:text-foreground"} href={toHome(row)}
         data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">{row.next}</a></p> : null}

@@ -83,7 +83,12 @@ it("reviews a segment, holds a company and assigns a next step in the standalone
     const act = (name: string, on: string) => messages.getByRole("article", { name: on }).getByRole("button", { name, exact: true }).click();
     const told = async (text: string) => { expect(await messages.getByRole("status").getByText(text, { exact: true }).isVisible()).toBe(true); };
     const waits = () => today.getByRole("link").allTextContents();
-    const start = "Add who you want to reach.";
+    const start = "Add who you want to reach.", unsaved = "Someone asked to stop and is not on the stop list yet.";
+    expect(await waits()).toEqual(["1 may have been sent", "3 to answer", "1 to approve", unsaved, start]);
+    await today.getByRole("link", { name: unsaved }).click();
+    await act("They asked to stop", "Lee North");
+    await act("Stop writing", "Lee North");
+    await told("Nobody will write to Lee North again.");
     expect(await waits()).toEqual(["1 may have been sent", "2 to answer", "1 to approve", start]);
     expect(await messages.getByRole("article").first().getAttribute("aria-label")).toBe("Drew Lane");
     await says(messages, "All email waits until you check the message to Drew Lane.");

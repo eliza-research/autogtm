@@ -1,6 +1,6 @@
 // spec/app/index.md, "Six steps lead from a segment to a result"
 import { useState } from "react";
-import type { InboxList } from "./inbox.ts";
+import type { InboxList } from "./messages.ts";
 import { NextStep } from "./NextStep.tsx";
 import type { PartProps } from "./Project.tsx";
 import { toProject, toSetup } from "./route.ts";

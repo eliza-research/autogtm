@@ -6,7 +6,7 @@ import type { ScreenProps } from "./Console.tsx";
 import {
   type CommentItem, type DraftItem, inboxGroups, type InboxItem, inboxItems, nextAfter, openItem, ownReason, type ReceiptItem, type ReplyItem,
   sharedHold, signedOut, sortGroups, started, toItem,
-} from "./inbox.ts";
+} from "./messages.ts";
 import { type PostText, readPost } from "./post.ts";
 import { Video } from "./Posts.tsx";
 import { type Route, toHome, toInbox } from "./route.ts";

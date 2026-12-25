@@ -1,6 +1,6 @@
 // spec/app/index.md, "Story: See what every project needs today"
 import type { Api, NewProject } from "./api.ts";
-import { type ReplyItem, toItem } from "./inbox.ts";
+import { type ReplyItem, toItem } from "./messages.ts";
 import { readRoute, type Route, sections, toInbox, toSetup } from "./route.ts";
 import { shortDay, word } from "./screen.ts";
 import type { ProspectSocialInput, ProspectSocialItem } from "./types.ts";

@@ -1,6 +1,6 @@
 // spec/app/index.md, "Story: Work one project from research to results"
 import { useRef } from "react";
-import { localDate } from "./inbox.ts";
+import { localDate } from "./messages.ts";
 import type { PipelineView } from "./view.ts";
 
 export interface Binding { readonly "data-story": string; readonly "data-quint": string }

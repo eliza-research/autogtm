@@ -3,7 +3,7 @@ import { reviewOpen } from "../../gen/app.ts";
 import { Companies } from "./Companies.tsx";
 import type { ScreenProps } from "./Console.tsx";
 import { Email } from "./Email.tsx";
-import { sharedHold } from "./inbox.ts";
+import { sharedHold } from "./messages.ts";
 import { People } from "./People.tsx";
 import { Posts } from "./Posts.tsx";
 import { Results } from "./Results.tsx";

@@ -2,7 +2,7 @@
 // spec/app/index.md, "Story: Approve messages and answer replies"
 import { Schema as S } from "effect";
 import { approvalReady, clickOutcome, needsPerson, projectPlace } from "../gen/app.ts";
-import { dayNumber, inboxItems, localDate } from "../src/console/inbox.ts";
+import { dayNumber, inboxItems, localDate } from "../src/console/messages.ts";
 import {
   draftDecision, pipelineChange, pipelineView, type DraftDecision, type PipelineList, type PipelineView, type ProjectRow, type ReplyAnswer, replyAnswer,
 } from "../src/console/view.ts";

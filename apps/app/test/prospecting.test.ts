@@ -12,7 +12,7 @@ import { chromium, type Locator, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { defaultEngineMainPath } from "../server/console-bridge.ts";
 import { createApi } from "../src/console/api.ts";
-import { inboxItems } from "../src/console/inbox.ts";
+import { inboxItems } from "../src/console/messages.ts";
 
 const story = 'spec/engine/index.md, "Story: Run a local prospecting pipeline"';
 const product = "fleet-sales";

@@ -1,5 +1,5 @@
 // spec/app/index.md, "Six steps lead from a segment to a result"
-import { firstSentence, inboxItems, type InboxList, toItem } from "./inbox.ts";
+import { firstSentence, inboxItems, type InboxList, toItem } from "./messages.ts";
 import { shortDay } from "./screen.ts";
 import type { Company, Person, PipelineView } from "./view.ts";
 

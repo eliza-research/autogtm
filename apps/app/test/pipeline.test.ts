@@ -8,7 +8,7 @@ import { sharedNodeCompileCacheDir, startConsoleBridgeServer } from "../server/c
 import { createEngine } from "../server/engine-runner.ts";
 import { type Audit, forgetReports } from "../server/pipeline-setup.ts";
 import { createApi } from "../src/console/api.ts";
-import { dayNumber, firstLine, inboxGroups, inboxItems, localDate, nextAfter, openItem, sharedHold, waitingReplies } from "../src/console/inbox.ts";
+import { dayNumber, firstLine, inboxGroups, inboxItems, localDate, nextAfter, openItem, sharedHold, waitingReplies } from "../src/console/messages.ts";
 import { readPost, settleFirst } from "../src/console/post.ts";
 import { readRoute, toInbox, toSetup } from "../src/console/route.ts";
 import { desk, fieldNotes, projects } from "./support/console-fixture.ts";

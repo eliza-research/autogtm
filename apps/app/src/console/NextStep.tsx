@@ -1,6 +1,6 @@
 // spec/app/index.md, "A next step takes a reply off the list"
 import type { ReactNode } from "react";
-import { localDate } from "./inbox.ts";
+import { localDate } from "./messages.ts";
 import { prospect } from "./screen.ts";
 import { Choice, Editor, Field } from "./ui.tsx";
 import type { PipelineChange, PipelineView } from "./view.ts";

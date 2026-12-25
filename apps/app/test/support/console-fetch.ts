@@ -1,6 +1,6 @@
 // spec/app/index.md, "Story: Approve messages and answer replies"
 import { Schema as S } from "effect";
-import { inboxItems } from "../../src/console/inbox.ts";
+import { inboxItems } from "../../src/console/messages.ts";
 import {
   accountDraft, type AccountRow, type Desk, type DomainRow, type Draft, type DraftDecision, draftDecision, type NewAccount, type PipelineView, type ReplyAnswer,
   replyAnswer,

@@ -1,6 +1,6 @@
 // spec/app/index.md, "Each message sits in one list"
 import { DatabaseSync } from "node:sqlite";
-import { onHold, waitingComment } from "../src/console/inbox.ts";
+import { onHold, waitingComment } from "../src/console/messages.ts";
 import { readPost, settleFirst } from "../src/console/post.ts";
 import type { EngineView, PipelineView, SignedOut } from "../src/console/view.ts";
 import { isRecord, num, optStr, str } from "./ledger-reader.ts";

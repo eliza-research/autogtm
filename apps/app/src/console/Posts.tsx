@@ -1,5 +1,5 @@
 // spec/engine/index.md, "Story: Publish social posts"
-import { type DraftItem, inboxItems, toItem } from "./inbox.ts";
+import { type DraftItem, inboxItems, toItem } from "./messages.ts";
 import type { PartProps } from "./Project.tsx";
 import { channelName } from "./screen.ts";
 import { Dot, Empty, Panel, quiet } from "./ui.tsx";

@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Keep paid discovery and social review separate from delivery"
 import { Input } from "@autogtm/design-system";
 import { useState } from "react";
-import { firstSentence, localDate } from "./inbox.ts";
+import { firstSentence, localDate } from "./messages.ts";
 import type { PartProps } from "./Project.tsx";
 import { toProject, toSetup } from "./route.ts";
 import { type Binding, channelName, useReturnFocus, when, word } from "./screen.ts";

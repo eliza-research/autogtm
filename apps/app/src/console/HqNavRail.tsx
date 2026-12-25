@@ -1,4 +1,6 @@
+// spec/app/index.md, "Story: Browse the workspace"
 import { useState } from "react";
+import { dashboardLink } from "./library.ts";
 import {
   HQ_CHANNELS,
   type ChannelKey,
@@ -28,6 +30,33 @@ export interface HqNavRailProps {
   onSelectNav: (next: NavSelection) => void;
   onToggleTheme: () => void;
   onOpenClassic: () => void;
+}
+
+export function HqFilter<Key extends string>({ label, options, value, onSelect }: {
+  label: string;
+  options: readonly { key: Key; label: string; count: number }[];
+  value: Key;
+  onSelect: (key: Key) => void;
+}) {
+  return (
+    <label className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2 text-xs text-muted-foreground">
+      {label}
+      <select
+        aria-label={label}
+        data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"
+        value={value}
+        onChange={(event) => {
+          const option = options[event.currentTarget.selectedIndex];
+          if (option) onSelect(option.key);
+        }}
+        className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-sm font-medium text-foreground"
+      >
+        {options.map((option) => (
+          <option key={option.key} value={option.key}>{option.label} ({option.count})</option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 function NavIcon({ kind }: { kind: string }) {
@@ -159,6 +188,39 @@ function NavIcon({ kind }: { kind: string }) {
   );
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
+function MobileNavigation({ selection, channelCounts, onSelectNav, visibleChannels, workspaceItems }:
+  Pick<HqNavRailProps, "selection" | "channelCounts" | "onSelectNav"> & {
+    visibleChannels: readonly { key: ChannelKey; label: string }[];
+    workspaceItems: readonly { key: WorkspaceSection; label: string; count?: number }[];
+  }) {
+  return (
+    <select
+      aria-label="HQ view" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"
+      className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-2 text-sm lg:hidden"
+      value={selection.kind === "channel" ? selection.channel : selection.section}
+      onChange={(event) => {
+        const value = event.currentTarget.value;
+        const channel = visibleChannels.find((item) => item.key === value);
+        const section = workspaceItems.find((item) => item.key === value);
+        if (channel) onSelectNav({ kind: "channel", channel: channel.key });
+        else if (section) onSelectNav({ kind: "workspace", section: section.key });
+      }}
+    >
+      <optgroup label="Workspace">
+        {workspaceItems.map((item) => (
+          <option key={item.key} value={item.key}>{item.label}{item.count === undefined ? "" : ` (${item.count})`}</option>
+        ))}
+      </optgroup>
+      <optgroup label="Channels">
+        {visibleChannels.map((item) => (
+          <option key={item.key} value={item.key}>{item.key === "all" ? "All channels" : item.label} ({channelCounts[item.key]})</option>
+        ))}
+      </optgroup>
+    </select>
+  );
+}
+
 export function HqNavRail({
   projectIds,
   selectedProjectId,
@@ -248,7 +310,7 @@ export function HqNavRail({
           <div
             role="listbox"
             aria-label="Projects"
-            className="absolute inset-x-2 top-11 z-40 rounded-lg border border-input bg-popover py-1 shadow-md"
+            className="absolute inset-x-2 top-11 z-40 max-h-[60dvh] overflow-y-auto rounded-lg border border-input bg-popover py-1 shadow-md"
           >
             {projectIds.map((pid) => {
               const active = pid === selectedProjectId;
@@ -282,11 +344,15 @@ export function HqNavRail({
         ) : null}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-3">
+      <div className="flex items-center gap-2 px-2 py-2 lg:block lg:pb-0">
         <a data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"
-          className="mb-3 block rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary"
-          href={"?library=" + encodeURIComponent(selectedProjectId)}>Project library</a>
-        <a className="mb-3 block rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary" href="?sharing">Share projects</a>
+          className="block shrink-0 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary"
+          href={dashboardLink(selectedProjectId)}>Project dashboard</a>
+          <a className="block shrink-0 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary lg:mt-2" href="?sharing">Share projects</a>
+        <MobileNavigation selection={selection} channelCounts={channelCounts} onSelectNav={onSelectNav}
+          visibleChannels={visibleChannels} workspaceItems={workspaceItems} />
+      </div>
+      <div className="hidden flex-1 overflow-y-auto px-2 py-3 lg:block">
         <nav aria-label="Channels" className="space-y-0.5">
           <div className="px-2 pb-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/80">
             Channels

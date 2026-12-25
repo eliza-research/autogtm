@@ -4,6 +4,9 @@ import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Schema as S } from "effect";
 import type { HqBridgeContext } from "./gojiberry-bridge.ts";
+import { projectIndex, workspaceDetails, workspaceFilters } from "./workspace-index.ts";
+import { nativePage, nativeSections, standardDashboard } from "./workspace-defaults.ts";
+import { segmentPage } from "./segment-records.ts";
 import { ID_PATTERN, SHA256_PATTERN } from "./ledger-reader.ts";
 
 const PAGE_SIZE = 40;
@@ -37,56 +40,89 @@ interface LibraryProject {
   sections: { section: string; total: number }[];
 }
 
-function overview(db: DatabaseSync, ctx: HqBridgeContext) {
+function overview(db: DatabaseSync, ctx: HqBridgeContext, exists: boolean, workspace: boolean) {
   const projects = new Map<string, LibraryProject>();
-  const query = db.prepare(`SELECT product, section, total,
+  let hasImports = false;
+  const totals = exists
+    ? "SELECT product, section, count(*) AS total, min(id) AS first_item FROM project_library GROUP BY product, section"
+    : "SELECT NULL AS product,NULL AS section,NULL AS total,NULL AS first_item WHERE 0";
+  const query = db.prepare(`SELECT key AS product, coalesce(section,'') AS section, coalesce(total,0) AS total,
     json_extract(data, '$.brief.name') AS name, json_extract(data, '$.brief.url') AS url,
     json_extract(data, '$.brief.description') AS description
-    FROM (SELECT product, section, count(*) AS total, min(id) AS first_item FROM project_library GROUP BY product, section)
-    JOIN documents ON scope='workspace' AND collection='product' AND version=1
-      AND key=product AND json_extract(data, '$.brief.id')=product
+    FROM documents LEFT JOIN (${totals}) ON key=product
+    WHERE scope='workspace' AND collection='product' AND version=1 AND json_extract(data, '$.brief.id')=key
     ORDER BY name COLLATE NOCASE, product, first_item`);
   for (const raw of query.iterate()) {
     const { product, name, url, description, section, total } = readSection(raw);
-    if (!ctx.productIds.includes(product)) continue;
+    if (!ctx.productIds.includes(product) || (!workspace && !total)) continue;
+    if (total > 0) hasImports = true;
     const entry: LibraryProject = projects.get(product) ?? { product, name, url, description, total: 0, sections: [] };
-    entry.sections.push({ section, total });
-    entry.total += total;
+    for (const group of total ? [{ section, total }] : nativeSections(db, product)) {
+      entry.sections.push(group);
+      entry.total += group.total;
+    }
     projects.set(product, entry);
   }
-  return { projects: [...projects.values()] };
+  const result = { projects: [...projects.values()] };
+  return workspace ? { ...result, hasImports } : result;
 }
 
-function pageOf(db: DatabaseSync, ctx: HqBridgeContext, product: string, params: URLSearchParams) {
+function pageOf(db: DatabaseSync, ctx: HqBridgeContext, product: string, params: URLSearchParams, exists: boolean) {
   const page = params.get("page") ?? "1";
   const offset = (Number(page) - 1) * PAGE_SIZE;
   if (!/^[1-9][0-9]*$/u.test(page) || !Number.isSafeInteger(offset)) throw ctx.makeError(400, "Invalid library page");
   const section = params.get("section");
-  const needle = params.get("q")?.toLowerCase();
+  const needle = params.get("q")?.trim().toLowerCase();
+  if (needle && (needle.length > 240 || needle.includes("\0"))) throw ctx.makeError(400, "Invalid search");
+  const imported = exists && !!db.prepare("SELECT 1 FROM project_library WHERE product=? LIMIT 1").get(product);
+  const dashboard = imported && (params.has("step") || needle) ? projectIndex(db, ctx.dbPath, product) : undefined;
+  const standard = !dashboard && params.has("step")
+    ? { dashboard: standardDashboard(db, ctx.dbPath, product, imported), indexStale: dashboard === null || undefined } : undefined;
+  const active = dashboard ?? standard?.dashboard;
+  if (active && params.get("segment") && (params.get("step") === "targets" || params.get("step") === "outreach")) {
+    return { dashboard: active, indexStale: standard?.indexStale,
+      ...segmentPage(db, product, active.segments, params, Boolean(dashboard), PAGE_SIZE, offset) };
+  }
+  const indexedSearch = dashboard && needle && [...needle].length >= 3
+    && db.prepare("SELECT 1 FROM idx.sqlite_schema WHERE type='table' AND name='search'").get();
+  if (needle) db.function("library_contains", { directOnly: true, deterministic: true },
+    (value) => typeof value === "string" && value.toLowerCase().includes(needle) ? 1 : 0);
+  if (standard && (!imported || params.get("step") === "targets" || params.get("step") === "outreach")) {
+    return { ...nativePage(db, product, params, PAGE_SIZE, offset), ...standard };
+  }
+  if (!imported) return { product, total: 0, items: [] };
   const conditions = ["product=?"];
   const bindings = [product];
+  const order = dashboard ? workspaceFilters(params, conditions, bindings) : "id";
   if (section) {
     conditions.push("section=?");
     bindings.push(section);
   }
   if (needle) {
-    db.function("library_contains", { directOnly: true, deterministic: true },
-      (value) => typeof value === "string" && value.toLowerCase().includes(needle) ? 1 : 0);
-    conditions.push(`(library_contains(title) OR library_contains(source) OR library_contains(path)
-      OR (format != 'binary' AND library_contains(CAST(content AS TEXT))))`);
+    const metadata = "library_contains(title) OR library_contains(source) OR library_contains(path) OR library_contains(section)";
+    if (indexedSearch) {
+      conditions.push(`id IN (SELECT rowid FROM idx.search WHERE body MATCH ?)
+        AND (project_library.format != 'binary' OR ${metadata})`);
+      bindings.push('"' + needle.replaceAll('"', '""') + '"');
+    } else {
+      conditions.push(`(${metadata} OR (project_library.format != 'binary' AND library_contains(CAST(content AS TEXT))))`);
+    }
   }
+  const join = dashboard ? "JOIN idx.records USING (id,section,path,source,title,digest)" : "";
   const rows = db.prepare(`WITH matches AS MATERIALIZED (
-      SELECT id FROM project_library WHERE ${conditions.join(" AND ")}
-    ), page AS (SELECT id FROM matches ORDER BY id LIMIT ? OFFSET ?)
+      SELECT id, row_number() OVER (ORDER BY ${order}) AS position FROM project_library ${join}
+      WHERE ${conditions.join(" AND ")}
+    ), page AS (SELECT id, position FROM matches ORDER BY position LIMIT ? OFFSET ?)
     SELECT total, ${columns}
     FROM (SELECT count(*) AS total FROM matches)
     LEFT JOIN page ON true LEFT JOIN project_library USING (id)
-    ORDER BY id`).all(...bindings, PAGE_SIZE, offset);
-  return {
-    product,
-    total: rows[0].total,
-    items: rows.filter(row => row.id !== null).map(row => readItem(row)),
-  };
+    ORDER BY position`).all(...bindings, PAGE_SIZE, offset);
+  const items = rows.filter(row => row.id !== null).map(row => readItem(row));
+  const result = { product, total: rows[0].total, items };
+  if (!params.has("step")) return result;
+  if (!dashboard) return { ...result, ...standard };
+  const details = workspaceDetails(db, product, items.map(row => row.id));
+  return { ...result, dashboard, items: items.map(row => ({ ...row, detail: details.get(row.id) })) };
 }
 
 function serveItem(db: DatabaseSync, ctx: HqBridgeContext, res: ServerResponse, product: string, key: string, download: boolean) {
@@ -132,12 +168,12 @@ export function handleProjectLibraryGetRoute(ctx: HqBridgeContext, pathname: str
     db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN");
     const exists = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='project_library'").get();
     if (!product) {
-      ctx.sendJson(res, 200, exists ? overview(db, ctx) : { projects: [] });
+      ctx.sendJson(res, 200, overview(db, ctx, !!exists, new URLSearchParams(query).get("scope") === "workspace"));
     } else if (!db.prepare(`SELECT 1 FROM documents WHERE scope='workspace' AND collection='product'
         AND key=? AND version=1 AND json_extract(data, '$.brief.id')=key`).get(product)) {
       throw ctx.makeError(404, "Unknown product");
     } else if (!key) {
-      ctx.sendJson(res, 200, exists ? pageOf(db, ctx, product, new URLSearchParams(query)) : { product, total: 0, items: [] });
+      ctx.sendJson(res, 200, pageOf(db, ctx, product, new URLSearchParams(query), !!exists));
     } else if (!exists) {
       throw ctx.makeError(404, "Unknown library item");
     } else {

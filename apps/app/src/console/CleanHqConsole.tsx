@@ -847,6 +847,17 @@ function useHqDomainsAndMeetings({
   };
 }
 
+// spec/app/index.md, "Story: Browse the workspace"
+function initialSelection(projectId: string): NavSelection {
+  const params = new URLSearchParams(window.location.search);
+  const section = params.get("view");
+  if (params.get("hq") === projectId && (section === "people" || section === "triage" || section === "campaigns")) {
+    return { kind: "workspace", section };
+  }
+  return { kind: "channel", channel: "all" };
+}
+
+// spec/app/index.md, "Story: Browse the workspace"
 export function CleanHqConsole({
   bootstrap,
   detail,
@@ -866,7 +877,7 @@ export function CleanHqConsole({
   onSetBusyKey,
   onOpenClassic,
 }: CleanHqConsoleProps) {
-  const [selection, setSelection] = useState<NavSelection>({ kind: "channel", channel: "all" });
+  const [selection, setSelection] = useState(() => initialSelection(detail.productId));
   const [peopleInitialMode, setPeopleInitialMode] = useState<PeopleViewMode>("contacts");
   const [theme, setTheme] = useState<HqThemeSetting>(() => readInitialTheme());
 

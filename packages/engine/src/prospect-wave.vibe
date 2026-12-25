@@ -1,6 +1,6 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 // spec/engine/index.md, "Rank each company once and preserve the first pass"
-import { copiedContact, followupOpen, noticeBounces, prospectBounceHold, prospectFirst, prospectFollowup, prospectFollowupWait, prospectRank, suppress } from "../gen/engine.ts";
+import { copiedContact, copyMatches, followupOpen, noticeBounces, prospectBounceHold, prospectFirst, prospectFollowup, prospectFollowupWait, prospectRank, suppress } from "../gen/engine.ts";
 import { active } from "./authority.vibe";
 import { canonical, checkPermission, counted, currentFit, day, employerSiteStopped, excludesEmployer, fitBinding, isSuppressed, linkedKeys, personalMail, postal, targetFor } from "./contacts.vibe";
 import { earlierTouches } from "./earlier-records.vibe";
@@ -190,7 +190,7 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
     let fresh = false;
     for (const target of direction === "outbound" && toAddr ? toAddr.split(/[,;]/u) : []) {
       const keys = linkedKeys(tables, threadSender(channel, target).person);
-      const near = [...new Map([...keys].flatMap(key => [...sentTo.get(key) ?? []]))].filter(([sent, item]) => own.has(sent) && !matched.has(sent) && Math.abs(item.at - occurredAt) < 2 * day)
+      const near = [...new Map([...keys].flatMap(key => [...sentTo.get(key) ?? []]))].filter(([sent, item]) => own.has(sent) && copyMatches(matched.has(sent), Math.abs(item.at - occurredAt)))
         .sort(([, a], [, b]) => Math.abs(a.at - occurredAt) - Math.abs(b.at - occurredAt)).at(0)?.[0];
       if (near !== undefined) matched.add(near);
       if (!copiedContact(true, status === "draft", near !== undefined)) continue;

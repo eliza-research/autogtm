@@ -1865,6 +1865,11 @@ Each copied message matches at most one message on record to the same person, se
 messages to one person are two contacts. An agent cannot change the date of a copied message that was sent, because
 the next email waits for that date.
 
+```rules
+Check copyMatches(taken of boolean, apart of integer) when not(taken) and apart is less than 172800000.
+Check lawOneCopyPerMessage(apart of integer) when not(copyMatches(true, apart)).
+```
+
 ### Mark an address bounced from a copied notice
 
 A copied delivery notice that names an address on record marks that address as bounced. It counts once in the

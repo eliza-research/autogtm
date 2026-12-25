@@ -5,6 +5,7 @@ module impl {
     existsSync,
     lstatSync,
     mkdirSync,
+    readdirSync,
     readFileSync,
     readlinkSync,
     renameSync,
@@ -77,7 +78,6 @@ module impl {
     applied: boolean;
   }
 
-  const SKILL_NAMES = ["autogtm", "gtm-router"] as const;
 
   function resolvePlatform(override?: "darwin" | "linux" | "win32"): "darwin" | "linux" | "win32" {
     if (override) return override;
@@ -430,8 +430,10 @@ module impl {
       (item) => item.client === "claude-code" && item.action !== "skip",
     );
     const skills: SkillLinkResult[] = [];
-    for (const skill of SKILL_NAMES) {
-      const sourcePath = join(repoDir, ".agents", "skills", skill);
+    const library = join(repoDir, ".agents", "skills");
+    const skillNames = existsSync(library) ? readdirSync(library).filter(name => /^(?:autogtm(?:-[a-z]+)?|cua)$/u.test(name)).sort() : [];
+    for (const skill of skillNames) {
+      const sourcePath = join(library, skill);
       skills.push(
         planSkillLink("shared-agents", join(home, ".agents", "skills"), skill, sourcePath, sharedEnabled, apply),
       );

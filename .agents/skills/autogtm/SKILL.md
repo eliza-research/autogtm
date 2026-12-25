@@ -1,6 +1,6 @@
 ---
 name: autogtm
-description: Run go-to-market for a project. Use for "let's use autogtm", "where are we at", "catch me up", "what happened while I was away", "keep going", "what should I do today", a daily or weekly review, or to add, switch or share a project. Start here when unsure which autogtm skill fits.
+description: Run go-to-market for a project. Use for "let's use autogtm", "where are we at", "catch me up", "what happened while I was away", "keep going", "what should I do today", a daily or weekly review, "interview me", or to add, switch or share a project. Start here when unsure which autogtm skill fits.
 ---
 
 # AutoGTM
@@ -37,7 +37,7 @@ Take the first line that applies, open that skill and do one round of it.
 
 Other requests: `autogtm-warm` for people you already know, `autogtm-community` for groups and events, `autogtm-content` for posts and videos, `autogtm-jobs` for work and gigs, `autogtm-raise` for investors, `autogtm-simulate` to practise.
 
-`prospecting PRODUCT` gives `next` for finding customers. `portfolio` and `agenda` also list setup and planning tasks. When they disagree, clear holds and replies first, then follow `next`.
+`prospecting PRODUCT` gives `next` for finding customers. `crm-summary PRODUCT` shows contacts, deals, tasks and threads in one read. `portfolio` and `agenda` also list setup and planning tasks. When they disagree, clear holds and replies first, then follow `next`.
 
 Pacing, everywhere: one first email per person. At least 48 hours between two people at the same company. One follow-up per person, at least 14 days after the first email and only after everyone on the list has had theirs. Never a third.
 
@@ -59,13 +59,13 @@ A review is local. It never sends, posts, spends, syncs or changes a limit.
 
 ## Add a project
 
-1. Ask for the name, web page, one-sentence offer, audience, goal and one to five markets. Add the Gmail address and postal address if it will send email.
+1. Ask the [five questions](references/interview.md). You also need the name, web page, goal and one to five markets. Add the Gmail address and postal address if it will send email.
 2. Save them in a private file outside every repository, readable only by the owner. Preview with `pnpm -s gtm launch-kit @offer.json`. The preview opens no ledger.
 3. Read the brief back to the operator. After a yes, run `pnpm -s gtm --live create @offer.json`.
 4. Give the project its own Chrome profile and its own sending address. One profile per project, signed in by the person. Record the profile name and account with `pnpm -s gtm --live roster PRODUCT` or the Setup screen. Passwords stay in the password manager; write down only the item's name.
 5. Continue with `autogtm-segments`.
 
-Projects live in `~/.autogtm` or `AUTOGTM_HOME`, never in the AutoGTM checkout. To share one through a private Git repository, read [sync](references/sync.md).
+Projects live in `~/.autogtm` or `AUTOGTM_HOME`, never in the AutoGTM checkout. To connect the agents on this machine to the ledger, preview with `pnpm -s gtm connect`, then run it again with `'{"apply":true}'` after the operator agrees. To share one through a private Git repository, read [sync](references/sync.md).
 
 ## Ask the operator
 

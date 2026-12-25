@@ -190,6 +190,7 @@ module t {
     expect(lstatSync(claudeSkillLink).isSymbolicLink()).toBe(true);
     expect(readlinkSync(sharedSkillLink)).toBe(join(repoRoot, ".agents", "skills", "autogtm"));
     expect(readlinkSync(claudeSkillLink)).toBe(join(repoRoot, ".agents", "skills", "autogtm"));
+    for (const skill of ["autogtm-inbox", "autogtm-email", "cua"]) expect(lstatSync(join(home, ".claude", "skills", skill)).isSymbolicLink()).toBe(true);
 
     const second = connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, platform: "darwin" });
     expect(second.summary.applied).toBe(0);

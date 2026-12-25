@@ -25,6 +25,7 @@ A reply, a STOP or an open conversation holds the whole company. A bounce closes
    ```
 
    One sentence, up to 240 characters, no link. `source` must be a public page already saved for that person, company or signal. No good opener? Leave it out. A plain email beats a fake compliment.
+   When the company has current news, [write, check and compare the copy](references/copy-check.md) shows how to build on it and how to check a draft and the sending history.
 5. Preview the exact emails with `gtm_preview_email`, or pipe `{"op":"preview","contactIds":["robin-vale"],"subject":"Quiet stalls at Canal Hall"}` to `pnpm -s gtm --live prospecting PRODUCT -`. Nothing is stored. Show the whole message: From, To, Subject, body, footer.
 6. After the operator agrees, send the same object as `{"op":"draft", ...}` with the returned `preview`. Each message now waits in the Inbox screen under "To approve".
 7. The person approves each one there, or runs `approve PRODUCT` with the `id`, `fingerprint` and their alias as `reviewer`. Then they send it: the project's Gmail with `mail-draft` and their own `mail-confirm`, as in [browser Gmail](references/browser-gmail.md). Never report an email as sent until the ledger shows it.
@@ -44,7 +45,7 @@ Ask the operator for a number, and start with 5 to 10 on a new address. Then pip
 
 Then the name, postal address and "Reply STOP to opt out."
 
-Cut anything the reader could guess was generated: "I hope this finds you well", "I came across", "impressive", "quick question", lists of features, three adjectives in a row, an apology for writing, false urgency, or a meeting link in the first email. Use a subject of two to five plain words they might use themselves. Never fake "Re:".
+Cut anything the reader could guess was generated: "I hope this finds you well", "I came across", "impressive", "quick question", lists of features, three adjectives in a row, an apology for writing, false urgency, or a meeting link in the first email. Use a subject of two to five plain words they might use themselves. Never put "Re:" on a first email.
 
 Read it out loud. If the operator would not say it to the person's face, change it.
 

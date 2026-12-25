@@ -4,7 +4,7 @@ autogtm is an automatic go-to-market (GTM) engine built with [Vibestack](https:/
 
 Start with the [product overview](spec/index.md), the [campaign rules](spec/engine/index.md) and the [Vibestack documentation](https://vibestack.fun/docs). The workspace opens on the portfolio. Choose a product to inspect its dashboard and return to the overview.
 
-[Signals, Clean HQ & Agent Connect](#intent-signals-clean-hq-and-1-command-agent-connect) · [Rehearse prospecting](#try-the-local-prospecting-pipeline) · [Research and market comparison](#local-sales-and-marketing-research) · [Implementation plan](#implementation-plan-for-the-local-pipeline) · [Second review](#second-review-of-implementation-boundaries)
+[Connect your agents](#connect-your-agents) · [Rehearse prospecting](#try-the-local-prospecting-pipeline) · [Research and market comparison](#local-sales-and-marketing-research) · [Implementation plan](#implementation-plan-for-the-local-pipeline) · [Second review](#second-review-of-implementation-boundaries)
 
 [Watch the narrated walkthrough](https://raw.githubusercontent.com/eliza-research/autogtm/archive-2026-12-16/presentation/AutoGTM.mp4) (7:42). The 23 chapters follow a campaign from its first goal through approval, delivery and measurement.
 
@@ -14,37 +14,16 @@ Run `pnpm console` to open the live workspace at `~/.autogtm/live.sqlite`. To se
 
 An explicit `--db` path takes precedence over `AUTOGTM_DB`. For a rehearsal, select an existing simulation ledger explicitly without `--live`. If the selected database is missing or unreadable, the console stops or displays an error. It never switches to sample data on its own.
 
-## Intent signals, Clean HQ, and 1-command agent connect
+## Connect your agents
 
-### Intent signals (`gtm_signals` & `pnpm gtm signals`)
-
-AutoGTM ships a first-class local intent-signal engine in [gojiberry-signals.vibe](packages/engine/src/gojiberry-signals.vibe) exposed over both CLI (`pnpm -s gtm signals`) and MCP (`gtm_signals`). It ingests, scores (`relevance`, `authority`, `intent`, and `compositeScore` bucketed into `hot`, `warm`, and `watch`), deduplicates, and filters signals against global suppressions and exclusions across 8 signal kinds:
-
-- `competitor_engagement`, `hiring_spike`, `job_change`, `funding_event`
-- `social_post`, `luma_event` (plus `{"op":"scan-luma"}` for IRL events), `reddit_hn_thread`, `pixel_repeat`
+One command connects Codex, Claude Code, Claude Desktop and Antigravity to the live ledger's local agent server, and links the [skills](#skills-for-each-decision) for the ones that read them.
 
 ```sh
-pnpm -s gtm --db "$DB" signals PRODUCT '{"op":"list","tier":"hot"}'
-pnpm -s gtm --db "$DB" signals PRODUCT '{"op":"scan-luma","city":"San Francisco"}'
+pnpm -s gtm connect                   # shows the plan and writes nothing
+pnpm -s gtm connect '{"apply":true}'  # writes the plan
 ```
 
-### Non-dev Clean HQ (`Today` + `People & Deals`)
-
-Start the local web console with `pnpm console` (or `pnpm console --db "$DB"`) to give non-dev sales reps and founders a clean daily workspace backed directly by local SQLite (`armed: false`, `autoSend: false`, `liveSends: 0` — nothing sends autonomously):
-
-- **Today** (`WORKSPACE → Today`): opens with a 1-sentence status headline (*"X drafts wait for your OK · Y hot replies need you · Z open deals · N intent signals"*), a live **Funnel Numbers Strip** (`Signals → Contacts → Drafts Pending → Sent → Replied → Open Deals → Won`), 1-click **"Needs Your OK"** approval cards (`Approve`, `Skip`, `Copy`), and jump cards into **Replies & Triage** and **People & Deals**.
-- **People → Deals Pipeline** (`WORKSPACE → People`): keeps scoped CRM contacts and recorded holds intact under **Contacts**, and adds a **Deals Pipeline** mode switch grouping canonical SQLite opportunities (`GET /api/console/products/:id/crm`) into **Research**, **Contacted / Qualified**, **Meeting / Proposal**, and **Won / Lost** with contact names, stage badges, and next follow-up dates (`nextOn`).
-
-### 1-command universal agent setup (`pnpm gtm connect`)
-
-Wire Codex (`~/.codex/config.toml`), Claude Code (`~/.claude.json`), Claude Desktop, and Antigravity (`~/.gemini/config/mcp_config.json`) to AutoGTM's `--live` MCP server plus the modular GTM router skills (`.agents/skills/autogtm/SKILL.md` and `.agents/skills/gtm-router/{interview,shaw-5step,surface-and-suggest}.md`) with one offline command:
-
-```sh
-pnpm -s gtm connect                   # dry-run preview (0 writes, 0 secrets printed)
-pnpm -s gtm connect '{"apply":true}'  # atomic, idempotent update preserving existing MCP servers
-```
-
-`connect` never opens a ledger, never prints existing tokens or config values, and preserves every existing MCP server and setting in each client config. Pass `{"homeDir":"/tmp/test-home"}` to test against an isolated home directory.
+It opens no ledger, prints no saved value and keeps every other server and setting. Repeating it changes nothing. Use `{"homeDir":"/tmp/test-home"}` to try it on an empty home folder. The connected server can read and review. It cannot send, approve, spend or lift a hold.
 
 ## Try the local prospecting pipeline
 
@@ -99,6 +78,11 @@ For a trusted local MCP client, start `pnpm -s gtm --db "$DB" mcp --project "$PR
 | `activity PRODUCT` | Save and list mail and posts already sent, received or published on the project's own accounts. |
 | `earlier PRODUCT` | Read company waves, leads, signals, posts and site actions saved by an earlier version. |
 | `crm-summary PRODUCT` | Read contacts, opportunities, pipeline, agenda, outcomes, stops and threads in one snapshot. |
+| `research-account PRODUCT` | Read what the ledger knows about one company: people by who decides, signals, demand checks and what is missing. |
+| `demand-check PRODUCT`, `aeo-audit PRODUCT` | Score saved evidence that people want this, and whether search engines and assistants can find the page. |
+| `outbound-scorecard PRODUCT` | Grade the list and the sending history, watch the sending domains, check a draft and suggest an opener from current news. |
+| `gepa-evolve PRODUCT` | Compare versions of the copy once each has enough sends. |
+| `cloud-sync PRODUCT` | Seal a project export with a key only you hold, or check and open one. It uploads nothing. |
 | `projects` | List the projects in a ledger, or export and import them without their people. `excludeProductIds` keeps a project out of the file. |
 | `agenda PRODUCT`, `pipeline PRODUCT` | Check overdue work and opportunities. Keep discovery, demos, a bounded pilot, written terms, acceptance, onboarding and renewal tied to evidence and a next owner. |
 

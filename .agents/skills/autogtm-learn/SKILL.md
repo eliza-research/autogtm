@@ -19,6 +19,7 @@ Working means people come back or pay again. Replies, sign-ups and views only te
    ```
 
    `results` in the first view compares segments and signals by emailed, replied and meetings. `learning` counts early users who left within a minute and why. When a field is missing, or every count is zero, say that nothing is recorded yet and what would record it.
+   To compare two versions of the email, or to see whether the mail still arrives, use the [copy check](../autogtm-email/references/copy-check.md).
 2. Report each step as a count with its base: "4 of 31 people answered". Below 30 people, give the count and no percentage. Unknown is not zero. Keep practice results out.
 3. Find the first step that breaks:
 

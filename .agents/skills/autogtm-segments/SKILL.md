@@ -11,6 +11,7 @@ A segment is one group of people with one problem, one pitch and one ask. Nothin
 
 1. Read what exists: `pnpm -s gtm --live prospecting PRODUCT` for `segments`, and `pnpm -s gtm --live audiences PRODUCT` for the audience IDs a segment may use.
 2. Study the product as it is today. Read its site, its approved claims and what the operator tells you. A private design or a waitlist shows intent, not a working product.
+   When nobody has shown that people want this, run the [demand check](references/demand.md) first.
 3. List every group that could matter, then cut. Consider the people who pay, use, approve, partner, contribute, invest and talk to an audience. For a market with two sides, write each side separately: what the person offering work wants is not what the person doing it wants. [Use cases](references/use-cases.md) has a starting list for seven kinds of project.
 4. Ask of the list: which kind of customer is the best fit? For each group answer in one line each: the costly problem, how they cope today, why now, who decides, where to find fifty of them, and what would prove you wrong.
 5. Rank by how soon someone could say yes, how much it is worth and how easily you can reach them. Offer the operator three at most and say which one you would start with. Prefer a small group that already meets or talks over a large vague market.

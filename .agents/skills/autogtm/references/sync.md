@@ -28,7 +28,17 @@ A digest shows that something changed, not who changed it. Moving or copying the
 
 ## Move a project to another ledger
 
-`projects '{"op":"export"}' --out project.json` saves the briefs, account names, contact history and stops as digests, without people, threads or activity. On the other machine pipe `{"op":"import","snapshot":{...}}` to `pnpm -s gtm --live projects -`. The projects arrive paused and signed out. Use this to move a project for good, not to share progress: only one ledger may send. Add `"excludeProductIds":["ID"]` to keep a project out. Every export carries all stops in the ledger.
+`projects '{"op":"export"}' --out project.json` saves the briefs, account names, contact history and stops as digests, without people, threads or activity. Demand checks, site audits, sending checks and copy results go with the project, with every known name removed. On the other machine pipe `{"op":"import","snapshot":{...}}` to `pnpm -s gtm --live projects -`. The projects arrive paused and signed out. Use this to move a project for good, not to share progress: only one ledger may send. Add `"excludeProductIds":["ID"]` to keep a project out. Every export carries all stops in the ledger.
+
+## Keep an encrypted copy
+
+`cloud-sync` seals the same export on this machine with a key only the operator holds. Nothing is uploaded: the command prints the sealed text and the operator decides where it goes. Nobody can read it or recover it without the key.
+
+1. `pnpm -s gtm cloud-sync` creates a project ID and a secret key. Ask the operator to save both in their password manager. Never write the key in a message, a file in a repository or a handoff.
+2. Pipe `{"op":"seal", ...}` with the project ID and key from an owner-only file to `pnpm -s gtm --live cloud-sync PRODUCT -`.
+3. On the other machine `{"op":"verify", ...}` shows what is inside. `{"op":"open", ...}` previews the import. Add `"dryRun":false` only after the operator has read the preview.
+
+A personal project cannot be sealed. A practice copy stays practice. The rule about one sending ledger still holds.
 
 ## Report
 

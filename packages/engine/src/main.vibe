@@ -36,7 +36,7 @@ module impl {
     "",
     "  Start     demo  demo-launch  demo-job  demo-motions  demo-video  twins  launch-kit  launch-run",
     "            create",
-    "  Setup     agent-skill  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
+    "  Setup     agent-skill  connect  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
     "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
     "            projects (list, export and import)  triage  activity",
     "  Targets   plays  qualify  target-test  examples  board  jobs  social-examples",
@@ -415,6 +415,7 @@ module impl {
       }
       // spec/engine/index.md, "Story: Coordinate parallel agents"
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
+      case "connect": return connectCliCommand(first, second, db, out, live);
       case "connections": {
         const { connections } = await import("./connections.vibe");
         return connections(positionals.slice(1), db !== undefined, !!live, out !== undefined);

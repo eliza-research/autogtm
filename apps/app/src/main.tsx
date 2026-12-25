@@ -10,7 +10,7 @@ import { App } from "./App.tsx";
 import { view } from "./browse.vibe";
 import { createApi } from "./console/api.ts";
 import { Console } from "./console/Console.tsx";
-import { libraryPage, libraryProjects } from "./console/library.ts";
+import { initialFilters, libraryPage, libraryProjects } from "./console/library.ts";
 import { ProjectLibrary } from "./console/ProjectLibrary.tsx";
 import { openStore } from "./console/store.ts";
 import { restore } from "./page.ts";
@@ -30,13 +30,14 @@ function renderConsole() {
   root.render(<StrictMode><Console store={openStore(createApi())} /></StrictMode>);
 }
 
-async function renderLibrary(product: string) {
-  document.title = "Project library · AutoGTM";
+async function renderLibrary(params: URLSearchParams) {
   try {
-    const projects = await libraryProjects();
-    const selected = projects.find(row => row.product === product);
-    const initial = selected ? await libraryPage(selected.product, "", "", 1) : undefined;
-    root.render(<StrictMode><ProjectLibrary projects={projects} selected={selected} initial={initial} /></StrictMode>);
+    const { projects } = await libraryProjects();
+    const selected = projects.find(row => row.product === params.get("library"));
+    const filters = initialFilters(params), query = params.get("q")?.trim().slice(0, 240) ?? "";
+    const initial = selected ? await libraryPage(selected.product, "", query, 1, filters) : undefined;
+    document.title = (selected?.name ?? "Project library") + " · AutoGTM";
+    root.render(<StrictMode><ProjectLibrary projects={projects} selected={selected} initial={initial} filters={filters} query={query} /></StrictMode>);
   } catch {
     root.render(<main role="alert" className="p-6">Could not open the local library. <a href="./" className="underline">Open console</a></main>);
   }
@@ -53,8 +54,8 @@ async function show(runtime: Viewer) {
   return previous?.dispose();
 }
 
-const library = new URLSearchParams(location.search).get("library");
-if (consoleEnabled && library !== null) void renderLibrary(library);
+const params = new URLSearchParams(location.search);
+if (consoleEnabled && params.has("library")) void renderLibrary(params);
 else if (consoleEnabled) renderConsole();
 else void show(latest);
 

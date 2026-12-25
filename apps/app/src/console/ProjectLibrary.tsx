@@ -1,22 +1,19 @@
 // spec/app/index.md, "Story: Browse the workspace"
 import { Input } from "@autogtm/design-system";
 import { useState } from "react";
-import { type Entry, type Listing, type Project, libraryItem, libraryPage } from "./library.ts";
+import { binding, control, count, projectLink, selectClass, type Entry, type Listing, type LibraryFilters, type Project, libraryItem, libraryPage } from "./library.ts";
 import { toProject } from "./route.ts";
-
-const count = (value: number) => value.toLocaleString("en-US");
-const link = (product: string) => "?library=" + encodeURIComponent(product);
-const control = "rounded-md border border-input bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-50";
-const binding = { "data-story": 'spec/app/index.md, "Story: Browse the workspace"', "data-quint": "open" };
+import { Filters, MarketFit, Resources, Result, StepGuide, Steps } from "./ProjectDashboard.tsx";
+import { SegmentViews } from "./SegmentViews.tsx";
 
 function Portfolio({ projects }: { projects: readonly Project[] }) {
   return (
     <section className="mx-auto max-w-6xl px-5 py-12">
       <h1 className="text-3xl font-semibold tracking-tight">Project library</h1>
-      <p className="mt-2 text-base text-muted-foreground">Browse local records, source files and prior versions. Each project has its own search.</p>
+      <p className="mt-2 text-base text-muted-foreground">Choose a project to open its dashboard, research and working files.</p>
       <div className="mt-8 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
         {projects.map((p) => (
-          <a key={p.product} href={link(p.product)} aria-label={p.name} {...binding}
+          <a key={p.product} href={projectLink(p.product)} aria-label={p.name} {...binding}
             className="group flex flex-col rounded-xl border border-border bg-card p-6 shadow-sm transition-colors hover:border-foreground">
             <span className="mb-5 text-xs font-medium tracking-wide text-muted-foreground">{p.url.replace(/^https?:\/\//u, "").replace(/\/$/u, "")}</span>
             <span className="flex justify-between gap-2 text-2xl font-semibold tracking-tight">{p.name}<span aria-hidden="true">↗</span></span>
@@ -52,29 +49,37 @@ function Fields({ text }: { text: string }) {
   );
 }
 
-function Reader({ item }: { item: Entry }) {
-  const [chunk, setChunk] = useState(0);
+function Reader({ item, query, heading }: { item: Entry; query: string; heading?: string }) {
+  const [full, setFull] = useState(false);
+  const excerpt = heading && item.text?.split(/(?=^## )/mu).find(part => part.startsWith("## " + heading + ":"));
   const size = 48000;
+  const [chunk, setChunk] = useState(() => Math.floor(Math.max(0, item.text?.toLowerCase().indexOf(query.toLowerCase()) ?? 0) / size));
   const pages = item.text ? Math.ceil(item.text.length / size) : 0;
   return (
     <article aria-label="Record details" className="min-w-0 overflow-auto bg-card p-5 text-sm leading-relaxed wrap-anywhere lg:p-7">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold text-muted-foreground">{item.section} · {count(item.bytes)} bytes</span>
-        <a className={control} download="" href={"/api/console/library/" + encodeURIComponent(item.product) + "/" + item.id + "/download"}>Download</a>
+        {item.id > 0 ? <a {...binding} className={control} download="" href={"/api/console/library/" + encodeURIComponent(item.product) + "/" + item.id + "/download"}>Download</a> : null}
       </div>
       <h2 className="mt-4 text-xl font-semibold tracking-tight">{item.title}</h2>
       <p className="mt-2 mb-4 border-b border-border pb-4 font-mono text-xs text-muted-foreground">{item.source} / {item.path}</p>
-      {pages > 1 ? (
-        <div className="mb-4 flex items-center gap-3">
-          <button className={control} type="button" disabled={!chunk} onClick={() => setChunk(chunk - 1)}>Previous part</button>
+      {excerpt ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <strong>Draft {heading} · For review only</strong>
+          <button type="button" {...binding} className={control} onClick={() => setFull(!full)}>{full ? "Show draft" : "Show full file"}</button>
+        </div>
+      ) : null}
+      {pages > 1 && (!excerpt || full) ? (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <button {...binding} className={control} type="button" disabled={!chunk} onClick={() => setChunk(chunk - 1)}>Previous part</button>
           <span>{count(chunk + 1)} of {count(pages)}</span>
-          <button className={control} type="button" disabled={chunk + 1 >= pages} onClick={() => setChunk(chunk + 1)}>Next part</button>
+          <button {...binding} className={control} type="button" disabled={chunk + 1 >= pages} onClick={() => setChunk(chunk + 1)}>Next part</button>
         </div>
       ) : null}
       {item.image ? <img src={item.image} alt={item.title} className="max-w-full" />
         : item.text === null ? <p>Download the original binary file to open it in a compatible app.</p>
         : item.format === "json" && pages === 1 ? <Fields text={item.text} />
-        : <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap">{item.text.slice(chunk * size, (chunk + 1) * size)}</pre>}
+        : <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap">{excerpt && !full ? excerpt : item.text.slice(chunk * size, (chunk + 1) * size)}</pre>}
       <p className="mt-6 font-mono text-xs text-muted-foreground">SHA-256 · {item.digest}</p>
     </article>
   );
@@ -83,16 +88,23 @@ function Reader({ item }: { item: Entry }) {
 interface BrowserProps {
   project: Project;
   initial: Listing;
+  initialFilters?: LibraryFilters;
+  initialQuery?: string;
+  choose: (slug: string) => void;
 }
 
-function Browser({ project, initial }: BrowserProps) {
-  const [view, setView] = useState({ listing: initial, section: "", query: "", page: 1 });
-  const [entry, setEntry] = useState<Entry | null>(null);
+function Browser({ project, initial, choose, initialFilters = { step: "fit" }, initialQuery = "" }: BrowserProps) {
+  const [view, setView] = useState({ listing: initial, section: "", query: initialQuery, page: 1, filters: initialFilters });
+  const [entry, setEntry] = useState<{ item: Entry; heading?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { listing, section, page, query } = view;
+  const filters = { ...view.filters, segment: initialFilters.segment, group: listing.scope?.group };
+  const { dashboard } = listing;
+  const step = dashboard ? filters.step ?? "fit" : "files";
   const offset = (page - 1) * 40;
   const request = async (load: () => Promise<void>) => {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -103,89 +115,110 @@ function Browser({ project, initial }: BrowserProps) {
       setBusy(false);
     }
   };
-  const browse = (next: string, q = "", number = 1) => request(async () => {
-    const result = await libraryPage(project.product, next, q, number);
-    setView({ listing: result, section: next, query: q, page: number });
-    setEntry(null);
+  const read = (id: number, heading?: string) => void request(async () => {
+    const row = listing.items.find(item => item.id === id);
+    const item = row?.inline ? { ...row, product: project.product, text: row.inline } : await libraryItem(project.product, id);
+    setEntry({ item, heading });
+  });
+  const browse = (next: LibraryFilters, collection: string, q: string, number = 1) => void request(async () => {
+    const result = await libraryPage(project.product, collection, q, number, next);
+    setView({ listing: result, section: collection, query: q, page: number, filters: next });
   });
   return (
-    <section aria-label={project.name} className="grid min-h-0 flex-1 lg:grid-cols-12">
-      <aside className="overflow-y-auto border-r border-border p-4 lg:col-span-3">
-        <h1 className="text-2xl font-semibold tracking-tight">{project.name}</h1>
-        <p className="mt-1 mb-4 text-xs text-muted-foreground">{project.url}</p>
-        <nav aria-label="Collections" className="flex gap-1 overflow-x-auto lg:flex-col">
-          {[{ section: "", total: project.total }, ...project.sections].map((row) => (
-            <button type="button" key={row.section} {...binding} disabled={busy} aria-pressed={row.section === section}
-              onClick={() => void browse(row.section)}
-              className="flex shrink-0 items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground">
-              <span>{row.section || "All items"}</span><span className="text-xs tabular-nums opacity-75">{count(row.total)}</span>
-            </button>
-          ))}
-        </nav>
-      </aside>
-      <div className="flex min-h-0 flex-col border-r border-border bg-card lg:col-span-4">
-        <form key={section} className="flex gap-2 p-4" onSubmit={(event) => {
-          event.preventDefault();
-          const q = new FormData(event.currentTarget).get("q");
-          if (!busy && typeof q === "string") void browse(section, q.trim());
-        }}>
-          <Input type="search" aria-label="Search project" name="q" defaultValue={query} maxLength={240}
-            className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm" placeholder={"Search " + (section || project.name)} />
-          <button className={control} disabled={busy} type="submit">Search</button>
-        </form>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 pb-3">
-          <span role="status" className="text-xs tabular-nums text-muted-foreground">{busy ? "Reading…" : listing.total
-            ? count(offset + 1) + "–" + count(offset + listing.items.length) + " of " + count(listing.total) : "No matching items"}</span>
-          <div className="flex gap-1">
-            <button type="button" className={control} disabled={busy || page === 1} onClick={() => void browse(section, query, page - 1)}>Previous</button>
-            <button type="button" className={control} disabled={busy || offset + listing.items.length >= listing.total} onClick={() => void browse(section, query, page + 1)}>Next</button>
-          </div>
-        </div>
-        {error ? <p role="alert" className="p-4 text-sm text-destructive">{error}</p> : null}
-        <div key={JSON.stringify([page, section, query])} className="max-h-80 overflow-y-auto lg:max-h-none">
-          {listing.items.map((item) => (
-            <button type="button" key={item.id} {...binding} disabled={busy} aria-pressed={item.id === entry?.id}
-              onClick={() => void request(async () => setEntry(await libraryItem(project.product, item.id)))}
-              className="block w-full border-b border-border px-4 py-3 text-left hover:bg-muted aria-pressed:bg-secondary">
-              <span className="block text-sm font-medium wrap-anywhere">{item.title}</span>
-              <span className="mt-1 block truncate text-xs text-muted-foreground">{item.section} · {item.path}</span>
-            </button>
-          ))}
-        </div>
+    <section aria-label={project.name} {...binding} className="mx-auto w-full max-w-6xl space-y-3 px-4 py-4 sm:space-y-4 sm:px-6 sm:py-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{project.name}</h1>
+        <span className="text-xs text-muted-foreground">{dashboard?.asOf ? "Reviewed " + dashboard.asOf + " · " : ""}{project.url}</span>
       </div>
-      <div className="grid min-h-0 min-w-0 lg:col-span-5">
-        {entry ? <Reader key={entry.id} item={entry} /> : (
-          <div className="overflow-y-auto p-7">
-            <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Project brief</p>
-            <h2 className="mt-3 text-2xl font-semibold tracking-tight">{section || project.name}</h2>
-            <p className="mt-3 text-base leading-relaxed">{project.description}</p>
-            <p className="mt-6 border-t border-border pt-4 text-sm text-muted-foreground">Choose an item to read its contents and source. Imported records are for review only.</p>
+      {listing.indexStale ? <p role="alert">The project index needs a refresh. Using the project brief, prospect records and original files.</p> : null}
+      {dashboard ? <>
+        <Steps project={project} dashboard={dashboard} filters={filters} scope={listing.scope} />
+        <SegmentViews product={project.product} filters={filters} dashboard={dashboard} scope={listing.scope} read={read} />
+        <StepGuide product={project.product} dashboard={dashboard} filters={filters} />
+        <Resources step={step} dashboard={dashboard} read={read} />
+      </> : <p className="text-sm text-muted-foreground">{project.description}</p>}
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      {dashboard && step === "fit" ? <MarketFit product={project.product} dashboard={dashboard} read={read} slug={filters.segment} choose={choose} /> : listing.segmentMissing ? null : (
+        <div className="rounded-xl border border-border bg-card">
+          <form key={JSON.stringify([filters, section, query, page])} className="space-y-3 border-b border-border p-4"
+            onSubmit={event => {
+              event.preventDefault();
+              const term = new FormData(event.currentTarget).get("q");
+              if (typeof term === "string") browse(filters, section, term.trim());
+            }}>
+            <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-2">
+              <Filters project={project} listing={listing} section={section} filters={filters}
+                change={(next, collection) => browse(next, collection, next.angle === filters.angle ? query : "")} />
+              <div className="flex min-w-0 flex-1 basis-72 gap-2">
+                <Input type="search" aria-label="Search project" name="q" defaultValue={query} maxLength={240} {...binding}
+                  className="min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm" placeholder={step === "files"
+                    ? "Search titles, paths and file contents" : listing.scope ? "Search this list" : step === "targets" ? "Search targets and research" : "Search plans and asks"} />
+                <button className={control} type="submit" {...binding}>Search</button>
+              </div>
+              <button className={control} type="button" {...binding} onClick={() => browse({ step, segment: filters.segment, group: listing.scope?.group }, "", "")}>Clear</button>
+            </fieldset>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span role="status" className="text-xs tabular-nums text-muted-foreground">{busy ? "Reading…" : listing.total
+                ? count(offset + 1) + "–" + count(offset + listing.items.length) + " of " + count(listing.total) : "No matching items"}</span>
+              <div className="flex gap-1">
+                <button type="button" {...binding} className={control} disabled={busy || page === 1} onClick={() => browse(filters, section, query, page - 1)}>Previous</button>
+                <button type="button" {...binding} className={control} disabled={busy || offset + listing.items.length >= listing.total}
+                  onClick={() => browse(filters, section, query, page + 1)}>Next</button>
+              </div>
+            </div>
+          </form>
+          <ul className="divide-y divide-border">
+            {listing.items.map(item => <Result key={item.id + ":" + item.source} scoped={!!listing.scope} item={item} dashboard={dashboard} read={read} busy={busy} />)}
+          </ul>
+        </div>
+      )}
+      {entry ? (
+        <dialog className="fixed inset-0 m-auto max-h-[90dvh] w-[min(94vw,56rem)] rounded-xl border border-border bg-card text-foreground shadow-lg backdrop:bg-foreground/35"
+          ref={node => { if (node && !node.open) node.showModal(); }} aria-label={entry.item.title} onClose={() => setEntry(null)}>
+          <div className="sticky top-0 flex items-center justify-between gap-2 border-b border-border bg-card px-5 py-2">
+            <strong>{project.name} · {entry.item.section}</strong>
+            <form method="dialog"><button type="submit" className={control} {...binding}>Close</button></form>
           </div>
-        )}
-      </div>
+          <Reader key={entry.item.id} item={entry.item} query={query} heading={entry.heading} />
+        </dialog>
+      ) : null}
     </section>
   );
 }
 
-export function ProjectLibrary({ projects, selected, initial }: {
+export function ProjectLibrary({ projects, selected, initial, filters, query }: {
   projects: readonly Project[];
   selected?: Project;
   initial?: Listing;
+  filters?: LibraryFilters;
+  query?: string;
 }) {
+  const [choice, setChoice] = useState<{ product: string; slug: string }>();
+  const current = choice && choice.product === selected?.product ? { ...filters, segment: choice.slug } : filters;
+  const choose = (slug: string) => {
+    if (!selected) return;
+    setChoice({ product: selected.product, slug });
+    if (new URLSearchParams(location.search).get("library") === selected.product) {
+      history.replaceState(history.state, "", projectLink(selected.product, { step: "fit", segment: slug }));
+    }
+  };
   return (
-    <main className="flex min-h-dvh flex-col bg-background text-foreground lg:h-dvh">
-      <header className="flex shrink-0 flex-wrap items-center gap-4 border-b border-border px-5 py-4">
-        <strong className="text-lg tracking-tight">AutoGTM</strong>
-        <a href="?library" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="home"
-          className="text-sm font-medium hover:underline">All projects</a>
-        {selected ? projects.map((p) => (
-          <a key={p.product} href={link(p.product)} {...binding} aria-current={p.product === selected.product ? "page" : undefined}
-            className="rounded-md px-2 py-1 text-sm hover:bg-muted aria-current:bg-secondary aria-current:font-semibold">{p.name}</a>
-        )) : null}
-        <span className="ml-auto rounded-full bg-ok-wash px-3 py-1 text-xs font-medium">Local · Read only</span>
-        <a className={control} href={"./" + (selected ? toProject(selected.product) : "")} {...binding}>Open console</a>
+    <main className="min-h-dvh bg-background text-foreground">
+      <header className="border-b border-border">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
+          <strong className="text-lg tracking-tight">AutoGTM</strong>
+          <a href="?library" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="home"
+            className="text-sm font-medium hover:underline">All projects</a>
+          {selected ? <select className={selectClass} aria-label="Project" {...binding} value={selected.product}
+            onChange={event => location.assign(projectLink(event.currentTarget.value))}>
+            {projects.map(p => <option key={p.product} value={p.product}>{p.name}</option>)}
+          </select> : null}
+          <span className="ml-auto rounded-full bg-ok-wash px-3 py-1 text-xs font-medium">Local · Read only</span>
+          <a className={control} href={"./" + (selected ? toProject(selected.product) : "")} {...binding}>Open console</a>
+        </div>
       </header>
-      {selected && initial ? <Browser key={selected.product} project={selected} initial={initial} /> : <Portfolio projects={projects} />}
+      {selected && initial ? <Browser key={selected.product} choose={choose} project={selected} initial={initial} initialFilters={current} initialQuery={query} />
+        : <Portfolio projects={projects} />}
     </main>
   );
 }

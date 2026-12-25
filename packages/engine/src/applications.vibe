@@ -830,9 +830,9 @@ module impl {
     /(?:(?<!\bdo |\bdoes )\bnot|\bcannot|\bunable|\b(?:won|can|aren)'t)(?: be able| able| going)?(?: to)?(?: be)? (?:mov(?:e|ing) (?:you |your \w+ )?forward|(?:proceed|progress)(?:ing)?(?: with)?(?: you\b| your (?:application|candidacy)| any further| further| at this|$))(?! with (?:(?:every(?:one|body)?|each|most|many|all (?:of (?:the|our|these) |the |our |these )?(?:[\w-]+ )?(?:candidates|applicants|applications))\b)(?!.*\b(?:including|like) you(?:rs(?:elf)?)?\b))/,
     /\b(?:unfortunately|regrettably|sorry)\b[^;]*\b(?:not|unable|cannot|can't|won't)\b[^;]*\b(?:mov(?:e|ing) forward|proceed(?:ing)?) with (?:everyone|everybody|(?:any |all |every |each |most |many )?(?:of (?:the|our) |the |our )?(?:candidate|applicant|application)s?)\b/,
     /\b(?:we(?:'ve|'re| have| are| will be| went| decided to| (?:have|'ve) decided to)?|(?:decided|chosen|chose|elected|opted) to) ?(?:gone|going|go|went|move|moving|moved)? ?in (?:another|a different) direction\b/,
-    /no longer (?:being |under )?consider(?:ed|ation)/,
+    /no longer (?:(?:being |under )?consider(?:ed|ation)|considering (?:you|your (?:application|candidacy))\b(?! for (?!the\b|this\b|our\b|any\b))(?! for (?:the|our) [\w ]{1,30}(?:office|location|site)\b))/,
     /(?:position|role|job|vacancy) has (?:now |already |since )?been filled/,
-    /\b(?:you|application|candidacy) (?:was|were|are|is|has|have)(?: not|n't)(?: been)? (?:selected|chosen|shortlisted|successful)\b/,
+    /\b(?:you|application|candidacy) (?:(?:was|were|are|is)(?: not|n't)(?: been)?|(?:has|have)(?: not|n't) been) (?:selected|chosen|shortlisted|successful(?! (?:in|at) (?:(?:submitt|upload|send|attach|open|logg)ing\b|(?:joining|accessing) (?:the|your) (?:[\w-]+ )?(?:call|meeting|session|video|interview|link|test)\b)))\b/,
   ].map(({ source }) => source).join("|") + ")(?!(?:(?![,;]| and | but ).)*(?:,? (?:until|unless)| (?:without|before|if|yet))\\b)", "iu");
   const supposed = new RegExp([
     /\b(?:if|in case|in the event|assuming|unless|until|should (?:you|we|your|the))\b/,
@@ -850,8 +850,45 @@ module impl {
   const lacking = /(?:^\W*|[,;:–—-] ?|\b(?:and|but|that|note) )without (?:(?:this|that|it|these|those)|(?:an?|your|the|all|any)(?: (?:completed|signed|updated|valid|full|missing|requested|required|additional|remaining))? (?:[\w-]+ )?(?:portfolio|forms?|assessments?|information|info|details|documents?|paperwork|answers?|response|reply|confirmation|verification|consent|signature|r[eé]sum[eé]|cv|cover letter|samples?|references?|transcripts?|links?|availability))(?:(?! (?:experience|skills?)\b)[^,;:])*,? (?:we|i|the team|our team|your application)\b[^,;:]*$/iu;
   const inability = /^(?:cannot|can't|unable|(?:not|won't) (?:be )?able)\b/iu;
   const afterFilling = /\bafter (?:the|this|that|our|each|any)(?: (?!(?:the|this|that|our|a)\b)[\w-]+){0,2} $/iu;
+  const unsuccessful = /^(?!.*\b(?:funding|permit|visa|grant|extra time|remote|clearance|relocation|parking|open day|bursary|preferred|slot|session)\b)\W*(?:(?:dear|hi|hello) [\w ]{1,40}, )?(?:(?:unfortunately|regrettably|sadly|(?:we |i )?regret to (?:inform|tell|advise) you|(?:i am|i'm|we are|we're) (?:afraid|sorry(?: to (?:say|inform you|tell you|let you know))?)|after (?:careful|further|much) (?:review|consideration)|on this occasion|this time),? (?:that )?){0,3}(?:your (?:recent )?(?:application|candidacy)(?: (?:for|to|as) [^,;:]{1,80}?)?|you) (?:has been|have been|was|were|is) unsuccessful(?: (?:on this occasion|this time|at this time|in (?:securing|obtaining|gaining) [^,;:]{1,60}|for (?:the|this|our) (?!following)[^,;:]{1,60}))*(?:,? (?:and|but) (?:we|i) (?:wish|thank|hope|(?:would )?encourage|will keep)\b.*)?\W*$/iu;
+  const welcoming = /\b(?:like|love|want|delighted|pleased) to (?:interview|invite) you\b|\binvit(?:e|ing) you to (?:an? |the )?(?:[\w-]+ )?interview\b|\b(?:submit|upload) (?:it |your application )?again\b|\bresubmit\b/iu;
+  const setback = /(not|won't) (be )?(moving|move) forward|decided to (move forward|pursue) (with )?other|unfortunately|no longer (being )?considered|position has been filled|(?<!\byou(?: have|'ve) )not selected/iu;
+  const files = "(?:files?|uploads?|attachments?|documents?|forms?|scans?|links?|signatures?|transcripts?|r[eé]sum[eé]s?|cvs?|portfolios?|certificates?|references?|cover letters?)";
+  const talks = "(?:interviews?|calls?|meetings?|appointments?|chats?|screens?|slots?|sessions?)";
+  const paused = new RegExp([
+    /\b(?:cannot|can't|unable to) (?:move forward|proceed|go ahead) with (?:the|your|our|this) (?:[\w-]+ )?TALKS (?:on (?:the )?(?:\d|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|at \d|today|tomorrow)/,
+    /\bis not (?:moving|going) forward (?:because|as|since) (?:an?|the|your) (?:[\w-]+ )?FILES is missing\b/,
+  ].map(({ source }) => source.replaceAll("FILES", files).replaceAll("TALKS", talks)).join("|"), "iu");
+  const arranging = new RegExp([
+    /\bmov(?:e|ing) forward(?:(?! and | but |[,;]).){0,60} (?:without (?:(?:this|that|it|these|those)$|(?:an?|your|the|all|any) (?:(?:completed|signed|updated|full|missing|requested|required|additional|remaining) )?(?:[\w-]+ )?(?:FILES|assessment|information|details|paperwork|answers?|response|reply|confirmation|consent)\b)|(?:until|unless)\b|before (?:you|we (?:have|receive|get))\b)/,
+    /^\W*(?:if|should|unless|until|once)\b(?!.*\b(?:unfortunately|but)\b)/,
+    /\bTALKS\b(?:(?! (?:the|our|we|your|you|priorities|plans|needs|budgets?)\b)[^;,]){0,60} (?:must|needs?|has|have|had|is|was|will|been)(?: (?:now|to|been|being|be|have|need)){0,3} (?:move|moved|reschedul\w+|rearranged?|postponed?|pushed? back|changed?|delayed|brought forward)\b/,
+    /\b(?:must|(?:need|needs|have|has|had|want|like) to) (?:reschedule|rearrange|postpone)\b/,
+    /\b(?:must|(?:need|needs|have|has|had|want|like|decided) to) (?:move|push back|change|delay)(?: the (?:time|date|day) of)? (?:the|your|our|this|today's|tomorrow's) (?:[\w-]+ ){0,3}TALKS\b/,
+    /\b(?:i am|i'm|we are|we're|(?:manager|interviewers?|recruiter|lead|colleague|panel|team|office) (?:is|are)) (?:(?:now|currently|all|both) )?(?:out(?= of (?:the )?(?:office|town)|(?! of))|away|ill|sick|unwell|unavailable|not (?:free|available)|double[- ]booked|running late|on leave|travell?ing|closed(?! to))\b/,
+    /\b(?:i|we|manager|interviewers?|recruiter|colleague|panel) (?:now )?(?:have|has) (?:an? )?(?:[\w-]+ )?(?:conflict|clash|emergency)\b/,
+    /\b(?:i|we|manager|interviewer) (?:won't|cannot|can't|will not|am not able to|are not able to|am unable to|are unable to) (?:be able to )?(?:(?:make|attend|join) (?:our|the|your|today's|tomorrow's|this) (?:[\w-]+ )?TALKS|make it (?:on|at|to|today|tomorrow))\b/,
+    /\b(?:won't|cannot|can't|will not|not able to|unable to) (?:be able to )?(?:make|do|meet|speak|talk|offer)(?: (?:you|on|this|next|the|that|with you)){0,3} (?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|this week|next week)\b/,
+    /\bmov(?:e|ing) forward with (?:the |any )?interviews until\b/,
+    /\b(?<!-)(?:time|slot|date)s?\b[^;]{0,40} (?:no longer (?:available|free|open)|(?:been|already|now) (?:taken|gone|booked))\b/,
+    /\b(?:could not|couldn't|cannot|can't|unable to|not able to) (?:open|read|download|access|view|load) (?:[\w'-]+ ){0,5}FILES\b/,
+    /\bFILES\b[^;]{0,50} (?:could not|couldn't|cannot|can't) be (?:opened|read|downloaded|accessed|viewed|loaded|found)\b/,
+    /\bFILES\b[^;]{0,50}\b(?:missing(?! (?:the (?:kind|depth|level|experience|skills?)|any|some|enough|key)\b)|incomplete|corrupt(?:ed)?|blank|broken|blurry|blurred|illegible|unreadable|empty|expired|too (?:large|big)|failed|not attached|rejected by (?:our|the) (?:system|portal|site|website|form)|(?:did not|didn't) (?:attach|upload|arrive|open|load|come through|work))\b/,
+    /\b(?:uploads?|submission|attempts?)\b[^;,]{0,40} unsuccessful\b/,
+    /\b(?:not|never|haven't|don't)(?: yet)? (?:(?:received|got) (?:[\w'-]+ ){0,4}FILES|(?:have|had) (?:(?:an?|the) (?:[\w-]+ )?copy of )?your (?:[\w-]+ ){0,3}FILES)\b/,
+    /\bthere (?:was|is|were) (?:no FILES|(?:an?|some) (?:[\w-]+ )?(?:error|problem|issue) (?:submitting|uploading|sending|processing|receiving|opening|with (?:your|the) (?:[\w-]+ )?(?:FILES|submission)))\b/,
+  ].map(({ source }) => source.replaceAll("FILES", files).replaceAll("TALKS", talks)).join("|"), "iu");
+  const refusing = new RegExp([
+    /\b(?:unable to|not|cannot|can't|won't|never)\b[^;,]{0,30}\b(?:(?:extend\w*|mak(?:e|ing)) (?:you )?an offer|consider(?:ed|ing)?|hir(?:e|ing)|recruit(?:ing)?|invit(?:e|ing) you|shortlist\w*|progress(?:ing)?|continu(?:e|ing) with|tak(?:e|ing|en) (?:you|your|this|it|things)? ?(?:[\w-]+ )?(?:further|forward)|offer(?:ing)? (?:you )?(?:(?:an?|the|this|that|any) )?(?:[\w-]+ ){0,3}(?:role|job|position|place|post|employment|contract))\b/,
+    /\b(?:chosen|chose|selected|hired?|hiring|appointed|picked|gone with|going with|went with|forward with|accepted|offered (?:it|the \w+) to) (?:someone|somebody|an?other|a (?:different|stronger)|other)\b/,
+    /\b(?:role|position|job|vacancy|opening|post|requisition)\b[^;,]{0,30}\b(?:filled|on hold|closed|cancell?ed|frozen|withdrawn|eliminated|no longer (?:open|available))\b/,
+    /\bfilled (?:the|this|that|our) (?:role|position|job|vacancy|opening|post)\b/,
+    /\bwish(?:ing)? you (?:all the|the very|every|well|luck|success|the best)\b(?! (?:with|in|for|on|at) (?:the|your) (?:interview|call|assessment|test))|\b(?:job )?search\b(?= *$)|\bkeep your (?:cv|r[eé]sum[eé]|details|application|profile) on file\b(?! for \d)/,
+    /\bno longer (?:hiring|recruiting|need (?:an?|another|this|to (?:hire|fill)))\b/,
+    /\bdecided (?:not to|against)\b|\b(?:it's|it is|answer is) (?:a )?no\b/,
+    /\b(?:not|isn't|wasn't) (?:quite )?(?:the|a) (?:right|good|strong|best) (?:fit|match)\b/,
+  ].map(({ source }) => source).join("|"), "iu");
   const mailClasses = [
-    ["rejection", /(not|won't) (be )?(moving|move) forward|decided to (move forward|pursue) (with )?other|unfortunately|no longer (being )?considered|position has been filled|not selected/iu],
     ["interview", /(schedule|set up|book) (a|an|some)? ?(time|call|chat|interview)|interview|next steps?|availability|phone screen|meet with/iu],
     ["assessment", /assessment|take.home|exercise|portfolio review|design challenge|test task/iu],
   ] as const;
@@ -859,13 +896,20 @@ module impl {
   function classify(subject: string, body: string) {
     const text = subject + "\n\n" + body.slice(0, 4000);
     // spec/engine/applications.md, "Only the site's confirmation makes it submitted, and the other side's word is a further step"
-    const turnedDown = text.replaceAll("\u2019", "'").replace(/\?(?=\s+(?:that|this) means\b)/giu, "").split(/[.!?]|\n\s*\n/u).map(sentence => sentence.replace(/\s+/gu, " ")).some(sentence => {
+    const sentences = text.replaceAll("\u2019", "'").replace(/\?(?=\s+(?:that|this) means\b)/giu, "").split(/[.!?]|\n\s*\n/u).map(sentence => sentence.replace(/\s+/gu, " "));
+    const refused = sentences.some(sentence => refusing.test(sentence));
+    const welcomed = sentences.some(sentence => welcoming.test(sentence));
+    const turnedDown = sentences.some(sentence => {
+      if (unsuccessful.test(sentence) && !welcomed) return true;
+      if (paused.test(sentence) && !refused) return false;
       const at = sentence.search(declined);
       const before = sentence.slice(0, at), refusal = sentence.slice(at);
       return at >= 0 && !supposed.test(before) && !(inability.test(refusal) && lacking.test(before) && !/\b(?:unfortunately|regrettably|sorry)\b/iu.test(before)) && !(/ has [\w ]*been filled/iu.test(refusal) && afterFilling.test(before));
     });
     if (turnedDown) return "rejection";
-    return receipt.test(text) ? "confirmation" : mailClasses.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
+    if (receipt.test(text)) return "confirmation";
+    if (setback.test(text) && sentences.some(sentence => setback.test(sentence) && (refused || !(paused.test(sentence) || arranging.test(sentence))))) return "rejection";
+    return mailClasses.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
   }
 
   const fold = (value: string) => " " + value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";

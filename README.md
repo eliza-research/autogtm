@@ -4,7 +4,7 @@ autogtm is an automatic go-to-market (GTM) engine built with [Vibestack](https:/
 
 Start with the [product overview](spec/index.md), the [campaign rules](spec/engine/index.md) and the [Vibestack documentation](https://vibestack.fun/docs). The workspace opens on the portfolio. Choose a product to inspect its dashboard and return to the overview.
 
-[Rehearse prospecting](#try-the-local-prospecting-pipeline) · [Research and market comparison](#local-sales-and-marketing-research) · [Implementation plan](#implementation-plan-for-the-local-pipeline) · [Second review](#second-review-of-implementation-boundaries)
+[Signals, Clean HQ & Agent Connect](#intent-signals-clean-hq-and-1-command-agent-connect) · [Rehearse prospecting](#try-the-local-prospecting-pipeline) · [Research and market comparison](#local-sales-and-marketing-research) · [Implementation plan](#implementation-plan-for-the-local-pipeline) · [Second review](#second-review-of-implementation-boundaries)
 
 [Watch the narrated walkthrough](https://raw.githubusercontent.com/eliza-research/autogtm/archive-2026-12-16/presentation/AutoGTM.mp4) (7:42). The 23 chapters follow a campaign from its first goal through approval, delivery and measurement.
 
@@ -13,6 +13,38 @@ Start with the [product overview](spec/index.md), the [campaign rules](spec/engi
 Run `pnpm console` to open the live workspace at `~/.autogtm/live.sqlite`. To select another production ledger, run `pnpm console --live --db "/absolute/path/to/ledger.sqlite"`. Open the loopback link printed by the console. The dashboard reads the selected workspace and does not send anything automatically.
 
 An explicit `--db` path takes precedence over `AUTOGTM_DB`. For a rehearsal, select an existing simulation ledger explicitly without `--live`. If the selected database is missing or unreadable, the console stops or displays an error. It never switches to sample data on its own.
+
+## Intent signals, Clean HQ, and 1-command agent connect
+
+### Intent signals (`gtm_signals` & `pnpm gtm signals`)
+
+AutoGTM ships a first-class local intent-signal engine in [gojiberry-signals.vibe](packages/engine/src/gojiberry-signals.vibe) exposed over both CLI (`pnpm -s gtm signals`) and MCP (`gtm_signals`). It ingests, scores (`relevance`, `authority`, `intent`, and `compositeScore` bucketed into `hot`, `warm`, and `watch`), deduplicates, and filters signals against global suppressions and exclusions across 8 signal kinds:
+
+- `competitor_engagement`, `hiring_spike`, `job_change`, `funding_event`
+- `social_post`, `luma_event` (plus `{"op":"scan-luma"}` for IRL events), `reddit_hn_thread`, `pixel_repeat`
+
+```sh
+pnpm -s gtm --db "$DB" signals PRODUCT '{"op":"list","tier":"hot"}'
+pnpm -s gtm --db "$DB" signals PRODUCT '{"op":"scan-luma","city":"San Francisco"}'
+```
+
+### Non-dev Clean HQ (`Today` + `People & Deals`)
+
+Start the local web console with `pnpm console` (or `pnpm console --db "$DB"`) to give non-dev sales reps and founders a clean daily workspace backed directly by local SQLite (`armed: false`, `autoSend: false`, `liveSends: 0` — nothing sends autonomously):
+
+- **Today** (`WORKSPACE → Today`): opens with a 1-sentence status headline (*"X drafts wait for your OK · Y hot replies need you · Z open deals · N intent signals"*), a live **Funnel Numbers Strip** (`Signals → Contacts → Drafts Pending → Sent → Replied → Open Deals → Won`), 1-click **"Needs Your OK"** approval cards (`Approve`, `Skip`, `Copy`), and jump cards into **Replies & Triage** and **People & Deals**.
+- **People → Deals Pipeline** (`WORKSPACE → People`): keeps scoped CRM contacts and recorded holds intact under **Contacts**, and adds a **Deals Pipeline** mode switch grouping canonical SQLite opportunities (`GET /api/console/products/:id/crm`) into **Research**, **Contacted / Qualified**, **Meeting / Proposal**, and **Won / Lost** with contact names, stage badges, and next follow-up dates (`nextOn`).
+
+### 1-command universal agent setup (`pnpm gtm connect`)
+
+Wire Codex (`~/.codex/config.toml`), Claude Code (`~/.claude.json`), Claude Desktop, and Antigravity (`~/.gemini/config/mcp_config.json`) to AutoGTM's `--live` MCP server plus the modular GTM router skills (`.agents/skills/autogtm/SKILL.md` and `.agents/skills/gtm-router/{interview,shaw-5step,surface-and-suggest}.md`) with one offline command:
+
+```sh
+pnpm -s gtm connect                   # dry-run preview (0 writes, 0 secrets printed)
+pnpm -s gtm connect '{"apply":true}'  # atomic, idempotent update preserving existing MCP servers
+```
+
+`connect` never opens a ledger, never prints existing tokens or config values, and preserves every existing MCP server and setting in each client config. Pass `{"homeDir":"/tmp/test-home"}` to test against an isolated home directory.
 
 ## Try the local prospecting pipeline
 
@@ -141,9 +173,23 @@ Pass only the completed `handoff` object on standard input to the same command. 
 
 ### Browse imported material locally
 
-With a prepared ledger, run `pnpm console --db "$DB"` and open the loopback address. Material in the [project library table](apps/app/server/project-library.sql) opens from **Project library** in the console, or at `?library`. Choose a product, filter a collection or search across its records and files. Select a result to inspect its source and contents. The library verifies the stored bytes before preview or download. HTML and scripts appear as text. Use **Open console** to go to the selected product and **Project library** to return.
+With a prepared ledger, run `pnpm console --db "$DB"` and open the loopback address. Open `?library` for all projects or `?library=ID` for one dashboard. **Open console** takes you to the selected product. **Project library** takes you back.
+
+Every project has the same four views, including projects without a file import. **Market fit** compares segments, evidence gaps and proposed repeat-use tests. **Find customers** filters research by market, priority and verification notes. **Outreach** shows owners, dates, status and holds. **All files** searches the [imported library](apps/app/server/project-library.sql) including history, or the project's research and prospect records when no files have been imported. Use the collection dropdown to narrow results. Search treats punctuation literally. Binary files are searchable by metadata. The console verifies stored library bytes before preview or download and shows HTML and scripts as text.
+
+Choose a market segment to follow it through **Find customers** and **Outreach**. Compare research targets with linked companies and people, then open plans, drafts, replies or next steps. The dashboard separates templates and draft references from saved messages, and suggestions from recorded work. Segment links use the project ID and segment slug, for example `?library=PROJECT&step=outreach&segment=SLUG&group=replies`. Search and Clear stay inside the selection. Choose **All segments** for the project view, including unassigned work. **All files** and the console stay project-wide. Changing projects resets it.
+
+For imported lists, use explicit `segment_id` or `segment_ids` on research and plan rows when available. A segment’s configured market and research query can surface candidates. Linking outreach requires a recorded assignment or a project-local record link, such as a target or plan ID, or a matching company and contact in the same pipeline. A broad market match alone never assigns outreach.
+
+The dashboard starts from the project's brief, audiences, prospect segments, target list, companies and follow-ups. Missing research and outreach stay empty. A private `<ledger>.<product>.workspace.json` can supply reviewed evaluations and working file paths using `{ "product": "ID", "config": ... }` and the [dashboard configuration](apps/app/src/console/library.ts). Keep campaign plans separate from sends.
+
+For a large import, a private loader can supply `<ledger>.<product>.workspace.sqlite` with a `workspace` row containing that product ID and config, one `records` row per library ID with matching metadata (including `format`) and [filter fields](apps/app/server/workspace-index.ts), and an optional contentless FTS5 trigram `search` table keyed by that ID. Refresh it after imports or strategy changes. If its product or metadata no longer matches, the dashboard returns to the project brief and native records and preserves access to the original files. Protect these private files like the ledger.
 
 Keep the database, operator key, private import tools and all input files outside the checkout. A private loader can use the schema above, inserting one row per item with the existing product ID, collection in `section`, source, relative path, title, lowercase SHA-256 digest, format (`text`, `json` or `binary`) and original bytes as a BLOB. Text and JSON use UTF-8. The first imported items appear first. Retain source references, mark historical copies and check the counts and digests in a transaction before committing. Library rows are read-only reference material. They grant no permissions, create no contacts and are separate from project exports. Protect backups of the whole database as carefully as the original.
+
+For automatic updates, run the private loader on a local schedule. Fetch and validate sources before opening the write transaction. Keep a stable numeric ID for each source record across runs, unique across products. Send explicit removals only after a complete read. A failed fetch must leave the last good snapshot intact.
+
+Inside a workspace transaction, call [`syncLibrary(db, product, expected, changes)`](apps/app/server/library-sync.ts) with the last receipt’s `sha256`. For an empty library use the SHA-256 of zero bytes. Each change is either `{ op: "put", id, section, source, path, title, digest, format, content }` with the original bytes in a `Uint8Array`, or `{ op: "delete", id }`. The function refuses stale snapshots, repeated IDs, cross-product writes, incorrect digests and invalid UTF-8 text. Replaying identical records leaves them untouched. Save the returned receipt in the same transaction when its hash changes. Let errors roll back the transaction. Keep scheduler settings, credentials, logs and checkpoints outside the shared repository.
 
 The optional engine stores its workspace in `~/.autogtm`. Set `AUTOGTM_HOME` to keep the ledger elsewhere. Project manifests above are for planning and do not enroll accounts or grant permission. Only for separately authorized live setup, add a project with its own Gmail:
 

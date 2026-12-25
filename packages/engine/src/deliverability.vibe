@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Qualify contacts"
 // spec/engine/index.md, "Story: Research markets"
 module impl {
-  import { Resolver as NodeDnsResolver } from "node:dns/promises";
+  import * as dnsPromises from "node:dns/promises";
   import { Schema as S } from "effect";
   import { domainGraded, domainReadyToSend, mailboxProven, routeSendable, spfAdvice } from "../gen/engine.ts";
   import { addressPatterns, nameToken, usualForms, writeAddress, type AddressForm } from "./address-pattern.vibe";
@@ -329,7 +329,8 @@ module impl {
     checkMx: opt(S.Boolean),
   });
 
-  const boundedDns = new NodeDnsResolver({ timeout: 2500, tries: 1 });
+  let resolver: InstanceType<typeof dnsPromises.Resolver> | undefined;
+  const boundedDns = () => resolver ??= new dnsPromises.Resolver({ timeout: 2500, tries: 1 });
 
   const emptyAnswer = S.is(S.Struct({ code: S.Literals(["ENODATA", "ENOTFOUND"]) }));
 
@@ -344,13 +345,13 @@ module impl {
   // spec/engine/index.md, "Say only what a domain check read"
   export const defaultDnsResolver: DnsResolver = {
     async resolveMx(domain: string): Promise<DnsMxRecord[]> {
-      const records = await answered(boundedDns.resolveMx(domain));
+      const records = await answered(boundedDns().resolveMx(domain));
       return records.map(row => ({ exchange: row.exchange, priority: row.priority }));
     },
-    resolveTxt: (domain: string) => answered(boundedDns.resolveTxt(domain)),
+    resolveTxt: (domain: string) => answered(boundedDns().resolveTxt(domain)),
     async resolveAddress(domain: string) {
-      const v4 = await answered(boundedDns.resolve4(domain));
-      return v4.length ? v4 : await answered(boundedDns.resolve6(domain));
+      const v4 = await answered(boundedDns().resolve4(domain));
+      return v4.length ? v4 : await answered(boundedDns().resolve6(domain));
     },
   };
 

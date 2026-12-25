@@ -1,0 +1,249 @@
+// spec/engine/index.md, "Story: Coordinate parallel agents"
+// spec/engine/index.md, "Offline commands open no ledger and grant nothing"
+module t {
+  import { execFile } from "node:child_process";
+  import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+  import { tmpdir } from "node:os";
+  import { dirname, join, resolve } from "node:path";
+  import { fileURLToPath } from "node:url";
+  import { promisify } from "node:util";
+  import { expect, it, onTestFinished } from "vitest";
+  import { connectCommand } from "../src/connect.vibe";
+  import { testUrl, vibelangRegister } from "./cli-paths.vibe";
+
+  const execute = promisify(execFile);
+  const cli = fileURLToPath(new URL("../src/main.vibe", testUrl));
+  const repoRoot = resolve(fileURLToPath(new URL("../../..", testUrl)));
+
+  function makeTempHome() {
+    const home = mkdtempSync(join(tmpdir(), "autogtm-connect-"));
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+    return home;
+  }
+
+  function seedExistingClients(home: string) {
+    const codexPath = join(home, ".codex", "config.toml");
+    mkdirSync(dirname(codexPath), { recursive: true });
+    writeFileSync(
+      codexPath,
+      [
+        'model = "gpt-5"',
+        "",
+        "[mcp_servers.existing_tool]",
+        'command = "existing-bin"',
+        'args = ["--flag"]',
+        "",
+        "[mcp_servers.existing_tool.env]",
+        'SECRET_TOKEN = "sk-live-do-not-print-codex-secret-999"',
+        "",
+        "[notice]",
+        "seen = true",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const claudeCodePath = join(home, ".claude.json");
+    writeFileSync(
+      claudeCodePath,
+      JSON.stringify(
+        {
+          numStartups: 42,
+          mcpServers: {
+            existing_claude: {
+              type: "stdio",
+              command: "other-mcp",
+              args: ["serve"],
+              env: { API_KEY: "sk-live-do-not-print-claude-secret-888" },
+            },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+
+    const claudeDesktopPath = join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json");
+    mkdirSync(dirname(claudeDesktopPath), { recursive: true });
+    writeFileSync(
+      claudeDesktopPath,
+      JSON.stringify(
+        {
+          preferences: { theme: "dark" },
+          mcpServers: {
+            desktop_existing: {
+              command: "desktop-bin",
+              args: [],
+              env: { TOKEN: "sk-live-do-not-print-desktop-secret-777" },
+            },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+
+    const antigravityPath = join(home, ".gemini", "config", "mcp_config.json");
+    mkdirSync(dirname(antigravityPath), { recursive: true });
+    writeFileSync(
+      antigravityPath,
+      JSON.stringify(
+        {
+          mcpServers: {
+            "chrome-devtools": {
+              command: "npx",
+              args: ["-y", "chrome-devtools-mcp@latest"],
+              env: { PRIVATE_KEY: "sk-live-do-not-print-gemini-secret-666" },
+            },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+
+    return { codexPath, claudeCodePath, claudeDesktopPath, antigravityPath };
+  }
+
+  it("defaults to dry-run without writing files or leaking secrets", () => {
+    const home = makeTempHome();
+    const paths = seedExistingClients(home);
+    const before = {
+      codex: readFileSync(paths.codexPath, "utf8"),
+      claudeCode: readFileSync(paths.claudeCodePath, "utf8"),
+      claudeDesktop: readFileSync(paths.claudeDesktopPath, "utf8"),
+      antigravity: readFileSync(paths.antigravityPath, "utf8"),
+    };
+
+    const result = connectCommand({ homeDir: home, repoDir: repoRoot, platform: "darwin" });
+    const serialized = JSON.stringify(result);
+
+    expect(result.dryRun).toBe(true);
+    expect(result.apply).toBe(false);
+    expect(result.armed).toBe(false);
+    expect(result.autoSend).toBe(false);
+    expect(result.liveSends).toBe(0);
+    expect(result.workspaceOpened).toBe(false);
+    expect(result.zeroSecretsPrinted).toBe(true);
+    expect(result.mcp.args).toContain("--live");
+    expect(result.mcp.args).toContain("mcp");
+    expect(result.summary.detected).toBe(4);
+    expect(result.summary.planned).toBe(4);
+    expect(result.summary.applied).toBe(0);
+    expect(serialized).not.toContain("sk-live-do-not-print");
+
+    expect(readFileSync(paths.codexPath, "utf8")).toBe(before.codex);
+    expect(readFileSync(paths.claudeCodePath, "utf8")).toBe(before.claudeCode);
+    expect(readFileSync(paths.claudeDesktopPath, "utf8")).toBe(before.claudeDesktop);
+    expect(readFileSync(paths.antigravityPath, "utf8")).toBe(before.antigravity);
+    expect(existsSync(join(home, ".agents", "skills", "autogtm"))).toBe(false);
+    expect(existsSync(join(home, ".claude", "skills", "autogtm"))).toBe(false);
+  });
+
+  it("writes all four client configs atomically, preserves existing servers and secrets, and is idempotent", () => {
+    const home = makeTempHome();
+    const paths = seedExistingClients(home);
+
+    const first = connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, platform: "darwin" });
+    const firstJson = JSON.stringify(first);
+    expect(first.dryRun).toBe(false);
+    expect(first.summary.applied).toBe(4);
+    expect(first.summary.ready).toBe(4);
+    expect(firstJson).not.toContain("sk-live-do-not-print");
+
+    const codexRaw = readFileSync(paths.codexPath, "utf8");
+    expect(codexRaw).toContain("[mcp_servers.existing_tool]");
+    expect(codexRaw).toContain('SECRET_TOKEN = "sk-live-do-not-print-codex-secret-999"');
+    expect(codexRaw).toContain("[notice]");
+    expect(codexRaw).toContain("[mcp_servers.autogtm]");
+    expect(codexRaw).toContain('"--live"');
+    expect(codexRaw).toContain('"mcp"');
+
+    const claudeCodeDoc = JSON.parse(readFileSync(paths.claudeCodePath, "utf8")) as {
+      numStartups: number;
+      mcpServers: Record<string, { type?: string; command: string; args: string[]; env?: Record<string, string> }>;
+    };
+    expect(claudeCodeDoc.numStartups).toBe(42);
+    expect(claudeCodeDoc.mcpServers.existing_claude?.env?.API_KEY).toBe("sk-live-do-not-print-claude-secret-888");
+    expect(claudeCodeDoc.mcpServers.autogtm?.type).toBe("stdio");
+    expect(claudeCodeDoc.mcpServers.autogtm?.args).toContain("--live");
+
+    const desktopDoc = JSON.parse(readFileSync(paths.claudeDesktopPath, "utf8")) as {
+      preferences: { theme: string };
+      mcpServers: Record<string, { command: string; args: string[]; env?: Record<string, string> }>;
+    };
+    expect(desktopDoc.preferences.theme).toBe("dark");
+    expect(desktopDoc.mcpServers.desktop_existing?.env?.TOKEN).toBe("sk-live-do-not-print-desktop-secret-777");
+    expect(desktopDoc.mcpServers.autogtm?.args).toContain("--live");
+
+    const antiDoc = JSON.parse(readFileSync(paths.antigravityPath, "utf8")) as {
+      mcpServers: Record<string, { command: string; args: string[]; env?: Record<string, string> }>;
+    };
+    expect(antiDoc.mcpServers["chrome-devtools"]?.env?.PRIVATE_KEY).toBe("sk-live-do-not-print-gemini-secret-666");
+    expect(antiDoc.mcpServers.autogtm?.args).toContain("--live");
+
+    const sharedSkillLink = join(home, ".agents", "skills", "autogtm");
+    const claudeSkillLink = join(home, ".claude", "skills", "autogtm");
+    expect(lstatSync(sharedSkillLink).isSymbolicLink()).toBe(true);
+    expect(lstatSync(claudeSkillLink).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(sharedSkillLink)).toBe(join(repoRoot, ".agents", "skills", "autogtm"));
+    expect(readlinkSync(claudeSkillLink)).toBe(join(repoRoot, ".agents", "skills", "autogtm"));
+
+    const second = connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, platform: "darwin" });
+    expect(second.summary.applied).toBe(0);
+    expect(second.summary.ready).toBe(4);
+    expect(second.clients.every((item) => item.action === "unchanged")).toBe(true);
+    expect(readFileSync(paths.codexPath, "utf8")).toBe(codexRaw);
+
+    const updatedDb = join(home, ".autogtm", "custom-live.sqlite");
+    const third = connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, dbPath: updatedDb, platform: "darwin" });
+    expect(third.summary.applied).toBe(4);
+    const updatedCodex = readFileSync(paths.codexPath, "utf8");
+    expect(updatedCodex.match(/\[mcp_servers\.autogtm\]/gu)?.length).toBe(1);
+    expect(updatedCodex).toContain(updatedDb);
+    expect(updatedCodex).toContain("[mcp_servers.existing_tool]");
+    expect(updatedCodex).toContain("[notice]");
+  });
+
+  it("skips undetected clients cleanly unless explicitly requested and runs via CLI", async () => {
+    const emptyHome = makeTempHome();
+    const cache = mkdtempSync(join(tmpdir(), "autogtm-connect-cache-"));
+    onTestFinished(() => rmSync(cache, { recursive: true, force: true }));
+
+    const dry = connectCommand({ homeDir: emptyHome, repoDir: repoRoot, platform: "darwin" });
+    expect(dry.summary.detected).toBe(0);
+    expect(dry.summary.skipped).toBe(4);
+    expect(dry.clients.every((c) => c.mcpEntry.args.includes("--live"))).toBe(true);
+
+    const explicit = connectCommand({
+      apply: true,
+      homeDir: emptyHome,
+      repoDir: repoRoot,
+      clients: ["codex", "antigravity"],
+      platform: "darwin",
+    });
+    expect(explicit.summary.applied).toBe(2);
+    expect(existsSync(join(emptyHome, ".codex", "config.toml"))).toBe(true);
+    expect(existsSync(join(emptyHome, ".gemini", "config", "mcp_config.json"))).toBe(true);
+    expect(existsSync(join(emptyHome, ".claude.json"))).toBe(false);
+
+    const cliOut = await execute(
+      process.execPath,
+      ["--import", vibelangRegister, cli, "connect", JSON.stringify({ apply: false, homeDir: emptyHome })],
+      { cwd: repoRoot, env: { ...process.env, NODE_COMPILE_CACHE: cache } },
+    );
+    const parsed = JSON.parse(cliOut.stdout) as { op: string; dryRun: boolean; armed: boolean; liveSends: number };
+    expect(parsed.op).toBe("connect");
+    expect(parsed.dryRun).toBe(true);
+    expect(parsed.armed).toBe(false);
+    expect(parsed.liveSends).toBe(0);
+  }, 60000);
+
+  export const loaded = true;
+}
+
+import { loaded } from t;
+void loaded;

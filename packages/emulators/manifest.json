@@ -18,7 +18,7 @@
         "packages/engine/fixtures/openings/linkedin.json"
       ],
       "status": "unverified",
-      "contractHash": "7d847a20137d0a5b6a33c28bcf27709b748673a2165307d03de14b80b995f935",
+      "contractHash": "2c631b09d1876cd9e2262e12c44d7a35916f47042e1afeefda1405d096dd65bf",
       "notes": "The simulated workspace starts the read-only openings emulator on loopback. Its fictional pages do not establish live parity."
     },
     {
@@ -60,7 +60,7 @@
         "packages/engine/fixtures/openings/linkedin.json"
       ],
       "status": "unverified",
-      "contractHash": "7d847a20137d0a5b6a33c28bcf27709b748673a2165307d03de14b80b995f935",
+      "contractHash": "2c631b09d1876cd9e2262e12c44d7a35916f47042e1afeefda1405d096dd65bf",
       "notes": "The simulated workspace starts the read-only openings emulator on loopback. Its fictional pages do not establish live parity."
     },
     {
@@ -80,7 +80,7 @@
         "packages/engine/fixtures/openings/linkedin.json"
       ],
       "status": "unverified",
-      "contractHash": "7d847a20137d0a5b6a33c28bcf27709b748673a2165307d03de14b80b995f935",
+      "contractHash": "2c631b09d1876cd9e2262e12c44d7a35916f47042e1afeefda1405d096dd65bf",
       "notes": "The simulated workspace starts the read-only openings emulator on loopback. Its fictional pages do not establish live parity."
     },
     {
@@ -98,7 +98,7 @@
       ],
       "status": "verified",
       "contractHash": "48eb41f61a06de5a717f9f5ce72fc9bf6fb25b600322b083c2688b684d35407b",
-      "verifiedAt": "2026-12-24T05:45:30.893Z",
+      "verifiedAt": "2026-12-24T07:10:04.500Z",
       "verifiedEndpoints": [
         "GET /posting-api/job-board/example"
       ],
@@ -209,7 +209,7 @@
       ],
       "status": "verified",
       "contractHash": "19452a3d1864c76f26ad01c4fd65f5244899e77620752d807e11fd2b725b5e9e",
-      "verifiedAt": "2026-12-24T05:45:33.388Z",
+      "verifiedAt": "2026-12-24T07:10:37.641Z",
       "verifiedEndpoints": [
         "GET /xrpc/app.bsky.actor.getProfile",
         "GET /xrpc/app.bsky.feed.getPosts"
@@ -234,7 +234,7 @@
         "packages/engine/fixtures/openings/linkedin.json"
       ],
       "status": "unverified",
-      "contractHash": "7d847a20137d0a5b6a33c28bcf27709b748673a2165307d03de14b80b995f935",
+      "contractHash": "2c631b09d1876cd9e2262e12c44d7a35916f47042e1afeefda1405d096dd65bf",
       "notes": "The simulated workspace starts the read-only openings emulator on loopback. Its fictional pages do not establish live parity."
     },
     {
@@ -528,7 +528,7 @@
       ],
       "status": "verified",
       "contractHash": "48eb41f61a06de5a717f9f5ce72fc9bf6fb25b600322b083c2688b684d35407b",
-      "verifiedAt": "2026-12-24T05:45:30.342Z",
+      "verifiedAt": "2026-12-24T07:09:56.122Z",
       "verifiedEndpoints": [
         "GET /v1/boards/open/jobs"
       ],
@@ -548,8 +548,8 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "verified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
-      "verifiedAt": "2026-12-24T05:45:32.290Z",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
+      "verifiedAt": "2026-12-24T07:10:23.396Z",
       "verifiedEndpoints": [
         "GET /himalayas/jobs/api"
       ],
@@ -643,8 +643,8 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "verified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
-      "verifiedAt": "2026-12-24T05:45:32.565Z",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
+      "verifiedAt": "2026-12-24T07:10:26.487Z",
       "verifiedEndpoints": [
         "GET /jobicy/api/jobs"
       ],
@@ -782,7 +782,7 @@
       ],
       "status": "verified",
       "contractHash": "48eb41f61a06de5a717f9f5ce72fc9bf6fb25b600322b083c2688b684d35407b",
-      "verifiedAt": "2026-12-24T05:45:30.617Z",
+      "verifiedAt": "2026-12-24T07:09:59.778Z",
       "verifiedEndpoints": [
         "GET /v0/postings/example"
       ],
@@ -919,7 +919,7 @@
       ],
       "status": "verified",
       "contractHash": "7400b3a9dd46a58680a31fe313a9368b6ed6a408768b2b92185a5ecc2336e3dd",
-      "verifiedAt": "2026-12-24T05:45:33.948Z",
+      "verifiedAt": "2026-12-24T07:10:45.325Z",
       "verifiedEndpoints": [
         "GET /api/v1/accounts/104",
         "GET /api/v1/statuses/9000000000000001"
@@ -961,7 +961,7 @@
         "packages/engine/fixtures/openings/linkedin.json"
       ],
       "status": "unverified",
-      "contractHash": "7d847a20137d0a5b6a33c28bcf27709b748673a2165307d03de14b80b995f935",
+      "contractHash": "2c631b09d1876cd9e2262e12c44d7a35916f47042e1afeefda1405d096dd65bf",
       "notes": "The simulated workspace starts the read-only openings emulator on loopback. Its fictional pages do not establish live parity."
     },
     {
@@ -977,7 +977,7 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "unverified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
       "notes": "Local feed router. See individual job providers for the observed routes."
     },
     {
@@ -995,7 +995,7 @@
         "packages/engine/src/community-channels.vibe"
       ],
       "status": "unverified",
-      "contractHash": "4fde1db9287c2e749354c994bb8781c7649761b17f0848cdc7d21818b81d16f8",
+      "contractHash": "54b93551069aab9ca304bbd6e1ee80b80bf1f81e133a0d303c7e2dfdc3eb3b06",
       "notes": "Job board and employer feeds, local application forms, Luma and Eventbrite discovery, Discord, Telegram and Slack receipts. Fictional job listings, events and channels. No real application, RSVP, authorization or publication. A receipt only describes the local request.",
       "startCommand": "node packages/emulators/service.mjs outreach",
       "port": 47845,
@@ -1149,8 +1149,8 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "verified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
-      "verifiedAt": "2026-12-24T05:45:31.736Z",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
+      "verifiedAt": "2026-12-24T07:10:16.104Z",
       "verifiedEndpoints": [
         "GET /remoteok/api"
       ],
@@ -1170,8 +1170,8 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "verified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
-      "verifiedAt": "2026-12-24T05:45:32.010Z",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
+      "verifiedAt": "2026-12-24T07:10:19.993Z",
       "verifiedEndpoints": [
         "GET /remotive/api/remote-jobs"
       ],
@@ -1208,8 +1208,8 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "verified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
-      "verifiedAt": "2026-12-24T05:45:31.172Z",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
+      "verifiedAt": "2026-12-24T07:10:08.174Z",
       "verifiedEndpoints": [
         "GET /smartrecruiters/v1/companies/examplestudio/postings"
       ],
@@ -1407,8 +1407,8 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "verified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
-      "verifiedAt": "2026-12-24T05:45:32.838Z",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
+      "verifiedAt": "2026-12-24T07:10:30.015Z",
       "verifiedEndpoints": [
         "GET /weworkremotely/categories/remote-design-jobs.rss"
       ],
@@ -1445,8 +1445,8 @@
         "packages/engine/src/applications.vibe"
       ],
       "status": "verified",
-      "contractHash": "04d8716527446c92c7f0955c9e45a337bc10fbe539f599c846c831fb9f931db8",
-      "verifiedAt": "2026-12-24T05:45:31.453Z",
+      "contractHash": "414b9851b82fc39980769b0864744247bf6e3cdffdc14a976de3f4cd66144e6b",
+      "verifiedAt": "2026-12-24T07:10:12.435Z",
       "verifiedEndpoints": [
         "GET /workable/api/v1/widget/accounts/exampleworks"
       ],

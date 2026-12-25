@@ -53,6 +53,32 @@ module t {
     expect(w.store.verify()).toEqual(before);
   });
 
+  test("an ordinary profile name with a number is saved, and a random string of the same length is not", () => {
+    const w = workspace(false);
+    for (const profile of ["chrome-profile-1", "gtm-profile-2", "profile-12", "fieldnotes2026", "Chrome-Profile-1", "FieldNotes2026", "Profile 1", "1Password-item-3", "robin.vale-work-2"]) {
+      expect(accountProfiles(w, product, { ...row, profile }), profile).toMatchObject({ accounts: [{ ...row, profile }] });
+      expect(accountProfiles(w, product, { ...row, vaultItem: profile }), profile).toMatchObject({ accounts: [{ vaultItem: profile }] });
+    }
+    for (const secret of ["x7k29slq81mzp4", "Xk29sLq81mZp", "hunter2hunter2", "Summer!2026", "3f2504e0-4f89-41d3-9a0c-0305e82c3301", "k3y9-fj20-dm4x-p1zz", "ab12cd34ef56"]) {
+      for (const field of [{ profile: secret }, { vaultItem: secret }, { owner: secret }]) expect(() => accountProfiles(w, product, { ...row, ...field }), secret).toThrow(/password manager/u);
+    }
+  });
+
+  // spec/engine/index.md, "Count contact an earlier version recorded"
+  test("an account an earlier version saved keeps its owner, browser profile and sign-in state when it is edited", () => {
+    const w = workspace(false);
+    const old = { id: "acc-gmail-1", projectId: product, platform: "gmail", label: "Field mail", handleOrEmail: "robin@field.example", chromeProfile: "chrome-profile-1", owner: "robin",
+      loginStatus: "warm", vaultRef: "1Password · Field Vault / Field Gmail", notes: null, updatedAt: 1 };
+    w.store.transaction(() => { for (const item of [old, { ...old, id: "acc-imessage-1", platform: "imessage", handleOrEmail: "+12025550111", chromeProfile: "Mac · Messages", loginStatus: "needs_login" }]) {
+      w.tables(product).earlier("gojiberry-account-roster").put(item.id, item, w.now(), "earlier version");
+    } });
+    const kept = { id: old.id, channel: "gmail", sender: old.handleOrEmail, profile: old.chromeProfile, owner: "robin", vaultItem: old.vaultRef };
+    expect(accountProfiles(w, product)).toMatchObject({ unread: 0, accounts: [{ ...kept, login: "warming", label: "Field mail" }, { channel: "imessage", profile: "Mac · Messages", login: "needs-login" }] });
+    expect(accountProfiles(w, product, { ...kept, login: "ready" })).toMatchObject({ accounts: expect.arrayContaining([{ ...kept, login: "ready", label: "Field mail", health: "not enrolled" }]) });
+    expect(accountProfiles(w, product).accounts).toHaveLength(2);
+    expect(() => accountProfiles(w, "second", { ...row, id: "other", profile: old.chromeProfile })).toThrow(/browser profile/u);
+  });
+
   test("an account names its owner in plain words and keeps its type, label and notes until they are changed", () => {
     const w = workspace(false);
     const more = { owner: "Robin Vale, weekends", accountType: "social", label: "Field X", notes: "Ask Robin before changing the bio" };

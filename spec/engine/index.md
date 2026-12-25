@@ -3207,8 +3207,9 @@ Value maxCapOverrideValues equals Set(-1, 0, 3, 10, 50, 80).
 
 For each project, record which browser profile, sender and channel an account uses, its type, who looks after it
 in the owner's own words, and whether it is signed in. Accounts saved by an earlier version appear in the same
-list. A login is named only by its password manager item. Refuse any field that looks like a password, a key, a
-code or a recovery phrase, and never repeat it.
+list with their owner, browser profile and sign-in state. A login is named only by its password manager item. An
+ordinary name with a number, such as `chrome-profile-1`, is fine. Refuse any field that looks like a password, a key,
+a code or a recovery phrase, and never repeat it.
 
 ```rules
 Check accountProfileKept(reference of boolean, secret of boolean) when reference and not(secret).

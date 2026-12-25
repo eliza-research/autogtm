@@ -69,8 +69,8 @@ export interface CleanHqConsoleProps {
   onApproveGojiberryItem: (item: GojiberryApprovalItem) => void;
   onSkipGojiberryItem: (item: GojiberryApprovalItem) => void;
   onUpdateAccounts: (accounts: AccountRosterEntry[]) => void;
-  onUpdateTriageItems?: (items: InboxTriageItem[]) => void;
-  onUpdateLiveActivity?: (items: LiveActivityItem[]) => void;
+  onUpdateTriageItems?: (items: InboxTriageItem[], projectId: string) => void;
+  onUpdateLiveActivity?: (items: LiveActivityItem[], projectId: string) => void;
   onDismissNotice: () => void;
   onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
   onSetBusyKey: (value: string | null) => void;
@@ -367,6 +367,19 @@ function CleanHqMainContent({
   );
 }
 
+function usePendingProjects() {
+  const [pending, setPending] = useState<readonly string[]>([]);
+  const track = async (projectId: string, work: () => Promise<void>): Promise<void> => {
+    setPending((prev) => [...prev, projectId]);
+    try {
+      await work();
+    } finally {
+      setPending((prev) => prev.toSpliced(prev.indexOf(projectId), 1));
+    }
+  };
+  return { pending, track };
+}
+
 function useHqLiveActivity({
   client,
   projectId,
@@ -379,32 +392,34 @@ function useHqLiveActivity({
   client: ConsoleClient;
   projectId: string;
   projectLiveActivity: LiveActivityItem[];
-  onUpdateLiveActivity?: (items: LiveActivityItem[]) => void;
-  onUpdateTriageItems?: (items: InboxTriageItem[]) => void;
+  onUpdateLiveActivity?: (items: LiveActivityItem[], projectId: string) => void;
+  onUpdateTriageItems?: (items: InboxTriageItem[], projectId: string) => void;
   onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
   onSetBusyKey: (value: string | null) => void;
 }) {
-  const [loading, setLoading] = useState(false);
+  const { pending, track } = usePendingProjects();
   const [allItems, setAllItems] = useState<LiveActivityItem[] | null>(null);
-  const [summary, setSummary] = useState<LiveActivitySummary | null>(null);
+  const [summaries, setSummaries] = useState<Record<string, LiveActivitySummary>>({});
 
-  const refresh = async (targetScope: "project" | "all" = "project", targetProjectId = projectId): Promise<void> => {
-    if (!client.loadActivity) return;
-    setLoading(true);
-    try {
-      const res = await client.loadActivity(targetScope === "project" ? { projectId: targetProjectId } : undefined);
-      setSummary(res.summary);
-      if (targetScope === "all") {
-        setAllItems(res.items);
-        onUpdateLiveActivity?.(res.items.filter((item) => item.projectId === targetProjectId));
-      } else {
-        onUpdateLiveActivity?.(res.items);
+  const refresh = (targetScope: "project" | "all" = "project", targetProjectId = projectId): Promise<void> =>
+    track(targetProjectId, async () => {
+      if (!client.loadActivity) return;
+      try {
+        const res = await client.loadActivity(targetScope === "project" ? { projectId: targetProjectId } : undefined);
+        setSummaries((prev) => ({ ...prev, [targetProjectId]: res.summary }));
+        if (targetScope === "all") {
+          setAllItems(res.items);
+          onUpdateLiveActivity?.(res.items.filter((item) => item.projectId === targetProjectId), targetProjectId);
+        } else {
+          onUpdateLiveActivity?.(res.items, targetProjectId);
+        }
+      } catch (error) {
+        onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load live activity" });
       }
-    } catch (error) {
-      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load live activity" });
-    } finally {
-      setLoading(false);
-    }
+    });
+
+  const ensure = async (targetScope: "project" | "all", targetProjectId: string): Promise<void> => {
+    if (!pending.includes(targetProjectId)) await refresh(targetScope, targetProjectId);
   };
 
   const itemsForScope = (scope: "project" | "all") =>
@@ -438,7 +453,7 @@ function useHqLiveActivity({
         lastMessageAt: item.occurredAt,
         notes: `Moved from Live Feed (${item.accountLabel})`,
       });
-      onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId));
+      onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId), projectId);
       onSetNotice({
         tone: "ok",
         text: `Moved "${subject.slice(0, 60)}" to Replies & Triage (Needs Reply · 0 live sends)`,
@@ -452,7 +467,7 @@ function useHqLiveActivity({
     }
   };
 
-  return { loading, summary, itemsForScope, refresh, moveToNeedsReply };
+  return { pending, summary: summaries[projectId] ?? null, itemsForScope, refresh, ensure, moveToNeedsReply };
 }
 
 function createHqAccountAndSyncActions({
@@ -646,32 +661,34 @@ function useHqTriage({
   client: ConsoleClient;
   projectId: string;
   projectTriageItems: InboxTriageItem[];
-  onUpdateTriageItems?: (items: InboxTriageItem[]) => void;
+  onUpdateTriageItems?: (items: InboxTriageItem[], projectId: string) => void;
   onSetNotice: (notice: { tone: "ok" | "error"; text: string } | null) => void;
   onSetBusyKey: (value: string | null) => void;
 }) {
   const [scope, setScope] = useState<"project" | "all">("project");
   const [allItems, setAllItems] = useState<InboxTriageItem[] | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { pending, track } = usePendingProjects();
 
   const items = scope === "all" && allItems !== null ? allItems : projectTriageItems;
 
-  const load = async (targetScope: "project" | "all", targetProjectId = projectId): Promise<void> => {
-    if (!client.loadTriage) return;
-    setLoading(true);
-    try {
-      const res = await client.loadTriage(targetScope === "project" ? { projectId: targetProjectId } : undefined);
-      if (targetScope === "all") {
-        setAllItems(res.items);
-        onUpdateTriageItems?.(res.items.filter((item) => item.projectId === targetProjectId));
-      } else {
-        onUpdateTriageItems?.(res.items);
+  const load = (targetScope: "project" | "all", targetProjectId = projectId): Promise<void> =>
+    track(targetProjectId, async () => {
+      if (!client.loadTriage) return;
+      try {
+        const res = await client.loadTriage(targetScope === "project" ? { projectId: targetProjectId } : undefined);
+        if (targetScope === "all") {
+          setAllItems(res.items);
+          onUpdateTriageItems?.(res.items.filter((item) => item.projectId === targetProjectId), targetProjectId);
+        } else {
+          onUpdateTriageItems?.(res.items, targetProjectId);
+        }
+      } catch (error) {
+        onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load triage threads" });
       }
-    } catch (error) {
-      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load triage threads" });
-    } finally {
-      setLoading(false);
-    }
+    });
+
+  const ensure = async (targetScope: "project" | "all", targetProjectId: string): Promise<void> => {
+    if (!pending.includes(targetProjectId)) await load(targetScope, targetProjectId);
   };
 
   const updateItem = async (
@@ -693,9 +710,9 @@ function useHqTriage({
       });
       if (scope === "all") {
         setAllItems(res.items);
-        onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId));
+        onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId), projectId);
       } else {
-        onUpdateTriageItems?.(res.items);
+        onUpdateTriageItems?.(res.items, projectId);
       }
       const note =
         patch.status === "closed_stop"
@@ -735,9 +752,9 @@ function useHqTriage({
       });
       if (scope === "all") {
         setAllItems(res.items);
-        onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId));
+        onUpdateTriageItems?.(res.items.filter((row) => row.projectId === projectId), projectId);
       } else {
-        onUpdateTriageItems?.(res.items);
+        onUpdateTriageItems?.(res.items, projectId);
       }
       onSetNotice({ tone: "ok", text: `Loaded ${res.items.length} triage threads (0 live sends)` });
     } catch (error) {
@@ -752,7 +769,7 @@ function useHqTriage({
     void load(nextScope, projectId);
   };
 
-  return { scope, items, loading, load, updateItem, seedDemo, changeScope };
+  return { scope, items, pending, load, ensure, updateItem, seedDemo, changeScope };
 }
 
 function useHqDomainsAndMeetings({
@@ -769,7 +786,7 @@ function useHqDomainsAndMeetings({
   const [meetings, setMeetings] = useState<SyncedFounderMeeting[] | null>(null);
   const [meetingsLoading, setMeetingsLoading] = useState(false);
   const [crmByProject, setCrmByProject] = useState<Record<string, CrmSummaryResponse>>({});
-  const [crmLoading, setCrmLoading] = useState(false);
+  const { pending: crmPending, track: trackCrm } = usePendingProjects();
 
   const loadDomains = async (refresh = false): Promise<void> => {
     if (!client.loadDomains) return;
@@ -797,17 +814,24 @@ function useHqDomainsAndMeetings({
     }
   };
 
-  const loadCrm = async (targetProjectId: string): Promise<void> => {
-    if (!client.loadCrmSummary) return;
-    setCrmLoading(true);
-    try {
-      const res = await client.loadCrmSummary(targetProjectId);
-      setCrmByProject((prev) => ({ ...prev, [targetProjectId]: res }));
-    } catch (error) {
-      onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load CRM summary" });
-    } finally {
-      setCrmLoading(false);
-    }
+  const loadCrm = (targetProjectId: string): Promise<void> =>
+    trackCrm(targetProjectId, async () => {
+      if (!client.loadCrmSummary) return;
+      try {
+        const res = await client.loadCrmSummary(targetProjectId);
+        setCrmByProject((prev) => ({ ...prev, [targetProjectId]: res }));
+      } catch (error) {
+        onSetNotice({ tone: "error", text: error instanceof Error ? error.message : "Failed to load CRM summary" });
+      }
+    });
+
+  const ensureCrm = async (targetProjectId: string): Promise<void> => {
+    if (!crmByProject[targetProjectId] && !crmPending.includes(targetProjectId)) await loadCrm(targetProjectId);
+  };
+
+  const resetCrm = (targetProjectId: string): Promise<void> => {
+    setCrmByProject({});
+    return loadCrm(targetProjectId);
   };
 
   const checkDomain = async (rawDomain: string): Promise<DomainAuditItem | null> => {
@@ -839,10 +863,12 @@ function useHqDomainsAndMeetings({
     meetings,
     meetingsLoading,
     crmByProject,
-    crmLoading,
+    crmPending,
     loadDomains,
     loadMeetings,
     loadCrm,
+    ensureCrm,
+    resetCrm,
     checkDomain,
   };
 }
@@ -952,32 +978,35 @@ export function CleanHqConsole({
     }
     if (next.kind === "workspace" && (next.section === "today" || next.section === "people" || next.section === "agent")) {
       if (next.section === "agent" && aux.meetings === null && !aux.meetingsLoading) void aux.loadMeetings();
-      if (!aux.crmByProject[projectId] && !aux.crmLoading) void aux.loadCrm(projectId);
+      void aux.ensureCrm(projectId);
     }
-    if (
-      next.kind === "workspace" &&
-      (next.section === "today" || next.section === "triage" || next.section === "board") &&
-      !triage.loading
-    ) {
-      void triage.load(next.section === "today" ? "project" : triage.scope, projectId);
+    if (next.kind === "workspace" && (next.section === "today" || next.section === "triage" || next.section === "board")) {
+      void triage.ensure(next.section === "today" ? "project" : triage.scope, projectId);
     }
-    if (next.kind === "workspace" && (next.section === "today" || next.section === "board") && !liveActivityState.loading) {
-      void liveActivityState.refresh(next.section === "today" ? "project" : triage.scope, projectId);
+    if (next.kind === "workspace" && (next.section === "today" || next.section === "board")) {
+      void liveActivityState.ensure(next.section === "today" ? "project" : triage.scope, projectId);
     }
   };
 
   const handleOpenDeals = () => {
     setPeopleInitialMode("deals");
     setSelection({ kind: "workspace", section: "people" });
-    if (!aux.crmByProject[projectId] && !aux.crmLoading) {
-      void aux.loadCrm(projectId);
-    }
+    void aux.ensureCrm(projectId);
   };
 
   const handleRefreshToday = () => {
     void aux.loadCrm(projectId);
     void triage.load("project", projectId);
     void liveActivityState.refresh("project", projectId);
+  };
+
+  const isPending = (pending: readonly string[]) =>
+    pending.includes(projectId) || (triage.scope === "all" && pending.length > 0);
+
+  const updateTriageItem: typeof triage.updateItem = async (item, patch) => {
+    const saved = await triage.updateItem(item, patch);
+    if (saved && patch.status === "closed_stop") void aux.resetCrm(projectId);
+    return saved;
   };
 
   const handleChangeBoardScope = (nextScope: "project" | "all") => {
@@ -1023,15 +1052,13 @@ export function CleanHqConsole({
           }
           if (
             selection.kind === "workspace" &&
-            (selection.section === "today" || selection.section === "people" || selection.section === "agent") &&
-            !aux.crmByProject[pid] &&
-            !aux.crmLoading
+            (selection.section === "today" || selection.section === "people" || selection.section === "agent")
           ) {
-            void aux.loadCrm(pid);
+            void aux.ensureCrm(pid);
           }
           if (selection.kind === "workspace" && selection.section === "today") {
-            if (!triage.loading) void triage.load("project", pid);
-            if (!liveActivityState.loading) void liveActivityState.refresh("project", pid);
+            void triage.ensure("project", pid);
+            void liveActivityState.ensure("project", pid);
           }
         }}
         onSelectNav={handleSelectNav}
@@ -1069,7 +1096,7 @@ export function CleanHqConsole({
           liveActivitySummary={liveActivityState.summary}
           referenceTime={resolveReferenceTime(bootstrap.mode.time, detail.asOf, bootstrap.portfolio.asOf)}
           boardActivityItems={boardActivityItems}
-          liveActivityLoading={liveActivityState.loading}
+          liveActivityLoading={isPending(liveActivityState.pending)}
           accounts={accounts}
           assets={detail.assets}
           totals={detail.totals}
@@ -1082,13 +1109,13 @@ export function CleanHqConsole({
           meetings={aux.meetings}
           meetingsLoading={aux.meetingsLoading}
           crmSummary={aux.crmByProject[projectId] ?? null}
-          crmLoading={aux.crmLoading}
+          crmLoading={aux.crmPending.includes(projectId)}
           onRefreshCrm={() => void aux.loadCrm(projectId)}
           onRefreshToday={handleRefreshToday}
           onOpenDeals={handleOpenDeals}
           triageItems={triage.items}
           todayTriageItems={projectTriageItems}
-          triageLoading={triage.loading}
+          triageLoading={isPending(triage.pending)}
           triageScope={triage.scope}
           busyKey={busyKey}
           onApproveGojiberryItem={onApproveGojiberryItem}
@@ -1105,7 +1132,7 @@ export function CleanHqConsole({
           onChangeTriageScope={triage.changeScope}
           onRefreshTriage={() => void triage.load(triage.scope, projectId)}
           onSeedTriageDemo={() => void triage.seedDemo()}
-          onUpdateTriageItem={triage.updateItem}
+          onUpdateTriageItem={updateTriageItem}
           onExportJson={syncActions.handleExportJson}
           onImportJson={syncActions.handleImportJson}
           onInitCloudSync={syncActions.handleInitCloudSync}

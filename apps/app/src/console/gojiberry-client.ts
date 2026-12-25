@@ -1248,6 +1248,9 @@ export function decodeCrmSummaryResponse(raw: unknown): CrmSummaryResponse {
             campaign: optStr(item.campaign),
             ready: bool(item.ready),
             updated: num(item.updated),
+            suppressed: bool(item.suppressed),
+            nextOn: optStr(item.nextOn),
+            ...(typeof item.closed === "boolean" ? { closed: item.closed } : {}),
           }))
         : [],
     },
@@ -1272,6 +1275,8 @@ export function decodeCrmSummaryResponse(raw: unknown): CrmSummaryResponse {
       blockers: strList(ag.blockers),
       items: Array.isArray(ag.items)
         ? ag.items.filter(isRec).map((item) => ({
+            contactId: optStr(item.contactId),
+            opportunityId: optStr(item.opportunityId),
             reason: str(item.reason),
             group: str(item.group),
             summary: str(item.summary),
@@ -1508,6 +1513,7 @@ export function decodeCloudSyncOpenResponse(raw: unknown): CloudSyncOpenResponse
     ok: true,
     dryRun: bool(doc.dryRun),
     imported: bool(doc.imported),
+    ...(typeof doc.importable === "boolean" ? { importable: doc.importable } : {}),
     format: "autogtm-cf-e2e/v1",
     projectId: str(doc.projectId),
     schemaVersion: "autogtm-shared-state/v2",

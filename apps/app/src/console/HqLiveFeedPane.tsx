@@ -401,7 +401,7 @@ export function LiveFeedReadingPane({
               <span className={item.status === "needs_reply" ? "font-medium text-warn" : "font-medium text-foreground"}>
                 {statusLabel}
               </span>
-              {directionLabel !== statusLabel ? (
+              {item.status !== "draft" && directionLabel !== statusLabel ? (
                 <>
                   <span>·</span>
                   <span>{directionLabel}</span>

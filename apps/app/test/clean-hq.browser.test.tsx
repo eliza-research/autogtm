@@ -2679,6 +2679,65 @@ it("renders non-dev Today view with live funnel, Needs Your OK cards, jump cards
   await page.getByRole("tab", { name: /^Deals Pipeline\b/u }).click();
   await expect.element(page.getByText(/No deals recorded for this project yet/u)).toBeVisible();
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+
+  const [alphaThread] = triageItems;
+  if (!alphaThread || !client.loadTriage) throw new Error("Missing triage fixture");
+  const loadTriage = client.loadTriage.bind(client);
+  const alphaCrm = crmByProject["alpha-phone"];
+  let networkThread: InboxTriageItem = { ...alphaThread, id: "trg-network-1", projectId: "the-network-vip", threadKey: "gmail:venue-1", subject: "Venue question" };
+  const triageFor = (projectId: string, items: InboxTriageItem[]) =>
+    loadTriage().then((res) => ({ ...res, projectId, items, summary: computeClientTriageSummary(items) }));
+  let release = (): void => undefined;
+  const alphaGate = new Promise<void>((resolve) => { release = resolve; });
+  const crmCalls: string[] = [];
+  root.render(
+    <OperatorConsole
+      key="switching"
+      initialBootstrap={fixtures.bootstrap}
+      initialProduct={alphaDetail}
+      defaultView="hq"
+      client={{
+        ...client,
+        loadProduct: (pid) => Promise.resolve(pid === "the-network-vip"
+          ? { ...networkBase, gojiberry: { ...networkBase.gojiberry, productId: pid, triageItems: [networkThread] } as GojiberrySnapshot }
+          : alphaDetail),
+        loadCrmSummary: async (pid) => {
+          crmCalls.push(pid);
+          if (pid === "alpha-phone") await alphaGate;
+          const stopped = networkThread.status === "closed_stop";
+          return { ...alphaCrm, productId: pid, contacts: { ...alphaCrm.contacts,
+            items: alphaCrm.contacts.items.map((item) => ({ ...item, suppressed: stopped && item.id === "c-devon" })) } };
+        },
+        loadTriage: async (options) => {
+          if (options?.projectId !== "alpha-phone") return triageFor("the-network-vip", [networkThread]);
+          await alphaGate;
+          return triageFor("alpha-phone", triageItems);
+        },
+        mutateTriage: async (input) => {
+          if (input.op === "update") networkThread = { ...networkThread, status: input.status ?? networkThread.status };
+          const res = await triageFor("the-network-vip", [networkThread]);
+          return { ...res, op: "update", item: networkThread, stopFenceHint: null };
+        },
+      }}
+    />,
+  );
+  await workspaceNav.getByRole("button", { name: /^Today\b/u }).click();
+  await expect.element(followUps.getByText("Loading open deals and follow-up dates...")).toBeVisible();
+  await page.getByRole("button", { name: "Switch project" }).click();
+  await page.getByRole("option", { name: "The Network" }).click();
+  await expect.element(followUps.getByText("Due 2026-12-28")).toBeVisible();
+  await expect.element(hotReplies.getByText("Venue question")).toBeVisible();
+  expect(crmCalls).toEqual(["alpha-phone", "the-network-vip"]);
+  release();
+  await workspaceNav.getByRole("button", { name: /^Replies & Triage\s+1$/u }).click();
+  await expect.element(page.getByRole("heading", { name: "Venue question" })).toBeVisible();
+  await page.getByRole("button", { name: "STOP / Suppress" }).click();
+  await page.getByRole("button", { name: "Confirm STOP / Suppress" }).click();
+  await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+0$/u })).toBeVisible();
+  await workspaceNav.getByRole("button", { name: /^Today\b/u }).click();
+  await expect.element(followUps.getByText("Maya Lin")).toBeVisible();
+  await expect.element(followUps.getByText("Devon Brooks")).not.toBeInTheDocument();
+  await expect.element(hotReplies.getByText("No hot replies waiting in triage.")).toBeVisible();
 });
 
 // spec/app/index.md, "Story: Browse the workspace"
@@ -2700,6 +2759,7 @@ it("operates Permissionless Encrypted Team Sync card (init, seal, dry-run verify
     envelopeSha256: "f".repeat(64),
   };
   const calls: string[] = [];
+  let importable = true;
   const client: ConsoleClient = {
     loadBootstrap: () => Promise.resolve(fixtures.bootstrap),
     loadProduct: () => Promise.resolve(alphaBase),
@@ -2794,6 +2854,8 @@ it("operates Permissionless Encrypted Team Sync card (init, seal, dry-run verify
           accountRosterCount: 4,
           suppressionsCount: 0,
         },
+        ...(input.dryRun ? { importable } : { importResult: { projectsTotal: 1, projectsCreated: 0, signalsImported: 0, enrichmentsImported: 0,
+          wavesImported: 0, warmTouchesImported: 0, contentImported: 0, suppressionsImported: 0 } }),
       });
     },
   };
@@ -2822,6 +2884,46 @@ it("operates Permissionless Encrypted Team Sync card (init, seal, dry-run verify
   await syncCard.getByRole("button", { name: "Verify Envelope (Dry-Run)" }).click();
   expect(calls).toContain("open:dry");
   await expect.element(syncCard.getByText(/Dry-run verified alpha-phone v1/u)).toBeVisible();
+  await expect.element(syncCard.getByText(/ready to import/u)).toBeVisible();
+  await expect.element(syncCard.getByText(/^Import works only in a fresh ledger/u)).toBeVisible();
+
+  await syncCard.getByRole("button", { name: "Open & Import Encrypted" }).click();
+  await expect.element(syncCard.getByText("Verified alpha-phone v1. This ledger already matches, so nothing was imported.")).toBeVisible();
+
+  const stored = { version: 3 };
+  const expected: (string | null)[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+    if (init?.method !== "PUT") return Promise.resolve(Response.json({ ok: true, envelope: { ...fakeEnvelope, version: stored.version } }));
+    expected.push(new Headers(init.headers).get("X-Expected-Version"));
+    return Promise.resolve(expected.at(-1) === String(stored.version) ? Response.json({ ok: true })
+      : Response.json({ ok: false, error: "Optimistic concurrency version conflict" }, { status: 409 }));
+  });
+  const version = syncCard.getByRole("textbox", { name: "Encrypted sync version" });
+  const push = syncCard.getByRole("button", { name: "Push to Worker" });
+  await syncCard.getByRole("textbox", { name: "Self-hosted Worker URL" }).fill("https://sync.example.test");
+  await version.fill("7");
+  await push.click();
+  await expect.element(syncCard.getByText("Optimistic concurrency version conflict. Pull from the Worker, then push the next version.")).toBeVisible();
+  importable = false;
+  await syncCard.getByRole("button", { name: "Pull from Worker" }).click();
+  await expect.element(syncCard.getByText(/this ledger differs, so import it into a fresh ledger/u)).toBeVisible();
+  await version.fill("4");
+  await push.click();
+  await expect.element(syncCard.getByText(/^Pushed encrypted envelope for alpha-phone to Worker/u)).toBeVisible();
+  await expect.element(version).toHaveValue("5");
+  await version.fill("9");
+  await push.click();
+  await expect.element(syncCard.getByText(/version conflict/u)).toBeVisible();
+  expect(expected).toEqual(["0", "3", "4"]);
+
+  const hash = syncCard.getByText(`Auth Token SHA-256: ${fakeHash}`);
+  await expect.element(hash).toBeVisible();
+  await syncCard.getByLabelText("Encrypted sync Secret Key").fill("B".repeat(43));
+  await expect.element(hash).not.toBeInTheDocument();
+  await syncCard.getByRole("button", { name: "Seal Encrypted Envelope" }).click();
+  await expect.element(hash).toBeVisible();
+  await syncCard.getByRole("textbox", { name: "Encrypted sync Project ID" }).fill("other-project");
+  await expect.element(hash).not.toBeInTheDocument();
 
   await syncCard.getByRole("textbox", { name: "Encrypted sync Project ID" }).fill("nubs-personal");
   await expect.element(syncCard.getByRole("alert")).toBeVisible();

@@ -267,6 +267,11 @@ export const LIVE_ACCOUNT_TYPE_FILTERS: ReadonlyArray<{ value: LiveAccountTypeFi
   { value: "social", label: "Social" },
 ];
 
+export function isSentOrPublished(item: LiveActivityItem): boolean {
+  return item.status !== "draft" &&
+    (item.direction !== "inbound" || item.status === "sent" || item.status === "published");
+}
+
 export function filterLiveActivityItems(
   items: readonly LiveActivityItem[],
   directionFilter: LiveDirectionFilter,
@@ -276,14 +281,7 @@ export function filterLiveActivityItems(
   const q = rawQuery.trim().toLowerCase();
   return items.filter((item) => {
     if (directionFilter === "sent_published") {
-      if (
-        item.direction !== "outbound" &&
-        item.direction !== "published" &&
-        item.status !== "sent" &&
-        item.status !== "published"
-      ) {
-        return false;
-      }
+      if (!isSentOrPublished(item)) return false;
     } else if (directionFilter === "received") {
       if (item.direction !== "inbound" && item.status !== "received" && item.status !== "replied") {
         return false;
@@ -967,14 +965,20 @@ export interface DealCardItem {
   company: string | null;
   campaign: string | null;
   ready: boolean;
+  suppressed: boolean;
   nextOn: string | null;
   updated: number;
 }
 
-export function classifyDealStageGroup(rawStage: string): DealStageGroupKey {
+const CLOSED_DEAL_STAGES: ReadonlySet<string> = new Set(["won", "lost", "accepted", "committed"]);
+
+export function classifyDealStageGroup(
+  rawStage: string,
+  closed = CLOSED_DEAL_STAGES.has(rawStage.trim().toLowerCase()),
+): DealStageGroupKey {
   const stage = rawStage.trim().toLowerCase();
+  if (closed) return "won_lost";
   if (stage === "research") return "research";
-  if (stage === "won" || stage === "lost" || stage === "accepted" || stage === "committed") return "won_lost";
   if (
     stage === "meeting" ||
     stage === "proposal" ||
@@ -1011,10 +1015,10 @@ export function formatDealStageLabel(rawStage: string): string {
   return labels[stage] ?? rawStage.replaceAll(/[-_]+/gu, " ").replace(/\b\w/gu, (char) => char.toUpperCase());
 }
 
-function dealStageTone(rawStage: string, ready: boolean): DealCardItem["stageTone"] {
+function dealStageTone(rawStage: string, ready: boolean, group: DealStageGroupKey): DealCardItem["stageTone"] {
   const stage = rawStage.trim().toLowerCase();
-  if (stage === "won" || stage === "accepted" || stage === "committed") return "ok";
   if (stage === "lost") return "danger";
+  if (group === "won_lost") return "ok";
   if (stage === "meeting" || stage === "proposal" || stage === "diligence" || stage === "soft" || stage === "offer" || ready) {
     return "warn";
   }
@@ -1026,21 +1030,11 @@ export function buildDealCards(
   snapshot: GojiberrySnapshot,
 ): DealCardItem[] {
   if (!crmSummary) return [];
-  const contactById = new Map<string, { name: string; company: string; nextOn: string | null }>();
-  for (const contact of crmSummary.contacts.items) {
-    contactById.set(contact.id, {
-      name: contact.name,
-      company: contact.company,
-      nextOn: contact.nextOn,
-    });
-  }
+  const contactById = new Map(crmSummary.contacts.items.map((contact) => [contact.id, contact]));
   const directoryById = new Map<string, { name: string; company: string }>();
   for (const person of snapshot.crmPeople ?? []) {
     directoryById.set(person.id, { name: person.name, company: person.company });
   }
-  const agendaNextDates = crmSummary.agenda.items
-    .filter((item) => Boolean(item.nextOn))
-    .map((item) => ({ summary: item.summary.toLowerCase(), nextOn: item.nextOn }));
 
   return crmSummary.opportunities.items
     .map((opp): DealCardItem => {
@@ -1048,19 +1042,14 @@ export function buildDealCards(
       const matchedDir = opp.contactId ? directoryById.get(opp.contactId) : undefined;
       const contactName = matchedContact?.name ?? matchedDir?.name ?? (opp.contactId ?? "Unassigned contact");
       const company = matchedContact?.company ?? matchedDir?.company ?? null;
-      const agendaMatch = !matchedContact?.nextOn
-        ? agendaNextDates.find(
-            (entry) =>
-              entry.summary.includes(opp.id.toLowerCase()) ||
-              (contactName !== "Unassigned contact" && entry.summary.includes(contactName.toLowerCase())),
-          )
-        : undefined;
+      const stageGroup = classifyDealStageGroup(opp.stage, opp.closed);
+      const suppressed = Boolean(opp.suppressed || matchedContact?.suppressed);
       return {
         id: opp.id,
         stage: opp.stage,
         stageLabel: formatDealStageLabel(opp.stage),
-        stageGroup: classifyDealStageGroup(opp.stage),
-        stageTone: dealStageTone(opp.stage, opp.ready),
+        stageGroup,
+        stageTone: dealStageTone(opp.stage, opp.ready, stageGroup),
         motion: opp.motion,
         cents: opp.cents,
         contactId: opp.contactId,
@@ -1068,11 +1057,22 @@ export function buildDealCards(
         company,
         campaign: opp.campaign,
         ready: opp.ready,
-        nextOn: matchedContact?.nextOn ?? agendaMatch?.nextOn ?? null,
+        suppressed,
+        nextOn: suppressed ? null : opp.nextOn ?? matchedContact?.nextOn ?? null,
         updated: opp.updated,
       };
     })
     .sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id));
+}
+
+export function describeCrmCut(crmSummary: CrmSummaryResponse | null): string | null {
+  if (!crmSummary) return null;
+  const { opportunities, contacts } = crmSummary;
+  const cuts = [
+    ...(opportunities.items.length < opportunities.total ? [`${opportunities.items.length} of ${opportunities.total} deals`] : []),
+    ...(contacts.items.length < contacts.total ? [`${contacts.items.length} of ${contacts.total} contacts`] : []),
+  ];
+  return cuts.length > 0 ? `Showing ${cuts.join(" and ")}. Some deals or follow-up dates may be missing here.` : null;
 }
 
 export interface TodayFunnelNumbers {
@@ -1109,7 +1109,7 @@ export function computeTodayFunnel({
   const contacts = crmSummary ? Math.max(crmSummary.contacts.total, directoryContacts) : directoryContacts;
   const draftsPending = messages.filter((m) => m.approvalItem?.status === "pending").length;
   const outboundActivity = liveActivity.filter(
-    (item) => item.direction === "outbound" || item.status === "sent",
+    (item) => (item.direction === "outbound" && item.status !== "draft") || item.status === "sent",
   ).length;
   const variantSent = simulated ? snapshot.variantMetrics.reduce((sum, item) => sum + item.sent, 0) : 0;
   const sent = Math.max(totals.sent, totals.delivered, crmSummary?.outcomes.delivered ?? 0, outboundActivity, variantSent);

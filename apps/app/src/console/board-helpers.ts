@@ -11,6 +11,7 @@ import {
   formatActivityStatus,
   formatChannelName,
   formatProjectLabel,
+  isSentOrPublished,
   normalizeChannelKey,
 } from "./hq-helpers.ts";
 import { buildPostDeskCuts } from "./post-desk-helpers.ts";
@@ -93,8 +94,8 @@ function triageStatusLabel(status: InboxTriageItem["status"]): string {
   return "Open";
 }
 
-function isActivityInTriage(item: LiveActivityItem, triageKeys: ReadonlySet<string>): boolean {
-  const exact = `activity:${item.channel}:${item.externalKey}`.toLowerCase();
+export function isActivityInTriage(item: LiveActivityItem, triageKeys: ReadonlySet<string>): boolean {
+  const exact = `activity:${item.channel}:${item.externalKey}`.slice(0, 320).trim().toLowerCase();
   return triageKeys.has(exact) || triageKeys.has(item.externalKey.trim().toLowerCase());
 }
 
@@ -137,11 +138,7 @@ export function buildBoardCards({
   }
 
   for (const item of activityItems) {
-    const isOutboundOrPublished =
-      item.direction === "outbound" ||
-      item.direction === "published" ||
-      item.status === "sent" ||
-      item.status === "published";
+    const isOutboundOrPublished = isSentOrPublished(item);
     const isInboundOrDraft = item.direction === "inbound" || item.status === "draft";
 
     if (isOutboundOrPublished) {

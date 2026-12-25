@@ -1,4 +1,5 @@
 // spec/app/index.md, "Story: Browse the workspace"
+import { isActivityInTriage } from "./board-helpers.ts";
 import { CopyLinkButton } from "./CopyLinkButton.tsx";
 import {
   type CrmSummaryResponse,
@@ -13,9 +14,11 @@ import {
   type UnifiedInboxMessage,
   buildDealCards,
   computeTodayFunnel,
+  describeCrmCut,
   formatChannelName,
   formatProjectLabel,
   formatTodayHeadline,
+  normalizeChannelKey,
 } from "./hq-helpers.ts";
 
 export interface HqTodayViewProps {
@@ -65,6 +68,33 @@ const PRIORITY_RANK: Readonly<Record<InboxTriageItem["priority"], number>> = {
   low: 3,
 };
 
+function senderKey(raw: string): string {
+  return (/<([^<>]+)>\s*$/u.exec(raw)?.[1] ?? raw).trim().replace(/^@/u, "").toLowerCase();
+}
+
+function activitySubject(item: LiveActivityItem): string {
+  return item.subject?.trim() || item.bodyPreview.slice(0, 80);
+}
+
+function subjectKey(raw: string): string {
+  return raw.replace(/^(?:\s*(?:re|fwd?|aw|wg|sv|antw)\s*(?:\[\d+\])?\s*:)+/iu, "").replace(/\s+/gu, " ").trim().toLowerCase();
+}
+
+function isHandledInTriage(item: LiveActivityItem, triageItems: readonly InboxTriageItem[]): boolean {
+  const sender = senderKey(item.fromAddr);
+  const subject = subjectKey(activitySubject(item));
+  return triageItems.some((row) => {
+    const sameSender = Boolean(sender) && senderKey(row.senderHandle) === sender &&
+      (row.platform === item.channel || [row.platform, item.channel].every((channel) => normalizeChannelKey(channel) === "email"));
+    if (sameSender && row.status === "closed_stop") return true;
+    const sameThread = isActivityInTriage(item, new Set([row.threadKey.trim().toLowerCase()])) ||
+      (sameSender && Boolean(subject) && subjectKey(row.subject) === subject);
+    return sameThread &&
+      (row.status === "needs_reply" || row.status === "hot_update" || row.status === "closed_stop" ||
+        row.lastMessageAt >= item.occurredAt);
+  });
+}
+
 function buildHotReplyCards(
   triageItems: readonly InboxTriageItem[],
   liveActivity: readonly LiveActivityItem[],
@@ -89,14 +119,12 @@ function buildHotReplyCards(
     destination: { kind: "workspace", section: "triage" },
   }));
 
-  const seenSubjects = new Set(hotTriage.map((item) => item.subject.trim().toLowerCase()));
   const liveNeedsReply = liveActivity
-    .filter((item) => item.status === "needs_reply")
+    .filter((item) => item.status === "needs_reply" && !isHandledInTriage(item, triageItems))
     .sort((a, b) => b.occurredAt - a.occurredAt || a.id.localeCompare(b.id));
 
   for (const item of liveNeedsReply) {
-    const subject = item.subject?.trim() || item.bodyPreview.slice(0, 80);
-    if (seenSubjects.has(subject.toLowerCase())) continue;
+    const subject = activitySubject(item);
     cards.push({
       id: `activity:${item.id}`,
       sender: item.fromAddr || item.accountLabel,
@@ -117,11 +145,11 @@ function buildFollowUpCards(
   deals: readonly DealCardItem[],
 ): FollowUpCard[] {
   const cards: FollowUpCard[] = [];
-  const seen = new Set<string>();
+  const openDeals = deals.filter((deal) => deal.stageGroup !== "won_lost" && !deal.suppressed);
+  const shown = new Set(openDeals.flatMap((deal) =>
+    [`deal:${deal.id}`, ...(deal.contactId ? [`contact:${deal.contactId}:${deal.nextOn}`] : [])]));
 
-  for (const deal of deals) {
-    if (deal.stageGroup === "won_lost") continue;
-    seen.add(`deal:${deal.id}`);
+  for (const deal of openDeals) {
     cards.push({
       id: `deal:${deal.id}`,
       title: deal.contactName,
@@ -135,12 +163,11 @@ function buildFollowUpCards(
   if (crmSummary) {
     for (const contact of crmSummary.contacts.items) {
       if (!contact.nextOn || contact.suppressed) continue;
-      if (deals.some((deal) => deal.contactId === contact.id && deal.stageGroup !== "won_lost")) continue;
-      const key = `contact:${contact.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key = `contact:${contact.id}:${contact.nextOn}`;
+      if (shown.has(key)) continue;
+      shown.add(key);
       cards.push({
-        id: key,
+        id: `contact:${contact.id}`,
         title: contact.name,
         subtitle: `${contact.company} · ${contact.role}`,
         badge: "Follow-Up Due",
@@ -149,13 +176,10 @@ function buildFollowUpCards(
       });
     }
 
-    for (const item of crmSummary.agenda.items) {
-      if (!item.nextOn) continue;
-      const key = `agenda:${item.group}:${item.summary}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+    for (const [index, item] of crmSummary.agenda.items.entries()) {
+      if (!item.nextOn || shown.has(`deal:${item.opportunityId}`) || shown.has(`contact:${item.contactId}:${item.nextOn}`)) continue;
       cards.push({
-        id: key,
+        id: `agenda:${index}`,
         title: item.summary,
         subtitle: item.reason,
         badge: item.group,
@@ -289,16 +313,19 @@ function NeedsYourOkSection({
 function TodayJumpSections({
   hotReplies,
   followUps,
+  crmSummary,
   crmLoading,
   onNavigate,
   onOpenDeals,
 }: {
   hotReplies: readonly HotReplyCard[];
   followUps: readonly FollowUpCard[];
+  crmSummary: CrmSummaryResponse | null;
   crmLoading: boolean;
   onNavigate: (destination: NavSelection) => void;
   onOpenDeals: () => void;
 }) {
+  const cut = describeCrmCut(crmSummary);
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <section aria-label="Hot Replies" className="space-y-3">
@@ -362,11 +389,15 @@ function TodayJumpSections({
           </button>
         </div>
 
+        {cut ? <p role="note" className="text-xs text-warn">{cut}</p> : null}
+
         {followUps.length === 0 ? (
           <div className="rounded-lg border border-border bg-card px-4 py-6 text-center text-xs text-muted-foreground">
             {crmLoading
               ? "Loading open deals and follow-up dates..."
-              : "No open deals or follow-ups scheduled yet."}
+              : crmSummary
+                ? "No open deals or follow-ups scheduled yet."
+                : "Deals and follow-up dates have not loaded. Select Refresh to load them."}
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -527,6 +558,7 @@ export function HqTodayView({
           <TodayJumpSections
             hotReplies={hotReplies}
             followUps={followUps}
+            crmSummary={crmSummary}
             crmLoading={crmLoading}
             onNavigate={onNavigate}
             onOpenDeals={onOpenDeals}

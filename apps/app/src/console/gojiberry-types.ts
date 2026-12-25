@@ -802,6 +802,9 @@ export interface CrmSummaryResponse {
       campaign: string | null;
       ready: boolean;
       updated: number;
+      suppressed?: boolean;
+      nextOn?: string | null;
+      closed?: boolean;
     }>;
   };
   pipeline: {
@@ -824,6 +827,8 @@ export interface CrmSummaryResponse {
     groups: Record<string, number>;
     blockers: string[];
     items: Array<{
+      contactId?: string | null;
+      opportunityId?: string | null;
       reason: string;
       group: string;
       summary: string;
@@ -954,6 +959,7 @@ export interface CloudSyncOpenResponse {
   ok: true;
   dryRun: boolean;
   imported: boolean;
+  importable?: boolean;
   format: "autogtm-cf-e2e/v1";
   projectId: string;
   schemaVersion: "autogtm-shared-state/v2";

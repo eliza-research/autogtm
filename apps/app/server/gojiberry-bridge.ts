@@ -304,7 +304,7 @@ export async function handleGojiberryGetRoute(
     if (!ctx.productIds.includes(productId)) {
       throw ctx.makeError(404, `Unknown product: ${productId}`);
     }
-    const crm = await ctx.runEngine(["crm-summary", productId, "{}"]);
+    const crm = await ctx.runEngine(["crm-summary", productId, JSON.stringify({ limit: 100 })]);
     ctx.sendJson(res, 200, crm);
     return true;
   }

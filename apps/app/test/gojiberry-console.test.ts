@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   defaultEngineMainPath,
@@ -15,11 +17,16 @@ import {
 } from "../server/console-bridge.ts";
 import { readSyncedFounderMeetings } from "../server/hq-domains-meetings.ts";
 import { loadHqPlaybooksForMode } from "../server/hq-roster.ts";
+import { buildBoardCards } from "../src/console/board-helpers.ts";
 import {
+  decodeCrmSummaryResponse,
   decodeGojiberrySnapshot,
   decodeOutboundScorecardResponse,
   deriveCloudSyncAuthToken,
 } from "../src/console/gojiberry-client.ts";
+import { HqPeopleView } from "../src/console/HqPeopleView.tsx";
+import { HqTodayView } from "../src/console/HqTodayView.tsx";
+import { buildDealCards, computeTodayFunnel, filterLiveActivityItems } from "../src/console/hq-helpers.ts";
 import { buildPostDeskCuts, splitPostAndFirstReply } from "../src/console/post-desk-helpers.ts";
 import {
   type CloudSyncInitResponse,
@@ -73,6 +80,115 @@ function seedGojiberryConsoleLedger(dbPath: string, cacheDir: string): void {
       }
     } finally {
       workspace.close();
+    }
+  `;
+  execFileSync(process.execPath, ["--import", registerUrl, "--input-type=module", "-e", script, dbPath], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+    env: { ...process.env, NODE_COMPILE_CACHE: cacheDir },
+  });
+}
+
+function seedDealLedger(dbPath: string, cacheDir: string): void {
+  const engineSrcDir = dirname(defaultEngineMainPath());
+  const registerUrl = pathToFileURL(createRequire(import.meta.url).resolve("vibelang/register")).href;
+  const at = (path: string) => JSON.stringify(pathToFileURL(join(engineSrcDir, path)).href);
+  const script = `
+    const { readFileSync } = await import("node:fs");
+    const { Workspace } = await import(${at("engine.vibe")});
+    const { motionExamples } = await import(${at("vertical.vibe")});
+    const { activityCommand } = await import(${at("live-activity.vibe")});
+    const { triageCommand } = await import(${at("inbox-triage.vibe")});
+    const read = (path) => JSON.parse(readFileSync(new URL(path, ${at("engine.vibe")}), "utf8"));
+    const [dbPath] = process.argv.slice(1);
+    const w = new Workspace(dbPath, true);
+    const base = { url: "https://studio.example/", description: "d", audience: "Operators", markets: ["West"], goals: ["g"], channels: ["email"] };
+    const contact = (project, id, name, extra = {}) => w.run(project, "contact", { id, name, company: "Company " + id, segment: "S", role: "buyer",
+      profiles: { email: id + "@people.example" }, sources: ["https://people.example/x"], basis: "consent", permission: "asked",
+      minor: false, banned: false, timeZone: "UTC", fit: { audience: true, market: true, stage: true, size: true }, ...extra });
+    const deal = (project, id, contactId, details = motionExamples.product) =>
+      w.run(project, "opportunity", { id, ...(contactId ? { contactId } : {}), details, evidence: "call" });
+    try {
+      w.create({ brief: { ...base, id: "many", name: "Many" } });
+      contact("many", "c000", "Person c000", { nextOn: "2027-01-01" });
+      deal("many", "deal-c000", "c000");
+      const many = w.tables("many");
+      w.store.transaction(() => {
+        const { nextOn, ...person } = many.contacts.get("c000"), row = many.opportunities.get("deal-c000");
+        for (let i = 1; i < 102; i++) {
+          const id = "c" + String(i).padStart(3, "0");
+          many.contacts.put(id, { ...person, id, name: "Person " + id, profiles: { email: id + "@people.example" },
+            ...(i < 25 ? { nextOn: nextOn.slice(0, 8) + String(i + 1).padStart(2, "0") } : i > 99 ? { nextOn: "2027-02-01" } : {}) }, w.now(), "seed");
+          if (i < 25 || i > 99) many.opportunities.put("deal-" + id, { ...row, id: "deal-" + id, contactId: id }, w.now(), "seed");
+        }
+      });
+      for (const id of ["c000", "c101"]) triageCommand(w, { op: "upsert", projectId: "many", platform: "email", threadKey: "gmail:" + id,
+        senderName: "Person " + id, senderHandle: id + "@people.example", subject: "stop", snippet: "stop", status: "closed_stop" });
+      w.create({ brief: { ...base, id: "ann", name: "Ann" } });
+      contact("ann", "ann", "Ann");
+      contact("ann", "bob", "Bob Stone", { nextOn: "2027-02-03" });
+      contact("ann", "kid", "Young Person", { minor: true, nextOn: "2027-02-04" });
+      deal("ann", "deal-ann", "ann");
+      const activity = { op: "upsert", projectId: "ann", channel: "email", accountLabel: "me@studio.example", accountType: "domain_email", occurredAt: 1798000000000 };
+      const inbound = (externalKey, from, subject, bodyPreview, occurredAt = 1798000000000) => activityCommand(w, { ...activity, direction: "inbound",
+        status: "needs_reply", externalKey, fromAddr: from + "@people.example", subject, bodyPreview, occurredAt });
+      inbound("m1", "carol", "Quick question", "Carol asks for pricing");
+      inbound("m2", "dan", "Pilot", "Please stop emailing me");
+      inbound("m4", "fay", "Invoice", "Fay is all set");
+      inbound("m5", "gus", "Renewal", "Gus wrote again", 1798000009000);
+      inbound("m6", "erin", "Quick question", "Erin copy of the triage thread");
+      activityCommand(w, { ...activity, direction: "outbound", status: "draft", externalKey: "m3", fromAddr: "me@studio.example", subject: "Draft", bodyPreview: "unsent draft" });
+      const triage = (threadKey, from, subject, status) => {
+        const row = { projectId: "ann", platform: "email", snippet: "s", priority: "high", lastMessageAt: 1798000000000,
+          threadKey, senderName: from, senderHandle: from + "@people.example", subject };
+        const saved = triageCommand(w, { op: "upsert", ...row, status: "needs_reply" });
+        if (status) triageCommand(w, { op: "update", projectId: "ann", id: saved.item.id, status });
+      };
+      triage("gmail:other", "erin", "Quick question");
+      triage("activity:email:m2", "dan", "Pilot", "closed_stop");
+      triage("activity:email:m4", "fay", "Invoice", "resolved");
+      triage("activity:email:m5", "gus", "Renewal", "resolved");
+      w.create({ brief: { ...base, id: "threads", name: "Threads" } });
+      for (const [key, from, subject, bodyPreview, thread, status, channel = "email"] of [
+        ["t1", "hal@people.example", "Re: Fwd: Demo", "Hal wants no more mail", "Demo", "closed_stop"],
+        ["t2", "Hal <hal@people.example>", "Something else", "Hal wrote before the stop"],
+        ["t3", "Ivy <ivy@people.example>", "RE: Terms", "Ivy copy of the triage thread", "Terms"],
+        ["t4", "@jon", undefined, "Yo how much?", "Yo how much?", undefined, "x"],
+        ["t5", "ivy@people.example", "Re: Renewal", "Ivy has a second question"],
+      ]) {
+        activityCommand(w, { ...activity, projectId: "threads", channel, accountType: channel === "x" ? "social" : "domain_email", direction: "inbound", status: "needs_reply",
+          externalKey: key, fromAddr: from, ...(subject ? { subject } : {}), bodyPreview });
+        if (!thread) continue;
+        const { item } = triageCommand(w, { op: "upsert", projectId: "threads", platform: channel, threadKey: "thread:" + key, senderName: "Triage " + key,
+          senderHandle: /<(.+)>/u.exec(from)?.[1] ?? from, subject: thread, snippet: "s", status: "needs_reply", priority: "high", lastMessageAt: 1798000000000 });
+        if (status) triageCommand(w, { op: "update", projectId: "threads", id: item.id, status });
+      }
+      w.create({ brief: { ...base, id: "barred", name: "Barred" } });
+      contact("barred", "cas", "Casey Stone", { company: "Casino Royale", nextOn: "2027-03-01" });
+      contact("barred", "ok", "Olive Kay", { nextOn: "2027-03-02" });
+      deal("barred", "deal-cas", "cas");
+      const barred = w.tables("barred");
+      w.store.transaction(() => {
+        const product = barred.products.get("barred");
+        barred.products.put("barred", { ...product, brief: { ...product.brief, exclusions: ["Casino Royale"] } }, w.now(), "brief reviewed");
+      });
+      w.create({ brief: { ...base, id: "jobs", name: "Jobs", motion: "job" } });
+      contact("jobs", "rec", "Rae Recruiter", { role: "recruiter", nextOn: "2027-01-07" });
+      for (const [i, followUpOn] of ["2027-01-05", "2027-01-09", "2027-01-20"].entries()) {
+        const { role, ...job } = motionExamples.job;
+        deal("jobs", "job-" + i, i === 1 ? "rec" : undefined, { application: { source: "record:r", on: "2026-04-05" }, ...job, followUpOn,
+          role: { ...role, url: "https://careers.example/jobs/" + (301 + i) } });
+      }
+      w.create({ brief: { ...base, id: "oss", name: "OSS", target: read("../fixtures/targets/contribution.json") } });
+      contact("oss", "dev", "Dev One", { role: "creator" });
+      contact("oss", "two", "Dev Two", { role: "creator" });
+      const { details } = read("../fixtures/targets/contribution-cases.json")[0];
+      deal("oss", "patch", "dev", details);
+      deal("oss", "open-patch", "two", details);
+      const { opportunities } = w.tables("oss");
+      w.store.transaction(() => opportunities.put("patch", { ...opportunities.get("patch"), stage: "merged" }, w.now(), "milestone verified"));
+    } finally {
+      w.close();
     }
   `;
   execFileSync(process.execPath, ["--import", registerUrl, "--input-type=module", "-e", script, dbPath], {
@@ -1395,3 +1511,99 @@ describe("Gojiberry v2 operator console bridge", () => {
     });
   }, 60_000);
 });
+
+// spec/app/index.md, "Story: Browse the workspace"
+it("shows each deal's own date and stage, withholds stopped people, and lists only replies still waiting", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "autogtm-deals-console-"));
+  const file = join(dir, "deals.sqlite");
+  seedDealLedger(file, sharedNodeCompileCacheDir());
+  const local = await startConsoleBridgeServer({ dbPath: file, port: 0 });
+  const noop = () => undefined;
+  const open = async (id: string) => {
+    const load = async (path: string): Promise<unknown> => {
+      const res = await fetch(`${local.origin}/api/console/products/${id}${path}`);
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const crmSummary = decodeCrmSummaryResponse(await load("/crm"));
+    const snapshot = decodeGojiberrySnapshot(await load("/gojiberry"));
+    if (!snapshot) throw new Error("Missing snapshot");
+    const view = {
+      snapshot, crmSummary, messages: [], triageItems: snapshot.triageItems ?? [], liveActivity: snapshot.liveActivity ?? [],
+      totals: { sent: 0, delivered: 0, replies: 0 }, simulated: true,
+    };
+    const text = (html: string) => html.replaceAll(/<[^>]+>/gu, "|").replaceAll(/\|+/gu, "|");
+    const today = text(renderToStaticMarkup(createElement(HqTodayView, {
+      ...view, projectId: id, projectName: id, crmLoading: false, busyKey: null, onApproveItem: noop, onSkipItem: noop,
+      onNavigate: noop, onOpenDeals: noop, onRefresh: noop,
+    })));
+    const people = text(renderToStaticMarkup(createElement(HqPeopleView, { snapshot, crmSummary, initialMode: "deals" })));
+    return { ...view, deals: buildDealCards(crmSummary, snapshot), funnel: computeTodayFunnel(view), today, people };
+  };
+  try {
+    const many = await open("many");
+    expect(many.deals).toHaveLength(27);
+    expect(many.deals.find((deal) => deal.id === "deal-c024")).toMatchObject({ contactName: "Person c024", nextOn: "2027-01-25", suppressed: false });
+    expect(many.deals.find((deal) => deal.id === "deal-c000")).toMatchObject({ nextOn: null, suppressed: true });
+    expect(many.deals.find((deal) => deal.id === "deal-c100")).toMatchObject({ nextOn: "2027-02-01", suppressed: false });
+    expect(many.deals.find((deal) => deal.id === "deal-c101")).toMatchObject({ nextOn: null, suppressed: true });
+    expect(many.today).toContain("Showing 100 of 102 contacts.");
+    expect(many.today).not.toContain("Person c000");
+    expect(many.today).not.toContain("deal-c101");
+    expect(many.today).toContain("Person c001");
+    expect(many.today).toContain("Follow-Ups Due &amp; Open Deals |25|");
+    expect(many.people).toContain("Showing 100 of 102 contacts.");
+    expect(many.people).toContain("On hold · contact suppressed");
+    expect(many.people).not.toContain("Next: 2027-01-01");
+
+    const ann = await open("ann");
+    expect(ann.deals).toMatchObject([{ id: "deal-ann", contactName: "Ann", nextOn: null, suppressed: false }]);
+    expect(ann.today).toContain("Bob Stone");
+    expect(ann.today.match(/Due 2027-02-03/gu)).toHaveLength(1);
+    expect(ann.today).not.toContain("Young Person");
+    expect(ann.today).not.toContain("Showing ");
+    expect(ann.today).toContain("Hot Replies |3|");
+    expect(ann.today).toContain("Carol asks for pricing");
+    expect(ann.today).toContain("Gus wrote again");
+    expect(ann.today).not.toContain("Please stop emailing me");
+    expect(ann.today).not.toContain("Fay is all set");
+    expect(ann.today).not.toContain("Erin copy of the triage thread");
+    expect(ann.funnel.sent).toBe(0);
+    expect(filterLiveActivityItems(ann.liveActivity, "sent_published", "all", "")).toEqual([]);
+    const board = buildBoardCards({ ...ann, projectId: "ann", activityItems: ann.liveActivity, assets: [] });
+    expect(board.find((card) => card.title === "Draft")).toMatchObject({ column: "backlog", statusBadge: "Draft" });
+    const [draft] = ann.liveActivity.filter((item) => item.status === "draft");
+    if (!draft) throw new Error("Missing draft");
+    expect(computeTodayFunnel({ ...ann, liveActivity: [draft, { ...draft, id: "s", status: "sent" }] }).sent).toBe(1);
+
+    const threads = await open("threads");
+    expect(threads.today).toContain("Hot Replies |3|");
+    expect(threads.today).not.toMatch(/Hal w|Ivy copy of the triage thread|@jon/u);
+    expect(threads.today).toContain("Triage t3");
+    expect(threads.today).toContain("Triage t4");
+    expect(threads.today).toContain("Ivy has a second question");
+
+    const barred = await open("barred");
+    expect(barred.crmSummary.contacts).toMatchObject({ suppressed: 0 });
+    expect(barred.deals).toMatchObject([{ id: "deal-cas", nextOn: null, suppressed: true }]);
+    expect(barred.today).not.toContain("2027-03-01");
+    expect(barred.today).toContain("Due 2027-03-02");
+    expect(barred.people).toContain("On hold · contact suppressed");
+
+    const jobs = await open("jobs");
+    expect(jobs.deals.map((deal) => [deal.id, deal.nextOn]).sort()).toEqual([
+      ["job-0", "2027-01-05"], ["job-1", "2027-01-09"], ["job-2", "2027-01-20"],
+    ]);
+    expect(jobs.today.match(/Due 2027-01-\d\d/gu)).toEqual(["Due 2027-01-05", "Due 2027-01-07", "Due 2027-01-09", "Due 2027-01-20"]);
+
+    const oss = await open("oss");
+    expect(oss.funnel).toMatchObject({ openDeals: 1, won: 1 });
+    expect(oss.deals.find((deal) => deal.id === "patch")).toMatchObject({ stage: "merged", stageGroup: "won_lost", stageTone: "ok" });
+    expect(oss.deals.find((deal) => deal.id === "open-patch")).toMatchObject({ stageGroup: "research" });
+    expect(oss.today).not.toContain("Dev One");
+    expect(oss.today).toContain("Dev Two");
+  } finally {
+    await local.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 240_000);

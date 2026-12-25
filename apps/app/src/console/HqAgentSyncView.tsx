@@ -188,12 +188,19 @@ interface CloudSyncWorkerResult {
     projectId: string;
     secretKey: string;
     version: number;
-  }) => Promise<{ authTokenHash: string; envelopeText: string; summary: string; nextVersion: number } | null>;
+    expectedVersion: number;
+  }) => Promise<{ authTokenHash: string; envelopeText: string; summary: string } | null>;
   readonly pullFromWorker: (args: {
     workerUrl: string;
     projectId: string;
     secretKey: string;
-  }) => Promise<{ envelopeText: string; status: string } | null>;
+  }) => Promise<{ envelopeText: string; status: string; version: number | null } | null>;
+}
+
+function importNote(preview: CloudSyncOpenResponse): string {
+  return "importable" in preview && preview.importable === true ? "ready to import"
+    : "importable" in preview && preview.importable === false ? "this ledger differs, so import it into a fresh ledger"
+      : "imports only into a fresh or matching ledger";
 }
 
 function createCloudSyncWorkerActions(options: {
@@ -201,7 +208,7 @@ function createCloudSyncWorkerActions(options: {
   readonly onOpenCloudSync?: HqAgentSyncViewProps["onOpenCloudSync"];
 }): CloudSyncWorkerResult {
   return {
-    async pushToWorker({ workerUrl, projectId, secretKey, version }) {
+    async pushToWorker({ workerUrl, projectId, secretKey, version, expectedVersion }) {
       if (!options.onSealCloudSync) return null;
       const base = normalizeWorkerUrl(workerUrl);
       const sealed = await options.onSealCloudSync({ projectId, secretKey, version });
@@ -212,6 +219,7 @@ function createCloudSyncWorkerActions(options: {
         headers: {
           Authorization: `Bearer ${sealed.authToken}`,
           "Content-Type": "application/json",
+          "X-Expected-Version": String(expectedVersion),
         },
         body: JSON.stringify(sealed.envelope),
       });
@@ -221,13 +229,12 @@ function createCloudSyncWorkerActions(options: {
           typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
             ? body.error
             : `Worker push failed (${response.status})`;
-        throw new Error(msg);
+        throw new Error(response.status === 409 ? `${msg}. Pull from the Worker, then push the next version.` : msg);
       }
       return {
         authTokenHash: sealed.authTokenHash,
         envelopeText: JSON.stringify(sealed.envelope, null, 2),
         summary: `Pushed v${sealed.version} · ${sealed.envelopeBytes} bytes`,
-        nextVersion: version + 1,
       };
     },
     async pullFromWorker({ workerUrl, projectId, secretKey }) {
@@ -248,6 +255,10 @@ function createCloudSyncWorkerActions(options: {
       }
       const envelope = typeof body === "object" && body !== null && "envelope" in body ? body.envelope : body;
       const envelopeText = JSON.stringify(envelope, null, 2);
+      const version =
+        typeof envelope === "object" && envelope !== null && "version" in envelope && typeof envelope.version === "number"
+          ? envelope.version
+          : null;
       if (options.onOpenCloudSync) {
         const preview = await options.onOpenCloudSync({
           secretKey,
@@ -258,11 +269,12 @@ function createCloudSyncWorkerActions(options: {
         if (preview) {
           return {
             envelopeText,
-            status: `Pulled & verified ${preview.projectId} v${preview.version} (${preview.summary.signalsCount} signals · ready to import)`,
+            version,
+            status: `Pulled & verified ${preview.projectId} v${preview.version} (${preview.summary.signalsCount} signals · ${importNote(preview)})`,
           };
         }
       }
-      return { envelopeText, status: `Pulled encrypted envelope for ${projectId} from Worker` };
+      return { envelopeText, version, status: `Pulled encrypted envelope for ${projectId} from Worker` };
     },
   };
 }
@@ -289,7 +301,12 @@ function CloudSyncOpenForm({
   const actionDisabled = disabled || personalBlocked || !canOpen || !incomingEnvelopeText.trim();
   return (
     <div className="space-y-2 pt-1">
-      <div className="text-xs font-medium text-foreground">Open Encrypted Envelope (autogtm-cf-e2e/v1)</div>
+      <div>
+        <div className="text-xs font-medium text-foreground">Open Encrypted Envelope (autogtm-cf-e2e/v1)</div>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Import works only in a fresh ledger or one that already matches the snapshot. Import changes into a fresh ledger using the CLI.
+        </p>
+      </div>
       <Textarea
         aria-label="Encrypted sync envelope payload"
         rows={3}
@@ -454,6 +471,7 @@ function CloudEncryptedSyncSection({
   const [authTokenHash, setAuthTokenHash] = useState<string | null>(null);
   const [versionText, setVersionText] = useState("1");
   const [workerUrl, setWorkerUrl] = useState("");
+  const [seenVersion, setSeenVersion] = useState<number | null>(null);
   const [sealedEnvelopeText, setSealedEnvelopeText] = useState<string | null>(null);
   const [sealedSummary, setSealedSummary] = useState<string | null>(null);
   const [incomingEnvelopeText, setIncomingEnvelopeText] = useState("");
@@ -465,12 +483,19 @@ function CloudEncryptedSyncSection({
   const disabled = busyKey !== null || workerBusy !== null;
   const workerActions = createCloudSyncWorkerActions({ onSealCloudSync, onOpenCloudSync });
 
+  const changeTarget = (change: (value: string) => void) => (value: string) => {
+    change(value);
+    setAuthTokenHash(null);
+    setSeenVersion(null);
+  };
+
   const handleGenerateKey = async () => {
     if (!onInitCloudSync || personalBlocked) return;
     const res = await onInitCloudSync(syncProjectId.trim() || undefined);
     if (!res) return;
     setSyncProjectId(res.projectId);
     setSecretKey(res.secretKey);
+    setSeenVersion(null);
     setAuthTokenHash(res.authTokenHash);
     setSyncStatus(`Key ready for ${res.projectId} · auth hash ${res.authTokenHash.slice(0, 12)}...`);
   };
@@ -494,18 +519,21 @@ function CloudEncryptedSyncSection({
   const handlePushWorker = async () => {
     if (personalBlocked || !syncProjectId.trim() || !secretKey.trim() || !workerUrl.trim()) return;
     setWorkerBusy("push");
+    const version = parseVersionInput(versionText);
     try {
       const pushed = await workerActions.pushToWorker({
         workerUrl,
         projectId: syncProjectId.trim(),
         secretKey: secretKey.trim(),
-        version: parseVersionInput(versionText),
+        version,
+        expectedVersion: seenVersion ?? 0,
       });
       if (!pushed) return;
+      setSeenVersion(version);
       setAuthTokenHash(pushed.authTokenHash);
       setSealedEnvelopeText(pushed.envelopeText);
       setSealedSummary(pushed.summary);
-      setVersionText(String(pushed.nextVersion));
+      setVersionText(String(version + 1));
       setSyncStatus(`Pushed encrypted envelope for ${syncProjectId.trim()} to Worker (zero-knowledge)`);
       onNotify?.({ tone: "ok", text: `Pushed encrypted ${syncProjectId.trim()} snapshot to Worker` });
     } catch (error) {
@@ -527,6 +555,7 @@ function CloudEncryptedSyncSection({
         secretKey: secretKey.trim(),
       });
       if (!pulled) return;
+      setSeenVersion(pulled.version);
       setIncomingEnvelopeText(pulled.envelopeText);
       setSyncStatus(pulled.status);
     } catch (error) {
@@ -556,8 +585,10 @@ function CloudEncryptedSyncSection({
     if (!res) return;
     setSyncStatus(
       res.dryRun
-        ? `Dry-run verified ${res.projectId} v${res.version} (${res.summary.signalsCount} signals · SQLite unchanged)`
-        : `Opened & imported ${res.projectId} v${res.version} (paused · 0 live sends)`,
+        ? `Dry-run verified ${res.projectId} v${res.version} (${res.summary.signalsCount} signals · SQLite unchanged · ${importNote(res)})`
+        : res.importResult?.projectsCreated === 0
+          ? `Verified ${res.projectId} v${res.version}. This ledger already matches, so nothing was imported.`
+          : `Opened & imported ${res.projectId} v${res.version} (paused · 0 live sends)`,
     );
     if (!res.dryRun) setIncomingEnvelopeText("");
   };
@@ -589,14 +620,17 @@ function CloudEncryptedSyncSection({
 
       <CloudSyncCredentialsFields
         syncProjectId={syncProjectId}
-        onChangeProjectId={setSyncProjectId}
+        onChangeProjectId={changeTarget(setSyncProjectId)}
         versionText={versionText}
         onChangeVersionText={setVersionText}
         secretKey={secretKey}
-        onChangeSecretKey={setSecretKey}
+        onChangeSecretKey={changeTarget(setSecretKey)}
         authTokenHash={authTokenHash}
         workerUrl={workerUrl}
-        onChangeWorkerUrl={setWorkerUrl}
+        onChangeWorkerUrl={(value) => {
+          setWorkerUrl(value);
+          setSeenVersion(null);
+        }}
         disabled={disabled}
         personalBlocked={personalBlocked}
         busyKey={busyKey}

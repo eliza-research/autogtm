@@ -8,6 +8,7 @@ import {
   type PipelineLeadRow,
   buildDealCards,
   buildPipelineRows,
+  describeCrmCut,
 } from "./hq-helpers.ts";
 
 export type PeopleViewMode = "contacts" | "deals";
@@ -218,6 +219,7 @@ function DealsPipelineBoard({
   }
 
   const closedWonCents = crmSummary.pipeline.closedWonCents ?? 0;
+  const cut = describeCrmCut(crmSummary);
 
   return (
     <div
@@ -241,6 +243,8 @@ function DealsPipelineBoard({
         </div>
         <span>Canonical opportunities from local ledger · 0 auto-sends</span>
       </div>
+
+      {cut ? <p role="note" className="mb-4 text-xs text-warn">{cut}</p> : null}
 
       {deals.length === 0 ? (
         <div className="mb-4 rounded-lg border border-border bg-card px-4 py-4 text-xs text-muted-foreground">
@@ -298,7 +302,9 @@ function DealsPipelineBoard({
 
                       <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[11px]">
                         <span className="text-muted-foreground">
-                          {deal.nextOn ? (
+                          {deal.suppressed ? (
+                            "On hold · contact suppressed"
+                          ) : deal.nextOn ? (
                             <span className="font-mono tabular-nums text-foreground">Next: {deal.nextOn}</span>
                           ) : (
                             "No follow-up date"
@@ -404,7 +410,7 @@ export function HqPeopleView({
               }
             >
               Deals Pipeline{" "}
-              <span className="ml-0.5 tabular-nums text-muted-foreground">{deals.length}</span>
+              <span className="ml-0.5 tabular-nums text-muted-foreground">{crmSummary?.opportunities.total ?? deals.length}</span>
             </button>
           </div>
           {mode === "contacts" ? (

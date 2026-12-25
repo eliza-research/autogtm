@@ -997,8 +997,8 @@ export function OperatorConsole({
   });
 
   if (viewMode === "hq" && hqProduct) {
-    const patchGojiberry = (patch: Partial<HqProduct["gojiberry"]>) =>
-      setDetail((prev) => (prev?.gojiberry ? { ...prev, gojiberry: { ...prev.gojiberry, ...patch } } : prev));
+    const patchGojiberry = (patch: Partial<HqProduct["gojiberry"]>, productId = hqProduct.productId) =>
+      setDetail((prev) => (prev?.gojiberry && prev.productId === productId ? { ...prev, gojiberry: { ...prev.gojiberry, ...patch } } : prev));
     return (
       <CleanHqConsole
         bootstrap={bootstrap}
@@ -1012,8 +1012,8 @@ export function OperatorConsole({
         onApproveGojiberryItem={(item) => void handleApproveGojiberryItem(item)}
         onSkipGojiberryItem={(item) => void handleSkipGojiberryItem(item)}
         onUpdateAccounts={(accountRoster) => patchGojiberry({ accountRoster })}
-        onUpdateTriageItems={(triageItems) => patchGojiberry({ triageItems })}
-        onUpdateLiveActivity={(liveActivity) => patchGojiberry({ liveActivity })}
+        onUpdateTriageItems={(triageItems, id) => patchGojiberry({ triageItems }, id)}
+        onUpdateLiveActivity={(liveActivity, id) => patchGojiberry({ liveActivity }, id)}
         onDismissNotice={() => setNotice(null)}
         onSetNotice={setNotice}
         onSetBusyKey={setBusyKey}

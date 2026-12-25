@@ -105,9 +105,10 @@ Check lawAnotherCopyCannotLiftAStop(otherCopy of boolean, agreed of boolean) whe
 The computer that shared a project is its sending copy. A joined copy may change contacts, prospects and sales
 records, add new evidence and suggest drafts. It cannot approve or send, record permission to contact someone,
 prepare a campaign, submit an application, spend credits, record copy results, connect an account, or change
-the brief or the limits. It cannot record a sent message, a reply or a bounce, plan company waves, enrich leads,
-add signals or domain checks, or queue content either, because the others would not receive them. It can always
-record that someone asked to stop. A shared project is not exported or sealed as a second copy, which could send
+the brief or the limits. It cannot record a sent message, an ordinary reply, a bounce or the outcome of a
+computer-use action, plan company waves, enrich leads, add signals or domain checks, or queue content either,
+because the others would not receive them. It can always record that someone asked to stop, declined or is a
+minor. A shared project is not exported or sealed as a second copy, which could send
 the same messages again. Leaving does not change that. The sending copy accepts only those records and drafts
 from the others, checks every suggested draft as if it were written there, and never accepts an approval or a
 change to the permission it recorded. A draft it refuses stays with the copy that suggested it, with the

@@ -264,6 +264,65 @@ module t {
     expect(recorded(db)).toMatchObject({ actions: [], permissions: [] });
   }, 90000);
 
+  // spec/engine/index.md, "Close a bounced address without closing its company"
+  // spec/engine/index.md, "Leave every hold to a person"
+  test("a live session cannot lift a bounce hold, a set-aside company, a blocker, a disabled segment, an open next step, a thread or a contact record", async () => {
+    const db = ledger(false);
+    const bounced = "north.example", north = { ...company, domain: bounced, name: "North Hall" }, seen = new Date(Date.now() - day).toISOString().slice(0, 10);
+    const change = (inputs: readonly object[]) => {
+      const w = new Workspace(db.file, false);
+      try { for (const input of inputs) prospecting(w, "field", { ...input, reviewer, revision: prospecting(w, "field").revision }); } finally { w.close(); }
+    };
+    const w = new Workspace(db.file, false);
+    try {
+      const slot = (id: string) => ({ id, name: "Guide " + id, email: id + "@" + bounced, status: "bounced", lastContactedAt: Date.now() - 9 * day });
+      w.store.transaction(() => w.tables("field").earlier("gojiberry-company-wave").put(bounced,
+        { companyDomain: bounced, companyName: north.name, status: "active", lastWaveSentAt: Date.now() - 9 * day, slots: [slot("ada"), slot("bo")] }, w.now(), "earlier version"));
+      w.run("field", "contact", { ...contact, id: "lee", name: "Lee North", company: north.name, profiles: { email: "lee@" + bounced }, sources: ["https://" + bounced + "/about"] });
+    } finally { w.close(); }
+    change([{ op: "segment", ...segment }, { op: "decide", id: "venues", status: "approved" }, { op: "segment", ...segment, id: "halls", name: "Halls" },
+      { op: "decide", id: "halls", status: "disabled" }, { op: "company", ...company }, { op: "company", ...west, status: "relationship" },
+      { op: "buyer", ...buyer, authority: "blocker" }, { op: "followup", contactId, owner: "sales", due: seen, next: "Ask Robin first", status: "open" }]);
+
+    const client = await connect(db, ["mcp", "--project", "field"]);
+    const review = async (op: string, fields: object) => client.call("gtm_review", { op, revision: data(await client.call("gtm_status")).revision, ...fields });
+    const held = refused("stays until a person lifts it");
+    try {
+      expect(await review("company", north)).toMatchObject(held);
+      expect(await review("companies", { rows: [{ ...west, domain: "east.example", name: "East Hall" }, north] })).toMatchObject(held);
+      expect(data(await client.call("gtm_status")).companies).toHaveLength(2);
+      expect(await review("company", west)).toMatchObject(held);
+      expect(data(await review("company", { ...west, status: "excluded" }))).toMatchObject({ companies: expect.arrayContaining([expect.objectContaining({ domain: west.domain, status: "excluded" })]) });
+      expect(await review("company", { ...west, status: "prospect" })).toMatchObject(held);
+      expect(await review("buyer", buyer)).toMatchObject(held);
+      for (const status of ["approved", "focused"]) expect(await review("decide", { id: "halls", status })).toMatchObject(held);
+      expect(await review("segment", { ...segment, id: "halls", name: "Halls" })).toMatchObject(held);
+      const step = { contactId, owner: "sales", due: seen, next: "Ask Robin today" };
+      expect(await review("followup", { ...step, status: "done" })).toMatchObject(held);
+      expect(data(await review("followup", { ...step, status: "open" }))).toMatchObject({ followups: [{ next: "Ask Robin today", status: "open" }] });
+
+      const thread = { op: "upsert", platform: "x", threadKey: "dm:9", senderName: "One", senderHandle: "@orbit_one", subject: "Demo", snippet: "Please stop writing", status: "closed_stop" };
+      const { item } = S.decodeUnknownSync(S.Struct({ item: S.Struct({ id: S.String }) }))(data(await client.call("gtm_triage", thread)));
+      for (const edit of [{ status: "resolved" }, { senderHandle: "@someone_else" }]) {
+        expect(await client.call("gtm_triage", { op: "update", id: item.id, ...edit }), JSON.stringify(edit)).toMatchObject(held);
+      }
+      expect(data(await client.call("gtm_triage", { op: "update", id: item.id, notes: "Asked on X" }))).toMatchObject({ status: "closed_stop" });
+
+      const mail = { op: "upsert", channel: "email", accountLabel: "Mail", accountType: "domain_email", direction: "outbound", status: "sent", externalKey: "m:1",
+        fromAddr: "desk@field.example", toAddr: "one@orbit.example, two@orbit.example", bodyPreview: "Our calendar is open" };
+      const sent = S.decodeUnknownSync(S.Struct({ item: S.Struct({ id: S.String }) }))(data(await client.call("gtm_activity", mail))).item.id;
+      for (const edit of [{ op: "remove", id: sent }, { ...mail, status: "draft" }, { ...mail, toAddr: "two@orbit.example" }, { ...mail, direction: "published" }]) {
+        const { op, ...fields } = edit;
+        expect(await client.call("gtm_activity", op === "remove" ? { op, id: sent } : { op, ...fields }), JSON.stringify(edit)).toMatchObject(held);
+      }
+      expect(data(await client.call("gtm_activity", { ...mail, bodyPreview: "Our calendar is open again" }))).toMatchObject({ deduped: true });
+    } finally { await client.close(); }
+
+    change([{ op: "company", ...north }, { op: "company", ...west }, { op: "buyer", ...buyer }, { op: "decide", id: "halls", status: "approved" },
+      { op: "followup", contactId, owner: "sales", due: seen, next: "Asked", status: "done" }]);
+    expect(recorded(db)).toMatchObject({ segments: expect.arrayContaining([expect.objectContaining({ id: "halls", status: "approved" })]) });
+  }, 120000);
+
   // spec/engine/index.md, "Keep paid discovery and social review separate from delivery"
   test("the next site action shows its page and account, and a person's report is recorded once", async () => {
     const db = ledger(false);

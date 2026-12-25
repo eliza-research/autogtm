@@ -49,7 +49,7 @@ Start `pnpm -s gtm --db "$DB" mcp --project field-notes` as a stdio server from 
 | `gtm_report_done` | Record what a person did on a site, with evidence |
 | `gtm_simulate` | Run a scenario on a practice ledger |
 
-There is no tool to send, approve a message, spend, lift a hold or change a password.
+There is no tool to send, approve a message, spend, lift a hold or change a password. An agent can add a hold. A person lifts it: two bounces at a company, a company set aside, a blocker, a disabled segment, an open next step, a STOP or a held thread.
 
 ## Rehearse a site
 

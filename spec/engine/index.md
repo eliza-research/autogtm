@@ -7172,7 +7172,7 @@ Check lawProspectNoUnreviewedCopy(footerExact of boolean, openerExact of boolean
 
 A hard bounce ends outreach to that person and leaves colleagues eligible after the usual wait. Two
 bounces at one company hold it. Saving the company again after the latest bounce records the review
-and lifts the hold.
+and lifts the hold. A person makes that review, never an agent session.
 
 ```rules
 Check prospectBounceHold(bounces of integer, reviewed of boolean) when bounces is at least 2 and not(reviewed).
@@ -7359,6 +7359,26 @@ minute. Count the stated reasons of those who left. This log grants no contact p
 
 ```rules
 Check testerReasonCounted(leftWithinMinute of boolean, reason of string) when leftWithinMinute and reason is not "".
+```
+
+### Leave every hold to a person
+
+An agent session can add a hold or keep one, and never lifts one. A person lifts it in the console or with a command
+under their own alias.
+
+- `gtm_review` keeps a company held after two bounces, a company set aside, a buyer marked as a blocker, a disabled
+  segment and an open next step as they are. It may still set a company aside, name a blocker, disable a segment, open a
+  next step or change the words and date of an open one.
+- `gtm_triage` keeps a STOP on its thread and a held thread on its sender. `gtm_activity` keeps every message that counts
+  as contact with someone or holds them.
+- `gtm_transfer` and `gtm_cloud_sync` add projects paused and add stops. `gtm_report_done` settles only a site action a
+  person already reviewed. `gtm_lookup` cannot confirm an address.
+- No tool resumes a project, unlocks the workspace, lifts a stop, changes a limit or grants permission.
+
+```rules
+Check holdChangeAllowed(agent of boolean, held of boolean, kept of boolean) when not(agent and held) or kept.
+Check lawAgentLiftsNoHold(held of boolean) when held implies not(holdChangeAllowed(true, held, false)).
+Check lawPersonMayLiftAHold(held of boolean, kept of boolean) when holdChangeAllowed(false, held, kept).
 ```
 
 ### Reconcile a mailbox within its project

@@ -194,9 +194,9 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
   }
   const emails = (keys: Iterable<string>) => [...new Map([...keys].flatMap(key => [...sentTo.get(key) ?? []])).values()]
     .sort((a, b) => a.at - b.at);
-  const bounceHeld = (domain: string) => {
+  const bounceHeld = (domain: string, reviewed?: number) => {
     const list = [...bounces.get(employer(domain))?.values() ?? []];
-    return prospectBounceHold(list.length, list.length > 1 && tables.evidenceSequence("prospect-company", domain) > Math.max(0, ...list));
+    return prospectBounceHold(list.length, list.length > 1 && (reviewed ?? tables.evidenceSequence("prospect-company", domain)) > Math.max(0, ...list));
   };
   return { employer, pending, answered, replied, wrote, bounced, touched: sentTo, emails, last, sent, engaged, bounceHeld };
 }

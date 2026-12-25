@@ -4,11 +4,12 @@ module impl {
   import { Schema as S } from "effect";
   import { activityStale } from "../gen/engine.ts";
   import { accountSenders } from "./account-profiles.vibe";
+  import { keepHold } from "./authority.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { activityItem, amount, id, product, type ActivityItem } from "./records.vibe";
-  import { senderErased, threadSender } from "./thread-sender.vibe";
+  import { activityHeld, senderErased, senderMarks, threadSender } from "./thread-sender.vibe";
 
   const opt = S.optionalKey;
   const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
@@ -83,7 +84,19 @@ module impl {
     };
   }
 
-  function save(w: Workspace, projectId: string, input: Entry) {
+  // spec/engine/index.md, "Leave every hold to a person"
+  function holding(row: ActivityItem) {
+    const names = row.direction === "inbound" ? activityHeld(row) ? [row.fromAddr] : [] :
+      row.direction === "outbound" && row.status !== "draft" ? row.toAddr?.split(/[,;]/u) ?? [] : [];
+    return names.flatMap(name => senderMarks(threadSender(row.channel, name)).map(mark => row.direction + " " + mark));
+  }
+
+  function keepContact(agent: boolean, before: ActivityItem, after?: ActivityItem) {
+    const held = holding(before), kept = new Set(after ? holding(after) : []);
+    keepHold(agent, held.length > 0, held.every(mark => kept.has(mark)));
+  }
+
+  function save(w: Workspace, projectId: string, input: Entry, agent: boolean) {
     const at = w.now(), tables = w.tables(projectId);
     const { id: wanted, toAddr, subject, permalink, metrics: numbers, occurredAt, syncedAt, source: origin, ...fields } = input;
     const routes = [input.fromAddr, ...toAddr?.split(/[,;]/u) ?? []].map(raw => threadSender(input.channel, raw));
@@ -99,14 +112,15 @@ module impl {
       metrics: numbers === undefined ? existing?.metrics ?? null : numbers && Object.keys(numbers).length ? numbers : null,
       occurredAt: occurredAt ?? existing?.occurredAt ?? at, syncedAt: syncedAt ?? at, source: origin ?? existing?.source ?? "cli", updatedAt: at,
     };
+    if (existing) keepContact(agent, existing, row);
     return { item: tables.activity.put(row.id, row, at, "activity copied"), created: !existing, deduped: !!matched };
   }
 
-  function batch(w: Workspace, projectId: string | undefined, items: readonly (Entry & { projectId?: string })[]) {
+  function batch(w: Workspace, projectId: string | undefined, items: readonly (Entry & { projectId?: string })[], agent: boolean) {
     const saved = items.map(({ projectId: own, ...item }) => {
       const key = own ?? projectId;
       requireThat(key && (!own || !projectId || own === projectId), "Give each activity item one projectId that matches the batch");
-      return save(w, key, item);
+      return save(w, key, item, agent);
     });
     const kept = saved.filter(row => row !== undefined);
     const createdCount = kept.filter(row => row.created).length;
@@ -115,20 +129,21 @@ module impl {
       summary: activitySummary(activityItems(w, projectId), w.now(), expected(w, projectId)), items: kept.map(row => row.item).sort(order) };
   }
 
-  export function activityCommand(w: Workspace, value: unknown = {}) {
+  export function activityCommand(w: Workspace, value: unknown = {}, agent = false) {
     refuseSecrets(value);
     const input = parse(request, value);
     const base = { ...still, simulated: w.simulated };
     if (input.op === "upsert") return w.store.transaction(() => {
       const { op: _op, projectId, ...item } = input;
-      const saved = save(w, projectId, item);
+      const saved = save(w, projectId, item, agent);
       requireThat(saved, "This person was erased. Nothing was saved");
       return { op: "upsert" as const, ...base, projectId, ...saved };
     });
-    if (input.op === "upsert-batch") return w.store.transaction(() => batch(w, input.projectId, input.items));
+    if (input.op === "upsert-batch") return w.store.transaction(() => batch(w, input.projectId, input.items, agent));
     if (input.op === "remove") return w.store.transaction(() => {
       const found = projects(w, input.projectId).flatMap(key => w.tables(key).activity.find(input.id) ?? []).at(0);
       requireThat(found, "No activity with this ID. List it again");
+      keepContact(agent, found);
       w.tables(found.projectId).activity.erase(found.id, w.now());
       return { op: "remove" as const, ...base, projectId: found.projectId, removedId: found.id };
     });

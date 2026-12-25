@@ -2,6 +2,7 @@
 // spec/engine/index.md, "Give every person and company a stage"
 module t {
   import { expect, onTestFinished, test } from "vitest";
+  import { agentAlias } from "../src/authority.vibe";
   import { fingerprint } from "../src/ledger.vibe";
   import { prospectEmails } from "../src/prospect-message.vibe";
   import { prospectingCommand } from "../src/prospecting.vibe";
@@ -129,7 +130,7 @@ module t {
 
   // spec/engine/index.md, "Close a bounced address without closing its company"
   test("one bounce leaves the colleague eligible and two hold the company until it is reviewed", () => {
-    const { add, send, bounce, advance, ready, person, company, change } = pilot();
+    const { w, view, add, send, bounce, advance, ready, person, company, change } = pilot();
     add({ id: "dee", domain: west, authority: "user" });
     send("ana");
     bounce("ana");
@@ -141,6 +142,9 @@ module t {
     advance(2);
     expect(ready()).toEqual(["cat"]);
     expect(company(west)).toMatchObject({ held: "Two emails bounced here. Check the company and save it again" });
+    // spec/engine/index.md, "Leave every hold to a person"
+    expect(() => prospectingCommand(w, product, { op: "company", ...firm(west), reviewer: agentAlias, revision: view().revision })).toThrow(/until a person lifts it/u);
+    expect(ready()).toEqual(["cat"]);
     change({ op: "company", ...firm(west) });
     expect(ready().sort()).toEqual(["cat", "dee"]);
   });

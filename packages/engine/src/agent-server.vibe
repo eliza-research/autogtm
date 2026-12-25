@@ -5,7 +5,7 @@ module impl {
   import { prospectProjectVisible, prospectTool, prospectToolOffered } from "../gen/engine.ts";
   import { accountProfiles } from "./account-profiles.vibe";
   import { assistantProtocol, extendedInitialize, serveProtocol } from "./assistant-tools.vibe";
-  import { active } from "./authority.vibe";
+  import { active, agentAlias } from "./authority.vibe";
   import { crmSummary } from "./crm-summary.vibe";
   import { inferEmailPatternCommand, verifyEmailsCommand } from "./deliverability.vibe";
   import { researchAccount } from "./company-research.vibe";
@@ -40,7 +40,6 @@ module impl {
   const alias = { type: "string", pattern: "^[a-z][a-z0-9-]{1,63}$" };
   const points = { type: "integer", minimum: 0, maximum: 100 };
   const choice = (values: readonly string[]) => ({ type: "string", enum: [...new Set(values)] });
-  const agent = "local-agent";
 
   const company = {
     domain: line, name: line, segment: id, status: choice(companyFields.status.literals), value: points, urgency: points, evidence: line,
@@ -114,7 +113,7 @@ module impl {
     const allowed = new Set(["op", "revision", ...wanted, ...optional[op] ?? []]);
     const wrong = [...wanted.filter(name => !Object.hasOwn(args, name)), ...Object.keys(args).filter(name => !allowed.has(name))];
     requireThat(!wrong.length, op + " takes " + wanted.join(", ") + ". Check " + wrong.join(", "));
-    return prospecting(w, project, { ...args, reviewer: agent });
+    return prospecting(w, project, { ...args, reviewer: agentAlias });
   }
 
   const words = { type: "string", minLength: 1, maxLength: 20000 }, link = { type: "string", maxLength: 2048 }, time = { type: "integer", minimum: 0 };
@@ -129,7 +128,7 @@ module impl {
 
   // spec/engine/index.md, "Keep copied threads and activity in one inbox"
   function triage(w: Workspace, project: string, { by, ...args }: Args) {
-    return triageCommand(w, { ...args, projectId: project, ...(by === undefined ? {} : { reviewer: by }) });
+    return triageCommand(w, { ...args, projectId: project, ...(by === undefined ? {} : { reviewer: by }) }, true);
   }
 
   const done = S.Struct({ key: S.String, digest: S.String, by: personAlias, profile: label, target: label, evidence: label });
@@ -143,7 +142,7 @@ module impl {
       run: (w, project) => prospecting(w, project) },
     { ...read, name: "gtm_next", fields: {}, purpose: "Read the next step and the reviewed site actions a person can do now, with the account, page and exact words.", run: nextWork },
     { ...write, name: "gtm_review", required: ["op", "revision"], fields: { op: choice(ops), revision: digest, ...reviewed },
-      purpose: "Save one reviewed change. Send op, the last returned revision and only that op's fields. " + guide + ".", run: review },
+      purpose: "Save one reviewed change. Send op, the last returned revision and only that op's fields. A hold stays until a person lifts it. " + guide + ".", run: review },
     { ...read, name: "gtm_preview_email", required: ["contactIds"], purpose: "Show the exact emails the ready people would receive. Nothing is stored.",
       fields: { contactIds: { type: "array", items: id, minItems: 1, maxItems: 50 }, accountId: id, subject: line },
       run: (w, project, args) => prospectEmails(w, project, args) },
@@ -162,7 +161,7 @@ module impl {
       items: many({ type: "object", properties: { id, ...post }, required: ["channel", "accountLabel", "accountType", "direction", "status", "externalKey", "fromAddr", "bodyPreview"],
         additionalProperties: false }, 200) },
       purpose: "List or save emails and posts already sent, received or published on the project's own accounts, and see which accounts were not copied lately.",
-      run: (w, project, args) => activityCommand(w, { ...args, projectId: project }) },
+      run: (w, project, args) => activityCommand(w, { ...args, projectId: project }, true) },
     { ...write, name: "gtm_accounts", required: ["op"], fields: { op: choice(["list", "save", "remove"]), id, channel: id, sender: line, profile: line, owner: line,
       vaultItem: line, login: choice(["ready", "needs-login", "warming", "unknown"]), accountType: choice(accountType.literals), label: line, notes: words },
       purpose: "List or save which browser profile, sender and owner each account uses. Name the password manager item only.",
@@ -185,7 +184,7 @@ module impl {
     { ...write, name: "gtm_simulate", practice: true, required: ["scenario"], fields: { scenario: { type: "object",
       description: "Any of account, segment, decision, company, contact, buyer, review, signal, followup and advanceDays, run in that order." } },
       purpose: "Run a scenario with invented people on this practice ledger.",
-      run: (w, project, args) => practise(w, project, args.scenario, agent) },
+      run: (w, project, args) => practise(w, project, args.scenario, agentAlias) },
   ];
 
   const flag = { type: "boolean" }, record = { type: "object" }, lines = (maxItems = 30) => many(line, maxItems);

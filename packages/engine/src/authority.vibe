@@ -3,7 +3,7 @@ module impl {
   import { randomBytes, randomUUID } from "node:crypto";
   import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
   import { Schema as S } from "effect";
-  import { deviceRelease, handsetBound, handsetClock, handsetDay, handsetFree, mayOwn, operational, placementDevice, senderReleasable, sessionReady } from "../gen/engine.ts";
+  import { deviceRelease, handsetBound, handsetClock, handsetDay, handsetFree, holdChangeAllowed, mayOwn, operational, placementDevice, senderReleasable, sessionReady } from "../gen/engine.ts";
   import { day, senderKeys } from "./contacts.vibe";
   import { instantCoverage } from "./instantly-state.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
@@ -26,6 +26,13 @@ module impl {
   }
 
   // spec/engine/index.md, "Story: Run a local prospecting pipeline"
+  // spec/engine/index.md, "Leave every hold to a person"
+  export const agentAlias = "local-agent";
+  export function keepHold(agent: boolean, held: boolean, kept: boolean) {
+    requireThat(holdChangeAllowed(agent, held, kept),
+      "This hold stays until a person lifts it. Ask them to change it in the console, or with the command under their own alias");
+  }
+
   export function active(tables: Tables, productId: string) {
     return operational(tables.control.find("lockdown")?.locked ?? false, tables.products.get(productId).paused, !tables.prospectObserver());
   }
@@ -209,4 +216,4 @@ module impl {
   }
 
 }
-export { operator, active, enroll, releaseAccount, identity, invalidateDevice, holder, lease, reading, devicePreflight, deviceObservation, useDevice } from impl;
+export { agentAlias, keepHold, operator, active, enroll, releaseAccount, identity, invalidateDevice, holder, lease, reading, devicePreflight, deviceObservation, useDevice } from impl;

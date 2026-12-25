@@ -1,6 +1,6 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 import { Schema as S } from "effect";
-import { active } from "./authority.vibe";
+import { active, agentAlias, keepHold } from "./authority.vibe";
 import { excluded, excludesEmployer, isSuppressed } from "./contacts.vibe";
 import type { Workspace } from "./engine.vibe";
 import { instantlySummary } from "./instantly.vibe";
@@ -10,6 +10,7 @@ import { nativeMailStatus } from "./native-mail-status.vibe";
 import { socialSummary } from "./prospect-social.vibe";
 import { emailFields, prospectEmails, reviewOpener } from "./prospect-message.vibe";
 import { inboxView, ownerAliases, prospectView, testerView } from "./prospect-view.vibe";
+import { prospectHistory } from "./prospect-wave.vibe";
 import { areaActive, companyActive, companyDiscoverable, currentSignal, firmDomain, firmName, readOnce } from "./prospecting-gates.vibe";
 import {
   buyerFields, companyFields, followupFields, id, openerFields, personAlias, segmentDecision, segmentFields, signalFields, testerFields,
@@ -59,6 +60,19 @@ function saveCompany(tables: Tables, productId: string, input: S.Struct<typeof c
   return domain;
 }
 
+// spec/engine/index.md, "Leave every hold to a person"
+function saveCompanies(tables: Tables, productId: string, rows: readonly S.Struct<typeof companyFields>["Type"][], stamp: { reviewer: string; at: number }) {
+  const before = rows.map(row => {
+    const domain = firmDomain(row.domain), existing = tables.prospectCompanies.find(domain);
+    return { kept: row.status !== "prospect", aside: !!existing && existing.status !== "prospect", reviewed: tables.evidenceSequence("prospect-company", domain) };
+  });
+  const domains = rows.map(row => saveCompany(tables, productId, row, stamp));
+  requireThat(new Set(domains).size === domains.length, "List each company once");
+  if (stamp.reviewer !== agentAlias) return;
+  const { bounceHeld } = prospectHistory(tables, new Map(tables.contacts.list().map(person => [person.id, person])), stamp.at);
+  for (const [index, { kept, aside, reviewed }] of before.entries()) keepHold(true, aside || bounceHeld(domains[index], reviewed), kept);
+}
+
 function change(tables: Tables, productId: string, input: typeof edit.Type, at: number) {
   const product = tables.products.get(productId);
   const { reviewer } = input;
@@ -68,8 +82,10 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
     input.op === "company" && input.status !== "prospect" || input.op === "followup" || input.op === "tester" ||
     input.op === "companies" && input.rows.every(row => row.status !== "prospect");
   requireThat(restricting || active(tables, productId), "Resolve the project hold before prospecting");
+  const agent = reviewer === agentAlias;
   if (input.op === "segment" || input.op === "decide") {
     const prior = tables.prospectSegments.find(input.id);
+    keepHold(agent, prior?.status === "disabled", input.op === "decide" && input.status === "disabled");
     const revision = (prior?.revision ?? 0) + 1;
     const briefHash = product.version;
     if (input.op === "segment") {
@@ -86,13 +102,8 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
     }
     return;
   }
-  if (input.op === "company") {
-    saveCompany(tables, productId, input, stamp);
-    return;
-  }
-  if (input.op === "companies") {
-    const domains = input.rows.map(row => saveCompany(tables, productId, row, stamp));
-    requireThat(new Set(domains).size === domains.length, "List each company once");
+  if (input.op === "company" || input.op === "companies") {
+    saveCompanies(tables, productId, input.op === "company" ? [input] : input.rows, stamp);
     return;
   }
   if (input.op === "tester") {
@@ -110,6 +121,7 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
   if (input.op === "followup") {
     const { contactId, owner, due, next, status } = input;
     tables.contacts.get(contactId);
+    keepHold(agent, tables.prospectFollowups.find(contactId)?.status === "open", status === "open");
     requireThat(status === "open" || tables.prospectFollowups.find(contactId)?.status === "open", "Open the next step before closing it");
     tables.prospectFollowups.put(contactId, { ...stamp, contactId, owner, due, next, status }, at, "reviewed next step");
     return;
@@ -119,6 +131,7 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
   requireThat(companyActive(tables, productId, domain), "Review the segment and employer hold first");
   if (input.op === "buyer") {
     const { contactId, authority, evidence } = input;
+    keepHold(agent, tables.prospectBuyers.find(contactId)?.authority === "blocker", authority === "blocker");
     const contact = tables.contacts.get(contactId);
     const employer = contact.apolloOrigin?.employerDomain ?? contact.csvOrigin?.employerDomain;
     requireThat(firmName(company.name) === firmName(contact.company) && company.segment === contact.segment &&

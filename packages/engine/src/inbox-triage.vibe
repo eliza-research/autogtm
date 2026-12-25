@@ -3,6 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { stopStays, threadHolds, threadKept, threadStop, threadWaits } from "../gen/engine.ts";
+  import { keepHold } from "./authority.vibe";
   import { block, sameRecipient, stopContact } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
@@ -10,7 +11,7 @@ module impl {
   import { prospectKeys } from "./prospect-wave.vibe";
   import { readReply } from "./reply-method.vibe";
   import { amount, id, personAlias, product, threadPriority, threadStatus, triageThread, type Tables, type TriageThread } from "./records.vibe";
-  import { contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadHeld, threadSender } from "./thread-sender.vibe";
+  import { contactOwners, ownSenders, senderErased, senderMarks, senderReachable, senderStopped, threadHeld, threadSender } from "./thread-sender.vibe";
 
   const opt = S.optionalKey;
   const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
@@ -101,12 +102,15 @@ module impl {
     return { effect, suggestedReply, playbookNotes, kept: { replyBucket: bucket, referralHint, oooResumeHint, heard: threadHolds(effect, heard) } };
   }
 
-  function save(w: Workspace, base: TriageThread, change: Change, reason: string) {
+  function save(w: Workspace, base: TriageThread, change: Change, reason: string, agent: boolean) {
     const at = w.now(), tables = w.tables(base.projectId);
     const { confirmStop, reviewer, ...fields } = change;
     const { stopFenceHint: _old, ...prior } = base;
     const row: TriageThread = { ...prior, ...fields, updatedAt: at };
     const sender = threadSender(row.platform, row.senderHandle), own = ownSenders(w);
+    const marks = new Set(senderMarks(sender));
+    keepHold(agent, threadHeld(base), threadHeld(row) && (base.status !== "closed_stop" || row.status === "closed_stop") &&
+      senderMarks(threadSender(base.platform, base.senderHandle)).every(mark => marks.has(mark)));
     requireThat(!confirmStop || !own(sender), "This is one of your own accounts. Nothing was stopped");
     requireThat(!senderErased(tables, sender), "This person was erased. Nothing was saved");
     requireThat(!confirmStop || reviewer && row.status === "closed_stop", "Confirm a stop with status closed_stop, confirmStop true and your reviewer alias");
@@ -131,7 +135,7 @@ module impl {
   const cleared = (value: string | null | undefined) => value === undefined ? undefined : value || null;
   const given = <T extends object>(fields: T) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Partial<T>;
 
-  function upsert(w: Workspace, input: Extract<Input, { op: "upsert" }>, reason = "inbox thread saved") {
+  function upsert(w: Workspace, input: Extract<Input, { op: "upsert" }>, reason = "inbox thread saved", agent = false) {
     const { op: _op, id: wanted, projectId, platform: channel, threadKey, suggestedReply, notes, status, priority, lastMessageAt, ...fields } = input;
     const rows = w.tables(projectId).triage;
     const same = threadKey.toLowerCase();
@@ -145,18 +149,18 @@ module impl {
     const chosen = reply.effect === "stop" ? "closed_stop" as const : status ?? (reply.effect === "none" && !existing ? "seen" as const : undefined);
     const saved = save(w, { ...base, platform: channel, threadKey }, given({ ...fields, ...reply.kept, ...(kept ? {} : { status: chosen, priority }),
       lastMessageAt: existing ? Math.max(existing.lastMessageAt, lastMessageAt ?? 0) : lastMessageAt,
-      suggestedReply: suggestedReply || base.suggestedReply || reply.suggestedReply || undefined, notes: notes || undefined }), reason);
+      suggestedReply: suggestedReply || base.suggestedReply || reply.suggestedReply || undefined, notes: notes || undefined }), reason, agent);
     return { op: "upsert" as const, ...still, projectId, created: !existing, deduped: !!matched, stopFenceHint: saved.item.stopFenceHint,
       playbookNotes: reply.playbookNotes, ...saved };
   }
 
-  function update(w: Workspace, { op: _op, id: key, projectId, suggestedReply, notes, ...fields }: Extract<Input, { op: "update" }>) {
+  function update(w: Workspace, { op: _op, id: key, projectId, suggestedReply, notes, ...fields }: Extract<Input, { op: "update" }>, agent: boolean) {
     const change = given({ ...fields, suggestedReply: cleared(suggestedReply), notes: cleared(notes) });
     requireThat(Object.keys(change).length, "Provide at least one field to update on the triage thread");
     const existing = projects(w, projectId).flatMap(project => w.tables(project).triage.find(key) ?? []).at(0);
     requireThat(existing, "No thread with this ID. List the inbox again");
     const reply = fields.snippet || fields.subject ? read(w, { ...existing, ...given(fields) }, threadHeld(existing)) : undefined;
-    const saved = save(w, existing, { ...change, ...reply?.kept, ...(reply?.effect === "stop" ? { status: "closed_stop" as const } : {}) }, "inbox thread updated");
+    const saved = save(w, existing, { ...change, ...reply?.kept, ...(reply?.effect === "stop" ? { status: "closed_stop" as const } : {}) }, "inbox thread updated", agent);
     return { op: "update" as const, ...still, projectId: existing.projectId, previousStatus: existing.status, status: saved.item.status,
       transitionedToStop: existing.status !== "closed_stop" && saved.item.status === "closed_stop", stopFenceHint: saved.item.stopFenceHint, ...saved };
   }
@@ -183,11 +187,11 @@ module impl {
     return { op: "seed-demo" as const, ...still, projectId: projectId ?? null, seededCount: items.length - before, count: items.length, summary: triageSummary(items), items };
   }
 
-  export function triageCommand(w: Workspace, value: unknown = {}) {
+  export function triageCommand(w: Workspace, value: unknown = {}, agent = false) {
     refuseSecrets(value);
     const input = parse(request, value);
-    if (input.op === "upsert") return w.store.transaction(() => upsert(w, input));
-    if (input.op === "update") return w.store.transaction(() => update(w, input));
+    if (input.op === "upsert") return w.store.transaction(() => upsert(w, input, undefined, agent));
+    if (input.op === "update") return w.store.transaction(() => update(w, input, agent));
     if (input.op === "seed-demo") return w.store.transaction(() => seed(w, input.projectId));
     const all = triageThreads(w, input.projectId);
     const shared = { ...still, projectId: input.projectId ?? null, summary: triageSummary(all) };

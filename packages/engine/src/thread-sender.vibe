@@ -37,6 +37,8 @@ module impl {
 
   const keys = ({ person }: Sender) => Object.entries(person).flatMap(([channel, value]) => senderKeys(channel, value));
 
+  export const senderMarks = (sender: Sender) => [...keys(sender), ...(sender.site ? [sender.site] : [])];
+
   export function ownSenders(w: Workspace) {
     const own = new Set(w.store.collection("workspace", "product", product).list()
       .flatMap(row => accountSenders(w, row.brief.id)).flatMap(({ channel, sender }) => keys(threadSender(channel, sender))));
@@ -48,4 +50,4 @@ module impl {
     return (sender: Sender) => [...linkedKeys(tables, sender.person)].flatMap(key => owners.get(key) ?? []).at(0);
   }
 }
-export { activityHeld, contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadHeld, threadSender } from impl;
+export { activityHeld, contactOwners, ownSenders, senderErased, senderMarks, senderReachable, senderStopped, threadHeld, threadSender } from impl;

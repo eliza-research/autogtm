@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { ScreenProps } from "./Console.tsx";
 import { DomainPanel } from "./DomainPanel.tsx";
 import { toInbox, toProject, toSetup } from "./route.ts";
-import { accountWords, channelName } from "./inbox.ts";
+import { accountWords, channelName } from "./inbox-items.ts";
 import { profileLink } from "./links.ts";
 import { WebLink } from "./LinkText.tsx";
 import { type Binding, useReturnFocus, when } from "./screen.ts";

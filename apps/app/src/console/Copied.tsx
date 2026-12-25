@@ -2,7 +2,7 @@
 import { Textarea } from "@autogtm/design-system";
 import { type ReactNode, useState } from "react";
 import type { ScreenProps } from "./Console.tsx";
-import { accountWords, type ActivityItem, activityWords, reach, statusWords, type ThreadItem } from "./inbox.ts";
+import { accountWords, type ActivityItem, activityWords, reach, statusWords, type ThreadItem } from "./inbox-items.ts";
 import { firstLink, profileLink, webLink, withoutLink } from "./links.ts";
 import { LinkText, WebLink } from "./LinkText.tsx";
 import { toInbox, toSetup } from "./route.ts";

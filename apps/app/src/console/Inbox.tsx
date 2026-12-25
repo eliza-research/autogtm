@@ -4,7 +4,7 @@ import { approvalReady, nextItem } from "../../gen/app.ts";
 import type { ScreenProps } from "./Console.tsx";
 import { ActivityActions, ActivityPane, Facts, stopNote, StopPane, ThreadActions, ThreadPane } from "./Copied.tsx";
 import { Filter, Freshness } from "./Filter.tsx";
-import { allFilters, type CommentItem, type DraftItem, filtered, type InboxItem, inboxItems, inOrder, type ReceiptItem, type ReplyItem } from "./inbox.ts";
+import { allFilters, type CommentItem, type DraftItem, filtered, type InboxItem, inboxItems, inOrder, type ReceiptItem, type ReplyItem } from "./inbox-items.ts";
 import { LinkText, WebLink } from "./LinkText.tsx";
 import { webLink } from "./links.ts";
 import { NextStep } from "./NextStep.tsx";

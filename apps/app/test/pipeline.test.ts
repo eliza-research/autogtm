@@ -8,7 +8,7 @@ import { defaultEngineMainPath, sharedNodeCompileCacheDir, startConsoleBridgeSer
 import { createEngine } from "../server/engine-runner.ts";
 import { type Audit, forgetReports } from "../server/pipeline-setup.ts";
 import { createApi } from "../src/console/api.ts";
-import { inboxItems, waitingReplies } from "../src/console/inbox.ts";
+import { inboxItems, waitingReplies } from "../src/console/inbox-items.ts";
 import { linked, profileLink, webLink, withoutLink } from "../src/console/links.ts";
 import { readPost } from "../src/console/post.ts";
 import { readRoute, toInbox } from "../src/console/route.ts";

@@ -1,6 +1,6 @@
 // spec/app/index.md, "Copied threads wait beside replies"
 import { otherSide } from "../gen/app.ts";
-import { movedKey } from "../src/console/inbox.ts";
+import { movedKey } from "../src/console/inbox-items.ts";
 import { copiedInbox, type CopiedInbox, threadResult, type ThreadChange } from "../src/console/view.ts";
 import { Schema as S } from "effect";
 import { EngineFailure } from "./engine-runner.ts";

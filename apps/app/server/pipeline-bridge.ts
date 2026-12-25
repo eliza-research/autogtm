@@ -2,7 +2,7 @@
 // spec/app/index.md, "Story: Approve messages and answer replies"
 import { Schema as S } from "effect";
 import { approvalReady, clickOutcome } from "../gen/app.ts";
-import { waitingReplies } from "../src/console/inbox.ts";
+import { waitingReplies } from "../src/console/inbox-items.ts";
 import { draftDecision, pipelineChange, pipelineView, threadChange, type DraftDecision, type PipelineList, type ProjectRow } from "../src/console/view.ts";
 import { type Engine, EngineFailure } from "./engine-runner.ts";
 import { ID_PATTERN, isRecord, readWorkspaceMeta, str } from "./ledger-reader.ts";

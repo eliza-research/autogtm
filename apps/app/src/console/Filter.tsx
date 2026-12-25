@@ -1,5 +1,5 @@
 // spec/app/index.md, "Copied threads wait beside replies"
-import { accountWords, channelName, type Filters, type InboxItem, statusWords } from "./inbox.ts";
+import { accountWords, channelName, type Filters, type InboxItem, statusWords } from "./inbox-items.ts";
 import { when } from "./screen.ts";
 import { Dot, quiet, SearchBox } from "./ui.tsx";
 import { accountTypes, type CopiedInbox, type ProjectRow } from "./view.ts";

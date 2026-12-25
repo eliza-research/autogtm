@@ -2,7 +2,7 @@
 import type { Api, NewAccount, NewProject } from "./api.ts";
 import { firstCheck } from "../../gen/app.ts";
 import { readRoute, type Route, toInbox } from "./route.ts";
-import { threadWords } from "./inbox.ts";
+import { threadWords } from "./inbox-items.ts";
 import type { ProspectSocialInput, ProspectSocialItem } from "./types.ts";
 import type {
   AccountRow, Comment, Connection, CopiedInbox, Desk, DomainRow, DraftDecision, Hold, PipelineChange, PipelineList, PipelineView, Preview, SyncStatus,

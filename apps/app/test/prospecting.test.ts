@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { defaultEngineMainPath, sharedNodeCompileCacheDir } from "../server/console-bridge.ts";
+import { createEngine } from "../server/engine-runner.ts";
 import { createApi } from "../src/console/api.ts";
 
 const story = 'spec/engine/index.md, "Story: Run a local prospecting pipeline"';
@@ -80,7 +81,7 @@ it("reviews a segment, holds a company and assigns a next step in the standalone
     expect(await page.getByText("Saved for office · 2027-06-25 · Review notes").isVisible()).toBe(true);
     expect(await inbox.getByText("Scheduled", { exact: true }).isVisible()).toBe(true);
     const screen = (name: string) => page.getByRole("region", { name, exact: true });
-    expect(await screen("Today").getByText("2 waiting for you").isVisible()).toBe(true);
+    expect(await screen("Today").getByText("3 waiting for you").isVisible()).toBe(true);
     await screen("Messages").getByRole("button", { name: "Edit message" }).click();
     await screen("Messages").getByLabel("Email text").fill("Hi Noor, could we show you one shift?");
     await screen("Messages").getByRole("button", { name: "Save as a new draft" }).click();
@@ -90,7 +91,22 @@ it("reviews a segment, holds a company and assigns a next step in the standalone
     await screen("Messages").getByRole("button", { name: "I sent it" }).click();
     await screen("Messages").getByRole("combobox", { name: "Show" }).selectOption("reply");
     await screen("Messages").getByRole("button", { name: "Mark answered" }).click();
+    const thread = page.getByRole("article", { name: "Copied thread" });
+    expect(await screen("Today").getByText("1 waiting for you").isVisible()).toBe(true);
+    await thread.getByRole("button", { name: "Waiting on them" }).click();
     expect(await screen("Today").getByText("Nothing waits for you").count()).toBe(2);
+    await thread.getByRole("button", { name: "Undo" }).click();
+    expect(await screen("Today").getByText("1 waiting for you").isVisible()).toBe(true);
+    await thread.getByRole("button", { name: "They asked to stop" }).click();
+    await thread.getByRole("button", { name: "Cancel" }).click();
+    await thread.getByRole("button", { name: "They asked to stop" }).click();
+    await thread.getByRole("button", { name: "Yes, stop for good" }).click();
+    await thread.getByRole("button", { name: "Undo" }).click();
+    expect(await thread.getByText("The thread moved back. The stop stays.").isVisible()).toBe(true);
+    expect(await screen("Today").getByText("Nothing waits for you").count()).toBe(2);
+    await screen("Messages").getByRole("combobox", { name: "Show" }).selectOption("activity");
+    await screen("Messages").getByRole("button", { name: "Move to needs reply" }).click();
+    expect(await screen("Messages").getByText("Moved to Replies.").isVisible()).toBe(true);
     await screen("Setup").getByRole("button", { name: "Check domain" }).click();
     expect(await screen("Setup").getByText("Reserved example name. It is never looked up.").isVisible()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -327,3 +343,76 @@ it("takes a project from a segment to approved, edited and skipped emails, and t
     }
   });
 }, 180_000);
+
+function documents(path: string, collection: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare("SELECT data FROM documents WHERE collection=?").all(collection).map(row => JSON.parse(String(row.data)) as Record<string, unknown>);
+  } finally {
+    db.close();
+  }
+}
+
+// spec/app/index.md, "Copied threads wait beside replies"
+// spec/app/index.md, "Activity shows copied mail and posts"
+it("takes a copied thread and a copied email from arrival to a draft answer and a stop, and the ledger agrees", async () => {
+  await withConsole(async (origin, path) => {
+    const engine = createEngine({ mainPath: defaultEngineMainPath(), env: { ...process.env, NODE_COMPILE_CACHE: sharedNodeCompileCacheDir() }, timeoutMs: 60_000 });
+    const copy = (command: string, input: object) => engine.write(["--db", path, command, product], input);
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(60_000);
+    try {
+      await copy("triage", { op: "upsert", platform: "linkedin", threadKey: "https://www.linkedin.com/messaging/thread/7", senderName: "Wren Hale", senderHandle: "wren-hale", subject: "Two depots",
+        snippet: "Do you support two depots?", status: "hot_update", priority: "urgent" });
+      await copy("activity", { op: "upsert", channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "inbound", status: "received", externalKey: "mail:7",
+        fromAddr: "pia@quay.example", toAddr: "desk@fieldnotes.example", subject: "Please stop", bodyPreview: "Please take us off your list.", permalink: "https://mail.quay.example/7" });
+      const api = createApi(origin);
+      await api.name("maya");
+      expect((await api.list()).projects[0]).toMatchObject({ toReply: 2 });
+
+      await page.goto(origin + "/#/inbox/" + product + "/reply");
+      await page.getByRole("link", { name: /^Wren Hale/u }).click();
+      const wren = page.getByRole("article", { name: "Wren Hale" });
+      await wren.getByText("Do you support two depots?").waitFor();
+      await wren.getByRole("textbox", { name: "Suggested reply" }).fill("Yes, each depot has its own view.");
+      await click(page, "Save draft", inboxStory, "threadList");
+      await said(page, "Reply saved as a draft.");
+      await click(page, "Waiting on them", inboxStory, "threadList");
+      await said(page, "Waiting on them.");
+
+      await page.getByRole("link", { name: "Activity", exact: true }).click();
+      const mail = page.getByRole("article", { name: "pia@quay.example" });
+      expect(await mail.getByRole("link", { name: "mail.quay.example/7" }).getAttribute("rel")).toBe("noopener noreferrer");
+      await click(page, "Move to needs reply", inboxStory, "threadList");
+      await said(page, "Moved to Replies.");
+      const pia = page.getByRole("article", { name: "pia", exact: true });
+      await pia.getByText("Please take us off your list.").waitFor();
+      const stop = 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"';
+      await click(page, "They asked to stop", stop, "threadStop");
+      await click(page, "Yes, stop for good", stop, "threadStop");
+      await page.getByRole("status").getByText("on the stop list", { exact: false }).waitFor();
+      await click(page, "Undo", inboxStory, "threadList");
+      await page.getByRole("status").getByText("The stop stays", { exact: false }).waitFor();
+      await pia.getByText("On the stop list. Do not write to them again.").waitFor();
+
+      const threads = documents(path, "gojiberry-inbox-triage");
+      expect(threads.find(row => row.senderName === "Wren Hale")).toMatchObject({ status: "waiting_on_them", suggestedReply: "Yes, each depot has its own view.", priority: "urgent" });
+      expect(threads.find(row => row.senderName === "pia")).toMatchObject({ projectId: product, threadKey: "activity:email:mail:7", senderHandle: "pia@quay.example", status: "needs_reply",
+        stop: { reviewer: "maya" } });
+      expect(documents(path, "gojiberry-live-activity")).toMatchObject([{ externalKey: "mail:7", status: "received" }]);
+      expect((await api.inbox(product)).threads.find(row => row.senderName === "pia")).toMatchObject({ suppressed: true });
+      await copy("contact", { id: "pia", name: "Pia", company: "Quay", profiles: { email: "pia@quay.example" }, role: "buyer", title: "Lead", segment: "fleet", timeZone: "UTC", minor: false,
+        basis: "business", permission: "Reviewed", sources: ["https://quay.example/team"], banned: false, fit: { audience: true, market: true, stage: true, size: true } });
+      expect((await api.view(product)).people.find(row => row.contactId === "pia")).toMatchObject({ stage: "Do not contact" });
+      expect((await api.list()).projects[0]).toMatchObject({ toReply: 1 });
+      expect(ledger(path).filter(row => row.contactId !== "sam")).toEqual([]);
+    } catch (cause) {
+      const alerts = await page.getByRole("alert").allTextContents();
+      throw alerts.length ? new Error(alerts.join("\n"), { cause }) : cause;
+    } finally {
+      engine.close();
+      await browser.close();
+    }
+  });
+}, 240_000);

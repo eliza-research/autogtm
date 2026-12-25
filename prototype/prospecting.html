@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oOo53+V/Rq+dvwXfLDxiYC50pcJnuAX0OXUoIS770U8='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-RS9HBe7Lo6Xkp8EWATirGPP9pLYhNEz0CA5Mr0961XQ='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-K+mLkb1ziCkZ1/GjAMRLhdy2O7XpfwHulwgA1lMmLhs='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-RS9HBe7Lo6Xkp8EWATirGPP9pLYhNEz0CA5Mr0961XQ='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -273,7 +273,7 @@ output { font-weight: 600 }
   <section id="today" class="panel" aria-label="Today" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">
     <h2>Today</h2>
     <article>
-      <div class="row between"><h3>Field Notes</h3><span id="waiting" class="pill warn">2 waiting for you</span></div>
+      <div class="row between"><h3>Field Notes</h3><span id="waiting" class="pill warn">3 waiting for you</span></div>
       <p>Read and approve the prepared email.</p>
       <div class="row"><a class="button" href="#messages" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">Open its inbox</a>
         <button type="button" id="pause" data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">Pause project</button></div>
@@ -389,7 +389,7 @@ output { font-weight: 600 }
   </div>
   <section id="messages" class="panel" aria-label="Messages">
     <div class="row between"><h2>Messages</h2>
-      <label class="row">Show <select id="list" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList"><option value="reply">Needs reply</option><option value="approve" selected>To approve</option><option value="click">Ready to click</option><option value="sent">Sent</option></select></label></div>
+      <label class="row">Show <select id="list" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList"><option value="reply">Replies</option><option value="approve" selected>To approve</option><option value="click">Ready to click</option><option value="sent">Sent</option><option value="activity">Activity</option></select></label></div>
     <article id="message" aria-label="Prepared email">
       <h3>Noor Ellis · Lakeside Freight</h3>
       <dl><div><dt>From</dt><dd>desk@fieldnotes.example</dd></div><div><dt>Subject</dt><dd id="subject">Inspection notes at Lakeside Freight</dd></div></dl>
@@ -417,6 +417,27 @@ output { font-weight: 600 }
       <p>Does this work offline?</p><p class="quiet">Suggested: Yes. Notes sync when the phone reconnects.</p>
       <div class="row"><button type="button" value="comment" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button><button type="button" value="stop" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button></div>
       <output class="quiet" id="answered"></output>
+    </article>
+    <article id="thread" aria-label="Copied thread">
+      <h3>Wren Hale · LinkedIn</h3><p class="quiet" id="threadstate">Hot</p>
+      <p>Do you support two depots?</p>
+      <label>Suggested reply<textarea rows="2" maxlength="4000" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList">Yes, each depot has its own view.</textarea></label>
+      <p class="quiet">Nothing is sent from here. Answer in the same conversation.</p>
+      <div class="row" id="threadmoves">
+        <button type="button" value="Waiting on them" class="primary" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList">Waiting on them</button>
+        <button type="button" value="Seen" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList">Mark seen</button>
+        <button type="button" value="Done" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList">Done</button>
+        <button type="button" value="ask" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="threadStop">They asked to stop</button></div>
+      <div class="row" id="threadstop" hidden><p>Stop writing to Wren Hale for good?</p>
+        <button type="button" value="Stopped" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="threadStop">Yes, stop for good</button>
+        <button type="button" value="cancel">Cancel</button></div>
+      <div class="row"><output class="quiet" id="threadsaid"></output><button type="button" id="undo" hidden data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList">Undo</button></div>
+    </article>
+    <article id="activity" aria-label="Copied activity" hidden>
+      <h3>pia@quay.example · Email</h3><p class="quiet">Received · Domain email · copied 5 minutes ago</p>
+      <p>Can we talk Thursday? <a href="https://quay.example/plans" target="_blank" rel="noopener noreferrer" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="linkOpens">quay.example/plans</a></p>
+      <div class="row"><button type="button" id="move" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList">Move to needs reply</button><output class="quiet" id="moved"></output></div>
+      <p class="quiet">X was last copied 9 hours ago.</p>
     </article>
     <p id="empty" class="quiet" hidden>Nothing here.</p>
     <article data-story='spec/engine/index.md, "Story: Publish social posts"' data-quint="publishable"><h3>Post ready for review</h3><p>Inspection notes that stay with the van.</p><p class="quiet">Not part of the post · Needs Legal Review: yes, pricing line</p></article>
@@ -510,11 +531,19 @@ byId("followup").addEventListener("submit", event => {
 const list = byId("list");
 let place = "approve";
 let waits = true;
+let thread = "Hot";
+let before = "";
+let stopped = false;
 function show() {
-  const count = Number(place === "approve") + Number(place === "click") + Number(waits);
+  const open = thread === "Hot" && !stopped;
+  const count = Number(place === "approve") + Number(place === "click") + Number(waits) + Number(open);
   byId("message").hidden = list.value !== place;
   byId("answer").hidden = list.value !== "reply" || !waits;
-  byId("empty").hidden = !byId("message").hidden || !byId("answer").hidden;
+  byId("thread").hidden = list.value !== "reply";
+  byId("activity").hidden = list.value !== "activity";
+  byId("threadstate").textContent = stopped ? "Stopped. Do not write to them again." : thread;
+  byId("threadmoves").hidden = stopped;
+  byId("empty").hidden = ["message", "answer", "thread", "activity"].some(id => !byId(id).hidden);
   byId("waiting").textContent = count ? count + " waiting for you" : "Nothing waits for you";
   byId("waiting").className = count ? "pill warn" : "pill muted";
   for (const row of byId("message").querySelectorAll("[data-list]")) row.hidden = row.dataset.list !== place;
@@ -552,6 +581,28 @@ byId("answer").addEventListener("click", event => {
   if (!act) return;
   byId("answered").textContent = act === "stop" ? "This person is never contacted again." : act === "comment" ? "Reply approved. Post it by hand." : "Answered.";
   if (act === "answered") { waits = false; show(); }
+});
+byId("thread").addEventListener("click", event => {
+  const act = event.target.closest("button")?.value;
+  if (!act) return;
+  byId("threadstop").hidden = act !== "ask";
+  if (act === "ask" || act === "cancel") return;
+  before = thread;
+  thread = act;
+  stopped ||= act === "Stopped";
+  byId("threadsaid").textContent = stopped ? "Nobody writes to them again. Undo moves the thread back, but the stop stays." : act + ".";
+  byId("undo").hidden = false;
+  show();
+});
+byId("undo").addEventListener("click", () => {
+  thread = before;
+  byId("threadsaid").textContent = "The thread moved back." + (stopped ? " The stop stays." : "");
+  byId("undo").hidden = true;
+  show();
+});
+byId("move").addEventListener("click", () => {
+  byId("move").hidden = true;
+  byId("moved").textContent = "Moved to Replies.";
 });
 byId("pause").addEventListener("click", event => {
   const paused = event.currentTarget.textContent === "Pause project";

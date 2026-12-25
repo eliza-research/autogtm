@@ -1,5 +1,5 @@
 // spec/app/index.md, "Story: See what every project needs today"
-import type { Desk, PipelineList, PipelineView, ProjectRow } from "../../src/console/view.ts";
+import type { CopiedInbox, Desk, PipelineList, PipelineView, ProjectRow } from "../../src/console/view.ts";
 
 export const now = Date.parse("2027-03-10T15:00:00Z");
 const day = 86_400_000;
@@ -48,7 +48,8 @@ export function fieldNotes(): PipelineView {
     signals: [{ domain: "northfield.example", kind: "hiring", source: "https://northfield.example/careers", observedOn: "2027-03-01", evidence: "Two open depot roles", current: true }],
     followups: [],
     inbox: { unanswered: 1, uncertain: 1, review: 0, threads: [{ actionId: "mail-sam", accountId: "fleet-mail", contactId: "sam", channel: "email", type: "positive", at: now - 7200_000, next: "Offer two times" }],
-      receipts: [{ actionId: "mail-lost", accountId: "fleet-mail", channel: "email", phase: "Uncertain" }] },
+      receipts: [{ actionId: "mail-lost", accountId: "fleet-mail", channel: "email", phase: "Uncertain" }],
+      triage: { total: 6, known: 0, unknown: 2, stopsToConfirm: 1 } },
     nativeMail: { clear: true, uncertain: 0, uncredited: 0, gmail: [] }, instantly: [],
     social: { proposed: 0, reviewed: 0, skipped: 0, pending: 0, rehearsed: 0, recorded: 0, held: 0 },
     counts: { Found: 1, Enriched: 0, Warming: 1, Ready: 1, Emailed: 1, Replied: 1, Meeting: 0, Closed: 0, "Do not contact": 1 },
@@ -73,16 +74,44 @@ export function fieldNotes(): PipelineView {
 
 export function harborDesk(): PipelineView {
   return { ...fieldNotes(), productId: "harbor-desk", next: "Propose a segment with evidence, buying roles, pitch and ask.", segments: [], companies: [], people: [], buyers: [], wave: [], signals: [],
-    inbox: { unanswered: 0, uncertain: 0, review: 0, threads: [], receipts: [] }, drafts: [], messages: [], owners: [], results: [], testers: [],
+    inbox: { unanswered: 0, uncertain: 0, review: 0, threads: [], receipts: [], triage: { total: 0, known: 0, unknown: 0, stopsToConfirm: 0 } }, drafts: [], messages: [], owners: [], results: [], testers: [],
     learning: { testers: 0, left60s: 0, reasons: [] }, counts: {}, pass: { number: 1, remainingFirst: 0, opensAt: null } };
 }
+
+const thread = (id: string, platform: string, senderName: string, senderHandle: string, subject: string, extra: Partial<CopiedInbox["threads"][number]> = {}): CopiedInbox["threads"][number] => ({
+  id, platform, threadKey: platform + ":" + id, senderName, senderHandle, subject, snippet: subject, status: "needs_reply", priority: "normal", lastMessageAt: now - 3 * 3600_000,
+  suggestedReply: null, notes: null, contactId: null, suppressed: false, stopFenceHint: null, ...extra,
+});
+
+export const copied = (): CopiedInbox => ({
+  threads: [
+    thread("pull", "github", "Noa Finch", "@noa-finch", "Setup notes review", { priority: "urgent", lastMessageAt: now - 1800_000, threadKey: "https://github.com/fieldnotes/van-notes/pull/12",
+      snippet: "I left two questions here: https://github.com/fieldnotes/van-notes/commit/0123456789abcdef0123456789abcdef01234567.\nNot a page: javascript:alert(1)",
+      suggestedReply: "Thanks. I will answer both today.", notes: "Wants an offline mode\nURL: https://github.com/fieldnotes/van-notes/pull/12" }),
+    thread("hall", "linkedin", "Wren Hale", "wren-hale", "Two depots on one calendar", { status: "hot_update" }),
+    thread("off", "email", "Lee North", "lee@north-arcade.example", "Please take us off your list", { status: "closed_stop", stopFenceHint: { target: "lee@north-arcade.example" }, lastMessageAt: now - 5 * day }),
+    thread("later", "reddit", "Mika Frost", "@mika_frost", "Back in May", { status: "waiting_on_them" }),
+    thread("read", "discord", "Ola Berg", "ola", "Nice release", { status: "seen" }),
+    thread("over", "email", "Ivo Lund", "ivo@harbor.example", "All set, thank you", { status: "resolved" }),
+  ],
+  activity: [
+    { id: "ask", channel: "email", accountLabel: "Desk", accountType: "proton_mail", direction: "inbound", status: "received", externalKey: "m:7", fromAddr: "pia@quay.example", toAddr: "desk@fieldnotes.example",
+      subject: "Can we talk Thursday?", bodyPreview: "Can we talk Thursday?\nNotes: https://quay.example/plans/" + "long-".repeat(20) + "end", permalink: null, occurredAt: now - 600_000, syncedAt: now - 300_000, metrics: null },
+    { id: "post", channel: "x", accountLabel: "X @fieldnotes", accountType: "social", direction: "published", status: "published", externalKey: "x:1", fromAddr: "@fieldnotes", toAddr: null,
+      subject: null, bodyPreview: "Inspection notes that stay with the van.", permalink: "https://x.com/fieldnotes/status/1", occurredAt: now - day, syncedAt: now - 9 * 3600_000, metrics: { views: 4200, likes: 128 } },
+    { id: "out", channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound", status: "sent", externalKey: "m:3", fromAddr: "desk@fieldnotes.example", toAddr: "press@news.example",
+      subject: "Our depot numbers", bodyPreview: "Sharing the numbers from March.", permalink: null, occurredAt: now - 2 * day, syncedAt: now - 300_000, metrics: null },
+  ],
+  copies: [{ channel: "email", at: now - 300_000 }, { channel: "x", at: now - 9 * 3600_000 }],
+  stale: [{ channel: "x", latestSyncedAt: now - 9 * 3600_000 }, { channel: "discord", latestSyncedAt: null }],
+});
 
 const row = (id: string, name: string, view: PipelineView, extra: Partial<ProjectRow> = {}): ProjectRow => ({
   id, name, simulated: true, paused: false, next: view.next, counts: view.counts, toReply: 0, toApprove: 0, toClick: 0, nextAt: null, error: null, ...extra,
 });
 export const projects = (): PipelineList => ({
   simulated: true, operator: "maya", lockdown: null,
-  projects: [row("field-notes", "Field Notes", fieldNotes(), { toReply: 1, toApprove: 3, toClick: 2, nextAt: now + 5 * day }), row("harbor-desk", "Harbor Desk", harborDesk())],
+  projects: [row("field-notes", "Field Notes", fieldNotes(), { toReply: 4, toApprove: 3, toClick: 2, nextAt: now + 5 * day }), row("harbor-desk", "Harbor Desk", harborDesk())],
 });
 
 export const desk = (productId: string): Desk => ({

@@ -76,7 +76,7 @@ For private command inputs append `-` for stdin or supply an owner-only `@file`.
 
 Run `pnpm qa:offline packages/emulators/scenarios/qa-loop.json` for sixteen days of fictional outreach on one clock. Two companies and three people go from a reviewed segment to a first email, the 48-hour wait between colleagues, a STOP, the single follow-up after 14 days and an answer that holds the company. The [scenario](packages/emulators/scenarios/qa-loop.json) lists each step and its expected result.
 
-The console has four screens. **Today** ranks the projects by what needs a person. A project shows its segments, companies, people, warm-up, email, results and posts. **Inbox** holds replies to answer, messages to approve and messages to send by hand. **Setup** holds your name, projects, accounts and domains. Start it with `pnpm console --db "$DB"`.
+The console has four screens. **Today** ranks the projects by what needs a person. A project shows its segments, companies, people, warm-up, email, results and posts. **Inbox** holds replies and copied threads to answer, messages to approve, messages to send by hand and the copied mail and posts. **Setup** holds your name, projects, accounts and domains. A label beside the name says Live or Simulation. Start it with `pnpm console --db "$DB"`.
 
 The [practice skill](.agents/skills/autogtm-simulate/SKILL.md) covers rehearsals and the local agent server. A rehearsal outcome gives no permission to use a real account. Use [prospect-sync](#share-progress-through-a-private-project-repository) to share actual projects with a colleague. Domain checks can make public DNS queries.
 

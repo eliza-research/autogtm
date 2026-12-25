@@ -3,7 +3,7 @@ import { isSection } from "../../gen/app.ts";
 
 export const sections = [["segments", "Segments"], ["companies", "Companies"], ["people", "People"], ["warm-up", "Warm up"],
   ["email", "Email"], ["results", "Results"]] as const;
-export const inboxTabs = [["reply", "Needs reply"], ["approve", "To approve"], ["click", "Ready to click"], ["sent", "Sent"]] as const;
+export const inboxTabs = [["reply", "Replies"], ["approve", "To approve"], ["click", "Ready to click"], ["sent", "Sent"], ["activity", "Activity"]] as const;
 export type Section = typeof sections[number][0] | "posts";
 export type InboxTab = typeof inboxTabs[number][0];
 

@@ -2,7 +2,11 @@
 import { type KeyboardEvent, useState } from "react";
 import { approvalReady, nextItem } from "../../gen/app.ts";
 import type { ScreenProps } from "./Console.tsx";
-import { type CommentItem, type DraftItem, type InboxItem, inboxItems, type ReceiptItem, type ReplyItem } from "./inbox.ts";
+import { ActivityActions, ActivityPane, Facts, stopNote, StopPane, ThreadActions, ThreadPane } from "./Copied.tsx";
+import { Filter, Freshness } from "./Filter.tsx";
+import { allFilters, type CommentItem, type DraftItem, filtered, type InboxItem, inboxItems, inOrder, type ReceiptItem, type ReplyItem } from "./inbox.ts";
+import { LinkText, WebLink } from "./LinkText.tsx";
+import { webLink } from "./links.ts";
 import { NextStep } from "./NextStep.tsx";
 import { readPost } from "./post.ts";
 import { PostBody, Video } from "./Posts.tsx";
@@ -12,19 +16,12 @@ import { button, CopyButton, danger, Dot, Editor, Empty, Field, Hold, primary, q
 import type { DraftDecision } from "./view.ts";
 
 type InboxRoute = Extract<Route, { screen: "inbox" }>;
-type Pane = "" | "skip" | "edit" | "step" | "report";
+type Pane = "" | "skip" | "edit" | "step" | "report" | "stop";
+const panes: readonly Pane[] = ["skip", "edit", "step", "stop"];
 interface PaneProps extends ScreenProps { readonly pane: Pane; readonly setPane: (pane: Pane) => void; readonly after: () => void }
 
 const approve: Binding = { "data-story": 'spec/app/index.md, "Story: Approve messages and answer replies"', "data-quint": "approvalReady" };
 const outcome: Binding = { "data-story": 'spec/app/index.md, "Story: Approve messages and answer replies"', "data-quint": "clickOutcome" };
-
-function Facts({ rows }: { rows: readonly (readonly [string, string])[] }) {
-  return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-      {rows.map(([name, value]) => <div key={name} className="contents"><dt className="text-muted-foreground">{name}</dt><dd className="min-w-0 wrap-anywhere">{value}</dd></div>)}
-    </dl>
-  );
-}
 
 function ReplyPane({ store, state, item, pane, setPane, after }: PaneProps & { item: ReplyItem }) {
   const view = state.views[item.project];
@@ -38,7 +35,7 @@ function ReplyPane({ store, state, item, pane, setPane, after }: PaneProps & { i
       <div className="space-y-4">
         <Facts rows={[["From", item.title + (person?.company ? " · " + person.company : "")], ["Read in", account?.sender ?? message.accountId ?? "Unknown mailbox"],
           ["Received", when(message.at)], ["Looks like", message.type]]} />
-        {message.text ? <p className="whitespace-pre-wrap wrap-anywhere">{message.text}</p>
+        {message.text ? <LinkText text={message.text} />
           : <p className="text-muted-foreground">The text is not kept here. Read it in the mailbox above.</p>}
         <p><span className={quiet}>Suggested: </span>{message.next}</p>
         {sent ? <details><summary className="cursor-pointer text-xs font-medium">What they answered</summary>
@@ -57,13 +54,14 @@ function ReplyPane({ store, state, item, pane, setPane, after }: PaneProps & { i
 
 function CommentPane({ item }: { item: CommentItem }) {
   const { comment } = item;
+  const link = webLink(comment.threadUrl);
   return (
     <div className="space-y-4">
-      <Facts rows={[["On", comment.platform], ["Kind", comment.eventKind.replaceAll("_", " ")], ["Seen", when(comment.observedAt)]]} />
-      <p className="whitespace-pre-wrap wrap-anywhere">{comment.redactedSnippet}</p>
+      <Facts rows={[["On", item.channel], ["Kind", comment.eventKind.replaceAll("_", " ")], ["Seen", when(comment.observedAt)]]} />
+      <LinkText text={comment.redactedSnippet} />
       {comment.draftReply ? <div className="rounded-md bg-background p-3"><p className={quiet}>Suggested reply</p><p className="whitespace-pre-wrap wrap-anywhere">{comment.draftReply}</p></div>
         : <p className="text-muted-foreground">No reply is suggested.</p>}
-      {comment.threadUrl ? <a className="underline wrap-anywhere" href={comment.threadUrl} target="_blank" rel="noreferrer">Open the thread</a> : null}
+      {link ? <WebLink href={link} text="Open the thread" /> : null}
     </div>
   );
 }
@@ -158,14 +156,16 @@ function Actions({ store, state, item, pane, after, held, opener }: Omit<PanePro
     return item.message.contactId ? <button type="button" className={primary} {...opener("step")}
       data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Mark answered</button> : null;
   }
+  if (item.kind === "thread") return <ThreadActions store={store} state={state} item={item} after={after} stop={opener("stop")} />;
+  if (item.kind === "activity") return <ActivityActions store={store} state={state} item={item} />;
   if (item.kind === "comment") {
     const { comment } = item;
-    const answer = (action: "approve" | "dismiss" | "stop") => void store.answerComment(item.project, comment, action).then(done => { if (done) after(); });
+    const answer = (action: "approve" | "dismiss") => void store.answerComment(item.project, comment, action).then(done => { if (done) after(); });
     return nameLink ?? <>
       {comment.draftFingerprint && comment.draftReply && !held ? <button type="button" className={primary} onClick={() => answer("approve")}
         data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button> : null}
       <button type="button" className={button} onClick={() => answer("dismiss")}>No reply needed</button>
-      <button type="button" className={danger} onClick={() => answer("stop")}
+      <button type="button" className={danger} {...opener("stop")}
         data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button>
     </>;
   }
@@ -201,72 +201,108 @@ function Actions({ store, state, item, pane, after, held, opener }: Omit<PanePro
   </>;
 }
 
-function Detail({ store, state, item, after, back }: ScreenProps & { item: InboxItem; after: () => void; back: string }) {
+function Detail({ store, state, item, after, back, close }: ScreenProps & { item: InboxItem; after: () => void; back: string; close: () => void }) {
   const [pane, setPane] = useState<Pane>("");
   const focus = useReturnFocus();
   const { list } = state;
   const held = !!list?.lockdown || !!list?.projects.find(row => row.id === item.project)?.paused;
   const shared = { store, state, pane, setPane, after };
-  const opener = (key: string) => ({ ref: focus.opener(key), onClick: () => { focus.returnTo(key); setPane(key === "skip" || key === "edit" || key === "step" ? key : "report"); } });
+  const opener = (key: string) => ({ ref: focus.opener(key), onClick: () => { focus.returnTo(key); setPane(panes.find(name => name === key) ?? "report"); } });
+  const stop = () => {
+    const saved = item.kind === "thread" ? store.changeThread(item.project, { op: "stop", id: item.id }, "")
+      : item.kind === "comment" ? store.answerComment(item.project, item.comment, "stop") : Promise.resolve(false);
+    void saved.then(done => { if (done) after(); });
+  };
   return (
     <article aria-label={item.title} tabIndex={-1} ref={focusOnMount} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 lg:px-8">
         <a className={button + " lg:hidden"} href={back}>Back</a>
-        <div className="min-w-0"><h2 className="truncate font-semibold">{item.title}</h2><p className={quiet + " truncate"}>{item.channel} · <a className="underline" href={toProject(item.project)}>{list?.projects.find(row => row.id === item.project)?.name}</a></p></div>
+        <div className="mr-auto min-w-0"><h2 className="truncate font-semibold">{item.title}</h2><p className={quiet + " truncate"}>{item.channel} · <a className="underline" href={toProject(item.project)}>{list?.projects.find(row => row.id === item.project)?.name}</a></p></div>
+        <button type="button" className={button + " hidden min-w-9 lg:inline-flex"} aria-label="Close message" title="Close (Esc)" onClick={close}>×</button>
       </header>
       <div className="min-h-0 flex-1 px-4 py-4 lg:overflow-y-auto lg:px-8">
         <div className="max-w-3xl">
           {item.kind === "reply" ? <ReplyPane {...shared} item={item} /> : item.kind === "comment" ? <CommentPane item={item} />
+            : item.kind === "thread" ? <ThreadPane store={store} state={state} item={item} /> : item.kind === "activity" ? <ActivityPane item={item} />
             : item.kind === "draft" ? <DraftPane {...shared} item={item} />
               : <><Hold reason={item.line} />{pane === "report" ? <Report {...shared} item={item} /> : null}</>}
+          {pane === "stop" ? <StopPane who={item.title} busy={!!state.busy} note={item.kind === "comment" ? "They go on the stop list, and the comment is closed without a reply." : stopNote} onStop={stop} onClose={() => setPane("")} /> : null}
         </div>
       </div>
       <div className="sticky bottom-0 flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 empty:hidden lg:px-8">
         <Actions {...shared} item={item} held={held} opener={opener} />
         {held && item.kind === "draft" && item.draft.state !== "sent" ? <span className="text-xs text-warn">{list?.lockdown ? "Everything is stopped." : "This project is paused."}</span> : null}
         {item.kind === "draft" && item.draft.state === "to-approve" ? <span className={quiet + " ml-auto hidden lg:inline"}>j and k move · a approves · s skips</span> : null}
+        {item.kind === "thread" && !pane ? <span className={quiet + " ml-auto hidden lg:inline"}>j and k move · e seen · w waiting</span> : null}
       </div>
     </article>
   );
 }
 
+const place = (item: InboxItem) => item.kind !== "thread" || item.place === "reply";
+const bad = (item: InboxItem) => item.kind === "receipt" || item.line.startsWith("Check whether") || item.kind === "thread" && item.place === "reply" && item.thread.status === "closed_stop";
+const tone = (item: InboxItem) => bad(item) ? "bad"
+  : item.kind === "draft" && item.draft.state === "held" || item.kind === "thread" && place(item) && item.thread.priority === "urgent" ? "warn"
+    : item.kind === "activity" || item.kind === "draft" && item.draft.state === "sent" || !place(item) ? "quiet" : "ok";
+const page = 100;
+
 export function Inbox({ store, state, route }: ScreenProps & { route: InboxRoute }) {
-  const { list, views, desks, loading } = state;
+  const { list, views, desks, copied, loading } = state;
+  const [filters, setFilters] = useState(allFilters);
+  const [closed, setClosed] = useState("");
+  const [shown, setShown] = useState(page);
+  const focus = useReturnFocus();
+  const { tab } = route;
   const projects = (list?.projects ?? []).filter(row => !row.error && (!route.project || row.id === route.project));
-  const lists = new Map(inboxTabs.map(([id]) => [id, projects.flatMap(row => {
+  const lists = new Map(inboxTabs.map(([id]) => [id, inOrder(id, projects.flatMap(row => {
     const view = views[row.id];
-    return view ? inboxItems(id, view, desks[row.id]?.metaCua?.triageItems ?? []) : [];
-  })]));
-  const items = lists.get(route.tab) ?? [];
-  const index = Math.max(0, items.findIndex(row => row.id === route.item));
-  const selected = items.at(index);
+    return view ? inboxItems(id, view, desks[row.id]?.metaCua?.triageItems ?? [], copied[row.id]) : [];
+  }))]));
+  const all = lists.get(tab) ?? [];
+  const items = filtered(tab, all, filters);
+  const index = Math.max(0, items.findIndex(row => row.id === (route.item || closed)));
+  const wide = !!closed && !route.item;
+  const selected = wide ? undefined : (route.item ? all.find(row => row.id === route.item) : undefined) ?? items.at(index);
   const show = (position: number) => {
     const item = items[position];
-    if (item) store.go(toInbox(route.project, route.tab, item.id));
+    if (item) store.go(toInbox(route.project, tab, item.id));
   };
   const after = () => {
     const rest = items.filter(item => item !== selected);
-    store.go(toInbox(route.project, route.tab, rest[nextItem(index, rest.length)]?.id));
+    store.go(toInbox(route.project, tab, rest[nextItem(index, rest.length)]?.id));
+  };
+  const back = toInbox(route.project, tab);
+  const close = () => {
+    if (!selected) return;
+    focus.returnTo(selected.id);
+    setClosed(selected.id);
+    store.go(back);
   };
   const keys = (event: KeyboardEvent<HTMLElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.nativeEvent.isComposing) return;
-    if (event.target instanceof HTMLElement && event.target.matches("input, textarea, select")) return;
+    const { target } = event;
+    if (!(target instanceof HTMLElement) || target.matches("input, textarea, select") || event.key === "Escape" && target.closest("form")) return;
+    const label = ({ a: "Approve", s: "Skip", e: "Mark seen", w: "Waiting on them" } as Partial<Record<string, string>>)[event.key];
     if (event.key === "j") show(Math.min(index + 1, items.length - 1));
     else if (event.key === "k") show(Math.max(index - 1, 0));
-    else if (event.key === "a" || event.key === "s") {
-      const label = event.key === "a" ? "Approve" : "Skip";
-      event.currentTarget.querySelectorAll("button").forEach(node => { if (node.textContent === label) node.click(); });
-    } else return;
+    else if (event.key === "Escape") close();
+    else if (label) event.currentTarget.querySelectorAll("button").forEach(node => { if (node.textContent === label) node.click(); });
+    else return;
     event.preventDefault();
   };
-  const back = toInbox(route.project, route.tab);
+  const waits = (id: typeof tab) => id === "activity" ? 0 : lists.get(id)?.filter(place).length;
+  const only = projects.length === 1 ? projects[0] : undefined;
+  const practice = tab === "reply" && only?.simulated && copied[only.id]?.threads.length === 0;
+  const empty = all.length && tab !== "reply" ? "Nothing matches these filters"
+    : { reply: filters.show === "reply" && !filters.query && !filters.channel ? "No replies wait" : "Nothing matches these filters", approve: "Nothing to approve", click: "Nothing to send by hand",
+        sent: "Nothing is confirmed as sent yet", activity: "No mail or posts are copied yet" }[tab];
   return (
     <section aria-label="Inbox" className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row" onKeyDown={keys}>
-      <div className={"min-h-0 shrink-0 flex-col border-b border-border lg:flex lg:w-96 lg:border-r lg:border-b-0 " + (route.item && selected ? "hidden" : "flex")}>
+      <div className={"min-h-0 min-w-0 flex-col border-b border-border lg:flex lg:border-b-0 " + (wide ? "lg:flex-1 " : "shrink-0 lg:w-104 lg:border-r ") + (route.item && selected ? "hidden" : "flex")}>
         <div className="flex items-center justify-between gap-2 px-4 pt-3">
           <h1 className="text-lg font-semibold">Inbox</h1>
           <label className="text-xs"><span className="sr-only">Project</span>
-            <select value={route.project} className="min-h-9 max-w-44 rounded-md border border-input bg-card px-2 text-sm" onChange={event => store.go(toInbox(event.target.value, route.tab))}
+            <select value={route.project} className="min-h-9 max-w-44 rounded-md border border-input bg-card px-2 text-sm" onChange={event => store.go(toInbox(event.target.value, tab))}
               data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">
               <option value="">All projects</option>
               {list?.projects.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
@@ -275,31 +311,40 @@ export function Inbox({ store, state, route }: ScreenProps & { route: InboxRoute
         </div>
         <nav aria-label="Inbox lists" className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2">
           {inboxTabs.map(([id, label]) => (
-            <a key={id} href={toInbox(route.project, id)} aria-current={id === route.tab ? "page" : undefined}
-              className={"inline-flex min-h-10 shrink-0 items-center gap-1 border-b-2 px-2 text-xs " + (id === route.tab ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground")}
+            <a key={id} href={toInbox(route.project, id)} aria-current={id === tab ? "page" : undefined}
+              className={"inline-flex min-h-10 shrink-0 items-center gap-1 border-b-2 px-2 text-xs " + (id === tab ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground")}
               data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">
-              {label}{lists.get(id)?.length ? <span className="tabular-nums">{lists.get(id)?.length}</span> : null}</a>
+              {label}{waits(id) ? <span className="tabular-nums">{waits(id)}</span> : null}</a>
           ))}
         </nav>
+        {tab === "reply" || tab === "activity" ? <Filter tab={tab} items={all} filters={filters} onChange={next => { setFilters(next); setShown(page); if (route.item) store.go(back); }} /> : null}
+        {tab === "activity" ? <Freshness projects={projects} copied={copied} /> : null}
         <ul className="min-h-0 flex-1 divide-y divide-border lg:overflow-y-auto">
-          {items.map((item, position) => (
+          {items.slice(0, Math.max(shown, index + 1)).map((item, position) => (
             <li key={item.project + item.id}>
-              <a href={toInbox(route.project, route.tab, item.id)} aria-current={position === index ? "true" : undefined}
-                className={"block px-4 py-2.5 hover:bg-secondary " + (position === index ? "lg:bg-secondary" : "")}>
-                <span className="flex items-center gap-2"><Dot tone={item.kind === "receipt" || item.line.startsWith("Check whether") ? "bad" : item.kind === "draft" && item.draft.state === "held" ? "warn" : item.kind === "draft" && item.draft.state === "sent" ? "quiet" : "ok"} />
+              <a href={toInbox(route.project, tab, item.id)} aria-current={position === index && !wide ? "true" : undefined} ref={focus.opener(item.id)}
+                className={"block px-4 py-2.5 hover:bg-secondary " + (position === index && !wide ? "lg:bg-secondary" : "")}>
+                <span className="flex items-center gap-2"><Dot tone={tone(item)} />
                   <span className="truncate font-medium">{item.title}</span><span className={quiet + " ml-auto shrink-0"}>{item.channel}</span></span>
                 <span className={quiet + " mt-0.5 block truncate pl-4"}>{item.line}</span>
+                {item.kind === "thread" || item.kind === "activity" ? <span className={quiet + " mt-0.5 block truncate pl-4"}>{[item.note, when(item.at)].filter(Boolean).join(" · ")}</span> : null}
               </a>
             </li>
           ))}
+          {items.length > Math.max(shown, index + 1) ? <li className="px-4 py-3"><button type="button" className={button} onClick={() => setShown(shown + page)}>Show more</button></li> : null}
         </ul>
+        {wide && !items.length ? <Empty title={empty} /> : null}
       </div>
       {selected ? (
         <div className={"min-h-0 min-w-0 flex-1 lg:flex " + (route.item ? "flex" : "hidden")}>
-          <Detail key={selected.project + selected.id} store={store} state={state} item={selected} after={after} back={back} />
+          <Detail key={selected.project + selected.id} store={store} state={state} item={selected} after={after} back={back} close={close} />
         </div>
-      ) : loading && !projects.every(row => views[row.id]) ? <p role="status" className="flex-1 px-4 py-10 text-center text-muted-foreground">Reading messages</p>
-        : <div className="flex-1"><Empty title={{ reply: "No replies wait", approve: "Nothing to approve", click: "Nothing to send by hand", sent: "Nothing is confirmed as sent yet" }[route.tab]} /></div>}
+      ) : wide ? null : loading && !projects.every(row => views[row.id]) ? <p role="status" className="flex-1 px-4 py-10 text-center text-muted-foreground">Reading messages</p>
+        : <div className="flex-1"><Empty title={empty}>
+            {tab === "activity" && !all.length ? <p>Ask your agent to copy the mail and posts of this project. Nothing is sent.</p> : null}
+            {practice && only ? <button type="button" className={button} aria-disabled={!!state.busy} data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList"
+              onClick={() => void store.changeThread(only.id, { op: "practice" }, "Practice threads added.")}>Add practice threads</button> : null}
+          </Empty></div>}
     </section>
   );
 }

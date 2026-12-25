@@ -53,17 +53,17 @@ export function DomainPanel({ store, state, project }: ScreenProps & { project: 
   const focus = useReturnFocus();
   const rows = state.setups[project]?.domains;
   return (
-    <Panel title="Domains" note="Checks look up public DNS records for this project's own domains, only when you ask.">
+    <Panel title="Domains" note="Public DNS records of this project's own domains. A live ledger checks each one once when you open Setup.">
       {rows && !rows.length ? <Empty title="No domains yet"><p>Add a website or an email account first.</p></Empty> : null}
       <ul className="divide-y divide-border border-y border-border empty:hidden">
         {rows?.map(({ domain, checkable, note, report }) => (
           <li key={domain}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 lg:px-6">
               <div className="min-w-0 flex-1"><p className="font-medium wrap-anywhere">{domain}</p>
-                <p className="flex items-center gap-1.5 text-xs"><Dot tone={report ? words[report.state][1] : "quiet"} />{report ? words[report.state][0] + (report.grade ? " · " + report.grade : "") : note || "Not checked yet"}</p></div>
+                <p className="flex items-center gap-1.5 text-xs"><Dot tone={report ? words[report.state][1] : "quiet"} />{report ? words[report.state][0] + (report.grade ? " · " + report.grade : "") : note || (state.checking === domain ? "Checking now" : "Not checked yet")}</p></div>
               {report && report.state !== "unknown" && open !== domain ? <button type="button" className={button} ref={focus.opener(domain)} onClick={() => { focus.returnTo(domain); setOpen(domain); }}>Show records</button> : null}
               {checkable ? <button type="button" className={button} aria-disabled={!!state.busy} onClick={() => void store.checkDomain(project, domain)}
-                data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable">{state.busy === "domain:" + domain ? "Checking" : report ? "Check again" : "Check now"}</button> : null}
+                data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable">{state.busy === "domain:" + domain || state.checking === domain ? "Checking" : report ? "Check again" : "Check now"}</button> : null}
             </div>
             {report && open === domain ? <Records report={report} onClose={() => setOpen("")} /> : null}
           </li>

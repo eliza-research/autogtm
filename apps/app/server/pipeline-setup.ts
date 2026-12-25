@@ -2,7 +2,7 @@
 import { promises as dns } from "node:dns";
 import { Schema as S } from "effect";
 import { domainCheckable } from "../gen/app.ts";
-import type { AccountRow, DomainReport, DomainRow } from "../src/console/view.ts";
+import { type AccountRow, accountTypes, type DomainReport, type DomainRow } from "../src/console/view.ts";
 import { EngineFailure } from "./engine-runner.ts";
 import { isRecord, num, optStr, str } from "./ledger-reader.ts";
 import { operatorName, saveOperator } from "./operator.ts";
@@ -31,11 +31,12 @@ async function accounts(current: Scope, id: string): Promise<{ accounts: Account
   const states = new Map(rows(status.accounts).map(row => [str(row.id), str(row.status, "ready")]));
   const kept = rows(listed.accounts);
   const enrolled = rows(status.accountDetails);
-  const saved = (row: Body | undefined): Pick<AccountRow, "profile" | "owner" | "vaultItem" | "login"> => {
+  const saved = (row: Body | undefined): Pick<AccountRow, "profile" | "owner" | "vaultItem" | "login" | "accountType" | "label" | "notes"> => {
     const login = str(row?.login);
     return {
       profile: optStr(row?.profile), owner: optStr(row?.owner), vaultItem: optStr(row?.vaultItem),
       login: login === "ready" || login === "needs-login" || login === "warming" ? login : "unknown",
+      accountType: accountTypes.find(kind => kind === row?.accountType) ?? null, label: optStr(row?.label), notes: optStr(row?.notes),
     };
   };
   return {

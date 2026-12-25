@@ -4,16 +4,26 @@ import { useState } from "react";
 import type { ScreenProps } from "./Console.tsx";
 import { DomainPanel } from "./DomainPanel.tsx";
 import { toInbox, toProject, toSetup } from "./route.ts";
+import { accountWords, channelName } from "./inbox.ts";
+import { profileLink } from "./links.ts";
+import { WebLink } from "./LinkText.tsx";
 import { type Binding, useReturnFocus, when } from "./screen.ts";
 import { button, Choice, control, CopyButton, Dot, Editor, Empty, Field, Panel, primary, quiet, type Tone } from "./ui.tsx";
-import type { AccountRow } from "./view.ts";
+import { type AccountRow, type AccountType, accountTypes } from "./view.ts";
 
 const own: Binding = { "data-story": 'spec/app/index.md, "Story: Set up projects, accounts and domains"', "data-quint": "domainCheckable" };
 const named: Binding = { "data-story": 'spec/app/index.md, "Story: Approve messages and answer replies"', "data-quint": "approvalReady" };
 const logins: Record<AccountRow["login"], readonly [string, Tone]> = {
   ready: ["Signed in", "ok"], "needs-login": ["Sign in needed", "bad"], warming: ["Warming", "warn"], unknown: ["Sign-in not checked", "quiet"],
 };
-const channels = ["email", "linkedin", "x", "instagram", "facebook", "tiktok", "reddit", "whatsapp", "sms"] as const;
+const channels = ["email", "linkedin", "x", "instagram", "facebook", "tiktok", "reddit", "whatsapp", "sms", "discord", "telegram", "github"] as const;
+const guess = "guess";
+
+function kindOf(choice: string, channel: string, sender: string): AccountType | null {
+  if (choice !== guess) return accountTypes.find(kind => kind === choice) ?? null;
+  if (!/@.+\./u.test(sender) || channel !== "email") return "social";
+  return /@(?:gmail|googlemail)\.com$/iu.test(sender) ? "personal_gmail" : /@(?:proton\.me|protonmail\.com|pm\.me)$/iu.test(sender) ? "proton_mail" : "domain_email";
+}
 
 function Reviewer({ store, state }: ScreenProps) {
   const operator = state.list?.operator ?? "";
@@ -57,6 +67,11 @@ function AddProject({ store, state, open, onClose }: ScreenProps & { open: boole
   ) : null;
 }
 
+function Sender({ row }: { row: AccountRow }) {
+  const href = row.channel === "email" ? null : profileLink(row.channel, row.sender);
+  return href ? <WebLink href={href} text={row.label ?? row.sender} /> : row.label ?? row.sender;
+}
+
 function Accounts({ store, state, project }: ScreenProps & { project: string }) {
   const [editing, setEditing] = useState("");
   const focus = useReturnFocus();
@@ -67,18 +82,22 @@ function Accounts({ store, state, project }: ScreenProps & { project: string }) 
     <Editor binding={own} title={row ? "Edit " + row.sender : "Add an account"} submit="Save account" busy={state.busy === "account"} error={state.problem} onClose={close}
       note="Write the name of the password manager item, never the password." onSave={read => {
         const login = read("login");
+        const [channel, sender] = [read("channel"), read("sender")];
         void store.saveAccount(project, {
-          id: row?.id ?? read("id"), channel: read("channel"), sender: read("sender"), profile: read("profile") || null, owner: read("owner") || null,
+          id: row?.id ?? read("id"), channel, sender, accountType: kindOf(read("accountType"), channel, sender), label: read("label") || null, notes: read("notes") || null, profile: read("profile") || null, owner: read("owner") || null,
           vaultItem: read("vaultItem") || null, login: login === "ready" || login === "needs-login" || login === "warming" ? login : "unknown",
         }).then(done => { if (done) close(); });
       }}>
       {row ? null : <Field binding={own} first label="Short ID" name="id" placeholder="sales-mail" />}
-      <Choice binding={own} first={!!row} label="Channel" name="channel" value={row?.channel ?? "email"} options={[...new Set([row?.channel ?? "email", ...channels])].map(item => [item, item])} />
+      <Choice binding={own} first={!!row} label="Channel" name="channel" value={row?.channel ?? "email"} options={[...new Set([row?.channel ?? "email", ...channels])].map(item => [item, channelName(item)])} />
       <Field binding={own} label="Address or handle" name="sender" value={row?.sender} />
+      <Choice binding={own} label="Type of account" name="accountType" value={row?.accountType ?? guess} options={[[guess, "Choose from the address"], ...accountTypes.map(kind => [kind, accountWords[kind]] as const)]} />
+      <Field binding={own} label="Label" name="label" value={row?.label ?? ""} required={false} hint="Optional, for example Launch desk" />
       <Field binding={own} label="Browser profile" name="profile" value={row?.profile ?? ""} required={false} hint="One profile for each project" />
       <Field binding={own} label="Owner" name="owner" value={row?.owner ?? state.list?.operator ?? ""} required={false} list={state.views[project]?.owners} />
       <Field binding={own} label="Password manager item" name="vaultItem" value={row?.vaultItem ?? ""} required={false} hint="The item name only" />
       <Choice binding={own} label="Sign-in" name="login" value={row?.login ?? "needs-login"} options={(["ready", "needs-login", "warming", "unknown"] as const).map(item => [item, logins[item][0]])} />
+      <Field binding={own} label="Notes" name="notes" value={row?.notes ?? ""} required={false} wide hint="Optional. Never a password or code" />
     </Editor>
   );
   return (
@@ -91,10 +110,12 @@ function Accounts({ store, state, project }: ScreenProps & { project: string }) 
         data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="mayOwn">
         {rows?.map(row => editing === row.id ? <li key={row.id}>{editor(row)}</li> : (
           <li key={row.id} className="grid gap-x-6 gap-y-1 px-4 py-3 lg:grid-cols-12 lg:px-6">
-            <div className="min-w-0 lg:col-span-4"><p className="font-medium wrap-anywhere">{row.sender}</p><p className={quiet}>{row.channel} · {row.id}</p></div>
+            <div className="min-w-0 lg:col-span-4"><p className="font-medium wrap-anywhere"><Sender row={row} /></p>
+              <p className={quiet + " wrap-anywhere"}>{[row.label ? row.sender : "", channelName(row.channel), row.accountType ? accountWords[row.accountType] : "", row.id].filter(Boolean).join(" · ")}</p></div>
             <div className="min-w-0 text-xs lg:col-span-6">
               <p className="flex items-center gap-1.5"><Dot tone={logins[row.login][1]} />{logins[row.login][0]} · {row.status}{row.dailyCap ? " · up to " + String(row.dailyCap) + " a day · day " + String(row.warmupDay) : ""}</p>
               <p className="text-muted-foreground wrap-anywhere">{[row.profile ? "Profile " + row.profile : "No browser profile", row.owner ? "owner " + row.owner : "", row.vaultItem ? "password in " + row.vaultItem : ""].filter(Boolean).join(" · ")}</p>
+              {row.notes ? <p className="text-muted-foreground wrap-anywhere">{row.notes}</p> : null}
             </div>
             <div className="lg:col-span-2 lg:text-right"><button type="button" className={button} ref={focus.opener(row.id)} onClick={() => open(row.id)}>Edit</button></div>
           </li>

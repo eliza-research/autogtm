@@ -11,6 +11,9 @@ export const companyStates = ["prospect", "relationship", "excluded"] as const;
 export const signalKinds = ["hiring", "funding", "competitor", "inbound", "engagement", "event", "change", "referral", "visit"] as const;
 export const segmentDecisions = ["approved", "focused", "disabled"] as const;
 
+export const threadStatuses = ["needs_reply", "open", "waiting_on_them", "hot_update", "seen", "resolved", "closed_stop"] as const;
+export const accountTypes = ["personal_gmail", "proton_mail", "google_workspace", "domain_email", "social"] as const;
+
 const followup = S.Struct({ pitch: S.String, ask: S.String });
 const segment = S.Struct({
   id: S.String, name: S.String, problem: S.String, roles: list(S.String), pitch: S.String, ask: S.String, evidence: S.String,
@@ -63,7 +66,8 @@ export const pipelineView = S.Struct({
   productId: S.String, simulated: S.Boolean, asOf: S.Int, revision: S.NonEmptyString, observer: S.Boolean, enabled: S.Boolean,
   next: S.String, segments: list(segment), companies: list(company), people: list(person), buyers: list(buyer), wave: list(wave),
   signals: list(signal), followups: list(nextStep),
-  inbox: S.Struct({ unanswered: S.Int, uncertain: S.Int, review: S.Int, threads: list(thread), receipts: list(receipt) }),
+  inbox: S.Struct({ unanswered: S.Int, uncertain: S.Int, review: S.Int, threads: list(thread), receipts: list(receipt),
+    triage: S.Struct({ total: S.Int, known: S.Int, unknown: S.Int, stopsToConfirm: S.Int }) }),
   nativeMail: S.Struct({ clear: S.Boolean, uncertain: S.Int, uncredited: S.Int, gmail: list(gmail) }),
   instantly: list(mailbox),
   social: S.Struct({ proposed: S.Int, reviewed: S.Int, skipped: S.Int, pending: S.Int, rehearsed: S.Int, recorded: S.Int, held: S.Int }),
@@ -100,6 +104,7 @@ export const previewReply = S.Struct({
 const account = S.Struct({
   id: S.String, channel: S.String, sender: S.String, status: S.String, dailyCap: S.Int, warmupDay: S.Int,
   profile: reason, login: S.Literals(["ready", "needs-login", "warming", "unknown"]), owner: reason, vaultItem: reason,
+  accountType: S.NullOr(S.Literals(accountTypes)), label: reason, notes: reason,
 });
 export const accountList = S.Struct({ accounts: list(account) });
 
@@ -161,6 +166,40 @@ export const draftDecision = S.Union([
   S.Struct({ actionId: S.String, action: S.Literal("report"), answer: S.Literals(["sent", "not-sent", "not-sure"]), evidence: S.String }),
 ]);
 
+// spec/app/index.md, "Copied threads wait beside replies"
+const copiedThread = S.Struct({
+  id: S.String, platform: S.String, threadKey: S.String, senderName: S.String, senderHandle: S.String, subject: S.String, snippet: S.String,
+  status: S.Literals(threadStatuses), priority: S.Literals(["urgent", "high", "normal", "low"]), lastMessageAt: S.Int, suggestedReply: reason,
+  notes: reason, contactId: reason, suppressed: S.Boolean, stopFenceHint: S.NullOr(S.Struct({ target: S.String })),
+});
+const reached = S.optionalKey(S.Int);
+const activity = S.Struct({
+  id: S.String, channel: S.String, accountLabel: S.String, accountType: S.Literals(accountTypes), direction: S.Literals(["inbound", "outbound", "published"]),
+  status: S.Literals(["sent", "received", "published", "replied", "needs_reply", "draft"]), externalKey: S.String, fromAddr: S.String, toAddr: reason,
+  subject: reason, bodyPreview: S.String, permalink: reason, occurredAt: S.Int, syncedAt: S.Int,
+  metrics: S.NullOr(S.Struct({ views: reached, likes: reached, reposts: reached, replies: reached, bookmarks: reached })),
+});
+export const copiedInbox = S.Struct({
+  threads: list(copiedThread), activity: list(activity), copies: list(S.Struct({ channel: S.String, at: S.Int })),
+  stale: list(S.Struct({ channel: S.String, latestSyncedAt: time })),
+});
+export const threadChange = S.Union([
+  S.Struct({ op: S.Literal("status"), id: S.String, status: S.Literals(threadStatuses) }),
+  S.Struct({ op: S.Literal("draft"), id: S.String, text: S.String }),
+  S.Struct({ op: S.Literal("stop"), id: S.String }),
+  S.Struct({ op: S.Literal("move"), id: S.String }),
+  S.Struct({ op: S.Literal("practice") }),
+]);
+export const threadResult = S.Struct({
+  id: S.String, status: S.NullOr(S.Literals(threadStatuses)), before: S.NullOr(S.Literals(threadStatuses)), stopped: S.Boolean, next: S.String,
+});
+
+export type CopiedInbox = typeof copiedInbox.Type;
+export type CopiedThread = CopiedInbox["threads"][number];
+export type Activity = CopiedInbox["activity"][number];
+export type ThreadChange = typeof threadChange.Type;
+export type ThreadStatus = CopiedThread["status"];
+export type AccountType = typeof accountTypes[number];
 export type EngineView = typeof pipelineView.Type;
 export type PipelineView = typeof consoleView.Type;
 export type PipelineList = typeof pipelineList.Type;

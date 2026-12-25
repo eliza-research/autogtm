@@ -1,6 +1,6 @@
 // spec/app/index.md, "Story: Approve messages and answer replies"
-import type { DomainRow, PipelineView } from "../../src/console/view.ts";
-import { desk, email, fieldNotes, harborDesk, now, projects } from "./console-fixture.ts";
+import type { CopiedInbox, DomainRow, PipelineView } from "../../src/console/view.ts";
+import { copied, desk, email, fieldNotes, harborDesk, now, projects } from "./console-fixture.ts";
 
 type Body = Record<string, unknown>;
 export interface Call { readonly path: string; readonly body: Body }
@@ -12,8 +12,9 @@ export function consoleFetch() {
   const answers = new Map<string, () => Response | Promise<Response>>();
   let list = projects();
   const views: Record<string, PipelineView> = { "field-notes": fieldNotes(), "harbor-desk": harborDesk() };
-  let accounts: unknown[] = [{ id: "fleet-mail", channel: "email", sender: "desk@fieldnotes.example", status: "ready", dailyCap: 20, warmupDay: 10,
-    profile: "Field Notes", login: "ready", owner: "maya", vaultItem: "fieldnotes desk" }];
+  const inboxes: Record<string, CopiedInbox> = { "field-notes": copied(), "harbor-desk": { threads: [], activity: [], copies: [], stale: [] } };
+  let accounts: Body[] = [{ id: "fleet-mail", channel: "email", sender: "desk@fieldnotes.example", status: "ready", dailyCap: 20, warmupDay: 10,
+    profile: "Field Notes", login: "ready", owner: "maya", vaultItem: "fieldnotes desk", accountType: "domain_email", label: "Depot desk", notes: null }];
   let domains: DomainRow[] = [
     { domain: "fieldnotes.example", checkable: true, note: "", report: null },
     { domain: "gmail.com", checkable: false, note: "A free mailbox. Its provider manages the records.", report: null },
@@ -34,6 +35,26 @@ export function consoleFetch() {
       return save(id, { followups: [{ contactId, owner: String(body.owner), due: String(body.due), next: String(body.next), status: "open", at: now }] });
     }
     return save(id, {});
+  }
+  function thread(id: string, { op, id: key, status, text }: Body) {
+    const inbox = inboxes[id];
+    const row = inbox?.threads.find(item => item.id === key), entry = inbox?.activity.find(item => item.id === key);
+    if (!inbox) return json({ error: "Unknown project. Refresh Today." }, 404);
+    if (op === "move" && entry) {
+      const moved = { ...copied().threads[0], id: "moved", platform: entry.channel, threadKey: "activity:" + entry.channel + ":" + entry.externalKey, senderName: entry.fromAddr, senderHandle: entry.fromAddr,
+        subject: entry.subject ?? "", snippet: entry.bodyPreview, lastMessageAt: entry.occurredAt, suggestedReply: null, notes: null } as CopiedInbox["threads"][number];
+      inboxes[id] = { ...inbox, threads: [moved, ...inbox.threads] };
+      return json({ id: "moved", status: "needs_reply", before: null, stopped: false, next: "" });
+    }
+    if (op === "practice") {
+      inboxes[id] = copied();
+      return json({ id: "", status: null, before: null, stopped: false, next: "" });
+    }
+    if (!row) return json({ error: "No thread with this ID. List the inbox again" }, 400);
+    const next = op === "draft" ? { ...row, suggestedReply: String(text) || null }
+      : op === "stop" ? { ...row, status: "closed_stop" as const, suppressed: true, stopFenceHint: null } : { ...row, status: status as typeof row.status };
+    inboxes[id] = { ...inbox, threads: inbox.threads.map(item => item === row ? next : item) };
+    return json({ id: row.id, status: next.status, before: row.status, stopped: next.suppressed, next: "" });
   }
   function decide(id: string, { actionId, action, contactIds, answer }: Body) {
     const view = views[id];
@@ -74,12 +95,13 @@ export function consoleFetch() {
     if (!view) return json({ error: "Unknown project. Refresh Today." }, 404);
     if (!id) return "op" in body ? change(first, body) : json(view);
     if (id === "drafts") return decide(first, body);
+    if (id === "inbox") return "op" in body ? thread(first, body) : json(inboxes[first]);
     if (id === "preview") {
       return json({ preview: "c".repeat(64), held: [], emails: (body.contactIds as string[]).map(contactId => ({ contactId, name: "Rowan Day", to: "rowan@northfield.example",
         from: "desk@fieldnotes.example", subject: "Field Notes for Northfield Transit", body: email("Rowan", "You are hiring two depot leads.") })) });
     }
     if (id === "accounts") {
-      if ("id" in body) accounts = [...accounts, { ...body, status: "not enrolled", dailyCap: 0, warmupDay: 0 }];
+      if ("id" in body) accounts = [...accounts.filter(item => item.id !== body.id), { ...body, status: "not enrolled", dailyCap: 0, warmupDay: 0 }];
       return json({ accounts });
     }
     if (id === "domains") {
@@ -90,7 +112,7 @@ export function consoleFetch() {
     return json({ role: "sender", digest: "d".repeat(64), briefMatches: null, next: "Prepare a handoff when you want to share.", snapshot: null, handoff: null });
   };
   return {
-    calls, answers, views, projects: () => list,
+    calls, answers, views, inboxes, projects: () => list,
     setList: (next: Partial<typeof list>) => { list = { ...list, ...next }; },
     fetch: (input: string | URL | Request, init?: RequestInit) => {
       const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;

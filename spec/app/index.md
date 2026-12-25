@@ -89,6 +89,16 @@ Check lawOneReplyNeedsAPerson(replies of integer, approvals of integer, clicks o
   (replies is greater than 0 and approvals is at least 0 and clicks is at least 0) implies needsPerson(replies, approvals, clicks).
 ```
 
+### The console always says whether the ledger is live
+
+A label beside the name on every screen reads Live or Simulation, so nobody mistakes practice for real work.
+
+```rules
+Compute ledgerLabel(simulated of boolean) returning string using if (simulated) "Simulation" else "Live".
+
+Check lawPracticeIsNeverCalledLive(simulated of boolean) when (ledgerLabel(simulated) is "Live") implies not(simulated).
+```
+
 ## Story: Work one project from research to results
 
 > As an operator, I want to see one project's segments, companies, people, warm-up, email and results in order,
@@ -137,8 +147,8 @@ Check lawNobodyApprovesUnnamed(waits of boolean, held of boolean, same of boolea
 
 ### Each message sits in one list
 
-The inbox has four lists: Needs reply, To approve, Ready to click and Sent. A held message stays with the ones to approve
-and shows why it is held.
+The inbox has five lists: Replies, To approve, Ready to click, Sent and Activity. A held message stays with the ones to
+approve and shows why it is held.
 
 ```rules
 Compute inboxList(draft of string) returning string using
@@ -156,6 +166,54 @@ Check replyWaits(answered of boolean, repliedAt of integer, nextStepAt of intege
 
 Check lawANewReplyWaitsAgain(repliedAt of integer, nextStepAt of integer) when
   (repliedAt is greater than nextStepAt) implies replyWaits(false, repliedAt, nextStepAt).
+```
+
+### Copied threads wait beside replies
+
+Threads that an agent copies from email and social accounts sit in Replies with the answers to our own messages. Replies
+opens on what needs an answer. Its filters show what waits on the other person, what was seen, what is closed, one channel
+or a search. A thread marked STOP stays on top until a named person confirms it. A closed thread, and every thread
+from someone on the stop list, never waits.
+
+A person moves a thread by saying that they wait for an answer, that they saw it, that it is done or that it needs a reply,
+and can undo the last move. They can edit, save and copy the suggested reply. Nothing is sent from here.
+
+A stop asks twice. Undo moves the thread back and never lifts a recorded stop, and the screen says so. There is no separate
+board: each card on it was one of these messages, and the lists already are its columns.
+
+```rules
+Compute threadList(status of string, stopped of boolean, toConfirm of boolean, planned of boolean) returning string using
+  if (toConfirm) "reply"
+  else if (stopped or status is "resolved" or status is "closed_stop") "closed"
+  else if (status is "seen") "seen"
+  else if (status is "waiting_on_them" or planned) "waiting" else "reply".
+
+Check lawAStopToConfirmStaysInSight(status of string, stopped of boolean, planned of boolean) when
+  threadList(status, stopped, true, planned) is "reply".
+
+Check lawAStoppedSenderNeverWaits(status of string, planned of boolean) when threadList(status, true, false, planned) is "closed".
+```
+
+### Activity shows copied mail and posts
+
+Activity lists the newest copied mail and posts, received and sent, with the kind of account, the other side of
+the message and the numbers a post reached. It says which accounts have no fresh copy. An entry is a record and asks
+for nothing until a person moves it to Replies.
+
+```rules
+Compute otherSide(direction of string, sender of string, recipient of string) returning string using
+  if (direction is "inbound" or recipient is "") sender else recipient.
+
+Check lawAReceivedMessageNamesItsSender(sender of string, recipient of string) when otherSide("inbound", sender, recipient) is sender.
+```
+
+### A link opens only a web page
+
+Links in copied text are shortened and show the whole address on hover. Only an http or https address without
+a name or password in it opens. A draft that waits for approval is always shown exactly as written.
+
+```rules
+Check linkOpens(web of boolean, carriesLogin of boolean) when web and not(carriesLogin).
 ```
 
 ### The next message takes the place of a handled one
@@ -188,10 +246,15 @@ Compute clickOutcome(answer of string) returning string using
 ### A domain check covers only the project's own domains
 
 The project's website and the domains of its email accounts are its own. A shared mail host such as a free mailbox provider
-and a reserved example name are never looked up. A check runs only when a person asks for it.
+and a reserved example name are never looked up. On a live ledger the first visit to Setup checks each own domain
+once. After that, and always in a simulation, a check runs only when a person asks for it.
 
 ```rules
 Check domainCheckable(own of boolean, sharedHost of boolean, reserved of boolean) when own and not(sharedHost) and not(reserved).
+
+Check firstCheck(checkable of boolean, live of boolean, checked of boolean) when checkable and live and not(checked).
+
+Check lawASimulationLooksNothingUp(checkable of boolean, checked of boolean) when not(firstCheck(checkable, false, checked)).
 
 Check lawOnlyOwnDomains(sharedHost of boolean, reserved of boolean) when not(domainCheckable(false, sharedHost, reserved)).
 ```

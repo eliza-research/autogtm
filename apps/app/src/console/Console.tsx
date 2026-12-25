@@ -1,7 +1,7 @@
 // spec/app/index.md, "Story: See what every project needs today"
 import { Input } from "@autogtm/design-system";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
-import { waiting } from "../../gen/app.ts";
+import { ledgerLabel, waiting } from "../../gen/app.ts";
 import { Inbox } from "./Inbox.tsx";
 import { Project } from "./Project.tsx";
 import { type Route, toInbox, toProject, toSetup } from "./route.ts";
@@ -45,14 +45,23 @@ function ThemeButton() {
 
 const at = (route: Route, project: string) => "project" in route && route.project === project && route.screen === "project";
 
+function Mode({ simulated }: { simulated: boolean }) {
+  return (
+    <span className={"inline-flex w-fit items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium " + (simulated ? "border-border bg-secondary text-muted-foreground" : "border-ok bg-ok-wash text-ok")}
+      title={simulated ? "Practice data on this computer" : "Your real ledger on this computer"} data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="ledgerLabel">
+      <Dot tone={simulated ? "quiet" : "ok"} />{ledgerLabel(simulated)}</span>
+  );
+}
+
 function Rail({ store, state }: ScreenProps) {
   const { route, list, loading, updatedAt } = state;
   const projects = list?.projects ?? [];
   const total = projects.reduce((sum, row) => sum + waiting(row.toReply, row.toApprove, row.toClick), 0);
   return (
-    <div className="flex shrink-0 flex-col gap-3 border-b border-border bg-background px-3 py-2 lg:h-full lg:w-56 lg:border-r lg:border-b-0 lg:py-4">
+    <div className="sticky top-0 z-10 flex shrink-0 flex-col gap-3 border-b border-border bg-background px-3 py-2 lg:static lg:h-full lg:w-56 lg:border-r lg:border-b-0 lg:py-4">
       <div className="flex items-center gap-1 lg:flex-col lg:items-stretch">
-        <span className="mr-auto px-1 font-semibold lg:mr-0 lg:px-2.5 lg:pb-3">AutoGTM</span>
+        <div className="mr-auto flex flex-col gap-0.5 px-1 lg:mr-0 lg:flex-row lg:items-center lg:justify-between lg:px-2.5 lg:pb-3">
+          <span className="font-semibold">AutoGTM</span>{list ? <Mode simulated={list.simulated} /> : null}</div>
         <nav aria-label="Console" className="flex gap-1 lg:flex-col">
           <RailLink href="#/" current={route.screen === "today"}>Today</RailLink>
           <RailLink href={toInbox()} current={route.screen === "inbox"}>Inbox<Count value={total} /></RailLink>
@@ -130,12 +139,11 @@ export function HoldButton({ store, op, project }: { store: Store; op: Hold; pro
 function StatusStrip({ store, state }: ScreenProps) {
   const { list } = state;
   if (!list) return null;
-  const { lockdown, simulated } = list;
+  const { lockdown } = list;
   return (
     <section aria-label="Safety" className={"flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border px-4 py-2 text-xs lg:px-6 " +
       (lockdown ? "bg-destructive-wash" : "bg-background")}>
-      <span className="inline-flex items-center gap-1.5 font-medium"><Dot tone={simulated ? "quiet" : "ok"} />{simulated ? "Practice ledger" : "Real ledger"}</span>
-      <span className="order-1 w-full text-muted-foreground lg:order-none lg:w-auto">Nothing is sent from here. A person does the last click on every site.</span>
+      <span className="min-w-0 flex-1 text-muted-foreground lg:flex-none">Nothing is sent from here. A person does the last click on every site.</span>
       {lockdown ? <strong className="order-1 w-full text-destructive lg:order-none lg:w-auto">Everything is stopped by {lockdown.reviewer} since {when(lockdown.at)}.</strong> : null}
       {list.projects.length ? (
         <span className="ml-auto"><HoldButton key={lockdown ? "unlock" : "lockdown"} store={store} op={lockdown ? "unlock" : "lockdown"} /></span>
@@ -145,10 +153,14 @@ function StatusStrip({ store, state }: ScreenProps) {
 }
 
 function Notices({ store, state }: ScreenProps) {
-  const { problem, notice, list, loading } = state;
+  const { problem, notice, undo, list, loading } = state;
   return (
     <>
-      <div role="status" className={notice ? "border-b border-border bg-ok-wash px-4 py-2 text-ok lg:px-6" : "sr-only"}>{notice}</div>
+      <div role="status" className={notice ? "flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-ok-wash px-4 py-2 text-ok lg:px-6" : "sr-only"}>
+        <span className="min-w-0 wrap-anywhere">{notice}</span>
+        {notice && undo ? <button type="button" className={button} aria-disabled={!!state.busy} onClick={() => void store.undo()}
+          data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="threadList">Undo</button> : null}
+      </div>
       {problem ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-destructive-wash px-4 py-2 text-destructive lg:px-6">
           <span className="min-w-0 wrap-anywhere">{problem}</span>

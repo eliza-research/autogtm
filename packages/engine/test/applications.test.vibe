@@ -1007,7 +1007,7 @@ module t {
     expect(await job("x2", "Soylent", "Editor", { agency: "Agency X", url: shared + "x/jobs/2" })).toMatchObject({ added: false });
 
     for (const n of [71, 72]) await job("m" + n, "Aquent", "Animator", { agency: "Aquent", url: link(n) });
-    const mailed = await call({ op: "mail", messages: [{ from: "Aquent Careers <noreply@greenhouse.io>", subject: "Your application at Aquent for Animator",
+    const mailed = await call({ op: "mail", messages: [{ from: "Aquent Careers <noreply@lever.co>", subject: "Your application at Aquent for Animator",
       body: "Thank you for applying to Aquent as Animator." }] });
     expect(mailed).toMatchObject({ messages: [{ kind: "confirmation", matched: expect.stringMatching(/^elsewhere-/u), stage: "Confirmed" }] });
     expect(["m71", "m72"].map(id => [row(id).state.stage, row(id).state.possibleDuplicate])).toEqual([["Queued", true], ["Queued", true]]);

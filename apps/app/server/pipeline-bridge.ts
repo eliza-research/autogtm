@@ -3,10 +3,11 @@
 import { Schema as S } from "effect";
 import { approvalReady, clickOutcome } from "../gen/app.ts";
 import { waitingReplies } from "../src/console/inbox.ts";
-import { draftDecision, pipelineChange, pipelineView, type DraftDecision, type PipelineList, type ProjectRow } from "../src/console/view.ts";
+import { draftDecision, pipelineChange, pipelineView, threadChange, type DraftDecision, type PipelineList, type ProjectRow } from "../src/console/view.ts";
 import { type Engine, EngineFailure } from "./engine-runner.ts";
 import { ID_PATTERN, isRecord, readWorkspaceMeta, str } from "./ledger-reader.ts";
 import { openLedger, readRecord, record, withPosts } from "./pipeline-records.ts";
+import { changeThread, readCopied } from "./pipeline-inbox.ts";
 import { type Audit, setupRoute } from "./pipeline-setup.ts";
 import { createDrafts, previewEmails, rewriteDraft } from "./pipeline-email.ts";
 import { readOperator } from "./operator.ts";
@@ -64,7 +65,7 @@ async function projectRow(current: Scope, { id, name, paused }: Project): Promis
     const { counts, drafts, companies, pass, asOf, next } = view;
     const times = [pass.opensAt, ...companies.map(row => row.nextAt)].flatMap(at => at !== null && at > asOf ? [at] : []);
     return {
-      ...base, next, counts, toReply: waitingReplies(view).length, toApprove: drafts.filter(row => row.state === "to-approve").length,
+      ...base, next, counts, toReply: waitingReplies(view).length + view.inbox.triage.unknown + view.inbox.triage.stopsToConfirm, toApprove: drafts.filter(row => row.state === "to-approve").length,
       toClick: drafts.filter(row => row.state === "ready-to-click").length,
       nextAt: times.length ? Math.min(...times) : null, error: null,
     };
@@ -192,6 +193,8 @@ export function createPipeline(context: PipelineContext) {
       if (!current.projects.some(row => row.id === first)) return refuse(404, "Unknown project. Refresh Today.");
       if (!post) return ok(await readView(current, first));
     }
+    if (second === "inbox" && !post && current.projects.some(row => row.id === first)) return ok(await readCopied(current, first));
+    if (second === "domains" && post) return ok(await setupRoute(current, method, [first, second], body, () => reviewer(current)));
     return inOrder(async () => {
       const fresh = scope(context);
       if (first && first !== "operator" && !ID_PATTERN.test(first)) return refuse(400, "Unknown project.");
@@ -206,6 +209,9 @@ export function createPipeline(context: PipelineContext) {
       if (second === "preview") {
         const { contactIds } = parsed(S.Struct({ contactIds: S.Array(S.String) }), body, "Choose the people to preview.");
         return ok(await previewEmails(fresh, first, contactIds));
+      }
+      if (second === "inbox") {
+        return ok(await changeThread(fresh, first, parsed(threadChange, body, "Choose one change for this thread, then try again."), () => reviewer(fresh)));
       }
       if (second === "drafts") {
         if (body.action === "create") await createDrafts(fresh, first, body);

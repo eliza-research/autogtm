@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
-import { sharedNodeCompileCacheDir, startConsoleBridgeServer } from "../server/console-bridge.ts";
+import { defaultEngineMainPath, sharedNodeCompileCacheDir, startConsoleBridgeServer } from "../server/console-bridge.ts";
 import { createEngine } from "../server/engine-runner.ts";
 import { type Audit, forgetReports } from "../server/pipeline-setup.ts";
 import { createApi } from "../src/console/api.ts";
-import { waitingReplies } from "../src/console/inbox.ts";
+import { inboxItems, waitingReplies } from "../src/console/inbox.ts";
+import { linked, profileLink, webLink, withoutLink } from "../src/console/links.ts";
 import { readPost } from "../src/console/post.ts";
 import { readRoute, toInbox } from "../src/console/route.ts";
-import { fieldNotes } from "./support/console-fixture.ts";
+import { copied, fieldNotes } from "./support/console-fixture.ts";
 import { seedLedger } from "./support/ledger.ts";
 
 const product = "field-notes";
@@ -121,16 +122,51 @@ it("checks the project's own domain on a live ledger, tells a failed lookup from
 // spec/engine/index.md, "Keep account profiles without their secrets"
 it("saves which browser profile each account uses on a live ledger, and never a password", async () => {
   const { api } = await open({ simulated: false });
-  const x = { id: "x-main", channel: "x", sender: "fieldnotes", profile: "Field Notes desk", owner: "robin", vaultItem: "Field Notes X", login: "ready" as const };
+  const x = { id: "x-main", channel: "x", sender: "fieldnotes", profile: "Field Notes desk", owner: "robin", vaultItem: "Field Notes X", login: "ready" as const,
+    accountType: "social" as const, label: "Launch profile", notes: null };
   const enrolled = { status: "ready", dailyCap: 9, warmupDay: 20 };
   expect((await api.accounts(product)).accounts.map(row => [row.id, row.login, row.profile])).toEqual([["x-main", "unknown", null], ["mail", "unknown", null]]);
   expect((await api.saveAccount(product, x)).accounts.find(row => row.id === "x-main")).toEqual({ ...x, ...enrolled });
-  const linkedin = { ...x, id: "linkedin", channel: "linkedin", sender: "Field Notes page", vaultItem: null, owner: null, login: "needs-login" as const };
+  const linkedin = { ...x, id: "linkedin", channel: "linkedin", sender: "Field Notes page", vaultItem: null, owner: null, login: "needs-login" as const, label: null, notes: "Shared by two people" };
   expect((await api.saveAccount(product, linkedin)).accounts.find(row => row.id === "linkedin"))
     .toEqual({ ...linkedin, status: "not enrolled", dailyCap: 0, warmupDay: 0 });
   await expect(api.saveAccount(product, { ...x, vaultItem: "password: tide-table" })).rejects.toThrow("looks like a password");
   expect((await api.accounts(product)).accounts.find(row => row.id === "x-main")).toEqual({ ...x, ...enrolled });
 }, 90_000);
+
+// spec/app/index.md, "Copied threads wait beside replies"
+// spec/engine/index.md, "Keep copied threads and activity in one inbox"
+it("reads copied threads and posts from a live ledger, counts what waits, and never adds practice data to it", async () => {
+  const { api, dbPath, origin } = await open({ simulated: false });
+  const engine = createEngine({ mainPath: defaultEngineMainPath(), env: { ...process.env, NODE_COMPILE_CACHE: sharedNodeCompileCacheDir() }, timeoutMs: 60_000 });
+  onTestFinished(() => engine.close());
+  const copy = (command: string, input: object) => engine.write(["--live", "--db", dbPath, command, product], input);
+  const thread = { op: "upsert", platform: "x", threadKey: "dm:wren", senderName: "Wren Hale", senderHandle: "@wren_hale", subject: "Trial", snippet: "Can we see it?", suggestedReply: "Yes, today." };
+  await copy("triage", thread);
+  await copy("triage", { ...thread, platform: "email", threadKey: "mail:9", senderName: "Lee North", senderHandle: "lee@north-arcade.example", status: "closed_stop" });
+  await copy("triage", { ...thread, platform: "email", threadKey: "mail:own", senderName: "Desk", senderHandle: "desk@gmail.com", status: "seen" });
+  await copy("activity", { op: "upsert", channel: "email", accountLabel: "Desk", accountType: "personal_gmail", direction: "inbound", status: "received", externalKey: "m:1",
+    fromAddr: "pia@quay.example", toAddr: "desk@gmail.com", bodyPreview: "Can we talk Thursday?" });
+  expect((await api.list()).projects[0]).toMatchObject({ simulated: false, toReply: 2 });
+  const { threads, activity, stale, copies } = await api.inbox(product);
+  const id = (name: string) => threads.find(row => row.senderName === name)?.id ?? "";
+  expect(threads.find(row => row.senderName === "Lee North")).toMatchObject({ status: "closed_stop", suppressed: false, stopFenceHint: { target: "lee@north-arcade.example" } });
+  expect(copies.map(row => row.channel)).toEqual(["email"]);
+  expect(stale).toEqual([{ channel: "x", latestSyncedAt: null }]);
+  await expect(api.changeThread(product, { op: "stop", id: id("Lee North") })).rejects.toThrow("Add your name in Setup first");
+  await expect(api.changeThread(product, { op: "practice" })).rejects.toThrow("only in simulation");
+  await expect(api.changeThread(product, { op: "move", id: "gone" })).rejects.toThrow("no longer in the ledger");
+  await expect(api.changeThread(product, { op: "draft", id: id("Wren Hale"), text: "password: tide-table" })).rejects.toThrow();
+  await api.name("maya");
+  await expect(api.changeThread(product, { op: "stop", id: id("Desk") })).rejects.toThrow("your own accounts");
+  const moved = await api.changeThread(product, { op: "move", id: activity[0]?.id ?? "" });
+  expect(moved).toMatchObject({ status: "needs_reply", stopped: false });
+  expect(await api.changeThread(product, { op: "status", id: moved.id, status: "resolved" })).toMatchObject({ before: "needs_reply", status: "resolved" });
+  const post = (headers: Record<string, string>, body: object) => fetch(origin + "/api/pipeline/" + product + "/inbox", { method: "POST", headers, body: JSON.stringify(body) });
+  expect((await post({ "content-type": "application/json", origin: "https://elsewhere.example" }, { op: "status", id: moved.id, status: "seen" })).status).toBe(403);
+  expect((await post({ "content-type": "text/plain" }, { op: "status", id: moved.id, status: "seen" })).status).toBe(415);
+  expect((await post({ "content-type": "application/json" }, { op: "send", id: moved.id })).status).toBe(400);
+}, 180_000);
 
 // spec/engine/index.md, "Share progress without delegating dispatch"
 it("prepares a handoff another copy can read", async () => {
@@ -172,6 +208,35 @@ it("keeps a reply on the list until a next step is newer than it", () => {
   expect(waitingReplies({ ...view, followups: [step(message.at)] })).toHaveLength(0);
   expect(waitingReplies({ ...view, followups: [step()] })).toHaveLength(1);
   expect(waitingReplies({ ...view, messages: [], inbox: view.inbox })).toMatchObject([{ actionId: "mail-sam", text: "" }]);
+});
+
+// spec/app/index.md, "Copied threads wait beside replies"
+it("shows a known person's copied thread once, and a next step or a stop takes it off the list", () => {
+  const view = fieldNotes(), inbox = copied();
+  const [first] = inbox.threads;
+  if (!first) throw new Error("The fixture has no thread");
+  const known = { ...inbox, threads: [{ ...first, contactId: "sam" }] };
+  const message = { id: first.id, actionId: null, accountId: null, contactId: "sam", channel: "github", type: "neutral", at: first.lastMessageAt, text: first.snippet, answered: false, next: "Answer" };
+  const both = { ...view, messages: [...view.messages, message] };
+  const places = (next: typeof both) => inboxItems("reply", next, [], known).flatMap(row => row.kind === "thread" ? [row.place] : []);
+  expect(inboxItems("reply", both, [], known).filter(row => row.id === first.id)).toHaveLength(1);
+  expect(places(both)).toEqual(["reply"]);
+  expect(places({ ...both, followups: [{ contactId: "sam", owner: "office", due: "2027-03-11", next: "Send it", status: "open", at: first.lastMessageAt }] })).toEqual(["waiting"]);
+  expect(places({ ...both, people: view.people.map(row => row.contactId === "sam" ? { ...row, stage: "Do not contact" } : row) })).toEqual(["closed"]);
+});
+
+// spec/app/index.md, "A link opens only a web page"
+it("opens only web pages without a login in them and shortens what it shows", () => {
+  for (const bad of ["javascript:alert(1)", "data:text/html,hi", "file:///etc/hosts", "https://user:pass@x.com/1", "not a link", "", null]) expect(webLink(bad)).toBeNull();
+  const text = "See https://www.canal-hall.example/a (or https://github.com/canal/hall/issues/7). Then https://user:pass@x.com/1!";
+  expect(linked(text).filter(piece => piece.href).map(piece => [piece.text, piece.href])).toEqual([
+    ["canal-hall.example/a", "https://www.canal-hall.example/a"], ["github.com/canal/hall#7", "https://github.com/canal/hall/issues/7"],
+  ]);
+  expect(linked("https://canal-hall.example/" + "x".repeat(90))[0]?.text).toHaveLength(58);
+  expect(linked("Plain words.")).toEqual([{ at: 0, text: "Plain words." }]);
+  expect(withoutLink("Warm\nURL: https://canal-hall.example/a", "https://canal-hall.example/a")).toBe("Warm");
+  expect([profileLink("x", "@wren_hale"), profileLink("email", "lee@north-arcade.example"), profileLink("discord", "ola"), profileLink("x", "javascript:alert(1)")])
+    .toEqual(["https://x.com/wren_hale", "mailto:lee@north-arcade.example", null, null]);
 });
 
 it("splits a post from its first reply and its internal lines without losing any", () => {

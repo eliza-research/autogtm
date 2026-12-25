@@ -4,8 +4,8 @@ import {
   prospectSocialItem, prospectSocialQueue, type ProspectSocialInput, type ProspectSocialItem,
 } from "./types.ts";
 import {
-  accountList, type AccountRow, type Comment, connectionList, consoleView, type Desk, deskView, domainList, type DraftDecision, type Hold,
-  pipelineList, type PipelineChange, type PipelineView, previewReply, syncStatus,
+  accountList, type AccountRow, type Comment, connectionList, consoleView, copiedInbox, type Desk, deskView, domainList, type DraftDecision, type Hold,
+  pipelineList, type PipelineChange, type PipelineView, previewReply, syncStatus, type ThreadChange, threadResult,
 } from "./view.ts";
 
 const failure = S.Struct({ error: S.String });
@@ -18,7 +18,7 @@ export interface NewProject {
   readonly name: string; readonly url: string; readonly offer: string; readonly audience: string; readonly goal: string;
   readonly markets: readonly string[]; readonly gmail?: string; readonly postalAddress?: string;
 }
-export type NewAccount = Pick<AccountRow, "id" | "channel" | "sender" | "profile" | "login" | "owner" | "vaultItem">;
+export type NewAccount = Pick<AccountRow, "id" | "channel" | "sender" | "profile" | "login" | "owner" | "vaultItem" | "accountType" | "label" | "notes">;
 
 export function createApi(base = "") {
   async function call<T>(schema: S.Decoder<T>, path: string, body?: object): Promise<T> {
@@ -51,6 +51,8 @@ export function createApi(base = "") {
     draft: async (id: string, contactIds: readonly string[], preview: string) =>
       fresh(await call(view, project(id, "drafts"), { action: "create", contactIds, preview })),
     decide: async (id: string, decision: DraftDecision) => fresh(await call(view, project(id, "drafts"), decision)),
+    inbox: (id: string) => call(copiedInbox, project(id, "inbox")),
+    changeThread: (id: string, change: ThreadChange) => call(threadResult, project(id, "inbox"), change),
     hold: (op: Hold, reason: string, id?: string) => call(pipelineList, "/api/pipeline/hold", { op, reason, ...(id ? { project: id } : {}) }),
     name: (name: string) => call(S.Struct({ operator: S.String }), "/api/pipeline/operator", { name }),
     create: (offer: NewProject) => call(S.Struct({ ok: S.Literal(true) }), "/api/pipeline", offer),

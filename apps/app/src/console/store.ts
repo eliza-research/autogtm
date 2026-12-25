@@ -1,17 +1,22 @@
 // spec/app/index.md, "Story: See what every project needs today"
 import type { Api, NewAccount, NewProject } from "./api.ts";
-import { readRoute, type Route } from "./route.ts";
+import { firstCheck } from "../../gen/app.ts";
+import { readRoute, type Route, toInbox } from "./route.ts";
+import { threadWords } from "./inbox.ts";
 import type { ProspectSocialInput, ProspectSocialItem } from "./types.ts";
 import type {
-  AccountRow, Comment, Connection, Desk, DomainRow, DraftDecision, Hold, PipelineChange, PipelineList, PipelineView, Preview, SyncStatus,
+  AccountRow, Comment, Connection, CopiedInbox, Desk, DomainRow, DraftDecision, Hold, PipelineChange, PipelineList, PipelineView, Preview, SyncStatus,
+  ThreadChange, ThreadStatus,
 } from "./view.ts";
 
 export interface Setup { readonly accounts?: readonly AccountRow[]; readonly domains?: readonly DomainRow[]; readonly sync?: SyncStatus }
+export interface Undo { readonly project: string; readonly id: string; readonly status: ThreadStatus; readonly stopped: boolean }
 export interface ConsoleState {
   readonly route: Route;
   readonly list?: PipelineList;
   readonly views: Readonly<Partial<Record<string, PipelineView>>>;
   readonly desks: Readonly<Partial<Record<string, Desk>>>;
+  readonly copied: Readonly<Partial<Record<string, CopiedInbox>>>;
   readonly social: Readonly<Partial<Record<string, readonly ProspectSocialItem[]>>>;
   readonly setups: Readonly<Partial<Record<string, Setup>>>;
   readonly connections?: readonly Connection[];
@@ -20,6 +25,8 @@ export interface ConsoleState {
   readonly busy: string;
   readonly problem: string;
   readonly notice: string;
+  readonly undo?: Undo;
+  readonly checking: string;
   readonly updatedAt: number;
 }
 
@@ -32,7 +39,8 @@ const afterSave = "Saved. Refresh to see the update.";
 
 export function createStore(api: Api, page: Page) {
   let state: ConsoleState = {
-    route: readRoute(page.hash()), views: {}, desks: {}, social: {}, setups: {}, loading: true, busy: "", problem: "", notice: "", updatedAt: 0,
+    route: readRoute(page.hash()), views: {}, desks: {}, copied: {}, social: {}, setups: {}, loading: true, busy: "", problem: "", notice: "",
+    checking: "", updatedAt: 0,
   };
   const listeners = new Set<() => void>();
   const set = (next: Partial<ConsoleState>) => {
@@ -44,6 +52,7 @@ export function createStore(api: Api, page: Page) {
   const known = (id: string) => state.list?.projects.some(row => row.id === id);
 
   const loadDesk = async (id: string) => { const desk = await api.desk(id); set({ desks: { ...state.desks, [id]: desk } }); };
+  const loadCopied = async (id: string) => { const copied = await api.inbox(id); set({ copied: { ...state.copied, [id]: copied } }); };
   const loadSocial = async (id: string) => { const items = await api.social(id); set({ social: { ...state.social, [id]: items } }); };
   async function loadRoute(route: Route) {
     if (route.screen === "project" && known(route.project)) {
@@ -52,10 +61,10 @@ export function createStore(api: Api, page: Page) {
       if (route.section === "warm-up") await loadSocial(route.project);
     } else if (route.screen === "inbox") {
       const ids = route.project ? [route.project] : state.list?.projects.filter(row => !row.error).map(row => row.id) ?? [];
-      for (const id of ids) {
-        keep(await api.view(id));
-        await loadDesk(id).catch(() => undefined);
-      }
+      const problems: string[] = [];
+      const note = (error: unknown) => { problems.push(words(error)); };
+      for (const id of ids) await Promise.all([api.view(id).then(keep).catch(note), loadCopied(id).catch(note), loadDesk(id).catch(() => undefined)]);
+      if (problems[0]) throw new Error(problems[0]);
     } else if (route.screen === "setup") {
       const id = route.project || state.list?.projects[0]?.id;
       if (id && known(id)) {
@@ -65,6 +74,17 @@ export function createStore(api: Api, page: Page) {
       if (!state.connections) set({ connections: await api.connections() });
     }
   }
+  // spec/app/index.md, "A domain check covers only the project's own domains"
+  async function firstChecks({ screen }: Route, project: string) {
+    if (screen !== "setup" || state.checking) return;
+    const live = state.list?.projects.find(row => row.id === project)?.simulated === false;
+    for (const { domain, checkable, report } of state.setups[project]?.domains ?? []) {
+      if (!firstCheck(checkable, live, report !== null)) continue;
+      set({ checking: domain });
+      await api.checkDomain(project, domain).then(next => { setup(project, next); }, () => undefined);
+    }
+    set({ checking: "" });
+  }
   let turn = 0;
   async function load(withList: boolean) {
     turn += 1;
@@ -73,14 +93,17 @@ export function createStore(api: Api, page: Page) {
     try {
       if (withList || !state.list) set({ list: await api.list() });
       if (mine === turn) await loadRoute(state.route);
-      if (mine === turn) set({ loading: false, updatedAt: page.now() });
+      if (mine !== turn) return;
+      set({ loading: false, updatedAt: page.now() });
+      const { route } = state;
+      if (route.screen === "setup") void firstChecks(route, route.project || (state.list?.projects[0]?.id ?? ""));
     } catch (error) {
       if (mine === turn) set({ loading: false, problem: words(error) });
     }
   }
   async function work(key: string, run: () => Promise<string | undefined>) {
     if (state.busy) return false;
-    set({ busy: key, problem: "", notice: "" });
+    set({ busy: key, problem: "", notice: "", undo: undefined });
     let done: string | undefined;
     try {
       done = await run();
@@ -98,6 +121,22 @@ export function createStore(api: Api, page: Page) {
     return view ? message : afterSave;
   };
 
+  // spec/app/index.md, "Copied threads wait beside replies"
+  const changeThread = (id: string, change: ThreadChange, message: string) => work("thread", async () => {
+    const { id: thread, status, before, stopped, next } = await api.changeThread(id, change);
+    const moved = (change.op === "status" || change.op === "stop") && before !== null && before !== status;
+    if (moved) set({ undo: { project: id, id: thread, status: before, stopped } });
+    try {
+      await loadCopied(id);
+      keep(await api.view(id));
+    } catch {
+      return afterSave;
+    }
+    void refreshList();
+    if (change.op === "move") page.go(toInbox(id, "reply", thread));
+    return change.op === "stop" ? stopped ? threadWords.stopped : next : message;
+  });
+
   return {
     get: () => state,
     subscribe: (listener: () => void) => {
@@ -108,16 +147,26 @@ export function createStore(api: Api, page: Page) {
     navigate() {
       const route = readRoute(page.hash());
       const stays = samePlace(route, state.route) && state.updatedAt > 0;
-      set(stays ? { route } : { route, notice: "", problem: "", preview: undefined });
+      set(stays ? { route } : { route, notice: "", problem: "", preview: undefined, undo: undefined });
       return stays ? Promise.resolve() : load(false);
     },
     refresh: () => load(true),
-    dismiss: () => { set({ notice: "", problem: "" }); },
+    dismiss: () => { set({ notice: "", problem: "", undo: undefined }); },
     clearPreview: () => { set({ preview: undefined }); },
     change: (id: string, change: PipelineChange, message = "Saved.") => work("change", async () => {
       const revision = state.views[id]?.revision ?? "";
       return settle(await api.change(id, revision, change), message);
     }),
+    changeThread,
+    async undo() {
+      const { undo } = state;
+      if (!undo) return;
+      const done = await changeThread(undo.project, { op: "status", id: undo.id, status: undo.status }, undo.stopped ? threadWords.stays : threadWords.back);
+      if (done) {
+        set({ undo: undefined });
+        page.go(toInbox(undo.project, "reply", undo.id));
+      }
+    },
     preview: (id: string, contactIds: readonly string[]) => work("preview", async () => {
       set({ preview: { ...await api.preview(id, contactIds), project: id, contactIds } });
       return undefined;

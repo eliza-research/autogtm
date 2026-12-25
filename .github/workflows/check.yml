@@ -165,6 +165,8 @@ jobs:
           fi
           ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264'
           ffprobe -version
+      - name: Compile the engine once, so the suites that start it read the result instead of each compiling it
+        run: node --import vibelang/register --input-type=module -e 'await import("./packages/engine/src/main.vibe")'
       - name: Run typechecks and every suite except the engine's, which the simulation job runs without a network
         env:
           VITEST_MAX_WORKERS: "3"

@@ -77,6 +77,11 @@ module impl {
     })];
   }
 
+  export function earlierPeople(tables: Tables) {
+    return [...waves(tables).firms.flatMap(firm => firm.people), ...readable(tables, "gojiberry-enrichment", lead).rows]
+      .map(row => ({ name: row.name ?? "", profiles: routes(row) }));
+  }
+
   // spec/engine/index.md, "Compare versions of the copy after enough sends"
   export function earlierSends(tables: Tables) {
     const done = (status?: string | null) => ["sent", "completed_by_human", "replied", "stopped", "bounced"].includes(status ?? "");
@@ -125,4 +130,4 @@ module impl {
     };
   }
 }
-export { earlierCommand, earlierCounts, earlierRecords, earlierSends, earlierTouches } from impl;
+export { earlierCommand, earlierCounts, earlierPeople, earlierRecords, earlierSends, earlierTouches } from impl;

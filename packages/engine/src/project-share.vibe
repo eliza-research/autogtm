@@ -7,11 +7,13 @@ module impl {
   import { active } from "./authority.vibe";
   import { domainWatchRecordSchema } from "./deliverability-watch.vibe";
   import { aeoAuditRecordSchema, demandValidationRecordSchema } from "./demand-aeo.vibe";
+  import { earlierPeople } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { prospectHistory } from "./prospect-wave.vibe";
   import { accountType, amount, brief, collections, id, label, movedHistory, product, text } from "./records.vibe";
+  import { withoutPeople } from "./retired-pipeline.vibe";
   import { gepaVariantRecordSchema } from "./segment-gepa.vibe";
 
   const opt = S.optionalKey;
@@ -20,10 +22,11 @@ module impl {
     accountType: opt(accountType), label: opt(label), notes: opt(text) });
   const common = { exportedAt: amount, simulated: S.Boolean, armed: S.Literal(false), autoSend: S.Literal(false), zeroSecretsVerified: S.Literal(true),
     suppressionDigests: S.Array(sha256Hex), snapshotDigest: sha256Hex };
+  const resultRows = S.Struct({ demand: S.Array(demandValidationRecordSchema), visibility: S.Array(aeoAuditRecordSchema), sending: S.Array(domainWatchRecordSchema),
+    copy: S.Array(gepaVariantRecordSchema) });
   const current = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v3"), ...common, projects: S.NonEmptyArray(S.Struct({
     productId: id, brief, accounts: S.Array(account), history: movedHistory, leftOut: S.Struct({ contacts: amount, threads: amount, activity: amount }),
-    results: opt(S.Struct({ demand: S.Array(demandValidationRecordSchema), visibility: S.Array(aeoAuditRecordSchema), sending: S.Array(domainWatchRecordSchema),
-      copy: S.Array(gepaVariantRecordSchema) })) })) });
+    results: opt(resultRows) })) });
   const earlier = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v2"), ...common, projects: S.NonEmptyArray(S.Struct({
     productId: id, brief, limits: S.Unknown, signals: old, enrichments: old, waves: old, warmTouches: old, contentQueue: old, accountRoster: opt(old),
     wow: S.NullOr(row), pixelSummary: S.Unknown })) });
@@ -83,7 +86,8 @@ module impl {
         return { productId: info.id, brief: info,
           accounts: accountProfiles(w, info.id).accounts.map(({ health: _health, login: _login, ...kept }) => kept), history: history(w, info.id),
           leftOut: { contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length },
-          results: { demand: kept.demand.list(), visibility: kept.visibility.list(), sending: kept.sending.list(), copy: kept.copy.list() } };
+          results: parse(resultRows, withoutPeople({ demand: kept.demand.list(), visibility: kept.visibility.list(), sending: kept.sending.list(), copy: kept.copy.list() },
+            [...tables.contacts.list(), ...earlierPeople(tables)])) };
       }),
     };
     refuseSecrets(base);

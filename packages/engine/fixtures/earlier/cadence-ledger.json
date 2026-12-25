@@ -1,0 +1,729 @@
+{
+ "aeo-audit": [
+  {
+   "kind": "site_audit",
+   "id": "audit-field-example",
+   "productId": "field-trial",
+   "domain": "field.example",
+   "signals": {
+    "llmsTxtPresent": true,
+    "skillMdPresent": false,
+    "robotsAllowsAiCrawlers": {
+     "GPTBot": false,
+     "ClaudeBot": false,
+     "PerplexityBot": false,
+     "Google-Extended": false
+    },
+    "hasSchemaOrg": false,
+    "hasOpenGraph": false,
+    "factualDensityScore": 60,
+    "hasFaqOrProofTable": false,
+    "agentCallableEndpoints": []
+   },
+   "overallScore": 24,
+   "aeoScore": 40,
+   "acoScore": 0,
+   "grade": "F",
+   "blockedCrawlers": [
+    "GPTBot",
+    "ClaudeBot",
+    "PerplexityBot",
+    "Google-Extended"
+   ],
+   "fixes": [
+    {
+     "code": "add-agent-endpoints",
+     "category": "aco",
+     "priority": "high",
+     "impactPoints": 22,
+     "action": "Expose deterministic agent-callable endpoints on field.example (e.g. /mcp, /openapi.json, or read-only JSON status/quote routes)."
+    },
+    {
+     "code": "add-skill-md",
+     "category": "aco",
+     "priority": "critical",
+     "impactPoints": 18,
+     "action": "Publish /SKILL.md on field.example so AI agents can discover capabilities, safety bounds, and deterministic invocation steps."
+    },
+    {
+     "code": "unblock-ai-crawlers",
+     "category": "aeo",
+     "priority": "critical",
+     "impactPoints": 16,
+     "action": "Update /robots.txt on field.example to allow GPTBot, ClaudeBot, PerplexityBot, Google-Extended on public docs and product pages."
+    },
+    {
+     "code": "add-schema-org",
+     "category": "aeo",
+     "priority": "high",
+     "impactPoints": 8,
+     "action": "Add JSON-LD Schema.org markup (SoftwareApplication, Organization, FAQPage) to core landing pages on field.example."
+    },
+    {
+     "code": "add-faq-proof-table",
+     "category": "aeo",
+     "priority": "medium",
+     "impactPoints": 4,
+     "action": "Add a structured FAQ and side-by-side comparison/proof table on field.example for direct LLM answer extraction."
+    },
+    {
+     "code": "raise-factual-density",
+     "category": "aeo",
+     "priority": "medium",
+     "impactPoints": 4,
+     "action": "Raise factual density on field.example (currently 60/100) with concrete benchmarks, pricing, and structured proof tables."
+    },
+    {
+     "code": "add-open-graph",
+     "category": "aeo",
+     "priority": "low",
+     "impactPoints": 4,
+     "action": "Add OpenGraph title, description, and image tags on field.example for consistent entity previews."
+    }
+   ],
+   "notes": null,
+   "recordedAt": 1797259200000,
+   "armed": false,
+   "autoSend": false,
+   "liveSends": 0,
+   "sends": 0,
+   "auditDigest": "fc2e1746f4ea43dd3f0e30101f6d1033748f30b7adcde9d1ed508124a68bccb0"
+  },
+  {
+   "kind": "citation_check",
+   "id": "cite-2e50498fc2f5",
+   "productId": "field-trial",
+   "domain": "field.example",
+   "prompt": "best way to plan group visits",
+   "engine": "chatgpt",
+   "cited": false,
+   "citationRank": null,
+   "competitorsCited": [
+    "Ledgerly"
+   ],
+   "answerSnippet": "Ledgerly is common.",
+   "observedAt": 1797259200000,
+   "recordedAt": 1797259200000,
+   "armed": false,
+   "autoSend": false,
+   "liveSends": 0,
+   "sends": 0
+  }
+ ],
+ "deliverability-watch": [
+  {
+   "domain": "send.field.example",
+   "productId": "field-trial",
+   "latest": {
+    "checkedAt": 1797345600000,
+    "score": 70,
+    "grade": "B",
+    "readyForColdEmail": false,
+    "mxValid": true,
+    "spfValid": true,
+    "spfQualifier": null,
+    "dmarcPresent": false,
+    "dmarcValid": false,
+    "dmarcPolicy": null,
+    "dkimValid": true,
+    "verifiedSelectors": [
+     "google"
+    ],
+    "providerHint": null,
+    "fixCount": 0
+   },
+   "history": [
+    {
+     "checkedAt": 1797259200000,
+     "score": 100,
+     "grade": "A+",
+     "readyForColdEmail": true,
+     "mxValid": true,
+     "spfValid": true,
+     "spfQualifier": null,
+     "dmarcPresent": true,
+     "dmarcValid": true,
+     "dmarcPolicy": "reject",
+     "dkimValid": true,
+     "verifiedSelectors": [
+      "google"
+     ],
+     "providerHint": null,
+     "fixCount": 0
+    },
+    {
+     "checkedAt": 1797345600000,
+     "score": 70,
+     "grade": "B",
+     "readyForColdEmail": false,
+     "mxValid": true,
+     "spfValid": true,
+     "spfQualifier": null,
+     "dmarcPresent": false,
+     "dmarcValid": false,
+     "dmarcPolicy": null,
+     "dkimValid": true,
+     "verifiedSelectors": [
+      "google"
+     ],
+     "providerHint": null,
+     "fixCount": 0
+    }
+   ],
+   "regressions": [
+    {
+     "code": "dmarc_regressed",
+     "severity": "critical",
+     "message": "send.field.example DMARC record disappeared or became invalid.",
+     "detectedAt": 1797345600000
+    },
+    {
+     "code": "cold_email_readiness_lost",
+     "severity": "critical",
+     "message": "send.field.example lost readyForColdEmail status (score 100 -> 70).",
+     "detectedAt": 1797345600000
+    },
+    {
+     "code": "dns_score_dropped",
+     "severity": "medium",
+     "message": "send.field.example DNS score dropped by 30 points (100 -> 70).",
+     "detectedAt": 1797345600000
+    }
+   ],
+   "scoreDelta": -30,
+   "trend": "degrading",
+   "watchState": "burning",
+   "updatedAt": 1797345600000
+  }
+ ],
+ "demand-validation": [
+  {
+   "id": "calendar",
+   "productId": "field-trial",
+   "hypothesis": "Halls want a shared calendar",
+   "targetAudience": null,
+   "verdict": "WAITLIST_TEST",
+   "demandScore": 28,
+   "breakdown": {
+    "offXPainScore": 16,
+    "competitorScore": 12,
+    "waitlistVideoScore": 0
+   },
+   "evidenceCounts": {
+    "totalThreads": 1,
+    "offXThreads": 1,
+    "xOnlyThreads": 0,
+    "distinctOffXCommunities": 1,
+    "wtpSignals": 1,
+    "paidCompetitors": 1,
+    "waitlistVisitors": 0,
+    "waitlistSignups": 0,
+    "waitlistConversionBps": null,
+    "videoViews": 0,
+    "videoHold3sPct": null,
+    "paidPreorders": 0
+   },
+   "painThreads": [
+    {
+     "id": "pain-295fca21415d",
+     "platform": "reddit",
+     "community": "r/museums",
+     "title": "Double booked again",
+     "painSummary": "Guide ivy told us two groups came at once",
+     "customerPersona": null,
+     "willingnessToPay": true,
+     "upvotesOrEngagement": 40,
+     "commentCount": 12,
+     "sourceRef": null,
+     "observedAt": 1797259200000
+    }
+   ],
+   "competitors": [
+    {
+     "name": "Ledgerly",
+     "monthlyPriceCents": 4900
+    }
+   ],
+   "waitlist": null,
+   "normieProfiles": [
+    {
+     "clusterId": "cluster-d804b8b969",
+     "persona": "r/museums member",
+     "communities": [
+      "r/museums"
+     ],
+     "platforms": [
+      "reddit"
+     ],
+     "threadCount": 1,
+     "offXThreadCount": 1,
+     "totalEngagement": 52,
+     "wtpSignals": 1,
+     "topPainThemes": [
+      "again",
+      "booked",
+      "came",
+      "double",
+      "groups"
+     ],
+     "samplePainQuote": "Guide ivy told us two groups came at once"
+    }
+   ],
+   "warnings": [],
+   "verdictReasons": [
+    "Early demand signal detected (28/100), but live waitlist/video pull is not yet proven for scale.",
+    "No waitlist + marketing video test recorded yet.",
+    "Need at least 2 independent off-X community pain threads before GO."
+   ],
+   "nextValidationTest": "Ship a 1-page waitlist + 15-30s raw marketing video targeting r/museums member (r/museums). Gate further build on >=5% waitlist conversion (>=15 signups on 300 visitors) and >=35% 3s video hold.",
+   "notes": null,
+   "evaluatedAt": 1797259200000,
+   "armed": false,
+   "autoSend": false,
+   "liveSends": 0,
+   "sends": 0,
+   "recordDigest": "b72d7a101001d3fe32634d26d5a9329c89e4cf25d3af97bbc6629845b7c1cfcd"
+  }
+ ],
+ "gepa-variant": [
+  {
+   "id": "A",
+   "productId": "field-trial",
+   "variant": "A",
+   "copyStyle": "segment_3line",
+   "segment": "guides",
+   "subject": null,
+   "sent": 12,
+   "utmClicks": 0,
+   "genuineClicks": 0,
+   "filteredBotClicks": 0,
+   "replies": 2,
+   "meetings": 1,
+   "stopped": 0,
+   "bounced": 0,
+   "bounced60sReasons": [],
+   "updatedAt": 1797259200000
+  }
+ ],
+ "gojiberry-company-wave": [
+  {
+   "companyDomain": "dock.example",
+   "companyName": "dock hall",
+   "productId": "field-trial",
+   "status": "active",
+   "cadenceMode": "kiss_3touch",
+   "waveWindowDays": 7,
+   "minPersonCooldownDays": 14,
+   "requireWarmTouch": false,
+   "warmDelayHours": 24,
+   "lastWaveSentAt": 1797259200000,
+   "nextWaveUnlockAt": 1797864000000,
+   "fenceReason": null,
+   "fencedAt": null,
+   "slots": [
+    {
+     "id": "w1-1-lead-ivy",
+     "leadId": "lead-ivy",
+     "contactId": null,
+     "name": "Guide ivy",
+     "title": "Director",
+     "email": "ivy@dock.example",
+     "linkedin": "https://www.linkedin.com/in/guide-ivy",
+     "xHandle": null,
+     "waveTier": 1,
+     "lineLevel": "atl",
+     "status": "sent",
+     "warmTouchId": null,
+     "warmCompletedAt": null,
+     "warmSkipped": false,
+     "lastContactedAt": 1797259200000,
+     "actionId": "cua-email-91cbb069c7bbda",
+     "copyVariant": "A",
+     "signalScore": 65,
+     "touchCount": 2,
+     "maxTouches": 3,
+     "nextTouchAt": 1797604800000,
+     "threadSubject": "Field Guide for guides",
+     "lastTouchKind": "nudge_bump"
+    },
+    {
+     "id": "w3-2-lead-jon",
+     "leadId": "lead-jon",
+     "contactId": null,
+     "name": "Guide jon",
+     "title": "Manager",
+     "email": "jon@dock.example",
+     "linkedin": null,
+     "xHandle": null,
+     "waveTier": 3,
+     "lineLevel": "btl",
+     "status": "queued",
+     "warmTouchId": null,
+     "warmCompletedAt": null,
+     "warmSkipped": false,
+     "lastContactedAt": null,
+     "actionId": null,
+     "copyVariant": "B",
+     "signalScore": 65,
+     "touchCount": 0,
+     "maxTouches": 3,
+     "nextTouchAt": null,
+     "threadSubject": null,
+     "lastTouchKind": null
+    }
+   ],
+   "updatedAt": 1797259200000
+  },
+  {
+   "companyDomain": "weir.example",
+   "companyName": "weir hall",
+   "productId": "field-trial",
+   "status": "paused_replied",
+   "cadenceMode": "kiss_3touch",
+   "waveWindowDays": 7,
+   "minPersonCooldownDays": 14,
+   "requireWarmTouch": false,
+   "warmDelayHours": 24,
+   "lastWaveSentAt": 1797259200000,
+   "nextWaveUnlockAt": 1797864000000,
+   "fenceReason": "Cross-channel human reply on linkedin (https://www.linkedin.com/in/guide-kit) [referral_handover]",
+   "fencedAt": 1797259200000,
+   "slots": [
+    {
+     "id": "w1-1-lead-kit",
+     "leadId": "lead-kit",
+     "contactId": null,
+     "name": "Guide kit",
+     "title": "Director",
+     "email": "kit@weir.example",
+     "linkedin": "https://www.linkedin.com/in/guide-kit",
+     "xHandle": null,
+     "waveTier": 1,
+     "lineLevel": "atl",
+     "status": "replied",
+     "warmTouchId": null,
+     "warmCompletedAt": null,
+     "warmSkipped": false,
+     "lastContactedAt": 1797259200000,
+     "actionId": "cua-email-b5ef61b745393f",
+     "copyVariant": "A",
+     "signalScore": 65,
+     "touchCount": 1,
+     "maxTouches": 3,
+     "nextTouchAt": null,
+     "threadSubject": "guides hiring ramp",
+     "lastTouchKind": "initial"
+    }
+   ],
+   "updatedAt": 1797259200000
+  }
+ ],
+ "gojiberry-cua-action": [
+  {
+   "actionId": "cua-email-524a22d88ed45e",
+   "projectId": "field-trial",
+   "platform": "gmail",
+   "actionType": "cold_email_draft",
+   "target": "ivy@dock.example",
+   "companyDomain": "dock.example",
+   "waveNumber": 1,
+   "slotId": "w1-1-lead-ivy",
+   "contentItemId": null,
+   "copyVariant": "A",
+   "copyStyle": "segment_3line",
+   "touchNumber": 1,
+   "touchKind": "initial",
+   "copyLintScore": 100,
+   "subject": "Field Guide for guides",
+   "exactCopy": "Hi Guide,\nWe built Field Guide (https://field.example/) for guides teams — Plan group visits.\nWorth a quick look for dock hall?\n\nReply STOP to opt out.",
+   "copySha256": "9fbe88214d87d36f837cdbfa9841988154539637183f5c5c62f22583eb8a2370",
+   "mediaPath": null,
+   "browserProfileId": "cua-field-trial-gmail-5b801455b6e0",
+   "skillPath": ".agents/skills/cua/gmail.md",
+   "skillSha256": "1b267c555e70d5ac8db9083fcd27783eb7636ce37841869e101fd584cee11d6a",
+   "stopBeforeButton": "Send",
+   "safetyGates": {
+    "pauseOnLogin": true,
+    "pauseOnCaptcha": true,
+    "pauseOnPayment": true,
+    "pauseOnUnexpectedDialog": true,
+    "neverBypassSecurity": true,
+    "neverAutoResendOnUncertain": true
+   },
+   "status": "completed_by_human",
+   "screenshotPath": null,
+   "replyText": null,
+   "notes": null,
+   "reviewer": "cua-operator",
+   "issuedAt": 1797000000000,
+   "recordedAt": 1797000000000
+  },
+  {
+   "actionId": "cua-email-91cbb069c7bbda",
+   "projectId": "field-trial",
+   "platform": "gmail",
+   "actionType": "cold_email_draft",
+   "target": "ivy@dock.example",
+   "companyDomain": "dock.example",
+   "waveNumber": 1,
+   "slotId": "w1-1-lead-ivy",
+   "contentItemId": null,
+   "copyVariant": "A",
+   "copyStyle": "segment_3line",
+   "touchNumber": 2,
+   "touchKind": "nudge_bump",
+   "copyLintScore": 100,
+   "subject": "Re: Field Guide for guides",
+   "exactCopy": "Hi Guide,\nAny thoughts on testing Field Guide for dock hall, or is guides off the list right now?\n\nReply STOP to opt out.",
+   "copySha256": "5ac4b4f0b37bc9b6b60756563ceb0d32974c287d7744533b9dd5310aa066a04c",
+   "mediaPath": null,
+   "browserProfileId": "cua-field-trial-gmail-5b801455b6e0",
+   "skillPath": ".agents/skills/cua/gmail.md",
+   "skillSha256": "1b267c555e70d5ac8db9083fcd27783eb7636ce37841869e101fd584cee11d6a",
+   "stopBeforeButton": "Send",
+   "safetyGates": {
+    "pauseOnLogin": true,
+    "pauseOnCaptcha": true,
+    "pauseOnPayment": true,
+    "pauseOnUnexpectedDialog": true,
+    "neverBypassSecurity": true,
+    "neverAutoResendOnUncertain": true
+   },
+   "status": "completed_by_human",
+   "screenshotPath": null,
+   "replyText": null,
+   "notes": null,
+   "reviewer": "cua-operator",
+   "issuedAt": 1797259200000,
+   "recordedAt": 1797259200000
+  },
+  {
+   "actionId": "cua-email-b5ef61b745393f",
+   "projectId": "field-trial",
+   "platform": "gmail",
+   "actionType": "cold_email_draft",
+   "target": "kit@weir.example",
+   "companyDomain": "weir.example",
+   "waveNumber": 1,
+   "slotId": "w1-1-lead-kit",
+   "contentItemId": null,
+   "copyVariant": "A",
+   "copyStyle": "reply_method_4step",
+   "touchNumber": 1,
+   "touchKind": "initial",
+   "copyLintScore": 100,
+   "subject": "guides hiring ramp",
+   "exactCopy": "Hi Guide,\nWith Hiring 4 guides for spring visits, scaling guides operations without adding manual overhead usually stalls execution.\nField Guide (https://field.example/) helps guides teams with Plan group visits.\nWorth a quick look to see if this fits weir hall?\n\nReply STOP to opt out.",
+   "copySha256": "e499e21e9ca5369d74c5efb5a8733027281c44f95d4ff47d0d6aab1946763793",
+   "mediaPath": null,
+   "browserProfileId": "cua-field-trial-gmail-5b801455b6e0",
+   "skillPath": ".agents/skills/cua/gmail.md",
+   "skillSha256": "1b267c555e70d5ac8db9083fcd27783eb7636ce37841869e101fd584cee11d6a",
+   "stopBeforeButton": "Send",
+   "safetyGates": {
+    "pauseOnLogin": true,
+    "pauseOnCaptcha": true,
+    "pauseOnPayment": true,
+    "pauseOnUnexpectedDialog": true,
+    "neverBypassSecurity": true,
+    "neverAutoResendOnUncertain": true
+   },
+   "status": "completed_by_human",
+   "screenshotPath": null,
+   "replyText": null,
+   "notes": null,
+   "reviewer": "cua-operator",
+   "issuedAt": 1797259200000,
+   "recordedAt": 1797259200000
+  }
+ ],
+ "gojiberry-enrichment": [
+  {
+   "id": "lead-ivy",
+   "productId": "field-trial",
+   "company": "dock hall",
+   "companyDomain": "dock.example",
+   "name": "Guide ivy",
+   "title": "Director",
+   "role": "buyer",
+   "segment": "guides",
+   "waveTier": 1,
+   "lineLevel": "atl",
+   "authorityScore": 95,
+   "email": "ivy@dock.example",
+   "phone": null,
+   "linkedin": "https://www.linkedin.com/in/guide-ivy",
+   "xHandle": null,
+   "instagram": null,
+   "tiktok": null,
+   "timeZone": "America/Los_Angeles",
+   "employeeRange": null,
+   "foundedYear": null,
+   "activelyHiring": null,
+   "geography": null,
+   "sourceStages": [
+    "public-bundle"
+   ],
+   "provenance": {
+    "email": "public-bundle",
+    "linkedin": "public-bundle"
+   },
+   "contactId": null,
+   "suppressed": false,
+   "excluded": false,
+   "enrichedAt": 1797000000000
+  },
+  {
+   "id": "lead-jon",
+   "productId": "field-trial",
+   "company": "dock hall",
+   "companyDomain": "dock.example",
+   "name": "Guide jon",
+   "title": "Manager",
+   "role": "buyer",
+   "segment": "guides",
+   "waveTier": 3,
+   "lineLevel": "btl",
+   "authorityScore": 60,
+   "email": "jon@dock.example",
+   "phone": null,
+   "linkedin": null,
+   "xHandle": null,
+   "instagram": null,
+   "tiktok": null,
+   "timeZone": "America/Los_Angeles",
+   "employeeRange": null,
+   "foundedYear": null,
+   "activelyHiring": null,
+   "geography": null,
+   "sourceStages": [
+    "public-bundle"
+   ],
+   "provenance": {
+    "email": "public-bundle"
+   },
+   "contactId": null,
+   "suppressed": false,
+   "excluded": false,
+   "enrichedAt": 1797000000000
+  },
+  {
+   "id": "lead-kit",
+   "productId": "field-trial",
+   "company": "weir hall",
+   "companyDomain": "weir.example",
+   "name": "Guide kit",
+   "title": "Director",
+   "role": "buyer",
+   "segment": "guides",
+   "waveTier": 1,
+   "lineLevel": "atl",
+   "authorityScore": 95,
+   "email": "kit@weir.example",
+   "phone": null,
+   "linkedin": "https://www.linkedin.com/in/guide-kit",
+   "xHandle": null,
+   "instagram": null,
+   "tiktok": null,
+   "timeZone": "America/Los_Angeles",
+   "employeeRange": null,
+   "foundedYear": null,
+   "activelyHiring": null,
+   "geography": null,
+   "sourceStages": [
+    "public-bundle"
+   ],
+   "provenance": {
+    "email": "public-bundle",
+    "linkedin": "public-bundle"
+   },
+   "contactId": null,
+   "suppressed": false,
+   "excluded": false,
+   "enrichedAt": 1797259200000
+  }
+ ],
+ "gojiberry-inbox-triage": [
+  {
+   "id": "trg-email-a5d386416014",
+   "projectId": "field-trial",
+   "platform": "email",
+   "threadKey": "mail:ivy",
+   "senderName": "Guide ivy",
+   "senderHandle": "ivy@dock.example",
+   "subject": "Automatic reply: Out of Office",
+   "snippet": "I am out of the office until Monday.",
+   "status": "open",
+   "priority": "normal",
+   "lastMessageAt": 1797259200000,
+   "suggestedReply": null,
+   "notes": null,
+   "stopFenceHint": null,
+   "replyBucket": "ooo_away",
+   "oooResumeHint": "OOO auto-reply detected — do not pause company wave; resume after sender returns.",
+   "referralHint": null,
+   "crossChannelPausedDomain": null,
+   "updatedAt": 1797259200000
+  },
+  {
+   "id": "trg-linkedin-44e1ad372f92",
+   "projectId": "field-trial",
+   "platform": "linkedin",
+   "threadKey": "li:kit",
+   "senderName": "Guide kit",
+   "senderHandle": "https://www.linkedin.com/in/guide-kit",
+   "subject": "Trial",
+   "snippet": "Please talk to Noa Finch (noa@weir.example) who handles visits.",
+   "status": "needs_reply",
+   "priority": "normal",
+   "lastMessageAt": 1797259200000,
+   "suggestedReply": "Thanks Guide — appreciate the pointer. I will reach out to Noa Finch directly and keep you out of the thread.",
+   "notes": null,
+   "stopFenceHint": null,
+   "replyBucket": "referral_handover",
+   "oooResumeHint": null,
+   "referralHint": {
+    "name": "Noa Finch",
+    "email": "noa@weir.example"
+   },
+   "crossChannelPausedDomain": "weir.example",
+   "updatedAt": 1797259200000
+  }
+ ],
+ "gojiberry-signal": [
+  {
+   "id": "sig-weir",
+   "productId": "field-trial",
+   "kind": "hiring_spike",
+   "company": "weir hall",
+   "companyDomain": "weir.example",
+   "personName": null,
+   "personTitle": null,
+   "email": null,
+   "linkedin": null,
+   "xHandle": null,
+   "vertical": null,
+   "summary": "Hiring 4 guides for spring visits",
+   "sourceUrl": null,
+   "keywords": [],
+   "employeeRange": null,
+   "foundedYear": null,
+   "activelyHiring": true,
+   "geography": null,
+   "observedAt": 1797259200000,
+   "ingestedAt": 1797259200000,
+   "relevance": 84,
+   "authority": 25,
+   "intent": 82,
+   "compositeScore": 66,
+   "tier": "warm",
+   "excluded": false,
+   "whySurfaced": [
+    "Hiring spike",
+    "Unknown role",
+    "Active <= 3d",
+    "Actively hiring"
+   ]
+  }
+ ]
+}

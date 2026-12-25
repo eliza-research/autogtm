@@ -8,6 +8,8 @@ module t {
   import { expect, onTestFinished, test } from "vitest";
   import { accountProfiles } from "../src/account-profiles.vibe";
   import { crmSummary } from "../src/crm-summary.vibe";
+  import { domainWatchRecordSchema, outboundScorecardCommand } from "../src/deliverability-watch.vibe";
+  import { aeoAuditCommand, demandCheckCommand } from "../src/demand-aeo.vibe";
   import { earlierCommand, earlierRecords } from "../src/earlier-records.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { triageCommand } from "../src/inbox-triage.vibe";
@@ -15,21 +17,23 @@ module t {
   import { fingerprint } from "../src/ledger.vibe";
   import { projects } from "../src/project-share.vibe";
   import { prospecting } from "../src/prospecting.vibe";
+  import { gepaEvolveCommand } from "../src/segment-gepa.vibe";
   import { testUrl } from "./cli-paths.vibe";
   import { attach, brief, dayMs, desk, firm, footer, product } from "./outreach-fixture.vibe";
 
-  const rows = S.decodeUnknownSync(S.Record(S.String, S.Array(S.JsonObject)))(
-    JSON.parse(readFileSync(new URL("../fixtures/earlier/live-ledger.json", testUrl), "utf8")));
+  const load = (name: string) => S.decodeUnknownSync(S.Record(S.String, S.Array(S.JsonObject)))(
+    JSON.parse(readFileSync(new URL("../fixtures/earlier/" + name + ".json", testUrl), "utf8")));
+  const rows = load("live-ledger"), cadence = load("cadence-ledger");
 
-  function ledger(simulated: boolean, filled = true) {
+  function ledger(simulated: boolean, filled = true, kept = rows) {
     const folder = mkdtempSync(join(tmpdir(), "earlier-")), file = join(folder, "ledger.sqlite");
     const first = new Workspace(file, simulated);
     if (simulated) first.startClock(1_798_110_000_000);
     if (filled) {
       first.create({ brief, account: desk, limits: { turns: 50, sends: 50, perTask: 0, daily: 0, monthly: 0, armed: false } });
       first.store.transaction(() => {
-        for (const [name, saved] of Object.entries(rows)) for (const row of saved) first.store.collection(product, name, S.Unknown)
-          .put(String(row.id ?? row.companyDomain ?? row.actionId), row, first.now(), "earlier version");
+        for (const [name, saved] of Object.entries(kept)) for (const row of saved) first.store.collection(product, name, S.Unknown)
+          .put(String(row.id ?? row.companyDomain ?? row.actionId ?? row.domain), row, first.now(), "earlier version");
       });
     }
     first.close();
@@ -164,6 +168,71 @@ module t {
     const wave = Object.fromEntries(view().wave.map(row => [row.contactId, row]));
     expect(wave.ada).toMatchObject({ ready: false, reason: "Already contacted in this project" });
     expect(wave.new).toMatchObject({ ready: true });
+  });
+
+  function results(w: Workspace) {
+    return {
+      demand: demandCheckCommand(w, product), site: aeoAuditCommand(w, product, { op: "list" }),
+      sending: w.store.collection(product, "deliverability-watch", domainWatchRecordSchema).list(), copy: gepaEvolveCommand(w, product),
+    };
+  }
+  const read = { demand: { total: 1, items: [{ id: "calendar", verdict: expect.any(String) }] }, site: { siteAudits: [{ domain: "field.example" }], citations: [{ engine: "chatgpt" }] },
+    sending: [{ domain: "send.field.example", trend: "degrading", watchState: "burning", history: [{ score: 100 }, { score: 70 }] }] };
+
+  // spec/engine/index.md, "Read the kind of a reply without softening its stop"
+  // spec/engine/index.md, "Compare versions of the copy after enough sends"
+  test("a live ledger that used the three-touch cadence, demand checks, site audits, sending checks and copy results stays readable", async () => {
+    const w = ledger(false, true, cadence), before = w.store.verify();
+    expect(earlierRecords(w, product)).toMatchObject({ unread: 0, companies: [
+      { cadenceMode: "kiss_3touch", people: [{ name: "Guide ivy", touchCount: 2, maxTouches: 3, contacted: true }, { name: "Guide jon", contacted: false }] },
+      { status: "paused_replied", people: [{ name: "Guide kit", contacted: true }] }] });
+    expect(results(w)).toMatchObject({ ...read, copy: { variants: expect.arrayContaining([expect.objectContaining({ variant: "A", sampleSize: 15 })]) } });
+    expect(triageCommand(w, { op: "list", projectId: product })).toMatchObject({ count: 2, items: expect.arrayContaining([
+      expect.objectContaining({ replyBucket: "ooo_away", suggestedReply: null }), expect.objectContaining({ replyBucket: "referral_handover", referralHint: { name: "Noa Finch", email: "noa@weir.example" } })]) });
+    expect(await outboundScorecardCommand(w, product, { op: "watch-list" })).toMatchObject({ count: 1, regressedCount: 1 });
+    expect(await outboundScorecardCommand(w, product)).toMatchObject({ status: "pause_recommended", funnel: { sent: 15 }, sends: 0 });
+    expect(w.store.verify()).toEqual(before);
+    demandCheckCommand(w, product, { op: "evaluate", id: "calendar", hypothesis: "Halls want one calendar" });
+    gepaEvolveCommand(w, product, { op: "record", variant: "A", sentDelta: 1 });
+    expect(results(w)).toMatchObject({ demand: { total: 1, items: [{ hypothesis: "Halls want one calendar" }] }, copy: { variants: expect.arrayContaining([expect.objectContaining({ variant: "A", sampleSize: 16 })]) } });
+  });
+
+  // spec/engine/index.md, "Follow up once after the list is exhausted"
+  test("someone the cadence already wrote to once or twice never gets a first email or another touch, and an away note does not hold a colleague", () => {
+    const w = ledger(true, true, cadence), { open, change, add, permit, draft, send, advance, view } = attach(w);
+    open();
+    for (const name of ["dock", "weir", "fresh"]) change({ op: "company", ...firm(name + ".example") });
+    for (const [id, name] of [["ivy", "dock"], ["jon", "dock"], ["kit", "weir"], ["noa", "weir"], ["new", "fresh"]]) {
+      add({ id, domain: name + ".example", authority: id === "jon" || id === "noa" ? "champion" : "buyer" });
+      permit(id, name + ".example");
+    }
+    expect(Object.fromEntries(view().people.map(row => [row.contactId, row.stage]))).toMatchObject({ ivy: "Emailed", kit: "Replied", jon: "Ready", new: "Ready" });
+    expect([send("jon"), send("new")]).toEqual([true, true]);
+    for (let week = 0; week < 6; week++) {
+      expect(["ivy", "kit", "noa"].map(draft), String(week)).toEqual(Array.from({ length: 3 }));
+      advance(7);
+    }
+  });
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  test("forgetting a person clears them from demand, copy and sending records, and those records move with the project", () => {
+    const w = ledger(true, true, cadence), { open, change, add, run } = attach(w);
+    open();
+    change({ op: "company", ...firm("dock.example") });
+    add({ id: "ivy", domain: "dock.example", authority: "buyer" });
+    const saved = () => JSON.stringify(w.store.db.prepare("SELECT data FROM documents WHERE scope=?").all(product));
+    expect(saved()).toMatch(/Guide ivy told us/u);
+    const file = projects(w, { op: "export" });
+    expect(file).toMatchObject({ projects: [{ results: { demand: [{ painThreads: [{ painSummary: "erased" }] }] } }] });
+    expect(JSON.stringify(file)).not.toMatch(/guide ivy|ivy@/iu);
+    run("forget", { id: "ivy" });
+    expect(saved()).not.toMatch(/guide ivy|ivy@|guide-ivy/iu);
+    expect(results(w)).toMatchObject(read);
+    const snapshot = projects(w, { op: "export" }), other = ledger(true, false);
+    expect(projects(other, { op: "import", snapshot })).toMatchObject({ projectsCreated: 1 });
+    expect(results(other)).toMatchObject({ ...read, copy: { variants: [{ variant: "A", sampleSize: 12 }] } });
+    expect(other.tables(product).contacts.list()).toEqual([]);
   });
 
   test("an export made by the earlier version opens here with its records, and one that keeps a project out still carries every stop", () => {

@@ -35,6 +35,21 @@ module impl {
     return top.companyDomain === null ? undefined : { ...top, slots: kept };
   }
 
+  type Person = Pick<Contact, "name"|"profiles">;
+
+  function namesOf({ name, profiles }: Person) {
+    const routes = Object.entries(profiles);
+    const keys = new Set(routes.flatMap(([channel, value]) => senderKeys(channel, value)));
+    const words = [name, ...routes.map(([, value]) => value)].map(plain).filter(value => value.length > 3);
+    return (value: string) => words.some(word => plain(value).includes(word)) || routes.some(([channel]) => keys.has(canonical(channel, value)));
+  }
+
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  export function withoutPeople(value: unknown, people: readonly Person[]) {
+    const matchers = people.map(namesOf);
+    return redacted(value, line => /[^\s@]+@[^\s@]+\.[a-z]{2,}/iu.test(line) || matchers.some(names => names(line)));
+  }
+
   function redacted(value: unknown, names: (value: string) => boolean): unknown {
     if (typeof value === "string") return names(value) ? "erased" : value;
     if (Array.isArray(value)) return value.map(item => redacted(item, names));
@@ -45,13 +60,10 @@ module impl {
     const rows = stored(store.db.prepare("SELECT scope,collection,key,data FROM documents WHERE collection IN (" +
       retired.map(() => "?").join(",") + ")").all(...retired));
     if (!rows.length) return;
-    const routes = Object.entries(contact.profiles);
-    const keys = new Set(routes.flatMap(([channel, value]) => senderKeys(channel, value)));
-    const words = [contact.name, ...routes.map(([, value]) => value)].map(plain).filter(value => value.length > 3);
+    const named = namesOf(contact);
     const known = new Set([contact.id]);
     const open = rows.map(row => ({ ...row, values: strings(JSON.parse(row.data)) }));
-    const names = (value: string) => known.has(value) || words.some(word => plain(value).includes(word)) ||
-      routes.some(([channel]) => keys.has(canonical(channel, value)));
+    const names = (value: string) => known.has(value) || named(value);
     for (let found = true; found;) {
       found = false;
       for (const row of open.splice(0)) {
@@ -69,4 +81,4 @@ module impl {
     }
   }
 }
-export { forgetRetired } from impl;
+export { forgetRetired, withoutPeople } from impl;

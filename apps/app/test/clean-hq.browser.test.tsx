@@ -19,6 +19,15 @@ import { computeClientActivitySummary, computeClientTriageSummary } from "../src
 
 const mounted: { container: HTMLDivElement; root: Root }[] = [];
 
+// spec/app/index.md, "Story: Browse the workspace"
+async function workspaceControl(role: "combobox" | "link", name: string) {
+  const control = page.getByRole(role, { name, exact: true });
+  await expect.element(control).toBeVisible();
+  await expect.element(control).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Browse the workspace"');
+  await expect.element(control).toHaveAttribute("data-quint", "open");
+  return control;
+}
+
 function captureClipboard() {
   return vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
 }
@@ -893,7 +902,12 @@ it("renders 3-column Clean HQ across channels, messaging, People, Accounts, and 
   await expect.element(page.getByRole("button", { name: /^Reddit\b/u })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Luma & Events\b/u })).toBeVisible();
 
-  await expect.element(page.getByRole("tab", { name: "Staged 1" })).toBeVisible();
+  const dashboard = await workspaceControl("link", "Project dashboard");
+  await expect.element(dashboard).toHaveAttribute("href", "?library=alpha-phone");
+  const folder = await workspaceControl("combobox", "Inbox folder");
+  await expect.element(folder).toHaveValue("review");
+  await folder.selectOptions("staged");
+  await expect.element(folder).toHaveDisplayValue("Staged (1)");
   await expect.element(page.getByText("Staged in Chrome — paused before Send")).toBeVisible();
   await expect.element(page.getByText("j/k move", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Expand screenshot" }).click();
@@ -980,10 +994,12 @@ it("renders 3-column Clean HQ across channels, messaging, People, Accounts, and 
   await page.getByRole("button", { name: "Switch project" }).click();
   await page.getByRole("option", { name: "Meat Proxy" }).click();
   await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(dashboard).toHaveAttribute("href", "?library=alpha-phone");
   await expect.element(page.getByText("@alphaphone_yt")).toBeVisible();
   await page.getByRole("button", { name: "Switch project" }).click();
   await page.getByRole("option", { name: "The Network" }).click();
   await expect.element(page.getByText("lu.ma/thenetwork-sf")).toBeVisible();
+  await expect.element(dashboard).toHaveAttribute("href", "?library=the-network-vip");
   await expect.element(page.getByText("@alphaphone_yt")).not.toBeInTheDocument();
   await page.getByRole("button", { name: /^Campaigns\b/u }).click();
   await expect.element(page.getByText(/Autonomous Dinner Party \(SF \/ NYC AI Bouncer FOMO Stunt\)/u)).toBeVisible();
@@ -1063,7 +1079,7 @@ it("falls back to the classic operator console on a mismatched or empty ledger w
     />,
   );
   await expect.element(page.getByText("Live workspace")).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: /^Live Feed\b/u, selected: true })).toBeVisible();
+  await expect.element(await workspaceControl("combobox", "Inbox folder")).toHaveDisplayValue(/^Live Feed\b/u);
   await expect.element(page.getByRole("button", { name: "Switch project" }).getByText("Field Notes", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: /^Campaigns\b/u }).click();
   await expect.element(page.getByText("No campaigns configured for this project.")).toBeVisible();
@@ -1486,6 +1502,45 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   mounted.push({ container, root });
+  const original = window.location.href;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  try {
+    await page.viewport(390, 844);
+    for (const [project, view, expected] of [
+      ["alpha-phone", "people", "people"],
+      ["the-network-vip", "people", "all"],
+      ["alpha-phone", "campaigns", "campaigns"],
+      ["alpha-phone", "unknown", "all"],
+      ["alpha-phone", "triage", "triage"],
+    ] as const) {
+      const url = new URL(original);
+      url.searchParams.set("hq", project);
+      url.searchParams.set("view", view);
+      window.history.replaceState(window.history.state, "", url);
+      root.render(
+        <OperatorConsole key={url.href} initialBootstrap={fixtures.bootstrap} initialProduct={alphaDetail}
+          defaultView="hq" client={client} />,
+      );
+      const viewPicker = await workspaceControl("combobox", "HQ view");
+      await expect.element(viewPicker).toHaveValue(expected);
+      if (expected === "people") await expect.element(page.getByRole("region", { name: "People directory" })).toBeVisible();
+      if (expected === "campaigns") await expect.element(page.getByRole("region", { name: "Campaign list" })).toBeVisible();
+      if (expected === "all") await expect.element(page.getByRole("region", { name: "All messages" })).toBeVisible();
+      if (expected === "triage") {
+        await expect.element(page.getByRole("heading", { name: "Re: Alpha Phone on-device agent pilot" })).toBeVisible();
+        await expect.element(await workspaceControl("combobox", "Triage status")).toHaveDisplayValue("Needs Reply (2)");
+        await viewPicker.selectOptions("email");
+        await expect.element(page.getByRole("region", { name: "Email messages" })).toBeVisible();
+        await viewPicker.selectOptions("people");
+        await expect.element(page.getByRole("region", { name: "People directory" })).toBeVisible();
+      }
+    }
+    expect(calls).toEqual([]);
+  } finally {
+    window.history.replaceState(window.history.state, "", original);
+    await page.viewport(width, height);
+  }
   root.render(
     <OperatorConsole
       initialBootstrap={fixtures.bootstrap}
@@ -1524,10 +1579,12 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
   expect(calls).toContain("triage-update:trg-discord-samir:seen");
   await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+1$/u })).toBeVisible();
 
-  await page.getByRole("tab", { name: /^Hot Updates\b/u }).click();
+  const status = await workspaceControl("combobox", "Triage status");
+  await expect.element(status).toHaveDisplayValue("Needs Reply (1)");
+  await status.selectOptions("hot_update");
   await expect.element(page.getByRole("heading", { name: "PR review: docs update" })).toBeVisible();
 
-  await page.getByRole("tab", { name: /^Needs Reply\b/u }).click();
+  await status.selectOptions("needs_reply");
   await expect.element(page.getByRole("heading", { name: "Re: Alpha Phone on-device agent pilot" })).toBeVisible();
 
   await page.getByRole("button", { name: "Close detail pane" }).click();
@@ -1537,11 +1594,11 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
 
   await page.getByRole("button", { name: "Done / Archive" }).click();
   expect(calls).toContain("triage-update:trg-email-devon:resolved");
-  await page.getByRole("tab", { name: /^Resolved\b/u }).click();
+  await status.selectOptions("resolved");
   await expect.element(page.getByText("Re: Alpha Phone on-device agent pilot").first()).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   expect(calls).toContain("triage-update:trg-email-devon:needs_reply");
-  await page.getByRole("tab", { name: /^Needs Reply\b/u }).click();
+  await status.selectOptions("needs_reply");
 
   await page.getByRole("button", { name: "STOP / Suppress" }).click();
   expect(calls).not.toContain("triage-update:trg-email-devon:closed_stop");
@@ -1555,7 +1612,7 @@ it("renders Replies & Triage in Clean HQ with live rail count, keyboard triage (
   expect(calls).toContain("triage-update:trg-email-devon:closed_stop");
   await expect.element(page.getByRole("button", { name: "Undo" })).toBeVisible();
 
-  await page.getByRole("tab", { name: /^STOP\b/u }).click();
+  await status.selectOptions("closed_stop");
   await expect.element(page.getByText(/STOP fence hint/u)).toBeVisible();
   await expect.element(page.getByText("dbrooks@wrenchgroup.com").first()).toBeVisible();
   await expect.element(workspaceNav.getByRole("button", { name: /^Replies & Triage\s+0$/u })).toBeVisible();
@@ -1977,7 +2034,7 @@ it("renders Clean HQ Live Feed in --live zero-mock mode across all email types a
 
   await expect.element(page.getByText("Live workspace")).toBeVisible();
   await expect.element(page.getByText("Local sandbox")).not.toBeInTheDocument();
-  await expect.element(page.getByRole("tab", { name: "Live Feed 5", selected: true })).toBeVisible();
+  await expect.element(await workspaceControl("combobox", "Inbox folder")).toHaveDisplayValue("Live Feed (5)");
   await expect.element(page.getByRole("status", { name: "Channel sync freshness" })).toBeVisible();
 
   await expect.element(page.getByText("12,400 views · 318 likes · 64 reposts · 29 replies").first()).toBeVisible();

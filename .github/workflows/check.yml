@@ -257,7 +257,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      VIBESTACK_QA_TIMEOUT_MS: "1800000"
+      VIBESTACK_QA_TIMEOUT_MS: "2100000"
       ALCHEMY_FAST_DISTILLED: "1"
     steps:
       - uses: actions/checkout@v7

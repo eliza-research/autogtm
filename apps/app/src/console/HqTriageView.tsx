@@ -1,5 +1,7 @@
+// spec/app/index.md, "Story: Browse the workspace"
 import { type KeyboardEvent, useState } from "react";
 import { Input, Textarea } from "@autogtm/design-system";
+import { HqFilter } from "./HqNavRail.tsx";
 import { CopyLinkButton } from "./CopyLinkButton.tsx";
 import { formatTimestamp } from "./format.ts";
 import {
@@ -35,15 +37,7 @@ export interface HqTriageViewProps {
   ) => Promise<boolean>;
 }
 
-type TriageFilterTab =
-  | "needs_reply"
-  | "open"
-  | "hot_update"
-  | "waiting_on_them"
-  | "seen"
-  | "resolved"
-  | "closed_stop"
-  | "all";
+type TriageFilter = TriageStatus | "all";
 
 interface TriageUndoAction {
   item: InboxTriageItem;
@@ -378,8 +372,8 @@ function TriageListPane({
   scope,
   loading,
   busyKey,
-  tabs,
-  activeTab,
+  statuses,
+  statusFilter,
   query,
   platformFilter,
   totalCount,
@@ -388,7 +382,7 @@ function TriageListPane({
   fullWidth,
   onChangeScope,
   onRefresh,
-  onSelectTab,
+  onSelectStatus,
   onQueryChange,
   onPlatformChange,
   onSelectItem,
@@ -399,8 +393,8 @@ function TriageListPane({
   scope: "project" | "all";
   loading: boolean;
   busyKey: string | null;
-  tabs: ReadonlyArray<{ key: TriageFilterTab; label: string; count: number }>;
-  activeTab: TriageFilterTab;
+  statuses: ReadonlyArray<{ key: TriageFilter; label: string; count: number }>;
+  statusFilter: TriageFilter;
   query: string;
   platformFilter: "all" | TriagePlatform;
   totalCount: number;
@@ -409,7 +403,7 @@ function TriageListPane({
   fullWidth: boolean;
   onChangeScope: (scope: "project" | "all") => void;
   onRefresh: () => void;
-  onSelectTab: (tab: TriageFilterTab) => void;
+  onSelectStatus: (status: TriageFilter) => void;
   onQueryChange: (value: string) => void;
   onPlatformChange: (value: "all" | TriagePlatform) => void;
   onSelectItem: (id: string) => void;
@@ -424,7 +418,7 @@ function TriageListPane({
           : "flex min-h-0 shrink-0 flex-col border-b border-border lg:h-full lg:w-[420px] lg:border-r lg:border-b-0"
       }
     >
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
         <h2 className="truncate font-medium text-foreground">Replies &amp; Triage</h2>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -446,40 +440,7 @@ function TriageListPane({
         </div>
       </header>
 
-      <div className="flex shrink-0 items-center border-b border-border px-4">
-        <div
-          role="tablist"
-          aria-label="Triage status filters"
-          className="flex items-center gap-3 overflow-x-auto whitespace-nowrap"
-        >
-          {tabs.map((tab) => {
-            const selected = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                data-hq-tab=""
-                aria-selected={selected}
-                onClick={() => onSelectTab(tab.key)}
-                className={
-                  selected
-                    ? "shrink-0 py-2.5 text-xs font-medium text-foreground"
-                    : "shrink-0 py-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-                }
-              >
-                {tab.label}
-                {tab.count > 0 ? (
-                  <>
-                    {" "}
-                    <span className="ml-0.5 font-mono tabular-nums text-muted-foreground">{tab.count}</span>
-                  </>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <HqFilter label="Triage status" options={statuses} value={statusFilter} onSelect={onSelectStatus} />
 
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <Input
@@ -507,7 +468,7 @@ function TriageListPane({
         </select>
       </div>
 
-      <div className="flex-1 divide-y divide-border overflow-y-auto">
+      <div className="max-h-80 flex-1 divide-y divide-border overflow-y-auto lg:max-h-none">
         {loading && totalCount === 0 ? (
           <div className="px-4 py-10 text-center text-xs text-muted-foreground">
             Loading triage threads...
@@ -517,7 +478,7 @@ function TriageListPane({
             <div>
               {totalCount === 0
                 ? "No triage threads tracked yet."
-                : `No threads in ${tabs.find((t) => t.key === activeTab)?.label ?? activeTab}.`}
+                : `No threads in ${statuses.find((t) => t.key === statusFilter)?.label ?? statusFilter}.`}
             </div>
             {totalCount === 0 && simulated ? (
               <button
@@ -588,7 +549,7 @@ export function HqTriageView({
   onSeedDemo,
   onUpdateItem,
 }: HqTriageViewProps) {
-  const [activeTab, setActiveTab] = useState<TriageFilterTab>("needs_reply");
+  const [statusFilter, setStatusFilter] = useState<TriageFilter>("needs_reply");
   const [platformFilter, setPlatformFilter] = useState<"all" | TriagePlatform>("all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -599,52 +560,25 @@ export function HqTriageView({
     ? items
     : items.filter((item) => item.platform === platformFilter);
 
-  const needsReplyList = platformPool.filter((item) => item.status === "needs_reply");
-  const openList = platformPool.filter((item) => item.status === "open");
-  const hotUpdateList = platformPool.filter((item) => item.status === "hot_update");
-  const waitingList = platformPool.filter((item) => item.status === "waiting_on_them");
-  const seenList = platformPool.filter((item) => item.status === "seen");
-  const resolvedList = platformPool.filter((item) => item.status === "resolved");
-  const closedList = platformPool.filter((item) => item.status === "closed_stop");
-
-  const tabPool =
-    activeTab === "needs_reply"
-      ? needsReplyList
-      : activeTab === "open"
-        ? openList
-        : activeTab === "hot_update"
-          ? hotUpdateList
-          : activeTab === "waiting_on_them"
-            ? waitingList
-            : activeTab === "seen"
-              ? seenList
-              : activeTab === "resolved"
-                ? resolvedList
-                : activeTab === "closed_stop"
-                  ? closedList
-                  : platformPool;
+  const statusPool = statusFilter === "all" ? platformPool : platformPool.filter((item) => item.status === statusFilter);
 
   const q = query.trim().toLowerCase();
   const visible = q
-    ? tabPool.filter((item) =>
+    ? statusPool.filter((item) =>
         `${item.senderName} ${item.senderHandle} ${item.subject} ${item.snippet} ${item.platform} ${item.notes ?? ""}`
           .toLowerCase()
           .includes(q),
       )
-    : tabPool;
+    : statusPool;
 
   const selectedItem = detailClosed ? null : (visible.find((item) => item.id === selectedId) ?? visible[0] ?? null);
 
-  const tabs: ReadonlyArray<{ key: TriageFilterTab; label: string; count: number }> = [
-    { key: "needs_reply", label: "Needs Reply", count: needsReplyList.length },
-    { key: "open", label: "Open", count: openList.length },
-    { key: "hot_update", label: "Hot Updates", count: hotUpdateList.length },
-    { key: "waiting_on_them", label: "Waiting", count: waitingList.length },
-    { key: "seen", label: "Seen", count: seenList.length },
-    { key: "resolved", label: "Resolved", count: resolvedList.length },
-    { key: "closed_stop", label: "STOP", count: closedList.length },
-    { key: "all", label: "All", count: platformPool.length },
-  ];
+  const counts = new Map<TriageFilter, number>([["all", platformPool.length]]);
+  for (const { status } of platformPool) counts.set(status, (counts.get(status) ?? 0) + 1);
+  const statuses = ([
+    ["needs_reply", "Needs Reply"], ["open", "Open"], ["hot_update", "Hot Updates"], ["waiting_on_them", "Waiting"],
+    ["seen", "Seen"], ["resolved", "Resolved"], ["closed_stop", "STOP"], ["all", "All"],
+  ] as const).map(([key, label]) => ({ key, label, count: counts.get(key) ?? 0 }));
 
   const handleStatusChange = (item: InboxTriageItem, nextStatus: TriageStatus) => {
     const previousStatus = item.status;
@@ -757,8 +691,8 @@ export function HqTriageView({
           scope={scope}
           loading={loading}
           busyKey={busyKey}
-          tabs={tabs}
-          activeTab={activeTab}
+          statuses={statuses}
+          statusFilter={statusFilter}
           query={query}
           platformFilter={platformFilter}
           totalCount={items.length}
@@ -767,8 +701,8 @@ export function HqTriageView({
           fullWidth={detailClosed}
           onChangeScope={onChangeScope}
           onRefresh={onRefresh}
-          onSelectTab={(tab) => {
-            setActiveTab(tab);
+          onSelectStatus={(status) => {
+            setStatusFilter(status);
             setSelectedId(null);
             setDetailClosed(false);
           }}

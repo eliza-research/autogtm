@@ -9,7 +9,7 @@ import { ready } from "../gen/app.react.ts";
 import { view } from "./browse.vibe";
 import { createHttpConsoleClient } from "./console/client.ts";
 import { ConsoleRoot } from "./console/ConsoleRoot.tsx";
-import { type Project, libraryPage, libraryProjects } from "./console/library.ts";
+import { type Project, initialFilters, libraryPage, libraryProjects } from "./console/library.ts";
 import { OpeningHq, ProjectLibrary } from "./console/ProjectLibrary.tsx";
 import "./main.css";
 
@@ -27,13 +27,15 @@ async function renderConsole(runtime: Viewer) {
   const hq = params.get("hq");
   if (hq === null) {
     try {
-      const projects = await libraryProjects();
-      if (projects.length || params.has("library")) {
+      const { projects, hasImports } = await libraryProjects();
+      if (hasImports || params.has("library")) {
         const selected = projects.find(p => p.product === params.get("library"));
-        const initial = selected ? await libraryPage(selected.product, "", "", 1) : undefined;
+        const filters = initialFilters(params);
+        const query = params.get("q")?.trim().slice(0, 240) ?? "";
+        const initial = selected ? await libraryPage(selected.product, "", query, 1, filters) : undefined;
         if (runtime !== latest) return runtime.dispose();
         document.title = (selected?.name ?? "Project library") + " · AutoGTM";
-        root.render(<StrictMode><ProjectLibrary projects={projects} selected={selected} initial={initial} /></StrictMode>);
+        root.render(<StrictMode><ProjectLibrary projects={projects} selected={selected} initial={initial} filters={filters} query={query} /></StrictMode>);
         const previous = showing;
         showing = runtime;
         return previous?.dispose();
@@ -56,13 +58,14 @@ async function renderConsole(runtime: Viewer) {
   progress();
   if (hq !== null && !showing) {
     void libraryProjects().then(results => {
-      projects = results;
+      projects = results.projects;
       progress();
     }).catch(() => undefined);
   }
   try {
     initialBootstrap = await client.loadBootstrap();
-    const first = hq && initialBootstrap.portfolio.rows.some(row => row.product === hq) ? hq : initialBootstrap.defaultProductId;
+    if (hq && !initialBootstrap.portfolio.rows.some(row => row.product === hq)) throw new Error("Unknown HQ project.");
+    const first = hq || initialBootstrap.defaultProductId;
     if (first) {
       product = first;
       progress();

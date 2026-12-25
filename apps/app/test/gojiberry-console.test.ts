@@ -222,6 +222,9 @@ describe("Gojiberry v2 operator console bridge", () => {
       save("field-notes", "crm-contact", "gone", { id: "gone", data: { name: "Forgotten route" } });
       save("field-notes", "crm-route", "past", { contactId: "gone" });
       save("workspace", "suppression", "past", { reason: "erased" });
+      save("field-notes", "crm-contact", "alias", { id: "alias", data: { name: "Erased alias" } });
+      save("field-notes", "crm-route", "alias-route", { contactId: "alias" });
+      save("workspace", "suppression", "alias-route", { reason: "stop", erased: true });
       save("field-notes", "crm-contact", "flagged", { id: "flagged", data: { name: "Erased", erased: true } });
       save("field-notes", "crm-route", "stop", { contactId: "field-notes" });
       save("workspace", "suppression", "stop", { reason: "stop" });

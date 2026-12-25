@@ -113,11 +113,37 @@ module t {
     expect(asked).toEqual(["/instantly/api/v2/leads/list"]);
     const bought = await find({ name: "Cleo Marsh", domain, reviewer });
     expect(bought).toMatchObject({ route: { email: "cleo@" + domain, status: "verified", source: "ZeroBounce" }, usable: true, person: { title: "Owner", timeZone: null } });
-    expect(bought).toMatchObject({ steps: ["This project", "Apollo", "People Data Labs", "Hunter", "ZeroBounce"].map(provider => ({ provider })) });
+    expect(bought).toMatchObject({ steps: ["This project", "Instantly leads", "Apollo", "People Data Labs", "Hunter", "ZeroBounce"].map(provider => ({ provider })) });
     expect(w.store.verify()).toBeTruthy();
     const before = asked.length;
     expect(await find({ name: "Cleo Marsh", domain, reviewer })).toMatchObject({ route: { status: "verified" } });
     expect(asked).toHaveLength(before);
+  });
+
+  test("free sources answer first, a credit limit stops every paid step and a lookup fills only an empty title", async () => {
+    await apollo();
+    const asked = await providers({
+      "/pdl/v5/person/enrich": { status: 200, data: { full_name: "Cleo Marsh", work_email: "cleo@" + domain, job_title: "Owner" } },
+      "/instantly/api/v2/leads/list": { items: [{ email: "bo@" + domain, first_name: "Bo", last_name: "Lane", verification_status: 1 }] },
+      "/hunter/v2/email-verifier": { data: { status: "accept_all" } }, "/zerobounce/v2/validate": { status: "valid" },
+    });
+    const { w, person, find } = pipeline();
+    expect(await find({ name: "Bo Lane", domain, reviewer })).toMatchObject({ creditsUsed: 0, usable: true, route: { source: "instantly", status: "verified" },
+      steps: [{ provider: "This project" }, { provider: "Instantly leads", status: "found" }] });
+    person("cleo", "Cleo Marsh");
+    const held = { status: "held", note: expect.stringContaining("maxCredits") };
+    expect(await find({ contactId: "cleo", reviewer, adultConfirmed: true, maxCredits: 0 })).toMatchObject({ creditsUsed: 0, route: null,
+      steps: expect.arrayContaining([{ provider: "People Data Labs", ...held }]) });
+    expect(asked.filter(path => !path.startsWith("/instantly"))).toEqual([]);
+    expect(w.tables(product).contacts.get("cleo").title).toBeUndefined();
+    expect(await find({ contactId: "cleo", reviewer, maxCredits: 1 })).toMatchObject({ creditsUsed: 1, usable: false, route: { status: "guess" }, person: { title: "Owner" },
+      steps: expect.arrayContaining([{ provider: "Hunter", ...held }, { provider: "ZeroBounce", ...held }]) });
+    expect(w.tables(product).contacts.get("cleo")).toMatchObject({ title: "Owner", profiles: { x: "https://x.com/cleo" } });
+    expect(w.tables(product).contacts.get("cleo").profiles.email).toBeUndefined();
+    w.store.transaction(() => { const { contacts } = w.tables(product); contacts.put("cleo", { ...contacts.get("cleo"), title: "Curator" }, w.now(), "typed by a person"); });
+    w.run(product, "advance", { milliseconds: 86_400_000 });
+    expect(await find({ contactId: "cleo", reviewer })).toMatchObject({ person: { title: "Curator" }, route: { status: "verified" } });
+    expect(w.tables(product).contacts.get("cleo").title).toBe("Curator");
   });
 
   test("a live project with nothing connected names what to connect and what to search", async () => {
@@ -128,7 +154,7 @@ module t {
     onTestFinished(() => { w.close(); rmSync(folder, { recursive: true, force: true }); });
     w.create({ brief });
     const result = await enrich(w, product, { name: "Cleo Marsh", domain });
-    expect(result).toMatchObject({ simulated: false, route: null, next: expect.stringMatching(/Connect Apollo or People Data Labs or Instantly leads.*by hand/u) });
+    expect(result).toMatchObject({ simulated: false, route: null, next: expect.stringMatching(/Connect Instantly leads or Apollo or People Data Labs.*by hand/u) });
     expect(result).toMatchObject({ steps: ["empty", "not connected", "not connected", "not connected", "empty"].map(status => ({ status })) });
     expect(await enrich(w, product, { domain })).toMatchObject({ people: [], steps: [{ provider: "Apollo", status: "not connected" }] });
   });

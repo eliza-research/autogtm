@@ -52,7 +52,7 @@ module impl {
     S.Struct({ op: S.Literal("record-domain-check"), domain: label, dkimSelectors: opt(S.Array(label).check(S.isBetweenLength(1, 20))) }),
     S.Struct({ op: S.Literal("record-domain-check"), report: S.Unknown, checkedAt: opt(amount) }),
     checked,
-    S.Struct({ op: S.Literal("lint-copy"), subject: text, body: text, touchKind: opt(S.Literals(["initial", "followup"])), claimsGuardrails: guardrails }),
+    S.Struct({ op: S.Literal("lint-copy"), subject: text, body: text, touchKind: opt(S.Literals(["initial", "followup", "nudge_bump", "proof_value_bump", "breakup"])), claimsGuardrails: guardrails }),
     S.Struct({ op: S.Literal("reply-playbook"), text, channel: opt(label), subject: opt(label), sentSubject: opt(label), from: opt(label), senderName: opt(label),
       headers: opt(S.Record(S.String, S.String)) }),
     S.Struct({ op: S.Literal("four-step"), contactId: id }),
@@ -269,7 +269,7 @@ module impl {
       return { op: "watch-list" as const, ...still, productId, count: rows.length, regressedCount: rows.filter(row => row.regressions.length).length, domains: rows };
     }
     if (input.op === "lint-copy") return { op: "lint-copy" as const, ...still, productId, ...lintColdEmail({ subject: input.subject, body: input.body,
-      claimsGuardrails: input.claimsGuardrails ?? brief.exclusions ?? [], touch: input.touchKind ?? "initial" }) };
+      claimsGuardrails: input.claimsGuardrails ?? brief.exclusions ?? [], touch: (input.touchKind ?? "initial") === "initial" ? "initial" : "followup" }) };
     if (input.op === "reply-playbook") {
       const { op: _op, channel = "email", ...message } = input;
       return { op: "reply-playbook" as const, ...still, productId, ...readReply({ ...message, channel, productName: brief.name }) };

@@ -305,7 +305,7 @@ module impl {
   }
 
   const reviewCommands: Readonly<Record<string, (w: Workspace, key: string, value: unknown) => Promise<unknown>>> = {
-    "research-account": async (w, key, value) => (await import("./account-research.vibe")).researchAccount(w, key, value),
+    "research-account": async (w, key, value) => (await import("./company-research.vibe")).researchAccount(w, key, value),
     "outbound-scorecard": async (w, key, value) => (await import("./deliverability-watch.vibe")).outboundScorecardCommand(w, key, value),
     "demand-check": async (w, key, value) => (await import("./demand-aeo.vibe")).demandCheckCommand(w, key, value),
     "aeo-audit": async (w, key, value) => (await import("./demand-aeo.vibe")).aeoAuditCommand(w, key, value),

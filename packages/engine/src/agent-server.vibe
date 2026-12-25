@@ -8,7 +8,7 @@ module impl {
   import { active } from "./authority.vibe";
   import { crmSummary } from "./crm-summary.vibe";
   import { inferEmailPatternCommand, verifyEmailsCommand } from "./deliverability.vibe";
-  import { researchAccount } from "./account-research.vibe";
+  import { researchAccount } from "./company-research.vibe";
   import { cloudSyncCommand } from "./cf-e2e-sync.vibe";
   import { outboundScorecardCommand } from "./deliverability-watch.vibe";
   import { aeoAuditCommand, DEMAND_VERDICTS, demandCheckCommand, LLM_ENGINES } from "./demand-aeo.vibe";
@@ -195,7 +195,7 @@ module impl {
     { ...read, name: "gtm_research_account", fields: { op: choice(["research", "get", "list"]), domain: line, companyDomain: line, company: line },
       purpose: "Read what is known about one company: who can decide, recent signals, holds, words to avoid and what is still missing.",
       run: (w, project, args) => researchAccount(w, project, args) },
-    { ...write, name: "gtm_enrich", online: true, required: [], fields: { contactId: id, name: line, domain: line, employees: time },
+    { ...write, name: "gtm_lookup", online: true, required: [], fields: { contactId: id, name: line, domain: line, employees: time },
       purpose: "Look for one person's address, or list the people at a domain, with free sources only. A guessed address stays a guess. A person spends credits with the enrich command.",
       run: (w, project, args) => enrich(w, project, { ...args, ...("contactId" in args || "name" in args ? { maxCredits: 0 } : {}) }) },
     { ...write, name: "gtm_pixel_events", fields: { op: choice(["list", "alerts", "record"]), actionId: id, companyDomain: line, contactId: id, event: choice(["open.gif", "click"]),

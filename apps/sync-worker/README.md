@@ -6,10 +6,10 @@ Minimal, zero-dependency, self-hostable Cloudflare Worker for permissionless E2E
 
 - **Zero Knowledge:** Clients generate a 32-byte `secretKey` and derive two independent keys via **HKDF-SHA256**:
   1. `authToken`: sent as `Authorization: Bearer <authToken>`. The Worker stores **only** `SHA-256(authToken)` and checks it in constant time.
-  2. `encKey`: never leaves the client. Encrypts `autogtm-shared-state/v2` snapshots with **AES-256-GCM** (96-bit random IV + AAD binding `format | projectId | schemaVersion | version`).
+  2. `encKey`: never leaves the client. Encrypts `autogtm-shared-state/v2` and `/v3` snapshots with **AES-256-GCM** (96-bit random IV + AAD binding `format | projectId | schemaVersion | version`).
 - **Permissionless TOFU Binding:** The first valid `PUT /v1/projects/:projectId/snapshot` binds `SHA-256(authToken)` for that `projectId`. Subsequent reads and writes must present the matching `authToken`.
 - **Ciphertext Only:** Plaintext JSON snapshots and secret-bearing payloads are rejected with `400`. Max payload size is `2 MiB` (`413`).
-- **Double-Enforced Privacy Lock:** `nubs-personal` is physically rejected with `403` at the Worker edge as well as on the client before encryption.
+- **Double-Enforced Privacy Lock:** A project whose ID ends in `personal` is rejected with `403` at the Worker edge as well as on the client before encryption.
 - **Optimistic Concurrency:** Clients may pass `expectedVersion` via `X-Expected-Version`, `If-Match`, `?expectedVersion=N`, or the JSON body to get `409 Conflict` protection on concurrent edits.
 
 ## Endpoints

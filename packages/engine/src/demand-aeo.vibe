@@ -426,7 +426,7 @@ module impl {
 
     const warnings: string[] = [];
     if (offXThreads.length === 0 && xOnlyThreads.length > 0) {
-      warnings.push("Only X threads supplied — demand outside X is unverified.");
+      warnings.push("Only X threads supplied — off-X demand is unverified.");
     } else if (offXThreads.length === 0) {
       warnings.push("No off-X community pain threads supplied (mine Reddit, HN, Discord, or TikTok comments).");
     }
@@ -521,7 +521,7 @@ module impl {
         verdictReasons.push(`Marketing video did not hold attention (${videoHold3sPct}% 3s hold over ${videoViews} views).`);
       }
       if (offXThreads.length === 0) {
-        verdictReasons.push("Zero verified off-X pain threads outside X.");
+        verdictReasons.push("Zero verified off-X pain threads.");
       }
       if (paidCompetitors.length === 0 && paidPreorders === 0) {
         verdictReasons.push("No proven paid competitors or paid preorders.");

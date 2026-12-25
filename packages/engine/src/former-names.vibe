@@ -6,6 +6,7 @@ module impl {
     "approval-queue": ["prospecting PRODUCT for the drafts, then approve", "gtm_status for the drafts. A person approves them"],
     "next-action": ["prospect-social PRODUCT", "gtm_next"],
     "record-outcome": ["prospect-social PRODUCT", "gtm_report_done"],
+    enrich: ["enrich PRODUCT", "gtm_lookup for free sources. A person spends credits with the enrich command"],
     "simulate-e2e": ["mcp on a practice ledger, then its gtm_simulate tool", "gtm_simulate on a practice ledger"],
   };
 

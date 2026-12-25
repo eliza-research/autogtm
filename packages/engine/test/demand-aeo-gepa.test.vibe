@@ -1,55 +1,18 @@
 // spec/engine/index.md, "Story: Research markets"
 // spec/engine/index.md, "Story: Plan a launch"
-// spec/engine/index.md, "Story: Prepare campaign drafts"
 // spec/engine/index.md, "Story: Measure acquisition"
-// spec/engine/index.md, "Story: Coordinate parallel agents"
 module t {
-  import { mkdtempSync, rmSync } from "node:fs";
-  import { tmpdir } from "node:os";
-  import { join } from "node:path";
-  import { createInterface } from "node:readline";
-  import { PassThrough } from "node:stream";
-  import { Schema as S } from "effect";
-  import { expect, onTestFinished, test } from "vitest";
-  import { wavesCommand } from "../src/company-waves.vibe";
-  import { buildColdEmailCopy, nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
+  import { expect, test } from "vitest";
   import { aeoAuditCommand, demandCheckCommand } from "../src/demand-aeo.vibe";
-  import { Workspace } from "../src/engine.vibe";
-  import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
-  import { executeCli } from "../src/main.vibe";
   import { pixelEventsCommand } from "../src/pixel-intent.vibe";
-  import {
-    CONTENT_FORMATS,
-    approvalQueueCommand,
-    exportSharedState,
-    importSharedState,
-    projectsCommand,
-  } from "../src/project-sync.vibe";
-  import {
-    FREE_DISCOVERY_PROVIDERS,
-    gepaEvolveCommand,
-    planDiscoveryAdapters,
-  } from "../src/segment-gepa.vibe";
-  import { enrichCommand } from "../src/waterfall-enrich.vibe";
+  import { FREE_DISCOVERY_PROVIDERS, gepaEvolveCommand, planDiscoveryAdapters } from "../src/segment-gepa.vibe";
+  import { firm, outreach, product } from "./outreach-fixture.vibe";
 
   export function register() {
-    function makeWorkspace() {
-      const dir = mkdtempSync(join(tmpdir(), "autogtm-demand-aeo-gepa-"));
-      const db = join(dir, "sim.sqlite");
-      const w = new Workspace(db, true);
-      w.startClock(Date.UTC(2026, 11, 24, 6, 0, 0));
-      onTestFinished(() => {
-        w.close();
-        rmSync(dir, { recursive: true, force: true });
-      });
-      return { dir, db, w };
-    }
+    test("evaluates Stage 0 demand honestly across NOBODY_WANTS_THIS, WAITLIST_TEST, and GO with off-X normie profile clustering", () => {
+      const { w } = outreach();
 
-    test("evaluates Stage 0 demand honestly across NOBODY_WANTS_THIS, WAITLIST_TEST, and GO with off-X normie profile clustering", async () => {
-      const { w } = makeWorkspace();
-      await projectsCommand(w, { op: "seed-v2" });
-
-      const xOnlyNobody = demandCheckCommand(w, "alpha-phone", {
+      const xOnlyNobody = demandCheckCommand(w, product, {
         op: "evaluate",
         id: "hyp-x-echo",
         hypothesis: "AI wrist badge for conference networking",
@@ -75,7 +38,7 @@ module t {
       expect(xOnlyNobody.record.warnings.some(warn => /off-X/i.test(warn))).toBe(true);
       expect(xOnlyNobody.record.nextValidationTest).toMatch(/Mine at least 5 off-X/i);
 
-      const failedWaitlistNobody = demandCheckCommand(w, "alpha-phone", {
+      const failedWaitlistNobody = demandCheckCommand(w, product, {
         op: "evaluate",
         id: "hyp-dead-waitlist",
         hypothesis: "Generic dispatch spreadsheet replacement",
@@ -115,7 +78,7 @@ module t {
       expect(failedWaitlistNobody.record.warnings.some(warn => /3s hold gate/i.test(warn))).toBe(true);
       expect(failedWaitlistNobody.record.nextValidationTest).toMatch(/Stop building features/i);
 
-      const waitlistTest = demandCheckCommand(w, "alpha-phone", {
+      const waitlistTest = demandCheckCommand(w, product, {
         op: "evaluate",
         id: "hyp-waitlist-needed",
         hypothesis: "On-device field-tech voice assistant for zero-signal basements",
@@ -125,7 +88,7 @@ module t {
             platform: "reddit",
             community: "r/HVAC",
             title: "Zero bars in mechanical rooms",
-            painSummary: "ServiceTitan drops drafts whenever we go into concrete basements, paying $250/mo for nothing",
+            painSummary: "Ledgerly drops drafts whenever we go into concrete basements, paying $250/mo for nothing",
             customerPersona: "HVAC service tech",
             willingnessToPay: true,
             upvotesOrEngagement: 64,
@@ -133,7 +96,7 @@ module t {
           },
           {
             platform: "hn",
-            community: "Hacker News",
+            community: "Builders Forum",
             title: "Why do field ops apps break without LTE",
             painSummary: "Elevator maintenance crews lose inspection logs in basements and pay extra for rugged hardware",
             customerPersona: "Field ops manager",
@@ -143,7 +106,7 @@ module t {
         ],
         competitors: [
           {
-            name: "ServiceTitan",
+            name: "Ledgerly",
             monthlyPriceCents: 25_000,
             complaintSummary: "Too expensive and unreliable offline in basements",
           },
@@ -155,7 +118,7 @@ module t {
       expect(waitlistTest.record.normieProfiles.length).toBe(2);
       expect(waitlistTest.record.nextValidationTest).toMatch(/waitlist/i);
 
-      const goResult = demandCheckCommand(w, "alpha-phone", {
+      const goResult = demandCheckCommand(w, product, {
         op: "evaluate",
         id: "hyp-go-field",
         hypothesis: "On-device offline chat + field workflow phone for elevator & HVAC techs",
@@ -192,8 +155,8 @@ module t {
           },
         ],
         competitors: [
-          { name: "ServiceTitan", monthlyPriceCents: 29_900, complaintSummary: "Bloated and requires cloud connectivity" },
-          { name: "Jobber", monthlyPriceCents: 14_900, complaintSummary: "No local on-device agent workflow" },
+          { name: "Ledgerly", monthlyPriceCents: 29_900, complaintSummary: "Bloated and requires cloud connectivity" },
+          { name: "Rosterly", monthlyPriceCents: 14_900, complaintSummary: "No local on-device agent workflow" },
         ],
         waitlist: {
           visitors: 320,
@@ -212,34 +175,33 @@ module t {
       expect(goResult.record.normieProfiles[0].persona).toBe("HVAC service manager");
       expect(goResult.record.normieProfiles[0].communities).toEqual(["FieldOps Builders Discord", "r/HVAC"]);
       expect(goResult.record.normieProfiles[0].offXThreadCount).toBe(2);
-      expect(goResult.record.nextValidationTest).toMatch(/Shaw 5-step outbound/i);
+      expect(goResult.record.nextValidationTest).toMatch(/Propose a segment/i);
 
-      const listed = demandCheckCommand(w, "alpha-phone", { op: "list" });
+      const listed = demandCheckCommand(w, product, { op: "list" });
       if (listed.op !== "list") throw new Error("Expected list");
       expect(listed.total).toBe(4);
       expect(listed.counts).toEqual({ GO: 1, WAITLIST_TEST: 1, NOBODY_WANTS_THIS: 2 });
 
-      const goOnly = demandCheckCommand(w, "alpha-phone", { op: "list", verdict: "GO" });
+      const goOnly = demandCheckCommand(w, product, { op: "list", verdict: "GO" });
       if (goOnly.op !== "list") throw new Error("Expected filtered list");
       expect(goOnly.total).toBe(1);
       expect(goOnly.items[0].id).toBe("hyp-go-field");
 
-      const fetched = demandCheckCommand(w, "alpha-phone", { op: "get", id: "hyp-go-field" });
+      const fetched = demandCheckCommand(w, product, { op: "get", id: "hyp-go-field" });
       if (fetched.op !== "get") throw new Error("Expected get");
       expect(fetched.record.verdict).toBe("GO");
 
-      expect(() => demandCheckCommand(w, "alpha-phone", {
+      expect(() => demandCheckCommand(w, product, {
         op: "evaluate",
         hypothesis: "Bad secret test",
         notes: "api_key=sk-1234567890abcdef",
       })).toThrow(/secret|credential/i);
     });
 
-    test("audits AEO + ACO signals deterministically (0-100 + ranked fixes) and tracks LLM citations", async () => {
-      const { w } = makeWorkspace();
-      await projectsCommand(w, { op: "seed-v2" });
+    test("audits AEO + ACO signals deterministically (0-100 + ranked fixes) and tracks LLM citations", () => {
+      const { w } = outreach();
 
-      const weak = aeoAuditCommand(w, "alpha-phone", {
+      const weak = aeoAuditCommand(w, product, {
         op: "audit",
         domain: "weak.example",
         llmsTxtPresent: false,
@@ -269,7 +231,7 @@ module t {
       expect(weak.audit.fixes.map(f => f.code)).toContain("add-agent-endpoints");
       expect(weak.audit.fixes[0].impactPoints).toBeGreaterThanOrEqual(weak.audit.fixes[1].impactPoints);
 
-      const strong = aeoAuditCommand(w, "alpha-phone", {
+      const strong = aeoAuditCommand(w, product, {
         op: "audit",
         domain: "strong.example",
         llmsTxtPresent: true,
@@ -289,50 +251,50 @@ module t {
       expect(strong.audit.blockedCrawlers).toEqual([]);
       expect(strong.audit.fixes).toHaveLength(0);
 
-      aeoAuditCommand(w, "alpha-phone", {
+      aeoAuditCommand(w, product, {
         op: "record-citation",
         domain: "weak.example",
         prompt: "best rugged phone for elevator field techs",
         engine: "chatgpt",
         cited: false,
-        competitorsCited: ["ServiceTitan", "Sonim"],
+        competitorsCited: ["Ledgerly", "Toughline"],
       });
-      aeoAuditCommand(w, "alpha-phone", {
+      aeoAuditCommand(w, product, {
         op: "record-citation",
         domain: "weak.example",
         prompt: "offline on-device workflow phone for HVAC",
         engine: "claude",
         cited: false,
-        competitorsCited: ["ServiceTitan", "Jobber"],
+        competitorsCited: ["Ledgerly", "Rosterly"],
       });
-      aeoAuditCommand(w, "alpha-phone", {
+      aeoAuditCommand(w, product, {
         op: "record-citation",
         domain: "weak.example",
         prompt: "field service mobile agent hardware",
         engine: "perplexity",
         cited: false,
-        competitorsCited: ["ServiceTitan"],
+        competitorsCited: ["Ledgerly"],
       });
-      aeoAuditCommand(w, "alpha-phone", {
+      aeoAuditCommand(w, product, {
         op: "record-citation",
         domain: "strong.example",
         prompt: "best local-first GTM agent tool",
         engine: "gemini",
         cited: true,
         citationRank: 1,
-        competitorsCited: ["HubSpot"],
+        competitorsCited: ["Contactly"],
       });
 
-      const weakSummary = aeoAuditCommand(w, "alpha-phone", { op: "summary", domain: "weak.example" });
+      const weakSummary = aeoAuditCommand(w, product, { op: "summary", domain: "weak.example" });
       if (weakSummary.op !== "summary") throw new Error("Expected summary");
       expect(weakSummary.citations.totalChecks).toBe(3);
       expect(weakSummary.citations.citedCount).toBe(0);
       expect(weakSummary.citations.citationRatePct).toBe(0);
       expect(weakSummary.citations.byEngine.chatgpt).toEqual({ checks: 1, cited: 0, citationRatePct: 0 });
-      expect(weakSummary.citations.topCompetitorsCited[0]).toEqual({ competitor: "ServiceTitan", count: 3 });
+      expect(weakSummary.citations.topCompetitorsCited[0]).toEqual({ competitor: "Ledgerly", count: 3 });
       expect(weakSummary.rankedFixes.some(f => f.code === "close-llm-citation-gap")).toBe(true);
 
-      const listCitations = aeoAuditCommand(w, "alpha-phone", {
+      const listCitations = aeoAuditCommand(w, product, {
         op: "list",
         kind: "citation_check",
         engine: "gemini",
@@ -342,50 +304,10 @@ module t {
       expect(listCitations.citations[0].cited).toBe(true);
     });
 
-    test("generates Shaw 3-line segment-first cold email copy with 1-4 word subjects and zero cheesy AI openers", async () => {
-      const { w } = makeWorkspace();
-      await projectsCommand(w, { op: "seed-v2" });
+    test("orders free discovery adapters strictly before BYOK paid adapters with $0 free preview", () => {
+      const { w } = outreach();
 
-      for (const variant of ["A", "B", "C"] as const) {
-        const draft = buildColdEmailCopy({
-          projectName: "Alpha Phone",
-          projectUrl: "alpha.phone",
-          companyName: "Otis Elevator",
-          contactName: "Elena Vance",
-          segment: "elevator-service",
-          valueProp: "On-device agent and offline chat built for zero-signal shafts.",
-          postalAddress: "548 Market St, San Francisco, CA",
-          copyVariant: variant,
-        });
-        const subjectWords = draft.subject.trim().split(/\s+/u);
-        expect(subjectWords.length).toBeGreaterThanOrEqual(1);
-        expect(subjectWords.length).toBeLessThanOrEqual(4);
-        expect(draft.subject.toLowerCase()).toContain("elevator");
-        expect(draft.exactCopy).not.toMatch(/saw you|2 years ago|hope this finds you|quick workflow question|be relevant to your team/iu);
-        const bodyBeforeFooter = draft.exactCopy.split("\n\n")[0].split("\n");
-        expect(bodyBeforeFooter).toHaveLength(3);
-        expect(bodyBeforeFooter[0]).toBe("Hi Elena,");
-        expect(bodyBeforeFooter[1]).toContain("elevator service");
-        expect(bodyBeforeFooter[2]).toContain("Otis Elevator");
-        expect(draft.exactCopy).toContain("Reply STOP to opt out.");
-      }
-
-      wavesCommand(w, "alpha-phone", { op: "plan", requireWarmTouch: false });
-      const next = nextActionCommand(w, { projectId: "alpha-phone", actionType: "cold_email_draft" });
-      expect(next.available).toBe(true);
-      if (!next.packet) throw new Error("Expected email packet");
-      const subjectWords = (next.packet.subject ?? "").trim().split(/\s+/u);
-      expect(subjectWords.length).toBeGreaterThanOrEqual(1);
-      expect(subjectWords.length).toBeLessThanOrEqual(4);
-      expect(next.packet.exactCopy).not.toMatch(/quick workflow question|saw you worked/iu);
-      expect(next.packet.exactCopy.split("\n\n")[0].split("\n")).toHaveLength(3);
-    });
-
-    test("orders free discovery adapters strictly before BYOK paid adapters with $0 free preview", async () => {
-      const { w } = makeWorkspace();
-      await projectsCommand(w, { op: "seed-v2" });
-
-      const defaultPlan = planDiscoveryAdapters({ targetLeads: 40, segment: "elevator-service" });
+      const defaultPlan = planDiscoveryAdapters({ targetLeads: 40, segment: "guides" });
       expect(defaultPlan.preview.freeFirstVerified).toBe(true);
       expect(defaultPlan.preview.freeOnlyMode).toBe(true);
       expect(defaultPlan.preview.freeRoutesCostCents).toBe(0);
@@ -415,7 +337,7 @@ module t {
       expect(mixedReversed.preview.estimatedPaidCostCents).toBe(320);
       expect(mixedReversed.preview.estimatedTotalCostDisplay).toBe("$3.20");
 
-      const cappedZero = gepaEvolveCommand(w, "alpha-phone", {
+      const cappedZero = gepaEvolveCommand(w, product, {
         op: "adapter-plan",
         targetLeads: 50,
         byokConfigured: ["apollo", "pdl"],
@@ -427,11 +349,11 @@ module t {
       expect(cappedZero.orderedPlan.filter(step => step.tier === "byok_paid").every(step => !step.enabled)).toBe(true);
     });
 
-    test("enforces GEPA minSample guard on 0/low sends, filters <3s bots, selects Pareto winners, kills qualified losers, and emits mutation briefs", async () => {
-      const { w } = makeWorkspace();
-      await projectsCommand(w, { op: "seed-v2" });
+    // spec/engine/index.md, "Compare versions of the copy after enough sends"
+    test("enforces GEPA minSample guard on 0/low sends, filters <3s bots, selects Pareto winners, kills qualified losers, and emits mutation briefs", () => {
+      const { w, open, change, add, permit, send, sent } = outreach();
 
-      const zeroSends = gepaEvolveCommand(w, "alpha-phone", { op: "evolve" });
+      const zeroSends = gepaEvolveCommand(w, product, { op: "evolve" });
       if (zeroSends.op !== "evolve") throw new Error("Expected evolve");
       expect(zeroSends.armed).toBe(false);
       expect(zeroSends.autoSend).toBe(false);
@@ -442,93 +364,82 @@ module t {
       expect(zeroSends.killedLosers).toEqual([]);
       expect(zeroSends.mutationBriefs[0].mutationAxis).toBe("sample_collection");
 
-      await enrichCommand(w, "alpha-phone", {
-        op: "company",
-        company: "Summit Lifts",
-        companyDomain: "summitlifts.example",
-        contacts: [
-          { name: "Dana Cruz", title: "VP Operations", email: "dana@summitlifts.example", segment: "elevator-service" },
-        ],
-      });
-      wavesCommand(w, "alpha-phone", { op: "plan", companyDomain: "summitlifts.example", requireWarmTouch: false, copyVariant: "A" });
-      const packet = nextActionCommand(w, { projectId: "alpha-phone", actionType: "cold_email_draft" }).packet;
-      if (!packet) throw new Error("Expected packet");
-      recordOutcomeCommand(w, { projectId: "alpha-phone", actionId: packet.actionId, status: "completed_by_human" });
-      recordOutcomeCommand(w, {
-        projectId: "alpha-phone",
-        actionId: packet.actionId,
-        status: "bounced",
-        bounced60sReason: "Landing page pricing was unclear for multi-crew field teams",
-      });
+      open();
+      change({ op: "company", ...firm("canal-hall.example") });
+      add({ id: "dana", domain: "canal-hall.example", authority: "buyer" });
+      permit("dana", "canal-hall.example");
+      expect(send("dana")).toBe(true);
+      const [{ packet }] = sent("dana");
+      gepaEvolveCommand(w, product, { op: "record", variant: "guides", bounced60sReason: "Landing page pricing was unclear for multi-crew field teams" });
 
       const sentAt = w.now();
-      pixelEventsCommand(w, "alpha-phone", {
+      pixelEventsCommand(w, product, {
         op: "record",
-        actionId: packet.actionId,
+        actionId: packet.id,
         event: "click",
         sentAt,
         at: sentAt + 900,
         userAgent: "Mozilla/5.0",
       });
-      pixelEventsCommand(w, "alpha-phone", {
+      pixelEventsCommand(w, product, {
         op: "record",
-        actionId: packet.actionId,
+        actionId: packet.id,
         event: "click",
         sentAt,
         at: sentAt + 25_000,
         userAgent: "Proofpoint-URLDefense/1.0",
       });
-      pixelEventsCommand(w, "alpha-phone", {
+      pixelEventsCommand(w, product, {
         op: "record",
-        actionId: packet.actionId,
+        actionId: packet.id,
         event: "click",
         sentAt,
         at: sentAt + 45_000,
         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
       });
 
-      const smallSample = gepaEvolveCommand(w, "alpha-phone", { op: "evolve", minSample: 10 });
+      const smallSample = gepaEvolveCommand(w, product, { op: "evolve", minSample: 10 });
       if (smallSample.op !== "evolve") throw new Error("Expected evolve");
       expect(smallSample.status).toBe("insufficient_sample");
       expect(smallSample.paretoWinners).toEqual([]);
       expect(smallSample.killedLosers).toEqual([]);
-      const variantAEarly = smallSample.variants.find(v => v.variant === "A");
-      expect(variantAEarly?.sampleSize).toBe(1);
-      expect(variantAEarly?.pixelGenuineClicks).toBe(1);
-      expect(variantAEarly?.filteredBotClicks).toBe(2);
-      expect(variantAEarly?.bounced60sReasons).toEqual(["Landing page pricing was unclear for multi-crew field teams"]);
+      const early = smallSample.variants.find(v => v.variant === "guides");
+      expect(early?.sampleSize).toBe(1);
+      expect(early?.pixelGenuineClicks).toBe(1);
+      expect(early?.filteredBotClicks).toBe(2);
+      expect(early?.bounced60sReasons).toEqual(["Landing page pricing was unclear for multi-crew field teams"]);
 
-      gepaEvolveCommand(w, "alpha-phone", {
+      gepaEvolveCommand(w, product, {
         op: "record",
-        variant: "A",
-        segment: "elevator-service",
+        variant: "guides",
+        segment: "guides",
         sentDelta: 9,
         utmClicksDelta: 1,
         repliesDelta: 1,
         meetingsDelta: 0,
       });
-      gepaEvolveCommand(w, "alpha-phone", {
+      gepaEvolveCommand(w, product, {
         op: "record",
         variant: "B",
-        segment: "elevator-service",
+        segment: "guides",
         sentDelta: 12,
         utmClicksDelta: 5,
         repliesDelta: 4,
         meetingsDelta: 2,
       });
-      gepaEvolveCommand(w, "alpha-phone", {
+      gepaEvolveCommand(w, product, {
         op: "record",
         variant: "C",
-        segment: "elevator-service",
+        segment: "guides",
         sentDelta: 4,
         utmClicksDelta: 0,
         repliesDelta: 0,
         meetingsDelta: 0,
       });
-      gepaEvolveCommand(w, "alpha-phone", {
+      gepaEvolveCommand(w, product, {
         op: "record",
         variant: "D",
-        segment: "elevator-service",
+        segment: "guides",
         sentDelta: 11,
         utmClicksDelta: 0,
         repliesDelta: 0,
@@ -536,255 +447,15 @@ module t {
         stoppedDelta: 4,
       });
 
-      const evolved = gepaEvolveCommand(w, "alpha-phone", { op: "evolve", minSample: 10 });
+      const evolved = gepaEvolveCommand(w, product, { op: "evolve", minSample: 10 });
       if (evolved.op !== "evolve") throw new Error("Expected evolved");
       expect(evolved.status).toBe("frontier_computed");
       expect(evolved.paretoWinners.map(v => v.variant)).toEqual(["B"]);
-      expect(evolved.killedLosers.map(v => v.variant)).toEqual(["A", "D"]);
+      expect(evolved.killedLosers.map(v => v.variant)).toEqual(["D", "guides"]);
       expect(evolved.holdingForSample).toEqual([{ variant: "C", sampleSize: 4, remainingNeeded: 6 }]);
       expect(evolved.killedLosers.every(l => l.sampleSize >= 10)).toBe(true);
       expect(evolved.mutationBriefs.some(b => b.mutationAxis === "bounce_objection_fix" && b.diagnosis.includes("pricing was unclear"))).toBe(true);
       expect(evolved.mutationBriefs.some(b => b.parentVariant === "B")).toBe(true);
-    });
-
-    test("supports Whop clipCampaign, hoodrat spoof/reaction_6s, and reply_suggest contentQueue metadata through export/import & approval", async () => {
-      const { w } = makeWorkspace();
-      await projectsCommand(w, { op: "seed-v2" });
-
-      expect(CONTENT_FORMATS).toEqual([
-        "spoof",
-        "reaction_6s",
-        "crt_demo",
-        "ugc_pov",
-        "whop_clip",
-        "short_email",
-        "reply_suggest",
-      ]);
-
-      const whopAdded = await projectsCommand(w, {
-        op: "content-queue",
-        productId: "slop-cash",
-        add: {
-          id: "cnt-whop-clip-1",
-          persona: "astro-video",
-          channel: "tiktok",
-          title: "Slop Cash Whop CPM Clipping Campaign #1",
-          body: "6.1s reaction clip showing founder automating outreach approvals with 0 auto-sends.",
-          contentFormat: "whop_clip",
-          clipCampaign: {
-            cpmCents: 250,
-            minViews: 2_500,
-            maxPayoutPerClipCents: 15_000,
-            budgetCapCents: 150_000,
-          },
-          aiDisclosed: true,
-          complianceChecked: true,
-        },
-      });
-      if (!("op" in whopAdded) || whopAdded.op !== "content-queue" || !("added" in whopAdded) || !whopAdded.added) {
-        throw new Error("Expected added content");
-      }
-      expect(whopAdded.added.contentFormat).toBe("whop_clip");
-      expect(whopAdded.added.clipCampaign).toEqual({
-        cpmCents: 250,
-        minViews: 2_500,
-        maxPayoutPerClipCents: 15_000,
-        budgetCapCents: 150_000,
-      });
-
-      const spoofAdded = await projectsCommand(w, {
-        op: "content-queue",
-        productId: "slop-cash",
-        add: {
-          id: "cnt-spoof-1",
-          persona: "official",
-          channel: "x",
-          title: "QA just went pro (6.1s reaction cut)",
-          body: "When the intern asks why HubSpot costs $3k/mo for 5% of the buttons.",
-          contentFormat: "reaction_6s",
-          aiDisclosed: false,
-          complianceChecked: true,
-        },
-      });
-      if (!("op" in spoofAdded) || spoofAdded.op !== "content-queue" || !("added" in spoofAdded) || !spoofAdded.added) {
-        throw new Error("Expected spoof content");
-      }
-      expect(spoofAdded.added.contentFormat).toBe("reaction_6s");
-
-      const replyAdded = await projectsCommand(w, {
-        op: "content-queue",
-        productId: "slop-cash",
-        add: {
-          id: "cnt-reply-suggest-1",
-          persona: "official",
-          channel: "reddit",
-          title: "Surface and suggest reply for r/smallbusiness",
-          body: "We moved off bloated CRMs to a simple local sheet — happy to share the template.",
-          contentFormat: "reply_suggest",
-          aiDisclosed: false,
-          complianceChecked: true,
-        },
-      });
-      if (!("op" in replyAdded) || replyAdded.op !== "content-queue" || !("added" in replyAdded) || !replyAdded.added) {
-        throw new Error("Expected reply_suggest content");
-      }
-      expect(replyAdded.added.contentFormat).toBe("reply_suggest");
-
-      await expect(projectsCommand(w, {
-        op: "content-queue",
-        productId: "slop-cash",
-        add: {
-          id: "cnt-bad-whop",
-          persona: "astro-video",
-          channel: "tiktok",
-          title: "Invalid Whop budget cap",
-          body: "Budget cap below max payout must fail",
-          contentFormat: "whop_clip",
-          clipCampaign: {
-            cpmCents: 200,
-            minViews: 1_000,
-            maxPayoutPerClipCents: 50_000,
-            budgetCapCents: 10_000,
-          },
-          aiDisclosed: true,
-          complianceChecked: true,
-        },
-      })).rejects.toThrow(/budgetCapCents/i);
-
-      const approved = approvalQueueCommand(w, "slop-cash", {
-        op: "approve",
-        kind: "content_item",
-        id: whopAdded.added.id,
-        fingerprint: whopAdded.added.contentFingerprint,
-        reviewer: "operator-pr2",
-      });
-      expect(approved).toMatchObject({ op: "approve", status: "approved", autoSend: false, sends: 0 });
-
-      const exported = exportSharedState(w, ["slop-cash"]);
-      const mirror = makeWorkspace().w;
-      const imported = importSharedState(mirror, exported);
-      expect(imported.contentImported).toBeGreaterThanOrEqual(3);
-      const mirrorQueue = await projectsCommand(mirror, { op: "content-queue", productId: "slop-cash" });
-      if (!("op" in mirrorQueue) || mirrorQueue.op !== "content-queue") throw new Error("Expected queue");
-      const restoredWhop = mirrorQueue.items.find(item => item.id === "cnt-whop-clip-1");
-      expect(restoredWhop?.contentFormat).toBe("whop_clip");
-      expect(restoredWhop?.clipCampaign).toEqual({
-        cpmCents: 250,
-        minViews: 2_500,
-        maxPayoutPerClipCents: 15_000,
-        budgetCapCents: 150_000,
-      });
-    });
-
-    test("exposes gtm_demand_check, gtm_aeo_audit, and gtm_gepa_evolve via MCP (18 tools) and CLI", async () => {
-      const { db, w } = makeWorkspace();
-      await projectsCommand(w, { op: "seed-v2" });
-
-      const input = new PassThrough();
-      const output = new PassThrough();
-      const lines = createInterface({ input: output });
-      const replies = lines[Symbol.asyncIterator]();
-      const serving = serveGojiberryMcp(w, input, output);
-      let rpcId = 0;
-
-      const decodeText = S.decodeUnknownSync(S.Struct({
-        result: S.Struct({
-          content: S.NonEmptyArray(S.Struct({ type: S.Literal("text"), text: S.String })),
-        }),
-      }));
-
-      async function request(method: string, params: unknown = {}) {
-        const reqId = ++rpcId;
-        input.write(JSON.stringify({ jsonrpc: "2.0", id: reqId, method, params }) + "\n");
-        const reply = await replies.next();
-        if (reply.done) throw new Error("Missing MCP reply");
-        return JSON.parse(reply.value) as unknown;
-      }
-
-      try {
-        await request("initialize", {
-          protocolVersion: "2025-11-25",
-          clientInfo: { name: "pr2-mcp-test", version: "1.0" },
-          capabilities: {},
-        });
-        input.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }) + "\n");
-
-        const list = await request("tools/list") as { result: { tools: Array<{ name: string }> } };
-        expect(list.result.tools.map(t => t.name)).toEqual([...GOJIBERRY_MCP_TOOLS]);
-        expect(list.result.tools).toHaveLength(20);
-        expect(list.result.tools.map(t => t.name)).toContain("gtm_demand_check");
-        expect(list.result.tools.map(t => t.name)).toContain("gtm_aeo_audit");
-        expect(list.result.tools.map(t => t.name)).toContain("gtm_gepa_evolve");
-        expect(list.result.tools.map(t => t.name)).toContain("gtm_cloud_sync");
-
-        const demandReply = decodeText(await request("tools/call", {
-          name: "gtm_demand_check",
-          arguments: {
-            productId: "alpha-phone",
-            op: "evaluate",
-            hypothesis: "Zero-signal field tech companion",
-            painThreads: [],
-          },
-        }));
-        expect(JSON.parse(demandReply.result.content[0].text)).toMatchObject({
-          op: "evaluate",
-          armed: false,
-          autoSend: false,
-          liveSends: 0,
-          record: { verdict: "NOBODY_WANTS_THIS" },
-        });
-
-        const aeoReply = decodeText(await request("tools/call", {
-          name: "gtm_aeo_audit",
-          arguments: {
-            productId: "alpha-phone",
-            op: "audit",
-            domain: "alpha.example",
-            llmsTxtPresent: true,
-            skillMdPresent: false,
-            robotsAllowsAiCrawlers: { GPTBot: true, ClaudeBot: false, PerplexityBot: true, "Google-Extended": true },
-            factualDensityScore: 80,
-            agentCallableEndpoints: ["/mcp"],
-          },
-        }));
-        expect(JSON.parse(aeoReply.result.content[0].text)).toMatchObject({
-          op: "audit",
-          armed: false,
-          autoSend: false,
-          liveSends: 0,
-          audit: { domain: "alpha.example", blockedCrawlers: ["ClaudeBot"] },
-        });
-
-        const gepaReply = decodeText(await request("tools/call", {
-          name: "gtm_gepa_evolve",
-          arguments: { productId: "alpha-phone", op: "evolve" },
-        }));
-        expect(JSON.parse(gepaReply.result.content[0].text)).toMatchObject({
-          op: "evolve",
-          status: "insufficient_sample",
-          armed: false,
-          autoSend: false,
-          liveSends: 0,
-        });
-      } finally {
-        input.end();
-        await serving;
-        lines.close();
-      }
-
-      const cliDemand = await executeCli(["--db", db, "demand-check", "alpha-phone", JSON.stringify({ op: "list" })]);
-      expect(cliDemand).toMatchObject({ op: "list", total: 1, armed: false, liveSends: 0 });
-
-      const cliAeo = await executeCli(["--db", db, "aeo-audit", "alpha-phone", JSON.stringify({ op: "summary" })]);
-      expect(cliAeo).toMatchObject({ op: "summary", auditedDomains: 1, armed: false, liveSends: 0 });
-
-      const cliGepa = await executeCli(["--db", db, "gepa-evolve", "alpha-phone", JSON.stringify({ op: "adapter-plan", targetLeads: 20 })]);
-      expect(cliGepa).toMatchObject({
-        op: "adapter-plan",
-        armed: false,
-        liveSends: 0,
-        preview: { freeFirstVerified: true, freeRoutesCostCents: 0 },
-      });
     });
   }
 }

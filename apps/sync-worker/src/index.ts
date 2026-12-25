@@ -3,11 +3,11 @@
 
 export const SYNC_WORKER_SERVICE = "autogtm-sync-worker" as const;
 export const ENVELOPE_FORMAT = "autogtm-cf-e2e/v1" as const;
-export const SNAPSHOT_SCHEMA_VERSION = "autogtm-shared-state/v2" as const;
+export const SNAPSHOT_SCHEMA_VERSIONS = ["autogtm-shared-state/v2", "autogtm-shared-state/v3"] as const;
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 const PROJECT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/u;
-const FORBIDDEN_PERSONAL_PROJECT_PATTERN = /^nubs[-_.]?personal$/iu;
+const FORBIDDEN_PERSONAL_PROJECT_PATTERN = /(?:^|[-_.])personal$/iu;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/u;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/u;
 const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/u;
@@ -35,6 +35,9 @@ const PLAINTEXT_REJECT_KEYS = new Set([
   "warmTouches",
   "contentQueue",
   "accountRoster",
+  "accounts",
+  "history",
+  "results",
   "suppressionDigests",
   "snapshotDigest",
   "secretKey",
@@ -47,7 +50,7 @@ const PLAINTEXT_REJECT_KEYS = new Set([
 export interface WorkerCiphertextEnvelope {
   readonly format: typeof ENVELOPE_FORMAT;
   readonly projectId: string;
-  readonly schemaVersion: typeof SNAPSHOT_SCHEMA_VERSION;
+  readonly schemaVersion: (typeof SNAPSHOT_SCHEMA_VERSIONS)[number];
   readonly version: number;
   readonly iv: string;
   readonly ciphertext: string;
@@ -311,8 +314,9 @@ async function validateEnvelopePayload(
   if (raw.format !== ENVELOPE_FORMAT) {
     return { ok: false, error: `Envelope format must be "${ENVELOPE_FORMAT}"` };
   }
-  if (raw.schemaVersion !== SNAPSHOT_SCHEMA_VERSION) {
-    return { ok: false, error: `Envelope schemaVersion must be "${SNAPSHOT_SCHEMA_VERSION}"` };
+  const schemaVersion = SNAPSHOT_SCHEMA_VERSIONS.find(known => known === raw.schemaVersion);
+  if (!schemaVersion) {
+    return { ok: false, error: `Envelope schemaVersion must be one of ${SNAPSHOT_SCHEMA_VERSIONS.join(", ")}` };
   }
   if (typeof raw.projectId !== "string" || raw.projectId !== pathProjectId) {
     return { ok: false, error: "Envelope projectId must match URL projectId" };
@@ -345,7 +349,7 @@ async function validateEnvelopePayload(
   const envelopeCore = {
     format: ENVELOPE_FORMAT,
     projectId: raw.projectId,
-    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    schemaVersion,
     version: raw.version,
     iv: raw.iv,
     ciphertext: raw.ciphertext as string,
@@ -496,7 +500,7 @@ export function createSyncWorker(storage: StorageAdapter, options: SyncWorkerOpt
       if (FORBIDDEN_PERSONAL_PROJECT_PATTERN.test(projectId.trim())) {
         return reply(request, 403, {
           ok: false,
-          error: "Project nubs-personal is permanently excluded from cloud sync",
+          error: "Personal projects are never synced",
         });
       }
       if (!PROJECT_ID_PATTERN.test(projectId)) {

@@ -23,6 +23,7 @@ import workerDefault, {
 } from "../src/index.ts";
 
 const engineMainPath = resolve(fileURLToPath(new URL("../../../packages/engine/src/main.vibe", import.meta.url)));
+const fixture = fileURLToPath(new URL("../../../packages/engine/fixtures/launch/studio.json", import.meta.url));
 const vibelangRegisterUrl = pathToFileURL(createRequire(import.meta.url).resolve("vibelang/register")).href;
 
 const WORKER_ORIGIN = "http://127.0.0.1:8787";
@@ -193,7 +194,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     });
 
     const preflight = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "OPTIONS",
         headers: { Origin: "http://127.0.0.1:4173" },
       }),
@@ -206,11 +207,11 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(noBinding.status).toBe(500);
   });
 
-  test("rejects nubs-personal with 403, plaintext snapshots with 400, oversized bodies with 413, and unknown projects with 404", async () => {
+  test("rejects personal projects with 403, plaintext snapshots with 400, oversized bodies with 413, and unknown projects with 404", async () => {
     const worker = createSyncWorker(createMemoryStorageAdapter());
     const validBearer = "Bearer " + "A".repeat(43);
 
-    for (const badId of ["nubs-personal", "NUBS-PERSONAL", "nubs_personal"]) {
+    for (const badId of ["personal", "OWNER-PERSONAL", "owner_personal", "owner.personal"]) {
       const putPersonal = await worker.fetch(
         new Request(`${WORKER_ORIGIN}/v1/projects/${badId}/snapshot`, {
           method: "PUT",
@@ -230,7 +231,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     }
 
     const missing = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "GET",
         headers: { Authorization: validBearer },
       }),
@@ -238,19 +239,19 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(missing.status).toBe(404);
 
     const noAuth = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "GET",
       }),
     );
     expect(noAuth.status).toBe(401);
 
     const plaintextPut = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: { Authorization: validBearer, "Content-Type": "application/json" },
         body: JSON.stringify({
           schemaVersion: "autogtm-shared-state/v2",
-          projects: [{ productId: "alpha-phone" }],
+          projects: [{ productId: "sample-studio" }],
         }),
       }),
     );
@@ -259,7 +260,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(plaintextBody.error).toMatch(/Plaintext snapshots/iu);
 
     const oversized = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: { Authorization: validBearer, "Content-Type": "application/json" },
         body: "x".repeat(MAX_BODY_BYTES + 128),
@@ -273,13 +274,14 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     const dbA = join(dir, "client-a.sqlite");
     const dbB = join(dir, "client-b.sqlite");
 
-    await runEngineCli(["--db", dbA, "projects", JSON.stringify({ op: "seed-v2" })]);
+    await runEngineCli(["--db", dbA, "create", "@" + fixture]);
+    await runEngineCli(["--db", dbA, "demand-check", "sample-studio", JSON.stringify({ op: "evaluate", id: "studio-demand", hypothesis: "Studios want shorter edits" })]);
 
     const initA = (await runEngineCli([
       "--db",
       dbA,
       "cloud-sync",
-      JSON.stringify({ op: "init", projectId: "alpha-phone" }),
+      JSON.stringify({ op: "init", projectId: "sample-studio" }),
     ])) as {
       projectId: string;
       secretKey: string;
@@ -290,7 +292,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       "--db",
       dbA,
       "cloud-sync",
-      JSON.stringify({ op: "init", projectId: "alpha-phone" }),
+      JSON.stringify({ op: "init", projectId: "sample-studio" }),
     ])) as {
       secretKey: string;
       authToken: string;
@@ -300,7 +302,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       "--db",
       dbA,
       "cloud-sync",
-      JSON.stringify({ op: "seal", projectId: "alpha-phone", secretKey: initA.secretKey, version: 1 }),
+      JSON.stringify({ op: "seal", projectId: "sample-studio", secretKey: initA.secretKey, version: 1 }),
     ])) as {
       authToken: string;
       authTokenHash: string;
@@ -313,7 +315,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     const worker = createSyncWorker(memory);
 
     const putCreate = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${sealedV1.authToken}`,
@@ -327,12 +329,12 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       ok: true,
       created: true,
       zeroKnowledge: true,
-      projectId: "alpha-phone",
+      projectId: "sample-studio",
       version: 1,
       envelopeSha256: sealedV1.envelope.envelopeSha256,
     });
 
-    const storedRecord = memory.dump().get("alpha-phone");
+    const storedRecord = memory.dump().get("sample-studio");
     expect(storedRecord).toBeDefined();
     expect(storedRecord?.authTokenHash).toBe(initA.authTokenHash);
     const storedSerialized = JSON.stringify(storedRecord);
@@ -342,7 +344,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(storedSerialized).not.toContain("enterprise@alphaphone.example");
 
     const wrongKeyGet = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "GET",
         headers: { Authorization: `Bearer ${wrongInit.authToken}` },
       }),
@@ -350,7 +352,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(wrongKeyGet.status).toBe(401);
 
     const wrongKeyPut = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${wrongInit.authToken}`,
@@ -362,7 +364,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(wrongKeyPut.status).toBe(401);
 
     const idempotentPut = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${sealedV1.authToken}`,
@@ -378,10 +380,10 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       "--db",
       dbA,
       "cloud-sync",
-      JSON.stringify({ op: "seal", projectId: "alpha-phone", secretKey: initA.secretKey, version: 1 }),
+      JSON.stringify({ op: "seal", projectId: "sample-studio", secretKey: initA.secretKey, version: 1 }),
     ])) as { envelope: WorkerCiphertextEnvelope };
     const sameVersionConflict = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${sealedV1.authToken}`,
@@ -396,11 +398,11 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       "--db",
       dbA,
       "cloud-sync",
-      JSON.stringify({ op: "seal", projectId: "alpha-phone", secretKey: initA.secretKey, version: 2 }),
+      JSON.stringify({ op: "seal", projectId: "sample-studio", secretKey: initA.secretKey, version: 2 }),
     ])) as { envelope: WorkerCiphertextEnvelope };
 
     const wrongExpectedVersion = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot?expectedVersion=0`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot?expectedVersion=0`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${sealedV1.authToken}`,
@@ -412,7 +414,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(wrongExpectedVersion.status).toBe(409);
 
     const updateV2 = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${sealedV1.authToken}`,
@@ -426,7 +428,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(await updateV2.json()).toMatchObject({ ok: true, created: false, version: 2 });
 
     const staleRollback = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${sealedV1.authToken}`,
@@ -438,7 +440,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     expect(staleRollback.status).toBe(409);
 
     const getRes = await worker.fetch(
-      new Request(`${WORKER_ORIGIN}/v1/projects/alpha-phone/snapshot`, {
+      new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
         method: "GET",
         headers: { Authorization: `Bearer ${sealedV1.authToken}` },
       }),
@@ -472,7 +474,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       ok: true,
       dryRun: true,
       imported: false,
-      projectId: "alpha-phone",
+      projectId: "sample-studio",
       version: 2,
       armed: false,
       autoSend: false,
@@ -494,12 +496,12 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       ok: true,
       dryRun: false,
       imported: true,
-      projectId: "alpha-phone",
+      projectId: "sample-studio",
       version: 2,
       armed: false,
       autoSend: false,
       liveSends: 0,
-      nubsPersonalExcluded: true,
+      personalExcluded: true,
       importResult: {
         projectsTotal: 1,
         projectsCreated: 1,
@@ -508,29 +510,30 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
 
     const projectsB = (await runEngineCli(["--db", dbB, "projects", JSON.stringify({ op: "list" })])) as {
       count: number;
-      projects: Array<{ productId: string; signalsCount: number; armed: boolean }>;
+      projects: Array<{ productId: string; paused: boolean; armed: boolean }>;
     };
     expect(projectsB.count).toBe(1);
-    expect(projectsB.projects[0]?.productId).toBe("alpha-phone");
-    expect(projectsB.projects[0]?.signalsCount).toBeGreaterThan(0);
+    expect(projectsB.projects[0]?.productId).toBe("sample-studio");
+    expect(projectsB.projects[0]?.paused).toBe(true);
+    expect(await runEngineCli(["--db", dbB, "demand-check", "sample-studio"])).toMatchObject({ total: 1, items: [{ id: "studio-demand" }] });
     expect(projectsB.projects[0]?.armed).toBe(false);
   }, 120_000);
 
   test("supports Cloudflare KV, R2, and D1 storage adapters through the default Worker export", async () => {
     const dir = makeTempDir();
     const db = join(dir, "adapter-test.sqlite");
-    await runEngineCli(["--db", db, "projects", JSON.stringify({ op: "seed-v2" })]);
+    await runEngineCli(["--db", db, "create", "@" + fixture]);
     const init = (await runEngineCli([
       "--db",
       db,
       "cloud-sync",
-      JSON.stringify({ op: "init", projectId: "slop-cash" }),
+      JSON.stringify({ op: "init", projectId: "sample-studio" }),
     ])) as { secretKey: string; authToken: string };
     const sealed = (await runEngineCli([
       "--db",
       db,
       "cloud-sync",
-      JSON.stringify({ op: "seal", projectId: "slop-cash", secretKey: init.secretKey, version: 1 }),
+      JSON.stringify({ op: "seal", projectId: "sample-studio", secretKey: init.secretKey, version: 1 }),
     ])) as { envelope: WorkerCiphertextEnvelope };
 
     const kvMap = new Map<string, string>();
@@ -585,7 +588,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     ] as const) {
       expect(adapter).toBeDefined();
       const putRes = await workerDefault.fetch(
-        new Request(`${WORKER_ORIGIN}/v1/projects/slop-cash/snapshot`, {
+        new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
           method: "PUT",
           headers: { Authorization: `Bearer ${init.authToken}`, "Content-Type": "application/json" },
           body: JSON.stringify(sealed.envelope),
@@ -594,7 +597,7 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
       );
       expect(putRes.status, `${label} PUT`).toBe(201);
       const getRes = await workerDefault.fetch(
-        new Request(`${WORKER_ORIGIN}/v1/projects/slop-cash/snapshot`, {
+        new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {
           method: "GET",
           headers: { Authorization: `Bearer ${init.authToken}` },
         }),

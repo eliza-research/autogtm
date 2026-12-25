@@ -114,9 +114,10 @@ module t {
     expect(existsSync(db)).toBe(false);
     await gtm("create", fixture("studio.json"));
     expect(await refused("mcp", "--project", "absent")).toContain("Unknown product");
-    for (const command of ["signals", "waves", "approval-queue", "next-action", "record-outcome", "research-account", "simulate-e2e"]) {
-      expect(await refused(command, "sample-studio", "{}"), command).toMatch(/unknown/iu);
+    for (const command of ["signals", "waves", "approval-queue", "next-action", "record-outcome", "simulate-e2e"]) {
+      expect(await refused(command, "sample-studio", "{}"), command).toMatch(/unknown.*It was replaced. Use /iu);
     }
+    expect(await gtm("research-account", "sample-studio", '{"op":"list"}')).toMatchObject({ op: "list", simulated: true, companies: [] });
     expect(await gtm("accounts", "sample-studio")).toMatchObject({ productId: "sample-studio", simulated: true, accounts: [] });
     expect(await gtm("roster", "sample-studio")).toMatchObject({ accounts: [] });
     expect(await gtm("pixel-events", "sample-studio")).toMatchObject({ op: "list", events: [] });

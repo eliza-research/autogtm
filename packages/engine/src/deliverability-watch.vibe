@@ -28,7 +28,7 @@ module impl {
     dmarcPresent: S.Boolean, dmarcValid: S.Boolean, dmarcPolicy: S.NullOr(label), dkimValid: S.Boolean, verifiedSelectors: S.Array(label),
     providerHint: S.NullOr(label), fixCount: amount,
   });
-  const regression = S.Struct({ code: id, severity: S.Literals(["critical", "high", "medium"]), message: label, detectedAt: amount });
+  const regression = S.Struct({ code: id, severity: S.Literals(["critical", "high", "medium"]), message: label, detectedAt: amount, clearsAt: opt(amount) });
   export const domainWatchRecordSchema = S.Struct({
     domain: label, productId: id, latest: snapshot, history: S.Array(snapshot), regressions: S.Array(regression), scoreDelta: S.Int,
     trend: S.Literals(["improving", "stable", "degrading"]), watchState: S.Literals(["green", "watch", "burning"]), updatedAt: amount,
@@ -71,21 +71,37 @@ module impl {
       verifiedSelectors: [...dkim.verifiedSelectors ?? []], providerHint: mx.providerHint ?? null, fixCount: fixes?.length ?? 0 } };
   }
 
-  const policies = ["none", "quarantine", "reject"];
-  function lost(before: Snapshot | undefined, now: Snapshot, domain: string): Regression[] {
-    if (!before) return [];
-    const at = now.checkedAt, rank = (policy: string | null) => policies.indexOf((policy ?? "").toLowerCase());
-    const noted: (false | readonly [string, Regression["severity"], string])[] = [
+  const policies = ["", "none", "quarantine", "reject"], policyRank = (policy: string | null) => Math.max(0, policies.indexOf((policy ?? "").toLowerCase()));
+  function lost(before: Snapshot, now: Snapshot, domain: string): Regression[] {
+    const noted: (false | readonly [string, Regression["severity"], string, number?])[] = [
       before.mxValid && !now.mxValid && ["mx_regressed", "critical", domain + " no longer accepts mail, so replies and bounces are lost"],
       before.spfValid && !now.spfValid && ["spf_regressed", "critical", domain + " lost its valid SPF record"],
       before.dmarcPresent && before.dmarcValid && !(now.dmarcPresent && now.dmarcValid) && ["dmarc_regressed", "critical", domain + " lost its valid DMARC record"],
-      now.dmarcPresent && now.dmarcValid && rank(now.dmarcPolicy) < rank(before.dmarcPolicy) &&
-        ["dmarc_policy_weakened", "high", domain + " weakened its DMARC policy from " + (before.dmarcPolicy ?? "none") + " to " + (now.dmarcPolicy ?? "none")],
+      now.dmarcPresent && now.dmarcValid && policyRank(now.dmarcPolicy) < policyRank(before.dmarcPolicy) &&
+        ["dmarc_policy_weakened", "high", domain + " weakened its DMARC policy from " + (before.dmarcPolicy ?? "none") + " to " + (now.dmarcPolicy ?? "none"), policyRank(before.dmarcPolicy)],
       before.dkimValid && !now.dkimValid && ["dkim_regressed", "high", domain + " has no working DKIM selector"],
       before.readyForColdEmail && !now.readyForColdEmail && ["cold_email_readiness_lost", "critical", domain + " is no longer ready to send"],
-      now.score - before.score <= -10 && ["dns_score_dropped", now.score < 60 ? "high" : "medium", domain + " fell from " + before.score + " to " + now.score],
+      now.score - before.score <= -10 && ["dns_score_dropped", now.score < 60 ? "high" : "medium", domain + " fell from " + before.score + " to " + now.score, before.score - 9],
     ];
-    return noted.flatMap(row => row ? [{ code: row[0], severity: row[1], message: row[2], detectedAt: at }] : []);
+    return noted.flatMap(row => row ? [{ code: row[0], severity: row[1], message: row[2], detectedAt: now.checkedAt, ...(row[3] === undefined ? {} : { clearsAt: row[3] }) }] : []);
+  }
+
+  function stillLost({ code, clearsAt }: Regression, before: Snapshot, now: Snapshot) {
+    if (code === "mx_regressed") return !now.mxValid;
+    if (code === "spf_regressed") return !now.spfValid;
+    if (code === "dmarc_regressed") return !(now.dmarcPresent && now.dmarcValid);
+    if (code === "dkim_regressed") return !now.dkimValid;
+    if (code === "dmarc_policy_weakened") return policyRank(now.dmarcPolicy) < (clearsAt ?? policyRank(before.dmarcPolicy) + 1);
+    if (code === "dns_score_dropped") return now.score < (clearsAt ?? before.score + 10);
+    return !now.readyForColdEmail;
+  }
+
+  // spec/engine/index.md, "Judge sending health before the next wave"
+  function openLosses(existing: typeof domainWatchRecordSchema.Type | undefined, now: Snapshot, domain: string): Regression[] {
+    if (!existing) return [];
+    const kept = new Map(existing.regressions.filter(row => stillLost(row, existing.latest, now)).map(row => [row.code, row]));
+    const fresh = lost(existing.latest, now, domain).map(row => ({ ...row, ...kept.get(row.code), severity: row.severity, message: row.message }));
+    return [...fresh, ...[...kept.values()].filter(row => !fresh.some(found => found.code === row.code))];
   }
 
   function saveCheck(w: Workspace, productId: string, raw: string, now: Snapshot) {
@@ -97,7 +113,7 @@ module impl {
       requireThat(active(w.tables(productId), productId), "Select an active project");
       const rows = watched(w, productId), existing = rows.find(domain), before = existing?.latest;
       requireThat(!before || now.checkedAt >= before.checkedAt, "A newer check of this domain is already saved");
-      const regressions = lost(before, now, domain), history = [...existing?.history ?? [], now].slice(-30);
+      const regressions = openLosses(existing, now, domain), history = [...existing?.history ?? [], now].slice(-30);
       const change = now.score - history[0].score;
       const trend = regressions.length || change <= -10 ? "degrading" as const : change >= 10 ? "improving" as const : "stable" as const;
       const watchState = regressions.some(row => row.severity === "critical") || !now.readyForColdEmail && now.score < 50 ? "burning" as const :

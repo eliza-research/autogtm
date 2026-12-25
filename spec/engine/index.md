@@ -7402,7 +7402,8 @@ Check lawStoppedReplyGetsNoAnswer(kind of string, declined of boolean) when
 The scorecard advises a pause when five in a hundred emails bounced, when three in two hundred people asked to
 stop, when a mailbox sent more in a day than its stage allows, or when a sending domain lost a record it had. It
 warns earlier, at two in a hundred and one in two hundred. It is advice for a person. It never sends, changes a
-limit or lifts a hold. A failed lookup is never saved as a worse result.
+limit or lifts a hold. A failed lookup is never saved as a worse result. A lost record or a weaker policy keeps
+asking for a pause until a later check finds it as good as it was.
 
 ```rules
 Compute sendingBrake(count of integer, sent of integer, warning of integer, halt of integer) returning string using

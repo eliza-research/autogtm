@@ -160,6 +160,9 @@ module t {
     expect(fallen).toMatchObject({ regressed: true, record: { trend: "degrading", watchState: "burning", history: [{ score: 100 }, {}] } });
     expect(fallen.record.scoreDelta).toBeLessThan(0);
     expect(fallen.record.regressions.map(row => row.code)).toEqual(expect.arrayContaining(["dmarc_regressed", "dkim_regressed", "cold_email_readiness_lost"]));
+    run("advance", { milliseconds: 2 * dayMs });
+    const unchanged = await check(dns({ ...spf, ["google._domainkey." + sender]: [["v=DKIM1; p="]] }));
+    expect(unchanged).toMatchObject({ regressed: true, record: { trend: "degrading", watchState: "burning", regressions: expect.arrayContaining([expect.objectContaining({ code: "dmarc_regressed" })]) } });
     const saved = await outboundScorecardCommand(w, product, { op: "watch-list" });
     const broken = { ...dns({}), resolveTxt: () => Promise.reject(Object.assign(new Error("timed out"), { code: "ETIMEOUT" })) };
     await expect(check(broken)).rejects.toThrow(/lookup did not finish/u);

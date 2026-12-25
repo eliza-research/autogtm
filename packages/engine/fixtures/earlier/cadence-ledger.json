@@ -187,7 +187,8 @@
      "code": "dns_score_dropped",
      "severity": "medium",
      "message": "send.field.example DNS score dropped by 30 points (100 -> 70).",
-     "detectedAt": 1797345600000
+     "detectedAt": 1797345600000,
+     "clearsAt": 91
     }
    ],
    "scoreDelta": -30,

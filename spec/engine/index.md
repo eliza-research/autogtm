@@ -1827,7 +1827,8 @@ Marking a thread STOP records the opt-out only when a named person confirms it a
 handle or a company site to stop. Until then the thread asks for that confirmation and outreach stays on hold. A thread marked STOP whose sender has
 none of these is counted too, and the next step names the sender so that a person can find them. In a project
 without segments, a new message is refused to someone a copied message already reached or whose copied conversation
-is open. A company that asked not to be contacted is refused in every project.
+is open. A company that asked not to be contacted is refused in every project, unless the person there gave their own
+consent.
 Changing the thread later never lifts a recorded stop. The project's own accounts are never stopped. Passwords, tokens and cookies are refused before anything
 is saved, and forgetting a person erases their threads and activity in every project.
 

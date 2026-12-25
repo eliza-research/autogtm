@@ -109,13 +109,13 @@ module t {
   test("a project without segments refuses a message to someone a copied message reached, whose thread is open or whose company said stop", () => {
     const { w, run } = outreach();
     onTestFinished(() => { w.close(); });
-    const write = (id: string, domain: string) => {
+    const write = (id: string, domain: string, basis = "business") => {
       if (!w.tables(projectId).contacts.find(id)) run("contact", { id, name: "Guide " + id, company: domain, segment: "guides", role: "buyer", profiles: { email: id + "@" + domain }, sources: ["https://" + domain + "/team"],
-        timeZone: "UTC", basis: "business", permission: "Published business route", minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true } });
+        timeZone: "UTC", basis, permission: "Published business route", minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true } });
       return () => run("draft", { id: "note-" + id, accountId: desk.id, channel: "email", kind: "message", contactId: id, campaign: "guides", source: "https://" + domain + "/team", subject: "A calendar",
         body: "Could we show the schedule?\n\n" + footer });
     };
-    const copied = write("ada", "harbor.example"), open = write("bo", "pier.example"), stopped = write("cy", "quay.example"), free = write("di", "lane.example");
+    const copied = write("ada", "harbor.example"), open = write("bo", "pier.example"), stopped = write("cy", "quay.example"), free = write("di", "lane.example"), asked = write("eve", "quay.example", "consent");
     activityCommand(w, { op: "upsert", projectId, ...mail, externalKey: "one", toAddr: "ada@harbor.example", bodyPreview: "Hello" });
     triageCommand(w, { op: "upsert", projectId, platform: "email", threadKey: "t", senderName: "Bo", senderHandle: "bo@pier.example", subject: "Hello", snippet: "Can we talk on Tuesday?" });
     w.store.transaction(() => { block(w.tables(projectId), { website: "https://quay.example" }, w.now(), "stop"); });
@@ -123,6 +123,7 @@ module t {
     expect(open).toThrow(/copied conversation/u);
     expect(stopped).toThrow(/asked not to be contacted/u);
     expect(free()).toMatchObject({ state: { phase: "Draft" } });
+    expect(asked()).toMatchObject({ state: { phase: "Draft" } });
   });
 
   // spec/engine/index.md, "Say only what a domain check read"

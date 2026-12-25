@@ -383,7 +383,7 @@ function consentIssue(tables: Tables, productId: string, buyer: ReturnType<Table
 function recordedElsewhere(tables: Tables, person: Contact, at: number) {
   const host = person.profiles.email?.split("@").at(1), domain = contactCompany(tables, person);
   const sites = [...(domain ? [domain] : []), ...(host && !personalMail.test(host) ? [host] : [])];
-  if (sites.some(site => employerSiteStopped(tables, "https://" + site))) return "This company asked not to be contacted";
+  if (person.basis !== "consent" && sites.some(site => employerSiteStopped(tables, "https://" + site))) return "This company asked not to be contacted";
   if (prospectingEnabled(tables)) return "";
   if (![earlierTouches(tables), tables.movedHistory.list(), tables.triage.list(), tables.activity.list()].some(rows => rows.length)) return "";
   const prior = prospectHistory(tables, new Map(tables.contacts.list().map(row => [row.id, row])), at), keys = [...prospectKeys(tables, person)];

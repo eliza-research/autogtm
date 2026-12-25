@@ -1,6 +1,7 @@
 // spec/app/index.md, "Story: Browse the workspace"
 import { useRef } from "react";
-import { binding, control, count, projectLink, selectClass, type Dashboard, type LibraryFilters, type Listing, type Project } from "./library.ts";
+import { binding, control, count, decisions, projectLink, selectClass, type Dashboard, type LibraryFilters, type Listing, type Project } from "./library.ts";
+import { decisionNames, ProspectDecision, type DecideProspect } from "./ProspectDecision.tsx";
 
 const primary = "inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-85";
 const label = "mb-1 block text-xs font-semibold text-muted-foreground";
@@ -140,6 +141,8 @@ export function Filters({ project, listing, section, filters, change }: {
       {!filters.segment && menu("Market", "angle", markets.map(a => a.angle),
         markets.map(a => audience(a.angle) + " (" + count(targets ? a.targets : a.outreach) + ")"))}
       {targets ? <>
+        {listing.decisions ? menu("Decision", "decision", decisions, decisions.map(key =>
+          decisionNames[key] + " (" + count(listing.decisions?.[key] ?? 0) + ")")) : null}
         {menu("Priority", "priority", dashboard.priorities)}
         {menu("Verification", "verification", ["flagged", "clear"], ["Needs checking", "No flags recorded"])}
       </> : <>
@@ -164,6 +167,7 @@ export function StepGuide({ product, dashboard, filters }: {
         <p className="text-muted-foreground">{dashboard.notes[step]}</p>
         {step === "outreach" && (dashboard.ir || dashboard.parked) ? <p className="mt-1 font-medium">Across all plans · {count(dashboard.ir)} require IR review · {count(dashboard.parked)} parked</p> : null}
         {target && dashboard.flagged ? <p className="mt-1 font-medium">Across all markets · {count(dashboard.flagged)} rows need checking</p> : null}
+        {target ? <p className="mt-1">Approve who to pursue. Decisions save to this project and send nothing.</p> : null}
         {step !== "fit" && !dashboard.angles.some(a => target ? a.targets : a.outreach)
           ? <p className="mt-1 font-medium">{target ? "No customer research yet." : "No outreach plans yet."}</p> : null}
       </div>
@@ -176,21 +180,22 @@ export function StepGuide({ product, dashboard, filters }: {
   );
 }
 
-export function Result({ item, dashboard, read, busy, scoped }: {
-  item: Listing["items"][number]; dashboard?: Dashboard; read: ReadSource; busy: boolean; scoped: boolean;
+export function Result({ item, dashboard, read, busy, scoped, decide }: {
+  item: Listing["items"][number]; dashboard?: Dashboard; read: ReadSource; busy: boolean; scoped: boolean; decide: DecideProspect;
 }) {
   const d = item.detail;
   const template = d?.template.split(" (")[0];
   const heading = d?.template.match(/\(([^()]+)\)$/u)?.[1];
   const draft = template && dashboard?.sources.find(s => s.path === template);
   return (
-    <li className="flex flex-wrap items-center gap-x-3 px-4 py-1 hover:bg-muted">
+    <li className="flex flex-wrap items-center gap-x-3 px-4 py-1 pb-3 hover:bg-muted sm:pb-1">
       <button {...binding} type="button" disabled={busy} onClick={() => read(item.id)}
         className="grid min-w-0 flex-1 basis-96 gap-3 py-3 text-left text-sm wrap-anywhere sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         <span>
           <strong className="block font-semibold">{item.title}</strong>
           <span className="mt-1 block text-xs text-muted-foreground">{d
-            ? [scoped ? item.source : audience(d.angle), d.priority, d.status, d.owner, d.due, d.flagged ? "Needs checking" : "", d.ir ? "IR review" : ""].filter(Boolean).join(" · ")
+            ? [item.review && item.review.decision !== "pending" ? decisionNames[item.review.decision] : "",
+              scoped ? item.source : d.segment || audience(d.angle), d.priority, d.status, d.owner, d.due, d.flagged ? "Needs checking" : "", d.ir ? "IR review" : ""].filter(Boolean).join(" · ")
             : item.section + " · " + count(item.bytes) + " bytes"}</span>
         </span>
         {d ? <span>
@@ -201,6 +206,7 @@ export function Result({ item, dashboard, read, busy, scoped }: {
       </button>
       {draft ? <button type="button" {...binding} disabled={busy} className={control + " mb-2 sm:mb-0"}
         aria-label={"Open draft for " + item.title} onClick={() => read(draft.id, heading)}>Draft {heading} ↗</button> : null}
+      <ProspectDecision item={item} decide={decide} />
     </li>
   );
 }

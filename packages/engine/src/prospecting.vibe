@@ -75,7 +75,8 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
       requireThat(!excluded(tables, productId, { name, company: name, profiles: {}, domain, segment }),
         "Excluded by the project brief");
     }
-    tables.prospectCompanies.put(domain, { ...stamp, domain, name, segment, status, value, urgency, evidence }, at, "reviewed employer");
+    const skipped = status === "prospect" && existing?.skipped ? { skipped: true } : {};
+    tables.prospectCompanies.put(domain, { ...stamp, domain, name, segment, status, value, urgency, evidence, ...skipped }, at, "reviewed employer");
     requireThat(status !== "prospect" || companyDiscoverable(tables, productId, domain), "Employer is suppressed");
     return;
   }

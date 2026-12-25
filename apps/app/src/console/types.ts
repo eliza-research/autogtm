@@ -601,6 +601,12 @@ export const prospectingView = S.Struct({
   social: prospectSocial, instantly: S.mutable(S.Array(prospectMailbox)), nativeMail: prospectNativeMail,
 });
 const review = { revision: S.NonEmptyString, reviewer: S.NonEmptyString };
+const prospectDecision = S.Literals(["pending", "approved", "skipped", "excluded"]);
+export const prospectReviewInput = S.Struct({
+  op: S.Literal("review"), record: S.NonEmptyString, digest: S.NonEmptyString, seen: prospectDecision,
+  decision: prospectDecision, reviewer: S.NonEmptyString,
+});
+export const prospectReviewResult = S.Struct({ ...projection, record: S.String, decision: prospectDecision });
 export const prospectingInput = S.Union([
   S.Struct({ op: S.Literal("segment"), ...review, ...segment }),
   S.Struct({ op: S.Literal("decide"), ...review, id: S.String, status: S.Literals(segmentStatus) }),

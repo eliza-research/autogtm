@@ -6,6 +6,7 @@ import { Schema as S } from "effect";
 import type { HqBridgeContext } from "./gojiberry-bridge.ts";
 import { projectIndex, workspaceDetails, workspaceFilters } from "./workspace-index.ts";
 import { nativePage, nativeSections, standardDashboard } from "./workspace-defaults.ts";
+import { targetDecisions } from "./prospect-decisions.ts";
 import { segmentPage } from "./segment-records.ts";
 import { ID_PATTERN, SHA256_PATTERN } from "./ledger-reader.ts";
 
@@ -83,17 +84,19 @@ function pageOf(db: DatabaseSync, ctx: HqBridgeContext, product: string, params:
     return { dashboard: active, indexStale: standard?.indexStale,
       ...segmentPage(db, product, active.segments, params, Boolean(dashboard), PAGE_SIZE, offset) };
   }
+  const choices = active && params.get("step") === "targets" ? targetDecisions(db, product, active.segments, Boolean(dashboard)) : undefined;
   const indexedSearch = dashboard && needle && [...needle].length >= 3
     && db.prepare("SELECT 1 FROM idx.sqlite_schema WHERE type='table' AND name='search'").get();
   if (needle) db.function("library_contains", { directOnly: true, deterministic: true },
     (value) => typeof value === "string" && value.toLowerCase().includes(needle) ? 1 : 0);
   if (standard && (!imported || params.get("step") === "targets" || params.get("step") === "outreach")) {
-    return { ...nativePage(db, product, params, PAGE_SIZE, offset), ...standard };
+    const native = nativePage(db, product, params, PAGE_SIZE, offset, choices);
+    return { ...native, items: native.items.map(row => choices?.annotate(row) ?? row), decisions: choices?.counts, ...standard };
   }
   if (!imported) return { product, total: 0, items: [] };
   const conditions = ["product=?"];
   const bindings = [product];
-  const order = dashboard ? workspaceFilters(params, conditions, bindings) : "id";
+  const order = dashboard ? workspaceFilters(params, conditions, bindings, choices) : "id";
   if (section) {
     conditions.push("section=?");
     bindings.push(section);
@@ -122,7 +125,10 @@ function pageOf(db: DatabaseSync, ctx: HqBridgeContext, product: string, params:
   if (!params.has("step")) return result;
   if (!dashboard) return { ...result, ...standard };
   const details = workspaceDetails(db, product, items.map(row => row.id));
-  return { ...result, dashboard, items: items.map(row => ({ ...row, detail: details.get(row.id) })) };
+  return { ...result, dashboard, decisions: choices?.counts, items: items.map(row => {
+    const entry = { ...row, detail: details.get(row.id) };
+    return choices?.annotate(entry) ?? entry;
+  }) };
 }
 
 function serveItem(db: DatabaseSync, ctx: HqBridgeContext, res: ServerResponse, product: string, key: string, download: boolean) {

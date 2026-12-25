@@ -8,11 +8,15 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { Schema as S } from "effect";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { defaultEngineMainPath, resolveConsoleDbPath, sharedNodeCompileCacheDir, startConsoleBridgeServer, type ConsoleHttpServer } from "../server/console-bridge.ts";
 import { syncLibrary } from "../server/library-sync.ts";
 import { createHttpConsoleClient } from "../src/console/client.ts";
 import { type ConsoleBootstrap, type ConsoleMutationResponse, type ProductDetail } from "../src/console/types.ts";
+
+const targetPage = S.Struct({ items: S.Array(S.Struct({ id: S.Int, detail: S.Unknown, review: S.Struct({ record: S.String, digest: S.String, decision: S.String }) })),
+  total: S.Int, decisions: S.Record(S.String, S.Int) });
 
 async function seedLedger(dbPath: string, cacheDir: string, script: string, ...args: string[]): Promise<void> {
   const registerUrl = pathToFileURL(createRequire(import.meta.url).resolve("vibelang/register")).href;
@@ -450,6 +454,26 @@ describe("Local ledger API bridge", () => {
     });
     expect(await read(outreach + "replies")).toMatchObject({ total: 0, items: [] });
     expect(await read(outreach + "next")).toMatchObject({ total: 1, items: [{ detail: { summary: "Book a screening" } }] });
+    const target = async (params: string) => S.decodeUnknownSync(targetPage)(await read(alpha + "?step=targets" + params));
+    const { origin } = server;
+    const send = (input: object) => fetch(origin + "/api/console/products/pilot-alpha/prospecting", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ op: "review", reviewer: "operator", ...input }),
+    });
+    const before = await target("");
+    expect(before).toMatchObject({ items: [{ id: 46, detail: { segment: "Daily press" } }, { id: 45 }], decisions: { pending: 2, approved: 0 } });
+    const [{ review: peak }] = before.items;
+    const choice = { record: peak.record, digest: peak.digest, seen: "pending", decision: "approved" };
+    expect(await (await send(choice)).json()).toMatchObject({ productId: "pilot-alpha", record: "library/46", decision: "approved" });
+    expect((await send(choice)).status).toBe(400);
+    expect((await send({ ...choice, seen: "approved", decision: "sent" })).status).toBe(400);
+    expect((await send({ ...choice, record: "library/1" })).status).toBe(400);
+    expect(await target("&decision=approved")).toMatchObject({ total: 1, items: [{ id: 46 }], decisions: { pending: 1, approved: 1 } });
+    expect(await target("&segment=press&group=targets&decision=approved")).toMatchObject({ total: 1, decisions: { pending: 0, approved: 1 } });
+    expect(await target("&segment=press&group=targets&decision=pending")).toMatchObject({ total: 0 });
+    expect(await target("&segment=studios&group=targets")).toMatchObject({ items: [{ id: 45, review: { decision: "pending" } }] });
+    expect((await send({ ...choice, seen: "approved", decision: "pending" })).status).toBe(200);
+    expect(await target("&decision=approved")).toMatchObject({ total: 0 });
     const putAlpha = db.prepare("INSERT INTO documents(scope,collection,key,version,data) VALUES('pilot-alpha',?,?,1,?)");
     const contactId = "scope-producer";
     try {

@@ -24,6 +24,8 @@ import {
   type ProviderConnection,
   type ProviderSetting,
   prospectingInput,
+  prospectReviewInput,
+  prospectReviewResult,
   prospectingView,
   prospectSocialInput,
   prospectSocialItem,
@@ -926,6 +928,16 @@ async function prospectOperation(
   const { productIds, mode } = readWorkspaceMeta(context.dbPath);
   if (!productIds.includes(productId)) throw new ConsoleBridgeError(404, "Unknown product");
   const social = route[2] === "prospect-social";
+  if (!social && body?.op === "review") {
+    const review = S.decodeUnknownOption(prospectReviewInput, { onExcessProperty: "error" })(body);
+    if (review._tag !== "Some") throw new ConsoleBridgeError(400, "Invalid prospect decision");
+    const saved = S.decodeUnknownOption(prospectReviewResult)(await context.runEngine(
+      [...context.dbArgs(mode.simulated), "prospecting", productId, JSON.stringify(review.value)]));
+    if (saved._tag !== "Some" || saved.value.productId !== productId || saved.value.simulated !== mode.simulated) {
+      throw new ConsoleBridgeError(502, "Refresh to check the prospect decision");
+    }
+    return saved.value;
+  }
   const command = social ? "prospect-social" : "prospecting";
   const args = [...context.dbArgs(mode.simulated), command, productId];
   const schema = social ? prospectSocialInput : prospectingInput;

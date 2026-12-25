@@ -48,7 +48,7 @@ export function companyDiscoverable(tables: Tables, productId: string, input: st
 export function companyActive(tables: Tables, productId: string, input: string) {
   const domain = normalize(input);
   const row = tables.prospectCompanies.find(domain);
-  return row?.status === "prospect" && areaActive(tables, productId, row.segment) &&
+  return row?.status === "prospect" && !row.skipped && areaActive(tables, productId, row.segment) &&
     companyDiscoverable(tables, productId, domain);
 }
 

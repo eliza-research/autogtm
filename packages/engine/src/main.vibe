@@ -309,11 +309,13 @@ module impl {
     const key = productOf(command, first);
     const tools = command === "prospecting-tools";
     const privateFile = second?.startsWith("@") && second.length > 1 ? second.slice(1) : undefined;
-    requireThat(existsSync(file) && out === undefined && (second === undefined || !tools && (second === "-" || privateFile)),
+    const inline = command === "prospecting" && second?.startsWith("{") ? json(second) : undefined;
+    const { isProspectReview, prospectReview } = await import("./prospect-review.vibe");
+    requireThat(existsSync(file) && out === undefined && (second === undefined || !tools && (second === "-" || privateFile || isProspectReview(inline))),
       "Select one existing ledger and project. Use an owner-only @file or stdin for a local command, without --out");
     const { privateJson } = await import("./private-input.vibe");
     const value = privateFile ? privateJson(privateFile, 1048576, "Supply a private JSON file of up to 1 MiB") :
-      second === "-" ? json(second) : {};
+      second === "-" ? json(second) : inline ?? {};
     const workspace = new Workspace(file, !live, undefined, "review");
     try {
       workspace.tables(key);
@@ -322,6 +324,7 @@ module impl {
       if (command === "prospect-social") return await (await import("./prospect-social.vibe")).prospectSocial(workspace, key, value);
       if (command === "instantly") return await (await import("./instantly.vibe")).instantly(workspace, key, value);
       if (command === "apollo-companies") return await (await import("./apollo-companies.vibe")).apolloCompanies(workspace, key, value);
+      if (isProspectReview(value)) return prospectReview(workspace, key, value);
       return (await import("./prospecting.vibe")).prospecting(workspace, key, value);
     } finally { workspace.close(); }
   }

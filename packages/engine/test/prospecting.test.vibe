@@ -1,10 +1,12 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 // spec/engine/index.md, "Review an audience before working on its companies"
 module t {
+  import { createHash } from "node:crypto";
   import { Schema as S } from "effect";
   import { expect, onTestFinished, test } from "vitest";
   import { Workspace } from "../src/engine.vibe";
   import { prospecting } from "../src/prospecting.vibe";
+  import { prospectReview } from "../src/prospect-review.vibe";
 
   const product = "planner", reviewer = "market-owner";
   const proposal = { op: "segment", id: "venues", name: "Venues", problem: "Double bookings",
@@ -164,6 +166,107 @@ module t {
     expect(w.tables(product).deliveryHistory()).toEqual([]);
     run("forget", { id: contactId });
     expect(read()).toMatchObject({ followups: [], people: [] });
+  });
+
+  function research() {
+    const workspace = setup();
+    const { w, read } = workspace;
+    w.store.db.exec(`CREATE TABLE project_library (id INTEGER PRIMARY KEY, product TEXT, section TEXT, source TEXT, path TEXT,
+      title TEXT, digest TEXT, format TEXT, content BLOB)`);
+    const digests = new Map<number, string>();
+    const save = (id: number, title: string, fields: object, project = product) => {
+      const content = Buffer.from(JSON.stringify(fields));
+      const digest = createHash("sha256").update(content).digest("hex");
+      w.store.db.prepare("INSERT OR REPLACE INTO project_library VALUES (?,?,'Targets','Studio','list.csv',?,?,'json',?)")
+        .run(id, project, title, digest, content);
+      digests.set(id, digest);
+    };
+    const decide = (id: number, seen: string, decision: string, digest = digests.get(id)) =>
+      prospectReview(w, product, { op: "review", record: "library/" + id, digest, seen, decision, reviewer }).decision;
+    const stored = () => w.tables(product).prospectReviews.list();
+    const employer = () => read().companies[0];
+    return { ...workspace, save, decide, stored, employer };
+  }
+
+  // spec/engine/index.md, "Decide which research prospects to pursue"
+  test("an approval covers the record that was read and a skip stays when the record changes", () => {
+    const { w, save, decide, stored } = research();
+    save(1, "Old Mill", { why: "Weekly concerts" });
+    save(2, "Harbor Club", { why: "Monthly meetups" });
+    save(3, "Old Mill", { why: "Listed again" });
+    save(4, "Elsewhere", { why: "Another project" }, "archive");
+    expect(() => decide(4, "pending", "approved")).toThrow("Unknown prospect");
+    expect(() => decide(1, "skipped", "approved")).toThrow("decision changed");
+    expect(() => decide(1, "pending", "approved", "0".repeat(64))).toThrow("record changed");
+    expect(decide(1, "pending", "approved")).toBe("approved");
+    expect(() => decide(1, "pending", "excluded")).toThrow("decision changed");
+    expect(() => decide(3, "approved", "skipped")).toThrow("decision changed");
+    expect(decide(3, "pending", "approved")).toBe("approved");
+    expect(decide(1, "approved", "approved")).toBe("approved");
+    expect(stored()).toMatchObject([{ decision: "approved", reviewer, digests: [{}, {}].map(() => expect.any(String)) }]);
+    save(1, "Old Mill", { why: "Concerts ended" });
+    expect(() => decide(1, "approved", "skipped")).toThrow("decision changed");
+    expect(decide(1, "pending", "approved")).toBe("approved");
+    expect(decide(2, "pending", "skipped")).toBe("skipped");
+    save(2, "Harbor Club", { why: "Weekly meetups" });
+    expect(() => decide(2, "pending", "approved")).toThrow("decision changed");
+    expect(decide(2, "skipped", "pending")).toBe("pending");
+    expect(stored()).toHaveLength(1);
+    expect(w.tables(product).actions.list()).toEqual([]);
+    expect(w.tables(product).permissions.list()).toEqual([]);
+  });
+
+  // spec/engine/index.md, "Decide which research prospects to pursue"
+  test("a linked company carries the decision into prospecting and can be reopened", () => {
+    const { save, decide, stored, employer, review, enroll } = research();
+    enroll();
+    save(1, "West Hall", { company_id: company.domain });
+    save(2, "West Hall events", { company_id: company.domain });
+    expect(decide(1, "pending", "approved")).toBe("approved");
+    expect(decide(2, "pending", "skipped")).toBe("skipped");
+    expect(employer()).toMatchObject({ status: "prospect", skipped: true, reviewer });
+    expect(() => review(signal)).toThrow("employer hold");
+    review({ ...company, value: 95 });
+    expect(employer()).toMatchObject({ value: 95, skipped: true });
+    expect(decide(1, "skipped", "excluded")).toBe("excluded");
+    expect(employer().status).toBe("excluded");
+    expect(employer()).not.toHaveProperty("skipped");
+    expect(stored()).toEqual([]);
+    expect(decide(2, "excluded", "pending")).toBe("pending");
+    expect(employer().status).toBe("prospect");
+    review(signal);
+    review({ ...decision, status: "disabled" });
+    expect(decide(1, "pending", "excluded")).toBe("excluded");
+    expect(() => decide(1, "excluded", "approved")).toThrow("Approve this company's segment");
+    expect(employer().status).toBe("excluded");
+    expect(stored()).toEqual([]);
+    review({ ...company, status: "relationship" });
+    expect(() => decide(1, "relationship", "excluded")).toThrow("one prospect record");
+    expect(() => decide(1, "excluded", "approved")).toThrow("existing relationship");
+    expect(employer().status).toBe("relationship");
+  });
+
+  // spec/engine/index.md, "Decide which research prospects to pursue"
+  test("a paused project accepts holds but no approvals, and a later company link asks again", () => {
+    const { save, decide, employer, run, enroll } = research();
+    enroll();
+    save(1, "West Hall", { why: "Published program" });
+    save(2, "Harbor Club", { why: "Monthly meetups" });
+    expect(decide(2, "pending", "approved")).toBe("approved");
+    const reason = "Review owner evidence";
+    run("pause", { reason });
+    expect(() => decide(1, "pending", "approved")).toThrow("project hold");
+    expect(decide(2, "approved", "pending")).toBe("pending");
+    expect(decide(1, "pending", "excluded")).toBe("excluded");
+    expect(() => decide(1, "excluded", "skipped")).toThrow("project hold");
+    expect(() => decide(1, "excluded", "pending")).toThrow("project hold");
+    save(1, "West Hall", { why: "Published program", company_id: company.domain });
+    expect(employer().status).toBe("prospect");
+    expect(decide(1, "pending", "excluded")).toBe("excluded");
+    expect(employer().status).toBe("excluded");
+    run("resume", { reason });
+    expect(decide(1, "excluded", "approved")).toBe("approved");
+    expect(employer().status).toBe("prospect");
   });
 
   export const loaded = true;

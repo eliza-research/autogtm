@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-3whLKAEWmUrcl0LhLSmHXBiBKK9wtXdOyLFzbjPF600='; script-src 'sha256-AxODYSj5cPsNjnARlDzoV64IBQbPYEujJ5QOvCfXFf0='">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-ETXaWv7McTNRKX2bgnzpiNPfp6PTTQTvRlB0geiyLxo='; script-src 'sha256-UgnyAIy9KndkIO9EfRuW718KpvMW+o1OAZJiHiB81KY='">
 <title>Field Notes · Project dashboard</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f6f7f9;color:#192336;font:15px/1.5 system-ui}header,main{width:min(1040px,92%);margin:auto}
@@ -11,11 +11,11 @@ header,nav,form{display:flex;flex-wrap:wrap;align-items:center;gap:12px}header{p
 strong{margin-right:auto}main{padding:28px 0}h1,h2,p{margin:0 0 12px}h1{letter-spacing:-.04em}h2{font-size:21px}
 p,small{color:#516074}small{display:block;margin:12px 0;font-weight:600}nav{margin:12px 0 26px}article{margin:12px 0;background:white;border-radius:14px;border:1px solid #dce1e9;padding:20px}
 button,select,input{max-width:100%;font:inherit;border:1px solid #c3cbd7;border-radius:8px;background:white;padding:9px 12px;color:inherit}button,select{cursor:pointer}button[aria-current],button:hover{background:#283b87;color:white}
-h3{font-size:15px;margin:16px 0 2px}summary{cursor:pointer;color:#283b87}article button{margin:12px 0 0}[role=group]{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}[role=group] button{text-align:left;padding:16px}[role=group] small{margin:2px 0 8px;color:inherit}button[aria-pressed=true]{border-color:#283b87;box-shadow:0 0 0 1px #283b87}input{flex:1;min-width:10ch}#views{grid-template-columns:repeat(auto-fit,minmax(125px,1fr));margin:12px 0}#views button{text-align:center;padding:8px}#views button[aria-pressed=true]{background:#283b87;color:white}section select{margin-bottom:12px}
+h3{font-size:15px;margin:16px 0 2px}summary{cursor:pointer;color:#283b87}article button{margin:12px 0 0}[role=group]{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}[role=group] button{text-align:left;padding:16px}[role=group] small{margin:2px 0 8px;color:inherit}button[aria-pressed=true]{border-color:#283b87;box-shadow:0 0 0 1px #283b87}input{flex:1;min-width:10ch}[role=group].decide{display:flex;margin-top:12px}[role=group].decide button{margin:0;padding:7px 12px}[role=group].decide button[aria-pressed=true]{background:#283b87;color:white}#views{grid-template-columns:repeat(auto-fit,minmax(125px,1fr));margin:12px 0}#views button{text-align:center;padding:8px}#views button[aria-pressed=true]{background:#283b87;color:white}section select{margin-bottom:12px}
 </style>
 </head>
 <body>
-<header><strong>AutoGTM</strong><select aria-label="Project" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><option>Field Notes</option><option>New studio</option></select><span>Local preview · Read only</span></header>
+<header><strong>AutoGTM</strong><select aria-label="Project" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><option>Field Notes</option><option>New studio</option></select><span>Local preview · Nothing is sent</span></header>
 <main data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open">
 <h1>Project dashboard</h1>
 <nav aria-label="Project views">
@@ -41,11 +41,13 @@ h3{font-size:15px;margin:16px 0 2px}summary{cursor:pointer;color:#283b87}article
 </section>
 <section hidden><h2>Find customers</h2><select aria-label="Market segment" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open" ><option value="">All segments</option><option value="field-teams">Field teams</option><option value="yard-managers">Yard managers</option></select>
 <select aria-label="Priority" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open" ><option value="">All priorities</option><option>P1</option><option>P2</option></select>
+<select aria-label="Decision" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open"><option value="">All decisions</option><option value="pending">To review</option><option value="approved">Approved</option><option value="skipped">Skipped</option><option value="excluded">Excluded</option></select>
 <p id="scope">Field teams · Research only</p>
-<article data-market="field-teams" data-priority="P1"><small>P1 · Check the route</small><h2>Hill Works</h2><p>Ask the fleet supervisor how crews handle unfinished inspections.</p>
+<article data-market="field-teams" data-priority="P1" data-decision="pending"><small>P1 · Check the route · <span role="status">To review</span></small><h2>Hill Works</h2><p>Ask the fleet supervisor how crews handle unfinished inspections.</p>
 <details><summary data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open" >Target research</summary>Fleet operations · Shift handoffs</details>
+<div class="decide" role="group" aria-label="Decision for Hill Works"><button aria-pressed="false" aria-label="Approve Hill Works" value="approved" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectReviewReady">Approve</button><button aria-pressed="false" aria-label="Skip Hill Works" value="skipped" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectReviewReady">Skip</button><button aria-pressed="false" aria-label="Exclude Hill Works" value="excluded" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectReviewReady">Exclude</button></div>
 <button data-next="2" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open" >Review outreach</button></article>
-<article data-market="yard-managers" data-priority="P2"><small>P2 · Existing relationship</small><h2>Depot North</h2><p>Ask the yard lead how they release vehicles.</p>
+<article data-market="yard-managers" data-priority="P2" data-decision="relationship"><small>P2 · Existing relationship</small><h2>Depot North</h2><p>Ask the yard lead how they release vehicles. Check with the account owner before deciding.</p>
 <details><summary data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open" >Yard research</summary>Yard dispatch · Morning departures</details>
 <button data-next="2" data-story='spec/app/index.md, "Story: Browse the workspace"' data-quint="open" >Review yard outreach</button></article>
 <p hidden>No matching candidates.</p>
@@ -97,6 +99,7 @@ const markets = [
     "Find yard managers"],
 ]
 const priority = steps[1].querySelector('[aria-label="Priority"]')
+const decision = steps[1].querySelector('[aria-label="Decision"]')
 function render(step, segment, view = 0) {
   const id = projects[project.selectedIndex]
   const params = new URLSearchParams({project:id,step:pages[step]})
@@ -120,7 +123,8 @@ function render(step, segment, view = 0) {
   document.querySelector("#scope").textContent = menus[0].selectedOptions[0].textContent + " · Research only"
   document.querySelectorAll("[data-market]").forEach(item => {
     item.hidden = Boolean(segment && segment !== item.dataset.market ||
-      item.dataset.priority && priority.value && priority.value !== item.dataset.priority)
+      item.dataset.priority && priority.value && priority.value !== item.dataset.priority ||
+      item.dataset.decision && decision.value && decision.value !== item.dataset.decision)
   })
   steps[1].lastElementChild.hidden = Boolean(steps[1].querySelector("article:not([hidden])"))
   views.forEach((button,i) => button.setAttribute("aria-pressed",String(i === view)))
@@ -130,12 +134,23 @@ function render(step, segment, view = 0) {
 }
 function choose(step, segment) {
   priority.value = ""
+  decision.value = ""
   render(step, segment)
 }
 project.onchange = () => choose(0,"")
 nav.forEach((button,i) => button.onclick = () => render(i, new URLSearchParams(location.hash.slice(1)).get("segment") || ""))
 menus.forEach((menu,i) => menu.onchange = () => choose(i, menu.value))
-priority.onchange = () => render(1,menus[1].value)
+priority.onchange = decision.onchange = () => render(1,menus[1].value)
+document.querySelectorAll(".decide").forEach(group => group.onclick = event => {
+  const button = event.target.closest("button")
+  if (!button) return
+  const item = group.closest("article")
+  const next = item.dataset.decision === button.value ? "pending" : button.value
+  item.dataset.decision = next
+  group.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.value === next)))
+  item.querySelector("[role=status]").textContent = Array.from(decision.options).find(o => o.value === next).textContent
+  render(1, menus[1].value)
+})
 views.forEach((button,i) => button.onclick = () => render(2,menus[2].value,i))
 document.querySelectorAll("[data-next]").forEach(button => button.onclick = () =>
   render(Number(button.dataset.next),button.closest("article").dataset.market || menus[0].value))

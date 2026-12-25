@@ -1080,7 +1080,13 @@ it("opens the local library by product and keeps the previous project out of its
       query: name, sources: ["brief.txt"], owner: "Producer",
     })),
   };
-  const initial = { product: "studio", items: [], total: 0, dashboard };
+  const decisions = { pending: 1, approved: 0, skipped: 0, excluded: 0, relationship: 1 };
+  const prospect = (id: number, title: string, decision: "pending" | "relationship") => ({ id, title, section: "Targets", source: "Field notes",
+    path: "targets.csv", bytes: 9, format: "json" as const, digest: "0".repeat(64), review: { record: "library/" + id, digest: "0".repeat(64), decision },
+    detail: { angle: "media", segment: "Editors", priority: "P1", flagged: 0, status: "", owner: "", due: "", ir: 0, summary: "Weekly cuts",
+      template: "", hold: "", dependency: "" } });
+  const initial = { product: "studio", items: [prospect(5, "Cutting Room", "pending"), prospect(6, "Night Desk", "relationship")],
+    total: 2, dashboard, decisions };
   const renderStep = (step: "fit" | "targets" | "outreach" | "files") => root.render(
     <ProjectLibrary key={step} projects={projects} selected={projects[0]} initial={initial} filters={{ step }} />,
   );
@@ -1126,11 +1132,18 @@ it("opens the local library by product and keeps the previous project out of its
     .toHaveAttribute("href", "?library=studio&step=files&segment=reviewers");
   for (const step of ["targets", "outreach", "files"] as const) {
     renderStep(step);
-    const options = step === "targets" ? ["Market", "Priority", "Verification"]
+    const options = step === "targets" ? ["Market", "Decision", "Priority", "Verification"]
       : step === "outreach" ? ["Market", "Owner", "Status", "Review"] : ["Collection"];
     for (const name of options) await bound(page.getByRole("combobox", { name, exact: true }));
     if (step !== "files") {
       const target = step === "targets";
+      for (const choice of target ? ["Approve", "Skip", "Exclude"] : []) {
+        const button = page.getByRole("button", { name: choice + " Cutting Room", exact: true });
+        await expect.element(button).toHaveAttribute("data-story", 'spec/engine/index.md, "Story: Run a local prospecting pipeline"');
+        await expect.element(button).toHaveAttribute("data-quint", "prospectReviewReady");
+        await expect.element(button).toHaveAttribute("aria-pressed", "false");
+        await expect.element(page.getByRole("button", { name: choice + " Night Desk", exact: true })).not.toBeInTheDocument();
+      }
       const link = await bound(page.getByRole("link", { name: target ? /People in HQ/u : /Review replies in HQ/u }));
       await expect.element(link).toHaveAttribute("href", "?hq=studio&view=" + (target ? "people" : "triage"));
     }

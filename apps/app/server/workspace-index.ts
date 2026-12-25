@@ -3,6 +3,7 @@ import { lstatSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { Schema as S } from "effect";
 import { dashboardConfig } from "../src/console/library.ts";
+import type { TargetDecisions } from "./prospect-decisions.ts";
 
 const configFrom = S.decodeUnknownSync(S.fromJsonString(dashboardConfig));
 
@@ -41,7 +42,7 @@ export function projectIndex(db: DatabaseSync, path: string, product: string) {
   }
 }
 
-export function workspaceFilters(params: URLSearchParams, conditions: string[], bindings: string[]) {
+export function workspaceFilters(params: URLSearchParams, conditions: string[], bindings: string[], decisions?: TargetDecisions) {
   const step = params.get("step");
   if (step !== "targets" && step !== "outreach") return "id";
   const targets = step === "targets";
@@ -56,7 +57,12 @@ export function workspaceFilters(params: URLSearchParams, conditions: string[], 
   if (targets) {
     if (params.get("verification") === "flagged") conditions.push("flagged=1");
     if (params.get("verification") === "clear") conditions.push("flagged=0");
-    return "CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 WHEN 'P3' THEN 3 WHEN '' THEN 6 WHEN 'Unranked' THEN 6 ELSE 4 END, flagged, id";
+    const decision = params.get("decision");
+    if (decisions && decision) {
+      conditions.push("id IN (SELECT value FROM json_each(?))");
+      bindings.push(decisions.matching(decision));
+    }
+    return (decisions ? "segment_rank(id), " : "") + "CASE priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 WHEN 'P3' THEN 3 WHEN '' THEN 6 WHEN 'Unranked' THEN 6 ELSE 4 END, flagged, id";
   }
   if (params.get("review") === "ir") conditions.push("ir=1");
   if (params.get("review") === "other") conditions.push("ir=0");

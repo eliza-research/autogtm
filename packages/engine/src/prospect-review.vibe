@@ -1,0 +1,79 @@
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
+// spec/engine/index.md, "Decide which research prospects to pursue"
+import { Schema as S } from "effect";
+import { prospectRestricts, prospectReviewReady, prospectStanding } from "../gen/engine.ts";
+import { active } from "./authority.vibe";
+import type { Workspace } from "./engine.vibe";
+import { contentDigest, decode, fingerprint, requireThat, sha256Hex } from "./ledger.vibe";
+import { companyActive } from "./prospecting-gates.vibe";
+import { personAlias, prospectChoice } from "./records.vibe";
+
+const choice = S.Union([S.Literal("pending"), prospectChoice]);
+const request = S.decodeUnknownOption(S.Struct({
+  op: S.Literal("review"), record: S.String.check(S.isPattern(/^(?:library\/[1-9][0-9]{0,15}|target-list\/.{1,240})$/u)),
+  digest: sha256Hex, seen: choice, decision: choice, reviewer: personAlias,
+}), { onExcessProperty: "error" });
+const link = S.fromJsonString(S.Struct({ company_id: S.optionalKey(S.Unknown), companyId: S.optionalKey(S.Unknown) }));
+const imported = S.Struct({ section: S.String, source: S.String, path: S.String, title: S.String, content: S.Uint8Array });
+const native = S.Struct({ data: S.String });
+
+export function isProspectReview(value: unknown) {
+  return typeof value === "object" && value !== null && "op" in value && value.op === "review";
+}
+
+function readRecord(w: Workspace, productId: string, record: string) {
+  const [kind, ...rest] = record.split("/");
+  const key = rest.join("/");
+  const { db } = w.store;
+  if (kind === "library") {
+    const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='project_library'").get();
+    const row = table && db.prepare("SELECT section,source,path,title,content FROM project_library WHERE product=? AND id=? AND format='json'")
+      .get(productId, Number(key));
+    requireThat(row, "Unknown prospect in this project");
+    const { section, source, path, title, content } = decode(imported, row);
+    return { identity: [section, source, path, title], content };
+  }
+  const row = db.prepare("SELECT data FROM documents WHERE scope=? AND collection='target-list' AND key=? AND version=1").get(productId, key);
+  requireThat(row, "Unknown prospect in this project");
+  return { identity: [kind, key], content: decode(native, row).data };
+}
+
+export function prospectReview(w: Workspace, productId: string, value: unknown) {
+  const input = request(value);
+  requireThat(input._tag === "Some", "Supply one prospect record, its digest, the decision you saw and your new decision");
+  const { record, digest, seen, decision, reviewer } = input.value;
+  return w.store.transaction(() => {
+    const tables = w.tables(productId);
+    const at = w.now();
+    requireThat(!tables.prospectObserver(), "Make changes on the designated dispatch ledger");
+    const { identity, content } = readRecord(w, productId, record);
+    const key = fingerprint(identity);
+    const links = decode(link, typeof content === "string" ? content : new TextDecoder().decode(content));
+    const company = [links.company_id, links.companyId].find(id => typeof id === "string" && id !== "");
+    const linked = typeof company === "string" ? tables.prospectCompanies.find(company) : undefined;
+    const prior = tables.prospectReviews.find(key);
+    const standing = prospectStanding(linked?.status ?? "", linked?.skipped ?? false, prior?.decision ?? "pending",
+      prior?.digests.includes(digest) ?? false);
+    const sameRecord = contentDigest(content) === digest;
+    const relationship = standing === "relationship";
+    requireThat(prospectReviewReady(sameRecord, standing === seen, relationship, prospectRestricts(standing, decision), active(tables, productId)),
+      !sameRecord ? "This prospect's record changed. Refresh and read it again" :
+      relationship ? "This is an existing relationship. Check with the account owner" :
+      standing !== seen ? "This decision changed after you opened the list. Refresh and review again" :
+        "Resolve the project hold before approving a prospect or lifting a decision");
+    if (standing === decision) return { productId, simulated: w.simulated, record, decision };
+    const reason = "reviewed research prospect as " + decision;
+    if (linked && (standing === "excluded" || standing === "skipped" || decision === "excluded" || decision === "skipped")) {
+      const { skipped: _, ...firm } = linked;
+      tables.prospectCompanies.put(linked.domain, { ...firm, reviewer, at, status: decision === "excluded" ? "excluded" : "prospect",
+        ...(decision === "skipped" ? { skipped: true } : {}) }, at, reason);
+      requireThat(decision === "excluded" || decision === "skipped" || companyActive(tables, productId, linked.domain),
+        "Approve this company's segment and resolve its hold in HQ before lifting the decision");
+    }
+    if (decision === "approved" || !linked && decision !== "pending") {
+      const read = decision === "approved" && prior?.decision === "approved" ? prior.digests.filter(item => item !== digest) : [];
+      tables.prospectReviews.put(key, { reviewer, at, record, decision, digests: [...read, digest] }, at, reason);
+    } else if (prior) tables.prospectReviews.erase(key, at);
+    return { productId, simulated: w.simulated, record, decision };
+  });
+}

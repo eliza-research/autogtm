@@ -38,7 +38,29 @@ Each step links to its working material. All files searches the project's collec
 structured records and history, with the original source available. Long lists of choices use
 dropdowns, including collections, inbox folders and triage filters. HQ and the dashboard link
 back to the same project. An unknown project must never open a different project's records.
-These read-only pages use the existing `open` action. They cannot change outreach permissions.
+Find customers lists prospects assigned to a segment first, in the project's segment order, then
+the rest by priority. Approve, skip or exclude a prospect beside its row or in its record. Show
+the decision, filter by it and let the person change it. Browsing uses the existing `open`
+action. A decision follows `prospectReviewReady` in `spec/engine/index.md`. Neither can change
+outreach permissions.
+
+### Show each prospect's current decision
+
+Show what the engine recorded. A linked company's exclusion, relationship or skip comes first.
+An approval shows only while the record matches the one that was read. Otherwise the prospect
+is back for review. The engine checks this shown decision again before it saves a new one.
+
+```rules
+Compute prospectShown(company of string, skipped of boolean, decision of string, sameRecord of boolean) returning string using
+  if (company is "excluded" or company is "relationship") company else if (skipped) "skipped" else
+    if (decision is "approved") (if (sameRecord) "approved" else "pending") else
+    if (company is "") decision else "pending".
+Check lawProspectShownHoldStands(decision of string, sameRecord of boolean) when
+  prospectShown("excluded", false, decision, sameRecord) is "excluded" and
+    prospectShown("prospect", true, decision, sameRecord) is "skipped".
+Check lawProspectShownApprovalLapses(company of string) when
+  not(prospectShown(company, false, "approved", false) is "approved").
+```
 
 ### The app shows the overview or one of a product's pages
 

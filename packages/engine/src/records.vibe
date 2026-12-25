@@ -346,6 +346,7 @@ export const segmentFields = {
   id, name: label, problem: label, roles: S.Array(label).check(S.isBetweenLength(1, 8)), pitch: label, ask: label, evidence: label,
 };
 export const segmentDecision = S.Literals(["approved", "focused", "disabled"]);
+export const prospectChoice = S.Literals(["approved", "skipped", "excluded"]);
 export const companyFields = {
   domain: label, name: label, segment: id, status: S.Literals(["prospect", "relationship", "excluded"]),
   value: points, urgency: points, evidence: label,
@@ -370,7 +371,8 @@ export function collections(store: Ledger, scope: string) {
     prospectSocial: <T>(schema: S.Decoder<T>) => store.collection(scope, "prospect-social", schema),
     prospectSocialHistory: store.collection(scope, "prospect-social-history", S.Struct({ accountId: id, at: amount, receipt: digest })),
     prospectSegments: store.collection(scope, "prospect-segment", prospectSegment),
-    prospectCompanies: store.collection(scope, "prospect-company", S.Struct({ ...companyFields, ...reviewed })),
+    prospectCompanies: store.collection(scope, "prospect-company", S.Struct({ ...companyFields, ...reviewed, skipped: opt(flag) })),
+    prospectReviews: store.collection(scope, "prospect-review", S.Struct({ ...reviewed, record: label, decision: prospectChoice, digests: S.Array(digest) })),
     prospectBuyers: store.collection(scope, "prospect-buyer", S.Struct({ ...buyerFields, ...reviewed })),
     prospectSignals: store.collection(scope, "prospect-signal", S.Struct({ ...signalFields, ...reviewed, key: digest })),
     prospectFollowups: store.collection(scope, "prospect-followup", S.Struct({ ...followupFields, ...reviewed })),

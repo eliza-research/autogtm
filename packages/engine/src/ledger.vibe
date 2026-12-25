@@ -13,12 +13,16 @@ module impl {
     if (!value) throw new Error(why);
   }
 
+  export function contentDigest(content: string | Uint8Array): string {
+    return createHash("sha256").update(content).digest("hex");
+  }
+
   export function fingerprint(value: unknown): string {
     const ordered = JSON.stringify(value, (_key, item: unknown) =>
       item && typeof item === "object" && !Array.isArray(item)
         ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
         : item);
-    return createHash("sha256").update(ordered).digest("hex");
+    return contentDigest(ordered);
   }
 
   export function parse<T>(schema: S.Decoder<T>, input: unknown): T {
@@ -214,4 +218,4 @@ module impl {
   }
 }
 
-export { requireThat, fingerprint, parse, decode, sha256Hex, Ledger } from impl;
+export { requireThat, contentDigest, fingerprint, parse, decode, sha256Hex, Ledger } from impl;

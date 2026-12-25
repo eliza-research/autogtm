@@ -46,7 +46,7 @@ export function SegmentViews({ product, filters, dashboard, scope, read }: {
           ))}
         </nav>
         <div className="text-sm text-muted-foreground">
-          {scope.group === "targets" ? "Research matches for this segment. Companies and People show linked prospect records." : null}
+          {scope.group === "targets" ? "Research matches for this segment. Approve who to pursue. Decisions save to this project and send nothing. Companies and People show linked prospect records." : null}
           {scope.group === "drafts" ? <>Saved drafts {count(scope.counts.drafts - scope.templates - scope.references)} · Templates {count(scope.templates)} · Draft references {count(scope.references)}</> : null}
           {scope.group === "next" ? <>Recorded next steps {count(scope.counts.next - scope.suggestions)} · Suggested actions {count(scope.suggestions)}</> : null}
           {!scope.counts[scope.group] ? <p>No {names[scope.group].toLowerCase()} linked to {segment.name} yet.</p> : null}

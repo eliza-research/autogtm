@@ -162,6 +162,7 @@ export function prospectWave(tables: Tables, productId: string, at: number, omit
       exhausted ? "Daily outreach cap reached" :
       keys.some(key => social.recipients.has(key) || prior.engaged.has(key)) ? "Pending or same-day social interaction" :
       !areaActive(tables, productId, segment) ? "Review segment approval and focus" :
+      company?.skipped ? "Skipped in the project dashboard" :
       !company || company.segment !== segment || !companyActive(tables, productId, domain) ||
       firmName(person.company) !== firmName(company.name) ? "Review employer and existing relationships" :
       authority === "blocker" ? "Choose a decision maker" : qualification(tables, productId, person, domain, at);

@@ -1,7 +1,8 @@
 // spec/app/index.md, "Story: Browse the workspace"
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { Dashboard, SegmentGroup } from "../src/console/library.ts";
+import type { Dashboard, Review, SegmentGroup } from "../src/console/library.ts";
+import { decisionReader, tally } from "./prospect-decisions.ts";
 import { ledgerWork } from "./segment-ledger.ts";
 import { indexedWork, researchMatch } from "./segment-library.ts";
 
@@ -27,6 +28,9 @@ export interface SegmentRecord {
   contactIds?: string[];
   targetId?: string;
   searchText?: string;
+  identity?: string[];
+  digest?: string;
+  review?: Review;
 }
 
 type Segment = Dashboard["segments"][number];
@@ -36,6 +40,7 @@ function targetList(db: DatabaseSync, product: string, segment: Segment): Segmen
       json_extract(data,'$.engage') AS engage, json_extract(data,'$.priorityTier') AS priority,
       json_extract(data,'$.unverified') AS unverified, json_extract(data,'$.sourceFile') AS file,
       coalesce(json_extract(data,'$.segmentId'), json_extract(data,'$.segment_id'),json_extract(data,'$.segment')) AS assignment,
+      coalesce(nullif(json_extract(data,'$.company_id'),''), json_extract(data,'$.companyId')) AS company,
       coalesce(json_extract(data,'$.angle'),'') AS angle
     FROM documents WHERE scope=? AND collection='target-list' AND version=1
       AND (assignment=? OR (assignment IS NULL AND (angle=? OR (?!='' AND angle=?)))) ORDER BY key`)
@@ -45,7 +50,8 @@ function targetList(db: DatabaseSync, product: string, segment: Segment): Segmen
     const raw = String(row.data);
     if (!row.assignment && !researchMatch(segment, String(row.angle), String(row.name ?? ""), JSON.parse(raw))) continue;
     const target: SegmentRecord = {
-      kind: "targets", key: String(row.key), targetId: String(row.key), title: String(row.name ?? row.key),
+      kind: "targets", key: String(row.key), digest: createHash("sha256").update(raw).digest("hex"),
+      identity: ["target-list", String(row.key)], companyId: String(row.company ?? ""), targetId: String(row.key), title: String(row.name ?? row.key),
       source: String(row.file || "Target research"), summary: String(row.why ?? ""), searchText: raw,
       priority: row.priority === "none" ? "" : String(row.priority ?? ""), flagged: row.unverified ? 1 : 0,
       fields: { Reason: String(row.why ?? ""), Verification: String(row.unverified ?? ""), Suggestion: String(row.engage ?? "") },
@@ -71,6 +77,8 @@ function selected(row: SegmentRecord, params: URLSearchParams, needle: string) {
     const value = params.get(field);
     if (value && row[field] !== value) return false;
   }
+  const decision = params.get("decision");
+  if (decision && row.review && row.review.decision !== decision) return false;
   const verification = params.get("verification");
   const review = params.get("review");
   if (verification && (verification === "flagged") !== Boolean(row.flagged)) return false;
@@ -94,6 +102,7 @@ function preview(row: SegmentRecord, ordinal: number) {
     id: row.libraryId ?? -ordinal, title, section: label[row.kind], source: classification, path: row.key,
     format: "json", bytes: Buffer.byteLength(inline), digest: createHash("sha256").update(inline).digest("hex"),
     inline: row.libraryId ? undefined : inline,
+    review: row.review,
     detail: { angle: "", priority: tier, flagged, status, owner, due, ir, summary, template, hold, dependency },
   };
 }
@@ -108,6 +117,11 @@ export function segmentPage(db: DatabaseSync, product: string, segments: Dashboa
   const records = indexed ? indexedWork(db, product, segment, segments.map(item => item.slug))
     : targetList(db, product, segment);
   const targets = records.filter(row => row.kind === "targets");
+  const decide = decisionReader(db, product);
+  for (const target of targets) {
+    const { identity = [], digest = "", companyId = "", libraryId, key } = target;
+    target.review = { record: libraryId ? "library/" + libraryId : "target-list/" + key, digest, decision: decide(identity, digest, companyId) };
+  }
   const contactCompanies = new Map<string, Set<string>>();
   for (const target of targets) {
     if (!target.companyId) continue;
@@ -137,6 +151,7 @@ export function segmentPage(db: DatabaseSync, product: string, segments: Dashboa
   const scope = { slug, group, counts, templates, references, suggestions };
   const needle = params.get("q")?.trim().toLowerCase() ?? "";
   const rows = records.filter(row => row.kind === group && selected(row, params, needle)).sort(order);
-  return { product, scope, total: rows.length, items: rows.slice(offset, offset + size)
+  const decisions = group === "targets" ? tally(targets.flatMap(row => row.review ? [row.review.decision] : [])) : undefined;
+  return { product, scope, decisions, total: rows.length, items: rows.slice(offset, offset + size)
     .map((row, i) => preview(row, offset + i + 1)) };
 }

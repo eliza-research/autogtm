@@ -70,6 +70,7 @@ function entries(db: DatabaseSync, product: string, segment: Segment, known: rea
       dependency: str(data.depends_on) || str(data.review_decision), template: str(data.template),
       companyId: str(data.company_id) || str(data.companyId),
       contactIds: ids(data.contact_id, data.contactId, data.contact_ids, data.contactIds),
+      digest: str(row.digest), identity: [str(row.section), str(row.source), str(row.path), str(row.title)],
       targetId: targetIds(data)[0] || (target ? str(data.id) : ""),
     };
     (target ? targets : plans).push({ item, data, assigned, section: str(row.section), angle: str(row.angle) });

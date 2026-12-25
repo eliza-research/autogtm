@@ -1,8 +1,9 @@
 // spec/app/index.md, "Story: Browse the workspace"
 import { Input } from "@autogtm/design-system";
 import { useState } from "react";
-import { binding, control, count, projectLink, selectClass, type Entry, type Listing, type LibraryFilters, type Project, libraryItem, libraryPage } from "./library.ts";
+import { binding, control, count, projectLink, selectClass, type Entry, type Listing, type LibraryFilters, type Project, decideProspect, libraryItem, libraryPage } from "./library.ts";
 import { Filters, MarketFit, Resources, Result, StepGuide, Steps } from "./ProjectDashboard.tsx";
+import { decisionNames, ProspectDecision, type DecideProspect } from "./ProspectDecision.tsx";
 import { SegmentViews } from "./SegmentViews.tsx";
 
 export function OpeningHq({ projects, product }: { projects: readonly Project[]; product?: string }) {
@@ -120,15 +121,18 @@ function Browser({ project, initial, choose, initialFilters = { step: "fit" }, i
   const [entry, setEntry] = useState<{ item: Entry; heading?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
   const { listing, section, page, query } = view;
   const filters = { ...view.filters, segment: initialFilters.segment, group: listing.scope?.group };
   const { dashboard } = listing;
   const step = dashboard ? filters.step ?? "fit" : "files";
   const offset = (page - 1) * 40;
+  const opened = entry && listing.items.find(item => item.id === entry.item.id && item.review);
   const request = async (load: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
     setError("");
+    setSaved("");
     try {
       await load();
     } catch (reason) {
@@ -145,6 +149,20 @@ function Browser({ project, initial, choose, initialFilters = { step: "fit" }, i
   const browse = (next: LibraryFilters, collection: string, q: string, number = 1) => void request(async () => {
     const result = await libraryPage(project.product, collection, q, number, next);
     setView({ listing: result, section: collection, query: q, page: number, filters: next });
+  });
+  const decide: DecideProspect = (item, decision) => void request(async () => {
+    const { review } = item;
+    if (!review) return;
+    try {
+      await decideProspect(project.product, review, decision);
+      setEntry(null);
+      setSaved(item.title + " · " + decisionNames[decision]);
+    } finally {
+      const reload = (number: number) => libraryPage(project.product, section, query, number, filters);
+      const result = await reload(page);
+      const last = Math.max(1, Math.ceil(result.total / 40));
+      setView({ ...view, listing: page > last ? await reload(last) : result, page: Math.min(page, last) });
+    }
   });
   return (
     <section aria-label={project.name} {...binding} className="mx-auto w-full max-w-6xl space-y-3 px-4 py-4 sm:space-y-4 sm:px-6 sm:py-6">
@@ -179,6 +197,7 @@ function Browser({ project, initial, choose, initialFilters = { step: "fit" }, i
               </div>
               <button className={control} type="button" {...binding} onClick={() => browse({ step, segment: filters.segment, group: listing.scope?.group }, "", "")}>Clear</button>
             </fieldset>
+            {saved ? <p role="status" aria-label="Saved decision" className="text-sm font-medium">{saved}</p> : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span role="status" className="text-xs tabular-nums text-muted-foreground">{busy ? "Reading…" : listing.total
                 ? count(offset + 1) + "–" + count(offset + listing.items.length) + " of " + count(listing.total) : "No matching items"}</span>
@@ -190,7 +209,7 @@ function Browser({ project, initial, choose, initialFilters = { step: "fit" }, i
             </div>
           </form>
           <ul className="divide-y divide-border">
-            {listing.items.map(item => <Result key={item.id + ":" + item.source} scoped={!!listing.scope} item={item} dashboard={dashboard} read={read} busy={busy} />)}
+            {listing.items.map(item => <Result key={item.id + ":" + item.source} scoped={!!listing.scope} item={item} dashboard={dashboard} read={read} busy={busy} decide={decide} />)}
           </ul>
         </div>
       )}
@@ -201,6 +220,10 @@ function Browser({ project, initial, choose, initialFilters = { step: "fit" }, i
             <strong>{project.name} · {entry.item.section}</strong>
             <form method="dialog"><button type="submit" className={control} {...binding}>Close</button></form>
           </div>
+          {opened ? <div className="px-5 pt-4 lg:px-7">
+            {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
+            <ProspectDecision item={opened} decide={decide} />
+          </div> : null}
           <Reader key={entry.item.id} item={entry.item} query={query} heading={entry.heading} />
         </dialog>
       ) : null}
@@ -235,7 +258,7 @@ export function ProjectLibrary({ projects, selected, initial, filters, query }: 
             onChange={event => location.assign(projectLink(event.currentTarget.value))}>
             {projects.map(p => <option key={p.product} value={p.product}>{p.name}</option>)}
           </select> : null}
-          <span className="ml-auto rounded-full bg-ok-wash px-3 py-1 text-xs font-medium">Local · Read only</span>
+          <span className="ml-auto rounded-full bg-ok-wash px-3 py-1 text-xs font-medium">Local · Nothing is sent</span>
           <a className={control} title="Open project-wide HQ" href={projectLink(selected?.product ?? "", current, true)} {...binding}>Open HQ</a>
         </div>
       </header>

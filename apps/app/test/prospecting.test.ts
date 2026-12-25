@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
+import { Schema as S } from "effect";
 import { expect, it } from "vitest";
 import { defaultEngineMainPath, sharedNodeCompileCacheDir } from "../server/console-bridge.ts";
 import { createHttpConsoleClient } from "../src/console/client.ts";
@@ -14,6 +15,8 @@ import { createHttpConsoleClient } from "../src/console/client.ts";
 const story = 'spec/engine/index.md, "Story: Run a local prospecting pipeline"';
 const product = "fleet-sales";
 const revisedPitch = "Keep inspection notes with each vehicle.";
+const approvedPage = S.decodeUnknownSync(S.Struct({ items: S.Array(S.Struct({ review: S.Struct({ record: S.String, digest: S.String }) })),
+  decisions: S.Struct({ approved: S.Int, pending: S.Int }) }));
 
 async function bound(locator: Locator, quint = "prospectDecision", expectedStory = story) {
   expect(await locator.getAttribute("data-story")).toBe(expectedStory);
@@ -120,6 +123,25 @@ it("follows a market through research and outreach, then searches the prototype'
     await priority.selectOption("P1");
     expect(await page.getByRole("heading", { name: "Hill Works" }).isVisible()).toBe(true);
     await readSource("Target research", "Fleet operations");
+    const verdict = await workspace(page.getByRole("combobox", { name: "Decision", exact: true }));
+    const standing = page.getByRole("status");
+    await press(page, "Approve Hill Works", "prospectReviewReady");
+    expect(await standing.innerText()).toBe("Approved");
+    await press(page, "Exclude Hill Works", "prospectReviewReady");
+    expect(await standing.innerText()).toBe("Excluded");
+    await verdict.selectOption("To review");
+    expect(await page.getByText("No matching candidates.").isVisible()).toBe(true);
+    await verdict.selectOption("Excluded");
+    await press(page, "Exclude Hill Works", "prospectReviewReady");
+    expect(await company("Hill Works").count()).toBe(0);
+    await verdict.selectOption("To review");
+    expect(await company("Hill Works").isVisible()).toBe(true);
+    await verdict.selectOption("All decisions");
+    await priority.selectOption("");
+    await (await segment()).selectOption("All segments");
+    expect(await company("Depot North").isVisible()).toBe(true);
+    expect(await page.getByRole("group", { name: "Decision for Depot North" }).count()).toBe(0);
+    await (await segment()).selectOption("Field teams");
     await (await button("Review outreach")).click();
     await checkStep("3 · Outreach");
     expect(await page.getByText("On hold · Sales lead · 15 January").isVisible()).toBe(true);
@@ -240,6 +262,13 @@ function seedLedger(path: string, env: NodeJS.ProcessEnv) {
           run("reply", { id: "question", actionId: id, from: email, body: "When can we review?" });
         }
       }
+      w.store.transaction(() => {
+        for (const [key, name, priorityTier, links] of [["bay", "West Bay", "P0", {}],
+          ["northfield", "Northfield Transit", "P1", { segment_id: "fleet", company_id: "northfield.example" }]]) {
+          w.store.write(product, "target-list", key, { id: key, rowKind: "target", name, priorityTier, angle: "fleet",
+            why: name + " runs a depot", ...links }, w.now(), "imported target");
+        }
+      });
     } finally { w.close(); }
   `;
   execFileSync(process.execPath, ["--import", register, "--input-type=module", "-e", script, path, product,
@@ -401,6 +430,74 @@ it("persists console decisions and refuses an operator who submits a stale revis
       const alerts = await page.getByRole("alert").allTextContents();
       if (alerts.length || errors.length) throw new Error([...alerts, ...errors].join("\n"), { cause });
       throw cause;
+    } finally {
+      await browser.close();
+    }
+  });
+}, 180_000);
+
+// spec/engine/index.md, "Decide which research prospects to pursue"
+// spec/app/index.md, "Show each prospect's current decision"
+it("decides on research prospects from the dashboard while HQ follows and a stale choice is refused", async () => {
+  await withConsole(async origin => {
+    const browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+    const quint = "prospectReviewReady";
+    try {
+      page.setDefaultTimeout(30_000);
+      const client = createHttpConsoleClient(origin);
+      const { loadProspecting: load, updateProspecting: update } = client;
+      if (!load || !update) throw new Error("Missing prospect bridge");
+      const reviewer = "another-operator";
+      const revision = async () => (await load(product)).revision;
+      const employ = async (status: "prospect" | "relationship") => update(product, { op: "company", reviewer, revision: await revision(),
+        domain: "northfield.example", name: "Northfield Transit", segment: "fleet", status, value: 80, urgency: 60, evidence: "Confirmed project." });
+      await update(product, { op: "segment", reviewer, revision: await revision(), id: "fleet", name: "Fleet teams", problem: "Missing inspections.", roles: ["Manager"],
+        pitch: revisedPitch, ask: "Show us a handover?", evidence: "Workshop notes." });
+      await update(product, { op: "decide", reviewer, revision: await revision(), id: "fleet", status: "approved" });
+      await employ("prospect");
+      const employer = async () => (await load(product)).companies.find(row => row.domain === "northfield.example")?.status;
+      await page.goto(origin + "/?library=" + product + "&step=targets");
+      const rows = page.getByRole("listitem");
+      const saved = page.getByRole("status", { name: "Saved decision" });
+      const pressed = (name: string) => page.getByRole("button", { name, exact: true }).getAttribute("aria-pressed");
+      await page.getByRole("button", { name: "Approve West Bay", exact: true }).waitFor();
+      expect(await rows.first().innerText()).toContain("Northfield Transit");
+      expect(await rows.first().innerText()).toContain("Fleet teams");
+      await press(page, "Approve West Bay", quint);
+      await saved.getByText("West Bay · Approved").waitFor();
+      const filter = page.getByRole("combobox", { name: "Decision", exact: true });
+      await filter.selectOption("approved");
+      await page.getByText("1–1 of 1").waitFor();
+      await page.reload();
+      await page.getByRole("button", { name: "Approve West Bay", exact: true }).waitFor();
+      expect(await pressed("Approve West Bay")).toBe("true");
+      await press(page, "Exclude Northfield Transit", quint);
+      await saved.getByText("Northfield Transit · Excluded").waitFor();
+      expect(await employer()).toBe("excluded");
+      await page.getByRole("button", { name: /^Northfield Transit/u }).click();
+      const record = page.getByRole("dialog", { name: "Northfield Transit" });
+      expect(await record.getByRole("button", { name: "Exclude Northfield Transit" }).getAttribute("aria-pressed")).toBe("true");
+      await record.getByRole("button", { name: "Exclude Northfield Transit" }).click();
+      await saved.getByText("Northfield Transit · To review").waitFor();
+      expect(await employer()).toBe("prospect");
+      const listing = approvedPage(await (await fetch(origin + "/api/console/library/" + product + "?step=targets&decision=approved")).json());
+      expect(listing.decisions).toEqual({ approved: 1, pending: 1 });
+      const { record: reference, digest } = listing.items[0].review;
+      const other = await fetch(origin + "/api/console/products/" + product + "/prospecting", {
+        method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ op: "review", record: reference, digest, seen: "approved", decision: "skipped", reviewer }),
+      });
+      expect(other.status).toBe(200);
+      await press(page, "Exclude West Bay", quint);
+      await page.getByRole("alert").getByText("This decision changed after you opened the list").waitFor();
+      expect(await pressed("Skip West Bay")).toBe("true");
+      expect(await pressed("Exclude West Bay")).toBe("false");
+      await employ("relationship");
+      await page.reload();
+      await rows.first().getByText("Existing relationship").waitFor();
+      expect(await page.getByRole("button", { name: "Approve Northfield Transit", exact: true }).count()).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     } finally {
       await browser.close();
     }

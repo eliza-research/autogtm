@@ -26,9 +26,13 @@ const dashboard = S.Struct({
   owners: paths, statuses: paths, priorities: paths,
   flagged: S.Int, ir: S.Int, parked: S.Int,
 });
+export const decisions = ["pending", "approved", "skipped", "excluded", "relationship"] as const;
+const review = S.Struct({ record: S.String, digest: S.String, decision: S.Literals(decisions) });
+export type Decision = typeof decisions[number];
+export type Review = typeof review.Type;
 const detail = S.Struct({
   angle: S.String, priority: S.String, flagged: S.Int, status: S.String, owner: S.String, due: S.String,
-  ir: S.Int, summary: S.String, template: S.String, hold: S.String, dependency: S.String,
+  ir: S.Int, summary: S.String, template: S.String, hold: S.String, dependency: S.String, segment: S.optionalKey(S.String),
 });
 const segmentGroup = S.Literals(["targets", "companies", "people", "plans", "drafts", "replies", "next"]);
 export type SegmentGroup = typeof segmentGroup.Type;
@@ -38,7 +42,8 @@ const scope = S.Struct({
   templates: S.Int, references: S.Int, suggestions: S.Int,
 });
 const listing = S.Struct({
-  product: S.String, total: S.Int, items: S.Array(S.Struct({ ...metadata, detail: S.optionalKey(detail), inline: S.optionalKey(S.String) })),
+  product: S.String, total: S.Int, items: S.Array(S.Struct({ ...metadata, detail: S.optionalKey(detail), inline: S.optionalKey(S.String), review: S.optionalKey(review) })),
+  decisions: S.optionalKey(S.Struct({ pending: S.Int, approved: S.Int, skipped: S.Int, excluded: S.Int, relationship: S.Int })),
   dashboard: S.optionalKey(dashboard), indexStale: S.optionalKey(S.Boolean),
   scope: S.optionalKey(scope), segmentMissing: S.optionalKey(S.Boolean),
 });
@@ -49,6 +54,7 @@ export interface LibraryFilters {
   angle?: string;
   priority?: string;
   verification?: string;
+  decision?: string;
   owner?: string;
   status?: string;
   review?: string;
@@ -87,6 +93,18 @@ export async function libraryItem(product: string, id: number) {
   const data = S.decodeUnknownSync(record)(await read("/" + encodeURIComponent(product) + "/" + id));
   if (data.product !== product || data.id !== id) throw new Error("The selected item has changed.");
   return data;
+}
+
+export async function decideProspect(product: string, { record: item, digest, decision: seen }: Review, decision: Decision) {
+  const response = await fetch("/api/console/products/" + encodeURIComponent(product) + "/prospecting", {
+    method: "POST", cache: "no-store", redirect: "error", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op: "review", record: item, digest, seen, decision, reviewer: "local-console-operator" }),
+  });
+  const reply: unknown = await response.json();
+  const saved = S.decodeUnknownOption(S.Struct({ productId: S.String, record: S.String, decision: S.Literals(decisions) }))(reply);
+  if (response.ok && saved._tag === "Some" && saved.value.productId === product && saved.value.record === item && saved.value.decision === decision) return;
+  const failure = S.decodeUnknownOption(S.Struct({ error: S.String }))(reply);
+  throw new Error(failure._tag === "Some" ? failure.value.error : "The decision may not have been saved. Refresh and check it.");
 }
 
 export const binding = { "data-story": 'spec/app/index.md, "Story: Browse the workspace"', "data-quint": "open" };

@@ -4,6 +4,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { Schema as S } from "effect";
 import { dashboardConfig, type Dashboard } from "../src/console/library.ts";
+import type { TargetDecisions } from "./prospect-decisions.ts";
 import { workspaceFilters } from "./workspace-index.ts";
 
 const profile = S.decodeUnknownSync(S.fromJsonString(S.Struct({ product: S.String, config: dashboardConfig })));
@@ -110,10 +111,10 @@ export function standardDashboard(db: DatabaseSync, path: string, product: strin
   };
 }
 
-export function nativePage(db: DatabaseSync, product: string, params: URLSearchParams, size: number, offset: number) {
+export function nativePage(db: DatabaseSync, product: string, params: URLSearchParams, size: number, offset: number, decisions?: TargetDecisions) {
   const conditions = ["1"];
   const bindings = [product];
-  const order = workspaceFilters(params, conditions, bindings);
+  const order = workspaceFilters(params, conditions, bindings, decisions);
   const section = params.get("section");
   if (section) {
     conditions.push("section=?");

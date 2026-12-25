@@ -7009,6 +7009,36 @@ Check lawProspectFocusNarrows(briefCurrent of boolean, reviewed of boolean) when
   not(prospectDecision(briefCurrent, reviewed, true, false)).
 ```
 
+### Decide which research prospects to pursue
+
+Approve, skip or exclude a prospect from the project's research list. The decision covers the
+record that was read. When that record changes, its approval lapses and the prospect returns for
+review. A skip or an exclusion stays until a person lifts it. When the record names a company
+already recorded in this project, the company carries the skip or exclusion, so the lists and the
+outreach order follow it. If the company is linked after a decision, decide again so the company
+can carry it. An existing relationship belongs to its account owner and cannot be decided here.
+A paused project still accepts a skip or an exclusion. A decision never sends a message and an
+approval never adds contact permission.
+
+```rules
+Compute prospectStanding(company of string, skipped of boolean, decision of string, sameRecord of boolean) returning string using
+  if (company is "excluded" or company is "relationship") company else if (skipped) "skipped" else
+    if (decision is "approved") (if (sameRecord) "approved" else "pending") else
+    if (company is "") decision else "pending".
+Check prospectRestricts(standing of string, choice of string) when
+  choice is "excluded" or (choice is "skipped" and not(standing is "excluded")) or
+    (choice is "pending" and standing is "approved").
+Check prospectReviewReady(sameRecord of boolean, seen of boolean, relationship of boolean, restricting of boolean, active of boolean) when
+  sameRecord and seen and not(relationship) and (restricting or active).
+Check lawProspectHoldStands(decision of string, sameRecord of boolean) when
+  prospectStanding("excluded", false, decision, sameRecord) is "excluded" and
+    prospectStanding("prospect", true, decision, sameRecord) is "skipped".
+Check lawProspectApprovalLapses(company of string) when
+  not(prospectStanding(company, false, "approved", false) is "approved").
+Check lawProspectPauseHoldsApproval(standing of string) when
+  not(prospectReviewReady(true, true, false, prospectRestricts(standing, "approved"), false)).
+```
+
 ### Rank each company once and preserve the first pass
 
 For a product with prospecting segments, use the same reviewed message and ask for its segment.

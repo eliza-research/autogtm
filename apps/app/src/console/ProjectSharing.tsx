@@ -1,6 +1,7 @@
 // spec/engine/sync.md, "Story: Share a project between computers"
 import { Input } from "@autogtm/design-system";
 import { type FormEvent, useState } from "react";
+import { selectClass } from "./library.ts";
 import { type SharingProject, joinProject, revealKey, shareProject, sharingProjects, syncProject } from "./sharing.ts";
 
 const control = "rounded-md border border-input bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-50";
@@ -106,9 +107,9 @@ export function ProjectSharing({ initial }: { initial: readonly SharingProject[]
           ))}
           <form aria-label="Add a shared project" className="grid gap-4 rounded-xl border border-border bg-card p-6" onSubmit={join}>
             <h2 className="text-xl font-semibold tracking-tight">Add a shared project</h2>
-            <label className="grid gap-1 text-sm font-medium">Project ID<Input name="id" required autoComplete="off" spellCheck={false} /></label>
-            <label className="grid gap-1 text-sm font-medium">Secret key<Input name="key" type="password" required autoComplete="off" /></label>
-            <label className="grid gap-1 text-sm font-medium">Server, if not autogtm.xyz<Input name="server" autoComplete="off" spellCheck={false} /></label>
+            <label className="grid gap-1 text-sm font-medium">Project ID<Input className={selectClass} name="id" required autoComplete="off" spellCheck={false} /></label>
+            <label className="grid gap-1 text-sm font-medium">Secret key<Input className={selectClass} name="key" type="password" required autoComplete="off" /></label>
+            <label className="grid gap-1 text-sm font-medium">Server, if not autogtm.xyz<Input className={selectClass} name="server" autoComplete="off" spellCheck={false} /></label>
             <button type="submit" className={control + " justify-self-start"} disabled={busy} data-story='spec/engine/sync.md, "Story: Share a project between computers"' data-quint="mayJoin">Add project</button>
           </form>
         </div>

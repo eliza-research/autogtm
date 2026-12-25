@@ -208,7 +208,15 @@ The server is free and holds up to 16 MiB for each project. [The rules](spec/eng
 
 ### Use your own server
 
-The same Worker and D1 database deploy to your own Cloudflare account with `pnpm run deploy`. Add its address when you share, as in `{"op":"share","server":"https://sync.example.com"}`, and give it to the people who join. The two servers never exchange projects.
+The same Worker and D1 database deploy to your own Cloudflare account. Connect the account once, preview, then deploy. `APP_DOMAIN` must be a domain in that account. Leave it out to use the address Cloudflare assigns.
+
+```sh
+pnpm exec alchemy profile edit --profile default --add Cloudflare
+APP_DOMAIN=sync.example.com pnpm run deploy:plan --stage prod
+APP_DOMAIN=sync.example.com pnpm run deploy --stage prod
+```
+
+Add its address when you share, as in `{"op":"share","server":"https://sync.example.com"}`, and give it to the people who join. The two servers never exchange projects.
 
 ## Add your own projects
 

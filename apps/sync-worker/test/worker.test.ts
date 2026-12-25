@@ -340,8 +340,8 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
     const storedSerialized = JSON.stringify(storedRecord);
     expect(storedSerialized).not.toContain(initA.secretKey);
     expect(storedSerialized).not.toContain(initA.authToken);
-    expect(storedSerialized).not.toContain("Alpha Phone");
-    expect(storedSerialized).not.toContain("enterprise@alphaphone.example");
+    expect(storedSerialized).not.toContain("Sample Studio");
+    expect(storedSerialized).not.toContain("audio studio");
 
     const wrongKeyGet = await worker.fetch(
       new Request(`${WORKER_ORIGIN}/v1/projects/sample-studio/snapshot`, {

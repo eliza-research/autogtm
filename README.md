@@ -24,7 +24,7 @@ pnpm -s gtm --db "$DB" prospecting "$PRODUCT"
 pnpm console --db "$DB"
 ```
 
-Open the loopback address printed by the console, choose the Field Notes project and open Segments. Propose a segment and review it before adding a company. Save your name under Setup before you approve a message. Try disabling it in a second tab before saving a buyer in the first tab. Refresh to see the hold. The standalone [prototype](prototype/prospecting.html) uses fictional local data. The running console uses the selected SQLite file. Neither action sends a message.
+Open the loopback address printed by the console, choose the Field Notes project and open Segments. Propose a segment and review it before adding a company. The first message you open asks for your name before you approve it. Try turning the segment off in a second tab before saving a buyer in the first tab. The first tab reads the change when you return to it. The standalone [prototype](prototype/prospecting.html) uses fictional local data. The running console uses the selected SQLite file. Neither action sends a message.
 
 Use `node "$SKILL" example` for the JSON inputs. To continue in another shell, carry over the exact `DB`, `PRODUCT` and `SKILL` values. With `jq` available, the following procedure makes the decisions from the rehearsal on a fresh ledger created as above. Review each example first. In a real review the person or agent must use the revision they actually reviewed. Never respond to a stale decision by automatically retrying it with a new revision.
 
@@ -69,7 +69,7 @@ For private command inputs append `-` for stdin or supply an owner-only `@file`.
 
 Run `pnpm qa:offline packages/emulators/scenarios/qa-loop.json` for sixteen days of fictional outreach on one clock. Two companies and three people go from a reviewed segment to a first email, the 48-hour wait between colleagues, a STOP, the single follow-up after 14 days and an answer that holds the company. The [scenario](packages/emulators/scenarios/qa-loop.json) lists each step and its expected result.
 
-The console has four screens. **Today** ranks the projects by what needs a person. A project shows its segments, companies, people, warm-up, email, results and posts. **Inbox** holds replies to answer, messages to approve and messages to send by hand. **Setup** holds your name, projects, accounts and domains. Start it with `pnpm console --db "$DB"`.
+The console has four screens. **Today** puts the projects that wait for a person first and names any signed-out account. A project shows its segments, companies, people, warm-up, email, results and posts. **Inbox** has two pages. To do starts with messages that may have been sent, then replies to answer, messages to approve and messages to send by hand. Sent shows what went out. **Setup** holds your name and the projects. Each project keeps its accounts and domains there. Start it with `pnpm console --db "$DB"`.
 
 The [practice skill](.agents/skills/autogtm-simulate/SKILL.md) covers rehearsals and the local agent server. A rehearsal outcome gives no permission to use a real account. Use [prospect-sync](#share-progress-through-a-private-project-repository) to share actual projects with a colleague. Domain checks can make public DNS queries.
 

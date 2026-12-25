@@ -108,7 +108,7 @@ module t {
       expect(() => api.contact(person.id)).toThrow("No verified business route");
       w.run(product, "limits", { ...limits, armed: false });
       expect(await control.state()).toMatchObject({ searches: 4, credits: 4, matches: 2 });
-      expect(prospecting(w, product).wave).toMatchObject([{ contactId: pilot.contactId, ready: false, reason: "Suppressed or restricted contact" }]);
+      expect(prospecting(w, product).wave).toMatchObject([{ contactId: pilot.contactId, ready: false, reason: "They asked to stop or may not be contacted" }]);
       expect(tables.contacts.list()).toHaveLength(1);
       expect(tables.actions.list()).toHaveLength(1);
     } finally {

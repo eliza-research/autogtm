@@ -24,3 +24,19 @@ export function readPost(body: string): PostText {
     ? { internal, unresolved, post: clean.slice(0, split.index).trim(), firstReply: clean.slice(split.index + split[0].length).trim() }
     : { internal, unresolved, post: clean, firstReply: "" };
 }
+
+const teams: Partial<Record<string, string>> = {
+  owner: "The owner", eng: "Engineering", legal: "Legal", ir: "Investor relations", pr: "The press team", sales: "Sales",
+};
+const tag = /\[([a-z]+)\b[\s:,-]*([^\]]*)\]/iu;
+const review = /^\s*Needs (?:IR\/)?(Legal|IR) Review\s*:\s*(?:yes\b[\s:,-]*)?(.*)$/iu;
+const waitsFor = /^\s*Depends on\s*:\s*(.*)$/iu;
+
+export function settleFirst(unresolved: string) {
+  const [, team = "", topic = ""] = review.exec(unresolved) ?? tag.exec(unresolved.replace(passed, "")) ?? [];
+  const other = waitsFor.exec(unresolved)?.[1];
+  const about = topic.trim() ? ": " + topic.trim().replace(/[.\s]+$/u, "") : "";
+  const who = teams[team.toLowerCase()];
+  const first = other ? "This waits for " + other.replace(/[.\s]+$/u, "") + "." : who ? who + " must check this first" + about + "." : "Finish this first" + about + ".";
+  return first + (who && !other ? " When they have, skip" : " Then skip") + " this and prepare the post again without that line.";
+}

@@ -312,7 +312,7 @@ module impl {
     const onAccount = used.filter(item => item.packet.accountId === account.id);
     const social = socialCapacity(tables, at, account.id);
     const sent = onAccount.length + social.onAccount;
-    requireThat(!onAccount.some(reserved) && !social.pending, "Reconcile the outstanding account claim first");
+    requireThat(!onAccount.some(reserved) && !social.pending, "Finish the message already started from this account first");
     const healthy = !account.takeover && account.risk <= 24 && account.warmupDay > 0;
     requireThat(publishable(row.state.phase === "Approved", !!row.reviewedBy, healthy, packet.dueAt ?? 0, at, product.paused),
       "Unapproved, pending schedule or unhealthy account");

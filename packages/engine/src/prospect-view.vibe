@@ -7,7 +7,7 @@ module impl {
   import { conversationState, reserved } from "./dispatch.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, requireThat } from "./ledger.vibe";
-  import { mailboxVerified, prospectKeys, prospectStanding, restrictedPerson, type Standing } from "./prospect-wave.vibe";
+  import { mailboxVerified, onHold, prospectKeys, prospectStanding, restricted, restrictedPerson, type Standing } from "./prospect-wave.vibe";
   import { areaActive, companyDiscoverable, contactCompany, firmName, prospectingEnabled } from "./prospecting-gates.vibe";
   import { socialRow } from "./prospect-social-usage.vibe";
   import type { Action, Contact, Tables } from "./records.vibe";
@@ -139,8 +139,8 @@ module impl {
       if (state.phase === "Uncertain") return "Check whether this message was sent";
       if (state.phase === "Confirmed" || state.phase === "Reserved") return "";
       const person = packet.contactId ? tables.contacts.find(packet.contactId) : undefined;
-      if (!person || restrictedPerson(tables, person)) return "Suppressed or restricted contact";
-      if (!active(tables, productId)) return "Workspace or product on hold";
+      if (!person || restrictedPerson(tables, person)) return restricted;
+      if (!active(tables, productId)) return onHold;
       if (!planned || packet.kind !== "message" || !postal.has(packet.channel)) return "";
       const standing = rows.get(person.id);
       if (!standing) return "Review this person's buying role first";
@@ -153,22 +153,22 @@ module impl {
       const state = phase === "Confirmed" ? "sent" as const : reason ? "held" as const : phase === "Draft" ? "to-approve" as const : "ready-to-click" as const;
       return { actionId: packet.id, contactId: packet.contactId ?? "", channel: packet.channel, subject: packet.subject ?? "", body: packet.body, state,
         reason: reason || (state === "sent" ? "Confirmed as sent" : state === "to-approve" ? "Read and approve this exact message" :
-          "Approved. A person sends it and records the receipt"), createdAt: row.created };
+          "Approved. Send it by hand, then say what happened"), createdAt: row.created };
     }).sort((a, b) => b.createdAt - a.createdAt || (a.actionId < b.actionId ? -1 : 1));
   }
 
   function companyHold(tables: Tables, productId: string, company: Company, rows: Standing[], people: { stage: string }[]) {
     if (company.status !== "prospect") return company.status === "relationship" ? "Existing relationship" : "Set aside from outreach";
     if (rows.some(row => row.ready)) return null;
-    if (!active(tables, productId)) return "Workspace or product on hold";
-    if (!areaActive(tables, productId, company.segment)) return "Review segment approval and focus";
+    if (!active(tables, productId)) return onHold;
+    if (!areaActive(tables, productId, company.segment)) return "Approve this segment first";
     if (!companyDiscoverable(tables, productId, company.domain)) return "This company is excluded or asked not to be contacted";
     if (!rows.length) return people.length ? "Choose the buying role of a person already found here" : "Find a decision maker at this company";
-    return (rows.find(row => row.opens !== null) ?? rows.find(row => !row.reason.startsWith("Suppressed")) ?? rows[0]).reason;
+    return (rows.find(row => row.opens !== null) ?? rows.find(row => row.reason !== restricted) ?? rows[0]).reason;
   }
 
   export function prospectView(w: Workspace, tables: Tables, productId: string, at: number) {
-    const { rows, pass, prior, keysOf } = prospectStanding(tables, productId, at);
+    const { rows, pass, prior, keysOf, hold } = prospectStanding(tables, productId, at);
     const standing = new Map(rows.map(row => [row.contactId, row]));
     const { last, warming } = touches(tables, at);
     const { met, closed } = milestones(w, tables, productId);
@@ -184,8 +184,8 @@ module impl {
       facts.set(contactId, { emailed: mail, replied, met: met.has(contactId) });
       const setAside = !!firm && firm.status !== "prospect";
       const heard = replied || keys.some(key => prior.wrote.has(key));
-      const block = person.minor || person.banned ? "Restricted contact" : keys.some(key => prior.bounced.has(key)) ? "The address bounced" :
-        restrictedPerson(tables, person) ? "Opted out or suppressed" : excluded(tables, productId, person) ? "Excluded by the project brief" :
+      const block = person.minor || person.banned ? "May not be contacted" : keys.some(key => prior.bounced.has(key)) ? "The address bounced" :
+        restrictedPerson(tables, person) ? "They asked to stop or are on the stop list" : excluded(tables, productId, person) ? "Excluded by the project brief" :
         setAside ? "This company is set aside" : "";
       const authority = buyers.get(contactId)?.authority;
       const routed = row?.routed ?? (!!domain && mailboxVerified(tables, person, domain));
@@ -193,7 +193,7 @@ module impl {
       const stage = prospectStage(!!block, !!outcome, met.has(contactId), heard, mail, !!row?.ready, warming.has(contactId),
         routed && !!authority && authority !== "blocker");
       const reason = block || (outcome ? "Outcome: " + outcome : stage === "Meeting" ? "A meeting is on record" :
-        row?.reason ?? (firm ? "Choose this person's buying role" : "Link this person to a reviewed company"));
+        row?.reason ?? (firm ? "Choose this person's buying role" : "Add this person's company first"));
       return { contactId, name, company, segment, role, title: title ?? "", stage, reason, domain,
         routes: Object.keys(profiles).filter(channel => channel !== "apollo").sort(), lastTouchAt: last.get(contactId) ?? null };
     });
@@ -222,7 +222,7 @@ module impl {
       ...[...signals].map(([kind, domains]) => tally("signal", kind, people.filter(row => domains.has(row.domain)).map(row => row.contactId))),
     ];
     const wave = rows.map(({ opens: _opens, routed: _routed, ...row }) => row);
-    return { companies, people, wave, counts, pass, drafts: draftStates(tables, productId, at), messages: conversations(tables), results };
+    return { hold, companies, people, wave, counts, pass, drafts: draftStates(tables, productId, at), messages: conversations(tables), results };
   }
 
   // spec/engine/index.md, "Learn why early users leave"

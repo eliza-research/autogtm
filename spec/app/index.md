@@ -10,7 +10,9 @@ available in the workspace and remembers the last page. The standalone HTML file
 
 `pnpm console` opens the operator console over one local ledger, real or simulated. It has four screens: Today,
 Project, Inbox and Setup. It records reviews and holds. It never sends, posts or signs in; a person does the last
-click on every real site.
+click on every real site. The screens read the ledger again when a person opens one, comes back to the window or is
+refused, so a stop made in another window shows. Stopping, pausing and lifting each take one question. The ledger keeps a
+standard reason with the person's name, and the answer comes as soon as it is saved.
 
 ## Story: Browse the workspace
 
@@ -76,17 +78,44 @@ Check sometimesProductShown(v of View) when v.open is not "".
 
 ### A project asks for a person while anything waits
 
-Each project appears once, in the order the engine ranked them, with its next step, its people by stage and
-three counts: replies to answer, messages to approve and messages ready to click. Names, message text and money
-stay inside the project.
+Each project appears once with its name, what waits and, when nothing else says it, one plain sentence. The sentence
+opens the step where that work happens, and so does the project's name. Work is counted
+in four groups: messages that may have been sent, replies to answer, messages to approve and messages to send by hand. A
+message that may have been sent is never counted as one to send. A public comment that waits counts as a reply. Each
+number is the size of the same group in the inbox. An account that a person last saved as signed out is named too.
+Message text and money stay inside the project.
 
 ```rules
-Compute waiting(replies of integer, approvals of integer, clicks of integer) returning integer using replies plus approvals plus clicks.
+Compute waiting(unsure of integer, replies of integer, approvals of integer, clicks of integer) returning integer using unsure plus replies plus approvals plus clicks.
 
-Check needsPerson(replies of integer, approvals of integer, clicks of integer) when waiting(replies, approvals, clicks) is greater than 0.
+Check needsPerson(unsure of integer, replies of integer, approvals of integer, clicks of integer) when waiting(unsure, replies, approvals, clicks) is greater than 0.
 
-Check lawOneReplyNeedsAPerson(replies of integer, approvals of integer, clicks of integer) when
-  (replies is greater than 0 and approvals is at least 0 and clicks is at least 0) implies needsPerson(replies, approvals, clicks).
+Check lawOneReplyNeedsAPerson(unsure of integer, replies of integer, approvals of integer, clicks of integer) when
+  (replies is greater than 0 and unsure is at least 0 and approvals is at least 0 and clicks is at least 0) implies needsPerson(unsure, replies, approvals, clicks).
+
+Check lawAnUncertainSendNeedsAPerson(unsure of integer, replies of integer, approvals of integer, clicks of integer) when
+  (unsure is greater than 0 and replies is at least 0 and approvals is at least 0 and clicks is at least 0) implies needsPerson(unsure, replies, approvals, clicks).
+```
+
+### The project that needs a person first is on top
+
+A project that cannot be read comes first. Then come projects with a message that may have been sent, a reply, an
+approval, a message to send by hand, projects with nothing waiting and last the paused ones with nothing waiting. The
+engine's ranking breaks ties. It is read again at most every ten minutes, and when it fails the projects keep a plain
+order, so one bad project never hides the others.
+
+```rules
+Compute projectPlace(unreadable of boolean, paused of boolean, unsure of integer, replies of integer, approvals of integer, clicks of integer) returning integer using
+  if (unreadable) 0
+  else if (unsure is greater than 0) 1
+  else if (replies is greater than 0) 2
+  else if (approvals is greater than 0) 3
+  else if (clicks is greater than 0) 4
+  else if (paused) 6 else 5.
+
+Check lawWorkComesBeforeAnIdlePause(paused of boolean, unsure of integer, replies of integer, approvals of integer, clicks of integer) when
+  (unsure is greater than 0 or replies is greater than 0 or approvals is greater than 0 or clicks is greater than 0) implies
+  projectPlace(false, paused, unsure, replies, approvals, clicks) is less than projectPlace(false, true, 0, 0, 0, 0).
 ```
 
 ## Story: Work one project from research to results
@@ -109,8 +138,11 @@ Check lawAHoldStopsNewWork(observer of boolean) when not(reviewOpen(observer, tr
 
 ### Six steps lead from a segment to a result
 
-The strip reads Segments, Companies, People, Warm up, Email, Results. Warm-up is optional. Every person shows a stage,
-and everyone who cannot be contacted shows the reason and the next possible time when the engine knows it.
+The strip reads Segments, Companies, People, Warm up, Email, Results. Warm-up is optional. Every person and company shows
+one short status, and the opened row gives the full reason and the next possible time when the engine knows it. A company
+shows the status of the person there who is furthest along. Someone who waits for a colleague's message names that
+colleague. A person nobody has worked on yet shows no status. People who need something come first, and people who must
+not be contacted come last. A stop or a pause is said once at the top and changes no status.
 
 ```rules
 Check isSection(section of string) when
@@ -124,7 +156,8 @@ Check isSection(section of string) when
 
 ### Approval covers the text on the screen
 
-A person gives their name once and every decision carries it. The name is self-declared. Approving needs that name,
+A person gives their name once and every decision carries it. The name is self-declared and kept in a short form, so
+Maya Lopez is saved as maya-lopez. Approving needs that name,
 a message that is still waiting, no hold, and the same subject and text that the ledger has now.
 
 ```rules
@@ -137,28 +170,56 @@ Check lawNobodyApprovesUnnamed(waits of boolean, held of boolean, same of boolea
 
 ### Each message sits in one list
 
-The inbox has four lists: Needs reply, To approve, Ready to click and Sent. A held message stays with the ones to approve
-and shows why it is held.
+The inbox has two pages: To do and Sent. To do groups what waits under Check first, Reply, Approve and Send by hand, and
+leaves out a heading with nothing under it. A message that may have been sent is always under Check first and never among
+the ones to send. A held message stays in its group and shows why: one still to approve stays under Approve, and an
+approved one stays under Send by hand. A hold on a whole project is said once above the list, and a message's own reason
+comes before it. Replies are listed oldest first. A sent message shows its day and its proof.
 
 ```rules
-Compute inboxList(draft of string) returning string using
-  if (draft is "ready-to-click") "click"
-  else if (draft is "sent") "sent" else "approve".
+Compute inboxList(draft of string, approved of boolean, unsure of boolean) returning string using
+  if (unsure) "check"
+  else if (draft is "sent") "sent"
+  else if (approved or draft is "ready-to-click") "click" else "approve".
+
+Check lawAnUncertainSendIsCheckedFirst(draft of string, approved of boolean) when inboxList(draft, approved, true) is "check".
+
+Check lawAHeldMessageStaysInItsGroup(approved of boolean) when
+  inboxList("held", approved, false) is (if (approved) "click" else "approve").
 ```
 
 ### A next step takes a reply off the list
 
-A reply waits until an answer is on record or a person writes down who does what next, and by when. A newer reply
-from the same person waits again.
+A reply waits until an answer is on record or a person writes down who does what next, and by when. An open next step
+puts the reply off until its due date. On that day the reply waits again, and after it the reply is overdue. A finished
+next step takes the reply off for good. A newer reply from the same person always waits. Days are counted on the
+operator's own calendar.
 
 ```rules
-Check replyWaits(answered of boolean, repliedAt of integer, nextStepAt of integer) when not(answered) and nextStepAt is less than repliedAt.
+Check replyWaits(answered of boolean, repliedAt of integer, nextStepAt of integer, pending of boolean, dueDay of integer, today of integer) when
+  not(answered) and (nextStepAt is less than repliedAt or (pending and dueDay is at most today)).
 
-Check lawANewReplyWaitsAgain(repliedAt of integer, nextStepAt of integer) when
-  (repliedAt is greater than nextStepAt) implies replyWaits(false, repliedAt, nextStepAt).
+Check replyOverdue(pending of boolean, dueDay of integer, today of integer) when pending and dueDay is less than today.
+
+Check lawANewReplyWaitsAgain(repliedAt of integer, nextStepAt of integer, pending of boolean, dueDay of integer, today of integer) when
+  (repliedAt is greater than nextStepAt) implies replyWaits(false, repliedAt, nextStepAt, pending, dueDay, today).
+
+Check lawADelayedReplyReturns(repliedAt of integer, nextStepAt of integer, dueDay of integer, today of integer) when
+  (dueDay is at most today) implies replyWaits(false, repliedAt, nextStepAt, true, dueDay, today).
+
+Check lawADelayedReplyRestsUntilItsDay(repliedAt of integer, nextStepAt of integer, dueDay of integer, today of integer) when
+  (repliedAt is at most nextStepAt and dueDay is greater than today) implies not(replyWaits(false, repliedAt, nextStepAt, true, dueDay, today)).
+
+Check lawAFinishedStepEndsTheWait(repliedAt of integer, nextStepAt of integer, dueDay of integer, today of integer) when
+  (repliedAt is at most nextStepAt) implies not(replyWaits(false, repliedAt, nextStepAt, false, dueDay, today)).
 ```
 
 ### The next message takes the place of a handled one
+
+The next message opens at the click that handles this one. Nothing moves when the save ends, so a person who is already
+reading or typing stays where they are. If the save is refused, the notice names the person and links back to the message.
+A request to stop writing is the exception: it waits for a save that is still running, and the question stays open until
+the stop itself is saved.
 
 ```rules
 Compute nextItem(index of integer, remaining of integer) returning integer using
@@ -172,7 +233,9 @@ Check lawTheNextMessageExists(index of integer, remaining of integer) when
 ### A person reports what happened on the site
 
 For a message that is ready to click, the person says that they sent it, that they did not send it, or that they are not
-sure. Not sure keeps the person on hold until a receipt settles it.
+sure. Not sure keeps the message under Check first until a receipt settles it. For an email, every email in the project
+waits until then. A report records what already happened and releases nothing, so it is accepted while everything is
+stopped or the project is paused.
 
 ```rules
 Compute clickOutcome(answer of string) returning string using
@@ -184,6 +247,10 @@ Compute clickOutcome(answer of string) returning string using
 
 > As an operator, I want to add a project, its accounts and its sending domains in one place, so that every project
 > starts the same way and no password is stored here.
+
+An account or a segment gets its short ID from its channel and handle or its name, and keeps that ID when it is edited.
+An email account needs a full address. It can send only after it has a postal address, and saving one enrolls the mailbox
+in that project. A project name is used once.
 
 ### A domain check covers only the project's own domains
 

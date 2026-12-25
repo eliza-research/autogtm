@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oOo53+V/Rq+dvwXfLDxiYC50pcJnuAX0OXUoIS770U8='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-RS9HBe7Lo6Xkp8EWATirGPP9pLYhNEz0CA5Mr0961XQ='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-3K4Nl6W997FyhY6tLW+1NjfuisKLYNMLPrrJ2f3AyiU='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-RS9HBe7Lo6Xkp8EWATirGPP9pLYhNEz0CA5Mr0961XQ='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -273,13 +273,17 @@ output { font-weight: 600 }
   <section id="today" class="panel" aria-label="Today" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">
     <h2>Today</h2>
     <article>
-      <div class="row between"><h3>Field Notes</h3><span id="waiting" class="pill warn">2 waiting for you</span></div>
-      <p>Read and approve the prepared email.</p>
-      <div class="row"><a class="button" href="#messages" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">Open its inbox</a>
-        <button type="button" id="pause" data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">Pause project</button></div>
+      <h3>Field Notes</h3>
+      <div class="row" id="waiting">
+        <a class="button" href="#messages" data-count="check" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 may have been sent</a>
+        <a class="button" href="#messages" data-count="reply" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">2 to answer</a>
+        <a class="button" href="#messages" data-count="approve" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to approve</a>
+        <a class="button" href="#messages" data-count="click" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to send by hand</a></div>
+      <p id="clear" hidden>Nothing waits for you.</p>
+      <div class="row"><button type="button" id="pause" data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">Pause project</button></div>
       <output class="quiet" id="paused"></output>
     </article>
-    <article><div class="row between"><h3>Harbor Desk</h3><span class="pill muted">Nothing waits for you</span></div><p class="quiet">Propose a first segment.</p></article>
+    <article><h3>Harbor Desk</h3><p class="quiet">Add who you want to reach.</p></article>
   </section>
   <nav id="project" class="row" aria-label="Field Notes sections" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="isSection">
     <a class="button" href="#segments">Segments</a><a class="button" href="#companies">Companies</a><a class="button" href="#people">People</a><a class="button" href="#warm-up">Warm up</a><a class="button" href="#messages">Email</a><a class="button" href="#results">Results</a>
@@ -388,40 +392,56 @@ output { font-weight: 600 }
     </div>
   </div>
   <section id="messages" class="panel" aria-label="Messages">
-    <div class="row between"><h2>Messages</h2>
-      <label class="row">Show <select id="list" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList"><option value="reply">Needs reply</option><option value="approve" selected>To approve</option><option value="click">Ready to click</option><option value="sent">Sent</option></select></label></div>
-    <article id="message" aria-label="Prepared email">
-      <h3>Noor Ellis · Lakeside Freight</h3>
-      <dl><div><dt>From</dt><dd>desk@fieldnotes.example</dd></div><div><dt>Subject</dt><dd id="subject">Inspection notes at Lakeside Freight</dd></div></dl>
+    <div class="row between"><h2>Inbox</h2>
+      <div class="row" id="pages"><button type="button" value="todo" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">To do</button><button type="button" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">Sent</button></div></div>
+    <article id="drew" aria-label="Drew Lane">
+      <h3>Drew Lane, West Bay</h3>
+      <p class="alert bad" data-list="check">This may have been sent. Do not send it again. All email in this project waits until you find out.</p>
+      <form data-list="check" autocomplete="off">
+        <label>Link, receipt or note<input name="evidence" required maxlength="320" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome"></label>
+        <div class="row"><button type="button" class="primary" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I sent it</button><button type="button" value="gone" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I did not send it</button></div>
+      </form>
+    </article>
+    <article id="blair" aria-label="Blair Fox">
+      <h3>Blair Fox replied</h3>
+      <p>Answer blair@quarry.example by email.</p>
+      <p>This looks useful. Can you send the checklist before Friday?</p>
+      <div class="row" id="choices"><button type="button" class="primary" value="answered" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Answered</button><button type="button" value="later" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Later</button><button type="button" value="ask" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button></div>
+      <div class="row" id="days" role="group" aria-label="When should it come back?" hidden><button type="button" value="19 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Tomorrow</button><button type="button" value="21 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">In 3 days</button><button type="button" value="25 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Next week</button></div>
+      <div class="row" id="stopping" role="group" aria-label="Stop writing to this person?" hidden><p>Stop writing to this person? This cannot be undone here.</p>
+        <button type="button" value="stop" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">Stop writing</button><button type="button" value="cancel" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">Cancel</button></div>
+    </article>
+    <article id="comment" aria-label="Public comment">
+      <h3>Comment on X</h3>
+      <p>Does this work offline?</p><p class="quiet">Suggested reply: Yes. Notes sync when the phone reconnects.</p>
+      <div class="row"><button type="button" class="primary" value="reply" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button><button type="button" value="dismiss" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">No reply needed</button></div>
+    </article>
+    <article id="noor" aria-label="Noor Ellis">
+      <h3 id="subject">Inspection notes at Lakeside Freight</h3>
+      <p class="quiet">To Noor Ellis, Lakeside Freight, from desk@fieldnotes.example by email.</p>
       <p id="body">Hi Noor, two depot roles opened this month. Could we show you one shift handover?</p>
-      <div class="row" data-list="approve">
-        <button type="button" class="primary" value="approve" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Approve message</button>
-        <button type="button" value="edit" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Edit message</button>
-        <button type="button" value="skip" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Skip message</button></div>
+      <div class="row" data-list="approve" id="decide"><button type="button" class="primary" value="approve" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Approve</button><button type="button" value="edit" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Edit</button><button type="button" value="why" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Skip</button></div>
+      <div class="row" id="reasons" role="group" aria-label="Why skip it?" hidden><button type="button" value="skip" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Wrong person</button><button type="button" value="skip" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">The copy needs work</button><button type="button" value="skip" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Wrong time</button></div>
       <form id="rewrite" hidden autocomplete="off" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">
         <label>Email text<textarea name="body" rows="4" required maxlength="4000" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady"></textarea></label>
         <div class="row"><button type="submit" class="primary" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Save as a new draft</button></div>
       </form>
-      <div class="row" data-list="click">
-        <button type="button" value="start" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="reserve">Start sending by hand</button>
-        <button type="button" value="confirmed" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I sent it</button>
-        <button type="button" value="cancelled" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I did not send it</button>
-        <button type="button" value="uncertain" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">Not sure</button></div>
-      <output class="quiet" id="outcome">Waiting for your approval.</output>
+      <div class="row" data-list="click"><button type="button" class="primary" value="start" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="reserve">Start sending by hand</button></div>
+      <p class="alert bad" data-list="check">This may have been sent. Do not send it again.</p>
+      <form data-list="started check" autocomplete="off">
+        <p data-list="started">Send it by hand now, then say what happened.</p>
+        <label>Link, receipt or note<input name="evidence" required maxlength="320" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome"></label>
+        <div class="row"><button type="button" class="primary" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I sent it</button><button type="button" value="gone" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I did not send it</button><button type="button" value="check" data-list="started" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">Not sure</button></div>
+      </form>
     </article>
-    <article id="answer" aria-label="Reply to answer">
-      <h3>Blair Fox · Quarry Lines</h3>
-      <p>This looks useful. Can you send the checklist before Friday?</p>
-      <div class="row"><button type="button" value="answered" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Mark answered</button></div>
-      <h3>Public comment on X</h3>
-      <p>Does this work offline?</p><p class="quiet">Suggested: Yes. Notes sync when the phone reconnects.</p>
-      <div class="row"><button type="button" value="comment" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button><button type="button" value="stop" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button></div>
-      <output class="quiet" id="answered"></output>
-    </article>
-    <p id="empty" class="quiet" hidden>Nothing here.</p>
-    <article data-story='spec/engine/index.md, "Story: Publish social posts"' data-quint="publishable"><h3>Post ready for review</h3><p>Inspection notes that stay with the van.</p><p class="quiet">Not part of the post · Needs Legal Review: yes, pricing line</p></article>
+    <p id="empty" hidden>Nothing waits for you.</p>
+    <output id="said"></output>
   </section>
-  <section id="results" class="panel" aria-label="Results" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen"><h2>Results</h2><p>1 emailed · 1 replied · 0 meetings</p><p class="quiet">Counts of people, not messages.</p></section>
+  <section class="panel" aria-label="Posts">
+    <h2>Posts</h2>
+    <article data-story='spec/engine/index.md, "Story: Publish social posts"' data-quint="publishable"><h3>Inspection notes that stay with the van.</h3><p class="quiet">X</p><p class="summary">Legal must check this first: pricing line.</p></article>
+  </section>
+  <section id="results" class="panel" aria-label="Results" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen"><h2>Results</h2><p>1 emailed, 1 replied, 0 meetings.</p></section>
   <section id="setup" class="panel" aria-label="Setup">
     <h2>Setup</h2>
     <form id="add" autocomplete="off" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable"><div class="fields">
@@ -507,56 +527,70 @@ byId("followup").addEventListener("submit", event => {
   byId("timing").className = due < today ? "pill bad" : due === today ? "pill warn" : "pill ok";
   byId("saved").textContent = "Saved for " + data.get("owner") + " · " + data.get("due") + " · " + data.get("next");
 });
-const list = byId("list");
-let place = "approve";
-let waits = true;
+const messages = byId("messages");
+const names = { drew: "Drew Lane", blair: "Blair Fox", comment: "Public comment", noor: "Noor Ellis" };
+const places = { drew: "check", blair: "reply", comment: "reply", noor: "approve" };
+const order = ["check", "reply", "approve", "click", "started"];
+let open = "todo";
 function show() {
-  const count = Number(place === "approve") + Number(place === "click") + Number(waits);
-  byId("message").hidden = list.value !== place;
-  byId("answer").hidden = list.value !== "reply" || !waits;
-  byId("empty").hidden = !byId("message").hidden || !byId("answer").hidden;
-  byId("waiting").textContent = count ? count + " waiting for you" : "Nothing waits for you";
-  byId("waiting").className = count ? "pill warn" : "pill muted";
-  for (const row of byId("message").querySelectorAll("[data-list]")) row.hidden = row.dataset.list !== place;
+  const waiting = Object.entries(places).filter(([, place]) => order.includes(place));
+  const shown = open === "sent" ? Object.entries(places).filter(([, place]) => place === "sent") : waiting;
+  for (const id in places) byId(id).hidden = !shown.some(([key]) => key === id);
+  for (const [id, place] of shown.sort((a, b) => order.indexOf(a[1]) - order.indexOf(b[1]))) {
+    byId("empty").before(byId(id));
+    for (const part of byId(id).querySelectorAll("[data-list]")) part.hidden = !part.dataset.list.split(" ").includes(place);
+  }
+  byId("empty").hidden = shown.length > 0;
+  byId("empty").textContent = open === "sent" ? "Nothing sent yet." : "Nothing waits for you.";
+  for (const button of byId("pages").children) {
+    button.setAttribute("aria-pressed", button.value === open);
+    button.disabled = button.value === open;
+  }
+  const words = { check: "may have been sent", reply: "to answer", approve: "to approve", click: "to send by hand" };
+  for (const link of byId("waiting").children) {
+    const count = waiting.filter(([, place]) => (place === "started" ? "click" : place) === link.dataset.count).length;
+    link.textContent = count + " " + words[link.dataset.count];
+    link.hidden = !count;
+  }
+  byId("clear").hidden = waiting.length > 0;
 }
-list.addEventListener("change", show);
-byId("message").addEventListener("click", event => {
-  const act = event.target.closest("button")?.value;
-  if (!act) return;
-  const steps = {
-    approve: ["click", "Approved with this exact text. Nothing was sent."],
-    skip: ["", "Skipped."],
-    start: ["click", "Send it from your own mailbox, then say what happened."],
-    confirmed: ["sent", "Recorded as sent."],
-    cancelled: ["", "Recorded as not sent."],
-    uncertain: ["click", "On hold until you check the Sent folder."],
-  };
+function part(name, visible) { byId(name).hidden = !visible; }
+messages.addEventListener("click", event => {
+  const button = event.target.closest("button[type=button]");
+  if (!button) return;
+  const act = button.value;
+  if (button.closest("#pages")) { open = act; return show(); }
+  const id = button.closest("article").id, name = names[id], form = button.closest("form");
+  if (form && act !== "check" && !form.reportValidity()) return;
   if (act === "edit") {
-    byId("rewrite").hidden = false;
+    part("rewrite", true);
     byId("rewrite").elements.body.value = byId("body").textContent;
     return byId("rewrite").elements.body.focus();
   }
-  place = steps[act][0];
-  byId("outcome").textContent = steps[act][1];
-  if (place) list.value = place;
+  if (act === "why" || act === "later" || act === "ask") return part({ why: "reasons", later: "days", ask: "stopping" }[act], true);
+  if (act === "cancel") return part("stopping", false);
+  const steps = {
+    approve: ["click", "Approved: " + name], skip: ["gone", "Skipped: " + name], start: ["started", "Ready to send: " + name],
+    sent: ["sent", "Marked as sent: " + name], gone: ["gone", "Closed without sending: " + name], check: ["check", "Check later: " + name],
+    answered: ["gone", "Answered: " + name], stop: ["gone", "Nobody will write to " + name + " again."],
+    reply: ["gone", "Reply approved."], dismiss: ["gone", "Closed without a reply."],
+  };
+  const [place, said] = steps[act] ?? ["gone", "Back on " + act + ": " + name];
+  places[id] = place;
+  byId("said").textContent = said;
+  part("reasons", false);
   show();
 });
+messages.addEventListener("submit", event => event.preventDefault());
 byId("rewrite").addEventListener("submit", event => {
-  event.preventDefault();
   byId("body").textContent = event.currentTarget.elements.body.value.trim();
-  byId("rewrite").hidden = true;
-  byId("outcome").textContent = "New draft saved. Approve it again.";
-});
-byId("answer").addEventListener("click", event => {
-  const act = event.target.closest("button")?.value;
-  if (!act) return;
-  byId("answered").textContent = act === "stop" ? "This person is never contacted again." : act === "comment" ? "Reply approved. Post it by hand." : "Answered.";
-  if (act === "answered") { waits = false; show(); }
+  part("rewrite", false);
+  byId("said").textContent = "Ready to read again: Noor Ellis";
 });
 byId("pause").addEventListener("click", event => {
   const paused = event.currentTarget.textContent === "Pause project";
   event.currentTarget.textContent = paused ? "Resume project" : "Pause project";
-  byId("paused").textContent = paused ? "Paused. New work waits until you resume." : "";
+  byId("paused").textContent = paused ? "Field Notes is paused." : "";
 });
 byId("add").addEventListener("submit", event => {
   event.preventDefault();

@@ -80,17 +80,36 @@ it("reviews a segment, holds a company and assigns a next step in the standalone
     expect(await page.getByText("Saved for office · 2027-06-25 · Review notes").isVisible()).toBe(true);
     expect(await inbox.getByText("Scheduled", { exact: true }).isVisible()).toBe(true);
     const screen = (name: string) => page.getByRole("region", { name, exact: true });
-    expect(await screen("Today").getByText("2 waiting for you").isVisible()).toBe(true);
-    await screen("Messages").getByRole("button", { name: "Edit message" }).click();
-    await screen("Messages").getByLabel("Email text").fill("Hi Noor, could we show you one shift?");
-    await screen("Messages").getByRole("button", { name: "Save as a new draft" }).click();
-    expect(await screen("Messages").getByText("New draft saved. Approve it again.").isVisible()).toBe(true);
-    await screen("Messages").getByRole("button", { name: "Approve message" }).click();
-    expect(await screen("Messages").getByText("Approved with this exact text. Nothing was sent.").isVisible()).toBe(true);
-    await screen("Messages").getByRole("button", { name: "I sent it" }).click();
-    await screen("Messages").getByRole("combobox", { name: "Show" }).selectOption("reply");
-    await screen("Messages").getByRole("button", { name: "Mark answered" }).click();
-    expect(await screen("Today").getByText("Nothing waits for you").count()).toBe(2);
+    const messages = screen("Messages"), today = screen("Today");
+    const act = (name: string, on: string) => messages.getByRole("article", { name: on }).getByRole("button", { name, exact: true }).click();
+    const told = async (text: string) => { expect(await messages.getByRole("status").getByText(text, { exact: true }).isVisible()).toBe(true); };
+    expect(await today.getByRole("link").allTextContents()).toEqual(["1 may have been sent", "2 to answer", "1 to approve"]);
+    expect(await messages.getByRole("article").first().getAttribute("aria-label")).toBe("Drew Lane");
+    await act("I did not send it", "Drew Lane");
+    expect(await today.getByRole("link", { name: "1 may have been sent" }).count()).toBe(1);
+    await messages.getByRole("article", { name: "Drew Lane" }).getByLabel("Link, receipt or note").fill("Not in the sent folder");
+    await act("I did not send it", "Drew Lane");
+    await told("Closed without sending: Drew Lane");
+    await act("Edit", "Noor Ellis");
+    await messages.getByLabel("Email text").fill("Hi Noor, could we show you one shift?");
+    await act("Save as a new draft", "Noor Ellis");
+    await told("Ready to read again: Noor Ellis");
+    await act("Approve", "Noor Ellis");
+    await told("Approved: Noor Ellis");
+    await act("Start sending by hand", "Noor Ellis");
+    await act("Not sure", "Noor Ellis");
+    expect(await today.getByRole("link").allTextContents()).toEqual(["1 may have been sent", "2 to answer"]);
+    await messages.getByRole("article", { name: "Noor Ellis" }).getByLabel("Link, receipt or note").fill("https://mail.fieldnotes.example/sent/1");
+    await act("I sent it", "Noor Ellis");
+    await act("They asked to stop", "Blair Fox");
+    await act("Cancel", "Blair Fox");
+    await act("Later", "Blair Fox");
+    await act("In 3 days", "Blair Fox");
+    await told("Back on 21 Jun: Blair Fox");
+    await act("Approve reply", "Public comment");
+    expect(await today.getByText("Nothing waits for you.").isVisible()).toBe(true);
+    await messages.getByRole("button", { name: "Sent", exact: true }).click();
+    expect(await messages.getByRole("article").allTextContents()).toEqual([expect.stringContaining("Noor")]);
     await screen("Setup").getByRole("button", { name: "Check domain" }).click();
     expect(await screen("Setup").getByText("Reserved example name. It is never looked up.").isVisible()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -197,16 +216,22 @@ function ledger(path: string) {
   }
 }
 
+async function show(page: Page, name: string) {
+  const row = page.getByRole("article", { name, exact: true });
+  await row.getByRole("button", { expanded: false }).click();
+  return row;
+}
+
 async function reviewAudience(page: Page) {
-  await page.getByRole("link", { name: "Segments", exact: false }).first().click();
+  await page.getByRole("link", { name: "Segments", exact: true }).click();
   await click(page, "Add a segment", engineStory, "prospectDecision");
-  await fill(page, { "Short ID": "fleet", Name: "Fleet teams", "Problem they have": "Missing vehicle inspections.", "Buying roles": "Operations director, Fleet manager",
+  await fill(page, { Name: "Fleet", "Who decides": "Operations director, Fleet manager", "Problem they have": "Missing vehicle inspections.",
     Pitch: revisedPitch, Ask: "Could we show you one shift handover?", "Follow-up pitch": "One short note on inspections.", "Follow-up ask": "Worth ten minutes?",
     Evidence: "Dispatch workshop notes." });
   await press(page, "Save segment");
   await said(page, "Segment saved. It waits for approval.");
-  await click(page, "Approve", engineStory, "prospectDecision", page.getByRole("article", { name: "Fleet teams" }));
-  await said(page, "Fleet teams is approved.");
+  await click(page, "Approve", engineStory, "prospectDecision", page.getByRole("article", { name: "Fleet" }));
+  await said(page, "Fleet is approved.");
   await page.getByRole("link", { name: "Companies", exact: true }).click();
   await press(page, "Add several");
   await fill(page, { "One company per line": ["Northfield Transit | northfield.example | 90 | 72 | https://northfield.example/careers",
@@ -214,12 +239,12 @@ async function reviewAudience(page: Page) {
     "Old Friends | friends.example | 50 | 40 | Existing customer"].join("\n") });
   await press(page, "Add companies");
   await said(page, "4 companies added.");
-  const friends = page.getByRole("article", { name: "Old Friends" });
+  const friends = await show(page, "Old Friends");
   await click(page, "Set aside", appStory("Work one project from research to results"), "reviewOpen", friends);
-  await friends.getByText("Set aside from outreach").waitFor();
-  await page.getByRole("link", { name: /^People/u }).click();
+  await friends.getByText("Do not contact", { exact: true }).waitFor();
+  await page.getByRole("link", { name: "People", exact: true }).click();
   for (const name of ["Rowan Day", "Noor Ellis", "Kit Marsh"]) {
-    await press(page.getByRole("article", { name }), "Set role");
+    await press(await show(page, name), "Set role");
     await choose(page, "Role in the decision", "buyer");
     await fill(page, { Evidence: "The team page lists this role." });
     await press(page, "Save role");
@@ -241,22 +266,22 @@ it("takes a project from a segment to approved, edited and skipped emails, and t
     try {
       page.setDefaultTimeout(30_000);
       await page.goto(origin + "/#/setup");
-      await page.getByLabel("Short name", { exact: true }).fill("maya");
+      await page.getByLabel("Your name", { exact: true }).fill("maya");
       await page.getByRole("button", { name: "Save name", exact: true }).click();
       await said(page, "Reviewing as maya.");
       await page.getByRole("navigation", { name: "Projects" }).getByRole("link", { name: /Field Notes/u }).click();
       await reviewAudience(page);
       const api = createApi(origin);
-      await page.getByRole("link", { name: /^Segments/u }).click();
-      await page.getByRole("article", { name: "Fleet teams" }).getByText("Approved", { exact: true }).waitFor();
+      await page.getByRole("link", { name: "Segments", exact: true }).click();
+      await (await show(page, "Fleet")).getByText("In use", { exact: true }).waitFor();
       const before = await api.view(product);
       expect(before.wave.filter(row => row.ready).map(row => row.contactId)).toEqual(["rowan", "noor", "kit"]);
       await api.change(product, before.revision, { op: "decide", id: "yards", status: "disabled" });
-      await click(page, "Focus on this", engineStory, "prospectDecision", page.getByRole("article", { name: "Fleet teams" }));
+      await click(page, "Focus on this", engineStory, "prospectDecision", page.getByRole("article", { name: "Fleet" }));
       await page.getByRole("alert").waitFor();
       expect((await api.view(product)).segments.find(row => row.id === "fleet")?.status).toBe("approved");
 
-      await page.getByRole("link", { name: /^Email/u }).click();
+      await page.getByRole("link", { name: "Email", exact: true }).click();
       await page.reload();
       await click(page, "Preview 3 emails", inboxStory, "approvalReady");
       const exact = page.getByRole("article", { name: "Email to Rowan Day" });
@@ -271,19 +296,18 @@ it("takes a project from a segment to approved, edited and skipped emails, and t
       await open("Rowan Day");
       await page.getByRole("article", { name: "Rowan Day" }).getByText("You are hiring two depot leads.").waitFor();
       await click(page, "Approve", inboxStory, "approvalReady");
-      await said(page, "Approved.");
+      await said(page, "Approved: Rowan Day");
       await open("Kit Marsh");
       await click(page, "Skip", inboxStory, "approvalReady");
-      await page.getByLabel("Why", { exact: true }).fill("Wrong person");
-      await click(page, "Skip it", inboxStory, "approvalReady");
-      await said(page, "Skipped.");
+      await click(page, "Wrong person", inboxStory, "approvalReady");
+      await said(page, "Skipped: Kit Marsh");
       await open("Noor Ellis");
       await click(page, "Edit", inboxStory, "approvalReady");
       await page.getByLabel("Subject", { exact: true }).fill("One question for Lakeside");
       await page.getByLabel("Opening sentence", { exact: true }).fill("Your team runs a night depot.");
       await page.getByRole("combobox", { name: "Public page it comes from" }).fill("https://lakeside.example/team");
       await click(page, "Save as a new draft", inboxStory, "approvalReady");
-      await said(page, "A new draft is ready to read.");
+      await said(page, "Ready to read again: Noor Ellis");
 
       await page.reload();
       await page.getByRole("article", { name: "Noor Ellis" }).getByText("Your team runs a night depot.").waitFor();
@@ -295,28 +319,26 @@ it("takes a project from a segment to approved, edited and skipped emails, and t
       expect(of("noor").map(row => row.phase).sort()).toEqual(["Cancelled", "Draft"]);
       expect(of("noor").find(row => row.phase === "Draft")).toMatchObject({ subject: "One question for Lakeside" });
       await click(page, "Approve", inboxStory, "approvalReady");
-      await said(page, "Approved.");
+      await said(page, "Approved: Noor Ellis");
 
       await page.goto(origin + "/#/inbox/" + product + "/reply");
       const reply = page.getByRole("article", { name: "Sam Reed" });
       await reply.getByText("When can we review?").waitFor();
-      await click(page, "Mark answered", inboxStory, "replyWaits");
-      await fill(page, { "Next step": "Offer two times", Owner: "office", Due: "2026-06-19" });
-      await page.getByRole("form").getByRole("button", { name: "Mark answered" }).click();
-      await said(page, "Marked answered.");
-      await page.getByText("No replies wait").waitFor();
+      await click(page, "Answered", inboxStory, "replyWaits");
+      await said(page, "Answered: Sam Reed");
+      await page.getByRole("region", { name: "Reply", exact: true }).waitFor({ state: "detached" });
+      expect((await api.view(product)).followups).toMatchObject([{ contactId: "sam", owner: "maya", status: "done" }]);
 
       await page.goto(origin + "/#/inbox/" + product + "/click");
       await open("Rowan Day");
       await click(page, "Start sending by hand", 'spec/engine/index.md, "Story: Review an action before release"', "reserve");
-      await click(page, "Say what happened", inboxStory, "clickOutcome");
       await click(page, "Not sure", inboxStory, "clickOutcome");
-      await page.getByLabel("What you saw", { exact: true }).fill("The page closed");
-      await page.getByRole("form").getByRole("button", { name: "Save", exact: true }).click();
-      await said(page, "Saved.");
+      await said(page, "Check later: Rowan Day");
+      await page.getByRole("note", { name: "May have been sent" }).waitFor();
+      expect(await page.getByRole("button", { name: "Copy text", exact: true }).count()).toBe(0);
       expect(ledger(path).find(row => row.contactId === "rowan")?.phase).toBe("Uncertain");
       const today = await api.list();
-      expect(today.projects[0]).toMatchObject({ toReply: 0, toApprove: 0, toClick: 1 });
+      expect(today.projects[0]).toMatchObject({ toCheck: 1, toReply: 0, toApprove: 0, toClick: 1 });
       expect(errors).toEqual([]);
     } catch (cause) {
       const alerts = await page.getByRole("alert").allTextContents();

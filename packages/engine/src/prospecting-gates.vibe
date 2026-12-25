@@ -14,7 +14,7 @@ export const firmName = (name: string) => name.normalize("NFKC").toLowerCase().t
 export function firmDomain(input: string) {
   const domain = normalize(input);
   requireThat(domain.length <= 253 && host.test(domain) && !shared.test(domain) &&
-    publicEmployerPage(domain, "https://" + domain + "/"), "Use the organization's own domain");
+    publicEmployerPage(domain, "https://" + domain + "/"), "Use the company's own web domain, for example company.example");
   return domain;
 }
 
@@ -63,18 +63,22 @@ export function prospectingEnabled(tables: Tables) {
   return tables.prospectSegments.list().length > 0;
 }
 
-export function areaActive(tables: Tables, productId: string, segment: string) {
+export function areaApproved(tables: Tables, productId: string, segment: string) {
   const row = tables.prospectSegments.find(segment);
-  if (!row || tables.prospectObserver()) return false;
-  const product = tables.products.get(productId);
-  const focused = tables.prospectSegments.list().some(item => item.briefHash === product.version && item.status === "focused");
-  return prospectDecision(row.briefHash === product.version && !product.paused && !tables.control.find("lockdown")?.locked,
-    row.status === "approved" || row.status === "focused", focused, row.status === "focused");
+  if (!row) return false;
+  const { version } = tables.products.get(productId);
+  const focused = tables.prospectSegments.list().some(item => item.briefHash === version && item.status === "focused");
+  return prospectDecision(row.briefHash === version, row.status === "approved" || row.status === "focused", focused, row.status === "focused");
 }
 
-export function companyDiscoverable(tables: Tables, productId: string, input: string) {
+export function areaActive(tables: Tables, productId: string, segment: string) {
+  return !tables.prospectObserver() && !tables.products.get(productId).paused && !tables.control.find("lockdown")?.locked &&
+    areaApproved(tables, productId, segment);
+}
+
+function companyOpen(tables: Tables, productId: string, input: string) {
   const domain = normalize(input);
-  if (!host.test(domain) || shared.test(domain) || !publicEmployerPage(domain, "https://" + domain + "/") || tables.prospectObserver()) return false;
+  if (!host.test(domain) || shared.test(domain) || !publicEmployerPage(domain, "https://" + domain + "/")) return false;
   const row = tables.prospectCompanies.find(domain);
   if (tables.prospectCompanies.list().some(firm => firm.status !== "prospect" &&
     (excludesEmployer(firm.domain, domain) || excludesEmployer(domain, firm.domain)))) return false;
@@ -82,11 +86,19 @@ export function companyDiscoverable(tables: Tables, productId: string, input: st
     !excluded(tables, productId, { name: row?.name ?? domain, company: row?.name ?? domain, profiles: {}, domain });
 }
 
-export function companyActive(tables: Tables, productId: string, input: string) {
+export function companyDiscoverable(tables: Tables, productId: string, input: string) {
+  return !tables.prospectObserver() && companyOpen(tables, productId, input);
+}
+
+export function companyApproved(tables: Tables, productId: string, input: string) {
   const domain = normalize(input);
   const row = tables.prospectCompanies.find(domain);
-  return row?.status === "prospect" && areaActive(tables, productId, row.segment) &&
-    companyDiscoverable(tables, productId, domain);
+  return row?.status === "prospect" && areaApproved(tables, productId, row.segment) && companyOpen(tables, productId, domain);
+}
+
+export function companyActive(tables: Tables, productId: string, input: string) {
+  const row = tables.prospectCompanies.find(normalize(input));
+  return !!row && areaActive(tables, productId, row.segment) && companyApproved(tables, productId, input);
 }
 
 export function companyVisible(tables: Tables, productId: string, segment: string, name: string, domain: string) {

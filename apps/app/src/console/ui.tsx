@@ -1,27 +1,31 @@
 // spec/app/index.md, "Story: Work one project from research to results"
 import { Input, Textarea } from "@autogtm/design-system";
-import { type ReactNode, useId, useState } from "react";
-import { type Binding, focusOnMount, when } from "./screen.ts";
+import { type ReactNode, useId, useRef, useState } from "react";
+import { needsPerson } from "../../gen/app.ts";
+import { toInbox, toSetup } from "./route.ts";
+import { type Binding, channelName, focusIfLost, focusOnMount, shortDay, showOnMount, single } from "./screen.ts";
+import { rest, type Standing } from "./standing.ts";
+import type { ConsoleState, Store } from "./store.ts";
+import type { Hold as HoldOp, ProjectRow } from "./view.ts";
 
-export type Tone = "ok" | "warn" | "bad" | "quiet";
+export type Tone = "warn" | "bad";
 
-export const button = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-input bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors duration-fast hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
-export const primary = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-primary bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground transition-opacity duration-fast hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
-export const danger = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-destructive bg-card px-3 py-1.5 text-sm font-medium text-destructive transition-colors duration-fast hover:bg-destructive-wash disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
-export const control = "mt-1 block min-h-9 w-full min-w-0 rounded-md border border-input bg-card px-2.5 py-1.5 text-sm font-normal text-foreground placeholder:text-muted-foreground disabled:opacity-60";
+export const button = "inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center gap-1.5 rounded-md border border-input bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors duration-fast hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+export const primary = "inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center gap-1.5 rounded-md border border-primary bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground transition-opacity duration-fast hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+export const danger = "inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center gap-1.5 rounded-md border border-destructive bg-card px-3 py-1.5 text-sm font-medium text-destructive transition-colors duration-fast hover:bg-destructive-wash disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+const final = "inline-flex min-h-9 pointer-coarse:min-h-11 items-center justify-center gap-1.5 rounded-md border border-destructive bg-destructive px-3 py-1.5 text-sm font-semibold text-destructive-foreground transition-opacity duration-fast hover:opacity-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+export const control = "mt-1 block min-h-9 pointer-coarse:min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-2.5 py-1.5 text-sm font-normal text-foreground placeholder:text-muted-foreground disabled:opacity-60";
 export const quiet = "text-xs text-muted-foreground";
-const tones: Record<Tone, string> = { ok: "bg-ok", warn: "bg-warn", bad: "bg-destructive", quiet: "bg-muted-foreground" };
+export const textLink = "inline-flex min-h-6 items-center underline underline-offset-4 wrap-anywhere pointer-coarse:min-h-11";
+export const column = "mx-auto w-full max-w-205 px-4 py-6 lg:px-6";
+const tones: Record<Tone, string> = { warn: "bg-warn", bad: "bg-destructive" };
 
 export function Dot({ tone }: { tone: Tone }) {
   return <span aria-hidden="true" className={"inline-block size-2 shrink-0 rounded-full " + tones[tone]} />;
 }
 
-const stageTones: Partial<Record<string, Tone>> = {
-  Ready: "ok", Emailed: "ok", Replied: "ok", Meeting: "ok", Warming: "warn", Enriched: "warn", "Do not contact": "bad",
-};
-
-export function Stage({ name }: { name: string }) {
-  return <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs"><Dot tone={stageTones[name] ?? "quiet"} />{name}</span>;
+export function Status({ place, text, bad = false }: Standing) {
+  return <span className={"inline-flex items-center gap-1.5 " + (bad ? "" : place < rest ? "font-medium" : "text-muted-foreground")}>{bad ? <Dot tone="bad" /> : null}{text}</span>;
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -33,14 +37,15 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   );
 }
 
-export function Panel({ title, note, actions, children, label }: {
-  title: string; note?: ReactNode; actions?: ReactNode; children: ReactNode; label?: string;
+export function Panel({ title, note, actions, children, label, untitled = false }: {
+  title: string; note?: ReactNode; actions?: ReactNode; children: ReactNode; label?: string; untitled?: boolean;
 }) {
+  const bare = untitled && !note && !actions;
   return (
     <section aria-label={label ?? title} className="min-w-0">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 lg:px-6">
+      <div className={bare ? "sr-only" : "flex flex-wrap items-center justify-between gap-2 px-4 py-3 lg:px-6"}>
         <div className="min-w-0">
-          <h2 className="text-base font-semibold">{title}</h2>
+          <h2 className={untitled ? "sr-only" : "text-base font-semibold"}>{title}</h2>
           {note ? <p className={quiet}>{note}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -93,33 +98,198 @@ export function Choice({ binding, label, name, value = "", options, first, onCha
 
 export type Read = (name: string) => string;
 
-export function Editor({ binding, title, note, submit, busy, error, children, onSave, onClose }: {
-  binding: Binding; title: string; note?: string; submit: string; busy: boolean; error?: string; children: ReactNode;
-  onSave: (read: Read) => void; onClose: () => void;
+const isChanged = (form: HTMLFormElement | null) => form?.dataset.changed !== undefined;
+
+export function Editor({ binding, title, note, submit, busy, children, onSave, onClose }: {
+  binding: Binding; title: string; note?: string; submit: string; busy: boolean; children: ReactNode;
+  onSave: (read: Read) => unknown; onClose: () => void;
 }) {
+  const [asking, setAsking] = useState(false);
+  const leave = (form: HTMLFormElement | null) => {
+    if (busy) return;
+    if (isChanged(form)) setAsking(true);
+    else onClose();
+  };
   return (
     <form {...binding} aria-label={title} autoComplete="off" className="min-w-0 space-y-3 border-b border-border bg-background p-4 lg:px-6"
-      onKeyDown={event => { if (event.key === "Escape" && !busy) onClose(); }}
+      onChange={event => { event.currentTarget.dataset.changed = ""; }}
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        if (asking) setAsking(false);
+        else leave(event.currentTarget);
+      }}
       onSubmit={event => {
         event.preventDefault();
         if (busy) return;
-        const values = new FormData(event.currentTarget);
-        onSave(name => {
+        const form = event.currentTarget;
+        const values = new FormData(form);
+        const typed = isChanged(form);
+        delete form.dataset.changed;
+        void Promise.resolve(onSave(name => {
           const value = values.get(name);
           return typeof value === "string" ? value.trim() : "";
-        });
+        })).then(done => { if (typed && done === false) form.dataset.changed = ""; });
       }}>
       <div>
         <h3 className="font-semibold">{title}</h3>
         {note ? <p className={quiet}>{note}</p> : null}
       </div>
       <div className="grid max-w-3xl gap-3 sm:grid-cols-2">{children}</div>
-      {error ? <p role="alert" className="text-destructive">{error}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <button {...binding} type="submit" className={primary} aria-disabled={busy}>{busy ? "Saving" : submit}</button>
-        <button {...binding} type="button" className={button} onClick={onClose}>Cancel</button>
-      </div>
+      {asking ? (
+        <div role="group" aria-label="Discard your changes?" className="flex flex-wrap items-center gap-2">
+          <p className="mr-2 font-medium">Discard your changes?</p>
+          <button {...binding} type="button" className={button} ref={focusOnMount} onClick={() => setAsking(false)}>Keep editing</button>
+          <button {...binding} type="button" className={danger} onClick={onClose}>Discard</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <button {...binding} type="submit" className={primary} aria-disabled={busy}>{busy ? "Saving" : submit}</button>
+          <button {...binding} type="button" className={button} onClick={event => leave(event.currentTarget.form)}>Cancel</button>
+        </div>
+      )}
     </form>
+  );
+}
+
+const showModal = (element: HTMLDialogElement | null) => { element?.showModal(); };
+const dialog = "m-auto w-full max-w-sm rounded-panel border border-border bg-popover p-6 text-popover-foreground shadow-lg backdrop:bg-foreground/50 dark:backdrop:bg-background/75";
+
+export function Leaving({ store, state }: { store: Store; state: ConsoleState }) {
+  return state.leaving ? (
+    <dialog ref={showModal} aria-label="Discard your changes?" className={dialog} onClose={store.keepEditing}>
+      <div className="grid gap-2">
+        <h2 className="pb-3 text-lg font-semibold">Discard your changes?</h2>
+        <button type="button" className={button} onClick={event => { event.currentTarget.closest("dialog")?.close(); }}>Keep editing</button>
+        <button type="button" className={danger} onClick={store.discard}>Discard</button>
+      </div>
+    </dialog>
+  ) : null;
+}
+
+export function Ask({ binding, title, yes, final: last = false, trigger, onYes }: {
+  binding: Binding; title: string; yes: string; final?: boolean; trigger: (open: () => void) => ReactNode; onYes: () => unknown;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [saving, setSaving] = useState(false);
+  const answer = async () => {
+    if (saving) return;
+    setSaving(true);
+    await onYes();
+    setSaving(false);
+    dialogRef.current?.close();
+  };
+  return (
+    <>
+      {trigger(() => dialogRef.current?.showModal())}
+      <dialog ref={dialogRef} aria-label={title} className={dialog}>
+        <div className="grid gap-2">
+          <h2 className="pb-3 text-lg font-semibold">{title}</h2>
+          <button {...binding} type="button" className={last ? final : primary} aria-disabled={saving} onClick={single(() => void answer())}>{saving ? "Saving" : yes}</button>
+          <button type="button" className={button} onClick={() => dialogRef.current?.close()}>Cancel</button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+const operational: Binding = { "data-story": 'spec/engine/index.md, "Story: Freeze and isolate products"', "data-quint": "operational" };
+const holdWords: Record<HoldOp, readonly [ask: string, yes: string]> = {
+  lockdown: ["Stop every project now?", "Stop everything"], unlock: ["Lift the stop on every project?", "Lift the stop"],
+  pause: ["Pause this project?", "Pause project"], resume: ["Resume this project?", "Resume project"],
+};
+
+export function HoldButton({ store, state, project }: { store: Store; state: ConsoleState; project?: string }) {
+  const { lockdown, projects } = state.list ?? { lockdown: null, projects: [] };
+  const row = projects.find(item => item.id === project);
+  const op: HoldOp = project ? row?.paused ? "resume" : "pause" : lockdown ? "unlock" : "lockdown";
+  const [title, yes] = holdWords[op];
+  return (
+    <Ask binding={operational} title={row ? title.replace("this project", row.name) : title} yes={yes} final={op === "lockdown"} onYes={() => store.hold(op, project)}
+      trigger={open => (
+        <button type="button" className={op === "lockdown" ? danger : button} ref={project ? undefined : focusIfLost} onClick={open}
+          data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">{op === "lockdown" ? <span>Stop<span className="max-sm:sr-only"> everything</span></span> : yes}</button>
+      )} />
+  );
+}
+
+export function WorkButtons({ row, line = false }: { row: ProjectRow; line?: boolean }) {
+  const { id, toCheck, toReply, toApprove, toClick } = row;
+  if (!needsPerson(toCheck, toReply, toApprove, toClick)) return null;
+  const work = [["check", toCheck, "may have been sent"], ["reply", toReply, "to answer"], ["approve", toApprove, "to approve"],
+    ["click", toClick, "to send by hand"]] as const;
+  return (
+    <div className={"flex min-w-0 items-center gap-2 " + (line ? "*:shrink-0 max-sm:-mx-4 max-sm:-my-1 max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1 sm:flex-wrap" : "flex-wrap")}>
+      {work.map(([tab, count, label]) => count ? (
+        <a key={tab} href={toInbox(id, tab)} className={tab === "check" ? danger : button}
+          data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">{tab === "check" ? <Dot tone="bad" /> : null}{count} {label}</a>
+      ) : null)}
+    </div>
+  );
+}
+
+export function SignedOut({ project, accounts }: { project: string; accounts: ProjectRow["signedOut"] }) {
+  return accounts.length ? (
+    <p className="flex min-w-0 flex-wrap gap-x-4">
+      {accounts.map(({ id, channel, sender }) => (
+        <a key={id} href={toSetup(project, id)} className={textLink + " gap-1.5 text-xs text-destructive"}
+          data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">
+          <Dot tone="bad" />{sender}{channel === "email" ? "" : " on " + channelName(channel)} is signed out</a>
+      ))}
+    </p>
+  ) : null;
+}
+
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 20 20" className={"size-4 shrink-0 fill-none stroke-muted-foreground stroke-2 transition-transform duration-fast " + (open ? "rotate-180" : "")}><path d="m5 8 5 5 5-5" /></svg>
+  );
+}
+
+export function Row({ label, title, note, status, startOpen = false, children }: {
+  label: string; title: ReactNode; note?: ReactNode; status?: ReactNode; startOpen?: boolean; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(startOpen);
+  const [used, setUsed] = useState(startOpen);
+  return (
+    <article aria-label={label} className="min-w-0">
+      <button type="button" aria-expanded={open} className="flex min-h-14 w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left hover:bg-secondary lg:px-6"
+        onClick={() => { setUsed(true); setOpen(!open); }}>
+        <span className="min-w-0 flex-1"><span className="block truncate font-medium">{title}</span>
+          {note ? <span className={quiet + " block truncate"}>{note}</span> : null}</span>
+        {status ? <span className="max-w-1/2 shrink-0 text-right text-xs">{status}</span> : null}
+        <Chevron open={open} />
+      </button>
+      {used ? <div hidden={!open} className="space-y-3 px-4 pt-1 pb-5 lg:px-6">{children}</div> : null}
+    </article>
+  );
+}
+
+export function Details({ label, startOpen = false, children }: { label: string; startOpen?: boolean; children: ReactNode }) {
+  return (
+    <details open={startOpen} ref={startOpen ? showOnMount : undefined}>
+      <summary className="min-h-9 cursor-pointer py-2 text-xs font-medium text-muted-foreground hover:text-foreground pointer-coarse:min-h-11">{label}</summary>
+      <div className="space-y-3 pt-1 pb-3">{children}</div>
+    </details>
+  );
+}
+
+export interface Bar { readonly label: string; readonly value: number; readonly text: string; readonly of?: number }
+
+export function Bars({ rows, scale = 1 }: { rows: readonly Bar[]; scale?: number }) {
+  const most = Math.max(scale, ...rows.map(({ value, of = 0 }) => Math.max(value, of)));
+  const width = (value: number) => String(value / most * 100) + "%";
+  return (
+    <ul className="space-y-4">
+      {rows.map(({ label, value, text, of }) => (
+        <li key={label} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1.5">
+          <span className="min-w-0 font-medium wrap-anywhere">{label}</span><span className="text-right tabular-nums">{text}</span>
+          <svg aria-hidden="true" className="col-span-2 block h-3 w-full">
+            {of ? <rect className="fill-border" width={width(of)} height="100%" rx="3" /> : null}
+            <rect className="fill-primary" width={width(value)} height="100%" rx="3" />
+          </svg>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -140,7 +310,7 @@ export function Hold({ reason, nextAt }: { reason: string; nextAt?: number | nul
   return (
     <p className="flex items-start gap-1.5 text-xs text-warn">
       <span className="mt-1 flex"><Dot tone="warn" /></span>
-      <span>{reason}{nextAt ? (/[.!?]$/u.test(reason) ? "" : ".") + " Next try " + when(nextAt) + "." : ""}</span>
+      <span>{reason}{nextAt ? (/[.!?]$/u.test(reason) ? "" : ".") + " Next try " + shortDay(nextAt) + "." : ""}</span>
     </p>
   );
 }

@@ -92,7 +92,7 @@ module impl {
           (person.profiles[channel] || person.profiles.email));
         const account = tables.accounts.list().find(item => channels.includes(item.channel) && !item.suspended && !item.takeover &&
           (!input.accountId || item.id === input.accountId));
-        requireThat(account?.postalAddress, "Choose an active mailbox with a sender postal address");
+        requireThat(account?.postalAddress, "Add a mailbox that can send, with its postal address");
         const hello = greeting(person);
         const body = [...(hello ? [hello] : []), ...(row.pass === 1 && row.opener ? [row.opener] : []), reviewedCopy(segment, row.pass),
           account.sender + " · " + account.postalAddress + "\nReply STOP to opt out."].join("\n\n");

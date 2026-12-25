@@ -1,15 +1,23 @@
 // spec/engine/index.md, "Keep paid discovery and social review separate from delivery"
 import { Input } from "@autogtm/design-system";
 import { useState } from "react";
+import { localDate } from "./inbox.ts";
 import type { PartProps } from "./Project.tsx";
-import { toSetup } from "./route.ts";
+import { toProject, toSetup } from "./route.ts";
+import { type Binding, channelName, firstSentence, useReturnFocus, when, word } from "./screen.ts";
 import type { ProspectSocialInput, ProspectSocialItem } from "./types.ts";
-import { type Binding, useReturnFocus, when } from "./screen.ts";
-import { button, Choice, Editor, Empty, Field, Hold, Panel, primary, quiet } from "./ui.tsx";
+import { button, Choice, control, Details, Editor, Empty, Field, Hold, Panel, primary, quiet, Row } from "./ui.tsx";
 
 type Kind = ProspectSocialItem["kind"];
 const social: Binding = { "data-story": 'spec/engine/index.md, "Story: Run a local prospecting pipeline"', "data-quint": "prospectSocialReady" };
 const channels = new Set(["linkedin", "facebook", "x", "instagram", "tiktok"]);
+const words: Record<ProspectSocialItem["status"], string> = {
+  proposed: "Check it first", reviewed: "Checked", skipped: "Skipped", pending: "Started", rehearsed: "Done", recorded: "Done",
+};
+const localMinute = (at: number) => localDate(at) + "T" + [new Date(at).getHours(), new Date(at).getMinutes()].map(part => String(part).padStart(2, "0")).join(":");
+const link = (value: string) => value.startsWith("https://")
+  ? <a className="underline wrap-anywhere" href={value} target="_blank" rel="noreferrer">{value}</a>
+  : <span className="wrap-anywhere">{value}</span>;
 
 export function WarmUp({ store, state, project, view, can }: PartProps) {
   const [editing, setEditing] = useState("");
@@ -25,82 +33,93 @@ export function WarmUp({ store, state, project, view, can }: PartProps) {
   const names = new Map(view.people.map(row => [row.contactId, row.name]));
   const close = () => setEditing("");
   const open = (key: string) => { focus.returnTo(key); setEditing(key); };
-  const change = (input: ProspectSocialInput) => void store.changeSocial(project, input).then(done => { if (done) close(); });
+  const change = async (input: ProspectSocialInput) => {
+    const done = await store.changeSocial(project, input);
+    if (done) close();
+    return done;
+  };
   const busy = state.busy === "social";
   const editor = (item?: ProspectSocialItem) => (
-    <Editor binding={social} title={item ? "Edit this touch" : "Suggest a touch"} submit="Save suggestion" busy={busy} error={state.problem} onClose={close}
-      note="Every change needs a fresh review." onSave={read => {
+    <Editor binding={social} title={item ? "Edit this step" : "Suggest a step"} submit="Save suggestion" busy={busy} onClose={close}
+      note={item ? "It needs a new check after you save." : undefined} onSave={read => {
         const now = item?.kind ?? kind;
-        const copy = { reason: read("reason"), observedAt: Date.parse(read("observedAt") + "Z"), ...(now === "comment" ? { body: read("body") } : {}) };
-        if (item) change({ op: "edit", key: item.key, digest: item.digest, ...copy });
-        else if (account) change({
+        const copy = { reason: read("reason"), observedAt: Date.parse(read("observedAt")), ...(now === "comment" ? { body: read("body") } : {}) };
+        if (item) return change({ op: "edit", key: item.key, digest: item.digest, ...copy });
+        return account && change({
           op: "propose", accountId: account.id, kind, contactId: read("contactId"), campaign: read("campaign"), ...copy,
           ...(kind === "comment" || kind === "like" ? { post: read("post") } : {}),
         });
       }}>
       {item ? null : <>
-        <Choice binding={social} first label="Person" name="contactId" options={view.people.filter(row => row.stage !== "Do not contact").map(row => [row.contactId, row.name + " · " + row.company])} />
+        <Choice binding={social} first label="Person" name="contactId" options={view.people.filter(row => row.stage !== "Do not contact").map(row => [row.contactId, row.name + ", " + row.company])} />
         <Choice binding={social} label="Your account" value={account?.id ?? ""} onChange={id => { setAccountId(id); setKind("follow"); }}
-          options={accounts.map(row => [row.id, row.channel + " · " + row.sender])} />
-        <Choice binding={social} label="Touch" value={kind} onChange={value => setKind(kinds.find(one => one === value) ?? "follow")} options={kinds.map(one => [one, one])} />
-        <Choice binding={social} label="Campaign" name="campaign" value={view.segments.find(row => row.active)?.id} options={view.segments.map(row => [row.id, row.name])} />
+          options={accounts.map(row => [row.id, row.sender + " on " + channelName(row.channel)])} />
+        <Choice binding={social} label="What to do" value={kind} onChange={value => setKind(kinds.find(one => one === value) ?? "follow")} options={kinds.map(one => [one, word(one)])} />
+        <Choice binding={social} label="Segment" name="campaign" value={view.segments.find(row => row.active)?.id} options={view.segments.map(row => [row.id, row.name])} />
         {kind === "comment" || kind === "like" ? <Field binding={social} label="Link to the post" name="post" type="url" wide /> : null}
       </>}
       <Field binding={social} first={!!item} label="Reason" name="reason" value={item?.reason} />
-      <label className="block text-xs font-medium">Seen in the last 24 hours, UTC
-        <Input {...social} type="datetime-local" step="60" required name="observedAt" className="mt-1 block min-h-9 w-full rounded-md border border-input bg-card px-2.5 py-1.5 text-sm"
-          defaultValue={new Date(item?.observedAt ?? view.asOf).toISOString().slice(0, 16)} max={new Date(view.asOf).toISOString().slice(0, 16)} />
+      <label className="block text-xs font-medium">When you saw it, within the last 24 hours
+        <Input {...social} type="datetime-local" step="60" required name="observedAt" className={control}
+          defaultValue={localMinute(item?.observedAt ?? view.asOf)} max={localMinute(view.asOf)} />
       </label>
-      {(item?.kind ?? kind) === "comment" ? <Field binding={social} label="Comment, up to 280 characters, no links" name="body" value={item?.body} long={280} /> : null}
+      {(item?.kind ?? kind) === "comment" ? <Field binding={social} label="Comment, without links" name="body" value={item?.body} long={280} /> : null}
     </Editor>
   );
+  const list = (rows: readonly ProspectSocialItem[]) => (
+    <ul>
+      {rows.map(item => {
+        const { key, digest, profile, target, status } = item;
+        const name = names.get(item.contactId) ?? item.contactId;
+        const act = item.kind === "connect" ? "Connect" : word(item.kind);
+        return (
+          <li key={key} tabIndex={-1} ref={focus.holder("row:" + key)}>
+            <Row label={act + " for " + name} title={name} note={act + " on " + channelName(item.channel)}
+              status={<span className={status === "proposed" && !item.held ? "font-medium" : "text-muted-foreground"}>{status === "proposed" && item.holdReason && can(false) ? firstSentence(item.holdReason) : words[status]}</span>}>
+              {editing === key ? <div className="-mx-4 lg:-mx-6">{editor(item)}</div> : <>
+                {item.holdReason && (status !== "proposed" || can(false) && firstSentence(item.holdReason) !== item.holdReason) ? <Hold reason={item.holdReason} /> : null}
+                <p>{item.reason}</p>
+                {item.body ? <p className="max-w-prose border-l-2 border-border pl-3 whitespace-pre-wrap wrap-anywhere">{item.body}</p> : null}
+                <p className="grid gap-1 text-xs"><span>To {link(target)}</span><span>From {profile}</span>{item.post ? <span>Post {link(item.post)}</span> : null}
+                  <span className="text-muted-foreground">Seen {when(item.observedAt)}{item.reviewer && status !== "proposed" ? ", " + words[status].toLowerCase() + " by " + item.reviewer : ""}</span></p>
+                {(status === "proposed" || status === "reviewed") && can(false) ? (
+                  <div className="flex flex-wrap gap-2">
+                    {reviewer && status === "proposed" && !item.held ? <button type="button" className={primary}
+                      onClick={() => { focus.returnTo("row:" + key); void change({ op: "review", key, digest, profile, target, reviewer, sourceCurrent: true }); }}
+                      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">I checked the page and the person</button> : null}
+                    <button type="button" className={button} ref={focus.opener(key)} onClick={() => open(key)}
+                      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">Edit</button>
+                    {reviewer ? <button type="button" className={button} onClick={() => { focus.returnTo("row:" + key); void change({ op: "skip", key, digest, reviewer }); }}
+                      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">Skip</button>
+                      : <a className={button} href={toSetup()}>Add your name to check this</a>}
+                  </div>
+                ) : null}
+              </>}
+            </Row>
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const adds = can(false) && accounts.length > 0 && view.people.length > 0 && editing !== "new";
+  const add = (look: string) => (
+    <button type="button" className={look} ref={focus.opener("new")} onClick={() => open("new")}
+      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">Suggest a step</button>
+  );
+  const waits = items?.filter(row => ["proposed", "reviewed", "pending"].includes(row.status)) ?? [];
+  const done = items?.filter(row => !waits.includes(row)) ?? [];
   return (
-    <Panel title="Warm up" note="Optional. One light touch per person per day. It never holds an email. You do the click yourself."
-      actions={can(false) && accounts.length && view.people.length && editing !== "new" ? (
-        <button type="button" className={button} ref={focus.opener("new")} onClick={() => open("new")}
-          data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">Suggest a touch</button>
-      ) : null}>
-      {editing === "new" ? editor() : null}
-      {desk && !accounts.length ? <p className="px-4 pb-3 lg:px-6">No social account is ready. <a className="underline" href={toSetup(project)}>Add one in Setup</a></p> : null}
-      {items && !items.length && !editing ? <Empty title="No touches suggested"><p>Follow, like or comment before you email. Skip this step if you do not need it.</p></Empty> : null}
-      {items ? (
-        <ul className="divide-y divide-border border-y border-border">
-          {items.map(item => {
-            const { key, digest, profile, target } = item;
-            const name = names.get(item.contactId) ?? item.contactId;
-            const waits = item.status === "proposed" || item.status === "reviewed";
-            return (
-              <li key={key}>
-                {editing === key ? editor(item) : (
-                  <article aria-label={item.kind + " for " + name} className="grid gap-2 px-4 py-3 lg:grid-cols-12 lg:px-6">
-                    <div className="min-w-0 space-y-1 lg:col-span-7">
-                      <h3 className="font-medium">{name} · {item.kind} on {item.channel}</h3>
-                      <p className={quiet + " wrap-anywhere"}>From {profile} to {target} · seen {when(item.observedAt)}</p>
-                      {item.post ? <p className="text-xs wrap-anywhere">{item.post}</p> : null}
-                      <p>{item.reason}</p>
-                      {item.body ? <p className="rounded-md bg-background p-3 whitespace-pre-wrap wrap-anywhere">{item.body}</p> : null}
-                      {item.holdReason ? <Hold reason={item.holdReason} /> : null}
-                      <p className={quiet}>{item.status}{item.reviewer ? " by " + item.reviewer : ""}</p>
-                    </div>
-                    {waits && can(false) ? (
-                      <div className="flex flex-wrap content-start gap-1.5 lg:col-span-5 lg:justify-end">
-                        <button type="button" className={button} ref={focus.opener(key)} onClick={() => open(key)}
-                          data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">Edit</button>
-                        {reviewer ? <button type="button" className={button} onClick={() => change({ op: "skip", key, digest, reviewer })}
-                          data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">Skip</button> : null}
-                        {reviewer && item.status === "proposed" && !item.held ? <button type="button" className={primary}
-                          onClick={() => change({ op: "review", key, digest, profile, target, reviewer, sourceCurrent: true })}
-                          data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">I checked the page and the person</button> : null}
-                        {reviewer ? null : <a className="underline" href={toSetup()}>Add your name to review</a>}
-                      </div>
-                    ) : null}
-                  </article>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      ) : state.loading ? <p role="status" className="px-4 py-8 text-muted-foreground lg:px-6">Reading suggestions</p> : null}
+    <Panel untitled title="Warm up" actions={adds && items?.length ? add(button) : null}>
+      {editing === "new" ? <div className="mb-4">{editor()}</div> : null}
+      {items && !items.length && editing !== "new" ? (
+        <Empty title="Nothing suggested"><p>Follow, like or comment before you email. You can skip this step.</p>
+          {adds ? <div className="mt-4">{add(primary)}</div>
+            : !view.people.length ? <a className={primary + " mt-4"} href={toProject(project, "companies")}>Go to Companies</a>
+              : desk && !accounts.length ? <a className={primary + " mt-4"} href={toSetup(project)}>Add a social account</a> : null}</Empty>
+      ) : null}
+      {list(waits)}
+      {done.length ? <div className="px-4 pt-6 lg:px-6"><Details label={String(done.length) + " done or skipped"}><div className="-mx-4 lg:-mx-6">{list(done)}</div></Details></div> : null}
+      {items || !state.loading ? null : <p role="status" className={quiet + " px-4 py-10 text-center"}>Reading suggestions</p>}
     </Panel>
   );
 }

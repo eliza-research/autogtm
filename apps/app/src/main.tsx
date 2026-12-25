@@ -24,7 +24,6 @@ let latest = runtimeOf(view);
 let showing: Viewer | undefined;
 
 function renderConsole() {
-  document.title = "AutoGTM console";
   root.render(<StrictMode><Console store={openStore(createApi())} /></StrictMode>);
 }
 

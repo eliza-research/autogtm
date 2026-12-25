@@ -39,7 +39,7 @@ module impl {
     const url = URL.parse(value);
     requireThat(url && url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash && !url.search &&
       url.href === value && url.hostname.replace(/^www\./u,"").replace(/^twitter\.com$/u,"x.com") === channel + ".com",
-    "Use a direct HTTPS link on the selected social platform without a query or fragment");
+    "Use a plain https link on the same site, without ? or # parts");
     return url.pathname.slice(1).replace(/\/$/u,"");
   }
 
@@ -60,7 +60,7 @@ module impl {
       const normalized = value.normalize("NFKC");
       requireThat(!links(normalized).length && !sensitiveProfessional.test(normalized) &&
         !/[<>@\p{Cf}]|\b(?:secret|password|credential|token|bearer|api[ _-]?key)\b|(?:sk-|gh[pousr]_|xox[baprs]-)[a-z0-9_-]{12,}/iu.test(normalized),
-      "Use safe, link-free text without private details");
+      "Write it without links or private details");
     }
     if (!data.post) return "";
     const post = path(channel,data.post);
@@ -70,7 +70,7 @@ module impl {
       : handle(channel,owner) === target && (channel === "x" ? /^[\w]+\/status\/\d+$/u.test(post)
         : channel === "tiktok" ? /^@[\w.-]+\/video\/\d+$/u.test(post)
         : /^[\w.-]+\/posts\/[\w-]+$/u.test(post));
-    requireThat(correct, "Verify the current post and the matching target profile");
+    requireThat(correct, "Use a post by this person");
     const tail = post.slice(post.lastIndexOf("/") + 1);
     return channel === "linkedin" ? /(?:^urn:li:activity:|(?:^|-)activity-)(\d+)(?:-|$)/u.exec(tail)?.[1] ?? tail : tail;
   }
@@ -80,7 +80,7 @@ module impl {
     const contact = tables.contacts.get(data.contactId);
     const account = tables.accounts.get(data.accountId);
     const {channel} = account;
-    requireThat(S.is(platform)(channel), "Use a reviewed social account");
+    requireThat(S.is(platform)(channel), "Choose a social account");
     const target = targetFor(contact,channel);
     const recipient = handle(channel,target);
     const post = source(channel,recipient,data);
@@ -101,11 +101,11 @@ module impl {
       !!domain && companyActive(tables,productId,domain);
     const key = fingerprint([productId,channel,data.kind,post || recipient]);
     requireThat(domain && prospectSocialReady(active(tables,productId), healthy, eligible,
-      freshObservation(data.observedAt,at,day), !!duplicate?.(key)), "Check active market, employer, account, contact, duplicate and source age");
+      freshObservation(data.observedAt,at,day), !!duplicate?.(key)), "Check the segment, company, account and contact, the source age, and that this is not a duplicate");
     const segment = tables.prospectSegments.get(contact.segment);
     const company = tables.prospectCompanies.get(domain);
     requireThat(company.segment === contact.segment && firmName(company.name) === firmName(contact.company),
-      "Choose the approved employer and segment");
+      "This person belongs to another company or segment");
     const buyer = tables.prospectBuyers.find(contact.id);
     const binding = fingerprint([productId,product.brief,product.revision,segment,company,buyer,contact,identity(account),
       tables.evidenceSequence("prospect-company",domain),tables.evidenceSequence("prospect-buyer",contact.id)]);
@@ -126,18 +126,18 @@ module impl {
   function ready(tables:Tables, productId:string, item:Item, at:number, observed?:ReturnType<typeof activity>) {
     const bound = bind(tables,productId,item,at);
     requireThat(bound.key === item.key && bound.binding === item.binding && bound.profile === item.profile && bound.target === item.target,
-      "Refresh the proposal after a change to the market, company, account or contact");
+      "The segment, company, account or contact changed. Refresh the proposal");
     const contact = tables.contacts.get(item.contactId);
     const buyer = tables.prospectBuyers.find(item.contactId);
-    requireThat(buyer && buyer.authority !== "blocker", "Review the person and their role before interacting");
+    requireThat(buyer && buyer.authority !== "blocker", "Choose this person's buying role first");
     requireThat(contact.role !== "investor" && tables.products.get(productId).brief.motion !== "fundraise",
-      "Use a reviewed introduction for investor contact");
+      "Get an introduction to an investor first");
     const {contacts,prior,usage,used,actions,inbox} = observed ?? activity(tables,at);
     const keys = prospectKeys(tables,contact);
     const routes = [prior.employer(buyer.domain),...keys];
     requireThat(inbox && !routes.some(route => prior.answered.has(route)),
-      "Reconcile the inbox and any existing conversation or open follow-up first");
-    requireThat(!routes.some(route => prior.pending.has(route)), "Review the employer's pending mail first");
+      "Read the mailbox and finish the open conversation first");
+    requireThat(!routes.some(route => prior.pending.has(route)), "Email to this company is still open");
     const samePerson = (id?:string) => {
       if (!id) return false;
       if (id === item.contactId) return true;
@@ -145,17 +145,17 @@ module impl {
       return !!other && [...prospectKeys(tables,other)].some(key => keys.has(key));
     };
     const touchedToday = usage.some(other => samePerson(other.contactId) && (other.pending || socialDay(at,other.at,contact.timeZone)));
-    requireThat(!touchedToday, "Review prior contact. One warm touch per person per day");
+    requireThat(!touchedToday, "This is a prior contact from today. One warm touch per person per day");
     if (item.kind === "comment") {
       requireThat(contact.basis === "consent" && contact.scope?.channel === item.channel &&
-        contact.scope.campaign === item.campaign && currentFit(tables,productId,contact,at), "Review contact fit and explicit consent for this channel and campaign");
+        contact.scope.campaign === item.campaign && currentFit(tables,productId,contact,at), "They have not agreed to comments");
       checkPermission(tables,productId,contact,item.channel,item.campaign,at,{kind:"message",...fitBinding(contact)});
     }
     // spec/engine/index.md, "Warm up a public profile without holding email"
     requireThat(currentFit(tables,productId,contact,at) && prospectWarmup(!contact.minor && !contact.banned,
       contact.sources.some(source => !!publicUrl(source)), contact.basis, item.kind === "comment",
       routes.some(route => prior.bounced.has(route)), touchedToday),
-    "Review this adult's fit and a public source before a warm touch");
+    "Check this person's fit and add a public page about them first");
     checkSafety(tables,productId,contact);
     const sending = actions.filter(action => action.packet.accountId === item.accountId &&
       (action.state.phase !== "Confirmed" || Math.floor((action.reservedAt ?? 0)/day) === Math.floor(at/day)));
@@ -166,7 +166,7 @@ module impl {
         (samePerson(packet.contactId) || keys.has(fingerprint(canonical(packet.channel,packet.target)))) &&
         (state.phase !== "Confirmed" || socialDay(at,verifiedAt ?? reservedAt ?? 0,contact.timeZone))) &&
       account.length + sending.length < tables.accounts.get(item.accountId).dailyCap &&
-      used.length + prior.sent < tables.products.get(productId).limits.sends, "Review prior contact, pending interactions or daily capacity");
+      used.length + prior.sent < tables.products.get(productId).limits.sends, "There is prior contact today, a step is still open, or today's limit is reached");
   }
 
   function present(tables:Tables, productId:string, item:Item, at:number, observed?:ReturnType<typeof activity>) {
@@ -213,7 +213,7 @@ module impl {
   function current(w:Workspace, productId:string, selection:Selection) {
     requireThat(!w.tables(productId).prospectObserver(), "Only the designated dispatch ledger can change social interactions");
     const item = history(w,productId).get(selection.key);
-    requireThat(fingerprint(item) === selection.digest, "Refresh this social suggestion before acting");
+    requireThat(fingerprint(item) === selection.digest, "This suggestion changed. Refresh and read it again");
     return item;
   }
 

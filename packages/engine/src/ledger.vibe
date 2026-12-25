@@ -140,7 +140,7 @@ module impl {
         ON e.scope=d.scope AND e.collection=d.collection AND e.key=d.key
         WHERE e.seq IN (SELECT MAX(seq) FROM events GROUP BY scope,collection,key)`);
       for (const row of changed.iterate()) {
-        requireThat(row.recorded === (row.actual === null ? "erased" : fingerprint(row.actual)), "Modified document");
+        requireThat(row.recorded === (row.actual === null ? "erased" : fingerprint(row.actual)), "A saved record was changed outside AutoGTM");
       }
       return { count, head };
     }

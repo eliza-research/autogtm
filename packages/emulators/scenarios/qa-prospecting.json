@@ -145,7 +145,7 @@
       "expect": { "status": "review", "messages": 2, "pending": 2, "safety": 1, "outbound": false,
         "items.0.type": "positive", "items.1.type": "stop" } },
     { "id": "blocked", "command": "prospecting",
-      "expect": { "instantly.0.status": "review", "wave.0.ready": false, "wave.0.reason": "Reconcile inbox coverage" } },
+      "expect": { "instantly.0.status": "review", "wave.0.ready": false, "wave.0.reason": "Read this project's mailbox first" } },
     { "id": "assign", "command": "prospecting",
       "input": { "op": "followup", "revision": { "$from": "blocked.revision" }, "reviewer": "fixture-editor",
         "contactId": "founder", "owner": "fixture-editor", "due": "2026-01-03", "status": "open",

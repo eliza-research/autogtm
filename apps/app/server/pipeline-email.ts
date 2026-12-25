@@ -4,7 +4,7 @@ import type { DraftDecision, Preview } from "../src/console/view.ts";
 import { EngineFailure } from "./engine-runner.ts";
 import { str } from "./ledger-reader.ts";
 import type { Scope } from "./pipeline-bridge.ts";
-import { readRecord } from "./pipeline-records.ts";
+import { changed, readRecord } from "./pipeline-records.ts";
 
 const refuse = (status: number, message: string): never => { throw new EngineFailure(status, message); };
 const web = /https?:\/\/[^\s<>"']+/u;
@@ -58,7 +58,7 @@ export async function rewriteDraft(current: Scope, project: string, original: Or
   const { engine, flags, dbPath } = current;
   const { packet, phase } = original;
   const contactId = str(packet.contactId);
-  if (phase !== "Draft" && phase !== "Approved") return refuse(409, "This message already left the approval list. Refresh.");
+  if (phase !== "Draft" && phase !== "Approved") return refuse(409, changed);
   if (!contactId || packet.kind !== "message" || !str(packet.id).startsWith("prospect-")) {
     return refuse(409, "This text came from elsewhere. Skip it, then prepare a new one.");
   }

@@ -13,22 +13,24 @@ const people: PipelineView["people"] = [
   ["drew", "Drew Lane", "West Bay", "westbay.example", "Emailed", "Waiting for an answer"],
   ["noor", "Noor Ellis", "Lakeside Freight", "lakeside.example", "Warming", "Followed 3 days ago"],
   ["kit", "Kit Marsh", "Lakeside Freight", "lakeside.example", "Found", "No verified address"],
-  ["ash", "Ash Vale", "Quarry Lines", "quarry.example", "Do not contact", "Opted out or suppressed"],
+  ["ash", "Ash Vale", "Quarry Lines", "quarry.example", "Do not contact", "They asked to stop or are on the stop list"],
 ].map(([contactId, name, company, domain, stage, reason], index) => ({
   contactId, name, company, domain, stage, reason, segment: "fleet", role: "buyer", title: "Operations director",
   routes: stage === "Found" ? [] : ["email"], lastTouchAt: index % 2 ? now - index * day : null,
 }));
 
+const route = (contactId: string | null) => contactId && contactId + "@" + (people.find(row => row.contactId === contactId)?.domain ?? "");
+export const legalFirst = "Legal must check this first: pricing line. When they have, skip this and prepare the post again without that line.";
 const draft = (actionId: string, contactId: string | null, state: PipelineView["drafts"][number]["state"], body: string, extra: Partial<PipelineView["drafts"][number]> = {}) => ({
   actionId, contactId, channel: "email", subject: "Field Notes for " + (people.find(row => row.contactId === contactId)?.company ?? "fleets"), body, state,
-  reason: state === "to-approve" ? "Read and approve this exact message" : "", createdAt: now - 1000, from: "desk@fieldnotes.example", campaign: "fleet-pilot",
-  asset: null, claimed: false, ...extra,
+  reason: state === "to-approve" ? "Read and approve this exact message" : "", createdAt: now - 1000, to: route(contactId), from: "desk@fieldnotes.example",
+  accountId: "fleet-mail", campaign: "fleet-pilot", asset: null, approved: state === "ready-to-click", claimed: false, unsure: false, ...extra,
 });
 
 export function fieldNotes(): PipelineView {
   return {
     productId: "field-notes", simulated: true, asOf: now, revision: "a".repeat(64), observer: false, enabled: true,
-    next: "Read and approve the prepared emails. 2 waiting.",
+    next: "Read and approve the prepared emails. 3 waiting.", hold: null,
     segments: [
       { id: "fleet", name: "Fleet teams", problem: "Inspection notes get lost at shift change.", roles: ["Operations director", "Fleet manager"], pitch, ask,
         evidence: "Interviews, https://fieldnotes.example/notes", followup: { pitch: "One short follow-up on inspection records.", ask: "Is this worth ten minutes?" }, status: "approved", active: true },
@@ -56,14 +58,14 @@ export function fieldNotes(): PipelineView {
     drafts: [
       draft("prospect-noor", "noor", "to-approve", email("Noor")),
       draft("post-held", null, "held", "Target: public\nInspection notes that stay with the van.\n\nFirst reply: https://fieldnotes.example/demo\nNeeds Legal Review: yes, pricing line",
-        { channel: "x", subject: null, reason: "Settle this first: Needs Legal Review: yes, pricing line", from: "fieldnotes" }),
+        { channel: "x", subject: null, reason: legalFirst, from: "fieldnotes", accountId: "fleet-x" }),
       draft("prospect-kit", "kit", "to-approve", email("Kit")),
       draft("prospect-drew-2", "drew", "to-approve", email("Drew"), { from: null }),
-      draft("mail-ready", "drew", "ready-to-click", email("Drew"), { claimed: true, reason: "Approved. A person sends it and records the receipt" }),
+      draft("mail-ready", "drew", "ready-to-click", email("Drew"), { claimed: true, reason: "Approved. Send it by hand, then say what happened" }),
       draft("mail-sam", "sam", "sent", email("Sam"), { reason: "Confirmed as sent", createdAt: now - day }),
     ],
     messages: [{ id: "reply-sam", actionId: "mail-sam", contactId: "sam", accountId: "fleet-mail", channel: "email", type: "positive", at: now - 7200_000,
-      text: "This looks useful.\nCan you send the checklist before Friday?", answered: false, next: "Offer two times" }],
+      text: "This looks useful.\nCan you send the checklist before Friday?", answered: false, next: "Offer two times", address: "sam@hillworks.example" }],
     owners: ["office"],
     results: [{ label: "Fleet teams", kind: "segment", emailed: 2, replied: 1, meetings: 0 }, { label: "hiring", kind: "signal", emailed: 1, replied: 1, meetings: 0 }],
     testers: [{ alias: "tester-one", joinedOn: "2027-03-02", leftWithin60s: true, reason: "Could not find the start button", community: "Fleet forum" }],
@@ -72,17 +74,18 @@ export function fieldNotes(): PipelineView {
 }
 
 export function harborDesk(): PipelineView {
-  return { ...fieldNotes(), productId: "harbor-desk", next: "Propose a segment with evidence, buying roles, pitch and ask.", segments: [], companies: [], people: [], buyers: [], wave: [], signals: [],
+  return { ...fieldNotes(), productId: "harbor-desk", next: "Add who you want to reach.", segments: [], companies: [], people: [], buyers: [], wave: [], signals: [],
     inbox: { unanswered: 0, uncertain: 0, review: 0, threads: [], receipts: [] }, drafts: [], messages: [], owners: [], results: [], testers: [],
     learning: { testers: 0, left60s: 0, reasons: [] }, counts: {}, pass: { number: 1, remainingFirst: 0, opensAt: null } };
 }
 
 const row = (id: string, name: string, view: PipelineView, extra: Partial<ProjectRow> = {}): ProjectRow => ({
-  id, name, simulated: true, paused: false, next: view.next, counts: view.counts, toReply: 0, toApprove: 0, toClick: 0, nextAt: null, error: null, ...extra,
+  id, name, simulated: true, paused: false, next: view.next, hasPeople: view.people.length > 0, toCheck: 0, toReply: 0, toApprove: 0, toClick: 0,
+  signedOut: [], error: null, ...extra,
 });
 export const projects = (): PipelineList => ({
   simulated: true, operator: "maya", lockdown: null,
-  projects: [row("field-notes", "Field Notes", fieldNotes(), { toReply: 1, toApprove: 3, toClick: 2, nextAt: now + 5 * day }), row("harbor-desk", "Harbor Desk", harborDesk())],
+  projects: [row("field-notes", "Field Notes", fieldNotes(), { next: "", toCheck: 1, toReply: 2, toApprove: 4, toClick: 1 }), row("harbor-desk", "Harbor Desk", harborDesk())],
 });
 
 export const desk = (productId: string): Desk => ({

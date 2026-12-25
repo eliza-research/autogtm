@@ -1,305 +1,586 @@
 // spec/app/index.md, "Story: Approve messages and answer replies"
-import { type KeyboardEvent, useState } from "react";
-import { approvalReady, nextItem } from "../../gen/app.ts";
+import { Input } from "@autogtm/design-system";
+import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import { approvalReady, needsPerson } from "../../gen/app.ts";
 import type { ScreenProps } from "./Console.tsx";
-import { type CommentItem, type DraftItem, type InboxItem, inboxItems, type ReceiptItem, type ReplyItem } from "./inbox.ts";
-import { NextStep } from "./NextStep.tsx";
-import { readPost } from "./post.ts";
-import { PostBody, Video } from "./Posts.tsx";
-import { inboxTabs, type Route, toInbox, toProject, toSetup } from "./route.ts";
-import { type Binding, focusOnMount, knownPages, useReturnFocus, when } from "./screen.ts";
-import { button, CopyButton, danger, Dot, Editor, Empty, Field, Hold, primary, quiet } from "./ui.tsx";
-import type { DraftDecision } from "./view.ts";
+import {
+  type CommentItem, type DraftItem, inboxGroups, type InboxItem, inboxItems, nextAfter, onHold, openItem, ownReason, type ReceiptItem, type ReplyItem,
+  sharedHold, signedOut, sortGroups, started, toItem,
+} from "./inbox.ts";
+import { type PostText, readPost } from "./post.ts";
+import { Video } from "./Posts.tsx";
+import { type Route, toHome, toInbox } from "./route.ts";
+import { type Binding, channelName, focusOnMount, focusTitle, knownPages, laterDays, short, shortDay, showOnMount, single, useReturnFocus, waited, when } from "./screen.ts";
+import { type ReplyChoice, saving } from "./store.ts";
+import { Ask, button, control, CopyButton, danger, Details, Dot, Editor, Empty, Field, primary, quiet, SignedOut, textLink } from "./ui.tsx";
+import type { DraftDecision, ProjectRow } from "./view.ts";
 
 type InboxRoute = Extract<Route, { screen: "inbox" }>;
-type Pane = "" | "skip" | "edit" | "step" | "report";
-interface PaneProps extends ScreenProps { readonly pane: Pane; readonly setPane: (pane: Pane) => void; readonly after: () => void }
+type Pane = "" | "skip" | "other" | "edit" | "later" | "date";
+interface Block { readonly text: string; readonly href?: string }
+interface MessageProps extends ScreenProps {
+  readonly item: InboxItem; readonly route: InboxRoute; readonly next: string; readonly typed: string; readonly keep: (text: string) => void;
+}
+interface PaneProps extends MessageProps {
+  readonly pane: Pane; readonly setPane: (pane: Pane) => void; readonly act: (save: () => Promise<boolean>) => void;
+  readonly decide: (decision: DraftDecision, done: string) => Promise<boolean>;
+}
+type Opener = (pane: Pane) => { ref: (element: HTMLElement | null) => void; onClick: () => void };
 
 const approve: Binding = { "data-story": 'spec/app/index.md, "Story: Approve messages and answer replies"', "data-quint": "approvalReady" };
-const outcome: Binding = { "data-story": 'spec/app/index.md, "Story: Approve messages and answer replies"', "data-quint": "clickOutcome" };
+const column = "mx-auto w-full max-w-2xl lg:mx-0";
+const sentence = (text: string) => /[.!?]$/u.test(text) ? text : text + ".";
+const by = (channel: string) => channel === "email" ? " by email" : " on " + channelName(channel);
+const person = (item: InboxItem) => item.kind === "draft" && !item.draft.contactId ? short(item.title) : item.title;
+const projectsOf = ({ list }: ScreenProps["state"], { project }: InboxRoute) => list?.projects.filter(row => !project || row.id === project) ?? [];
+const projectRow = ({ list }: ScreenProps["state"], id: string) => list?.projects.find(row => row.id === id);
 
-function Facts({ rows }: { rows: readonly (readonly [string, string])[] }) {
+function blocked({ state, item }: ScreenProps & { item: InboxItem }): Block | undefined {
+  const row = projectRow(state, item.project);
+  const view = state.views[item.project];
+  const draft = item.kind === "draft" ? item.draft : undefined;
+  if (draft && view && ownReason(draft, view)) return { text: sentence(draft.reason) };
+  if (state.list?.lockdown) return { text: "Everything is stopped." };
+  if (!row || !view) return undefined;
+  const shared = sharedHold(row, view, false);
+  if (row.paused || draft?.state === "held") return shared ? { text: shared.cause, href: shared.href } : { text: "Reading messages" };
+  const first = item.list === "click" && draft?.accountId ? started(view, draft) : undefined;
+  return first && { text: "Finish the message to " + first.title + " first.", href: toItem(first) };
+}
+
+function Reason({ text, href }: Block) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-      {rows.map(([name, value]) => <div key={name} className="contents"><dt className="text-muted-foreground">{name}</dt><dd className="min-w-0 wrap-anywhere">{value}</dd></div>)}
+    <p className="flex min-w-0 items-start gap-2"><span className="mt-1.5 flex"><Dot tone="warn" /></span>
+      <span className="min-w-0 wrap-anywhere">{href ? <a className={textLink} href={href}>{text}</a> : text}</span></p>
+  );
+}
+
+const Words = ({ children }: { children: string }) => <p className="text-base/7 whitespace-pre-wrap wrap-anywhere">{children}</p>;
+const Quote = ({ children }: { children: string }) => <blockquote className="rounded-lg bg-secondary px-5 py-4"><Words>{children}</Words></blockquote>;
+const Labelled = ({ label, children }: { label: string; children: ReactNode }) => <div className="space-y-2"><p className={quiet}>{label}</p>{children}</div>;
+
+function Facts({ rows }: { rows: readonly (readonly [string, ReactNode])[] }) {
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-xs">
+      {rows.map(([name, value]) => <div key={name} className="contents"><dt className="text-muted-foreground">{name}</dt><dd className="min-w-0 whitespace-pre-wrap wrap-anywhere">{value}</dd></div>)}
     </dl>
   );
 }
 
-function ReplyPane({ store, state, item, pane, setPane, after }: PaneProps & { item: ReplyItem }) {
-  const view = state.views[item.project];
-  const { message } = item;
-  const person = view?.people.find(row => row.contactId === message.contactId);
-  const sent = view?.drafts.find(row => row.actionId === message.actionId);
-  const account = state.desks[item.project]?.accounts.find(row => row.id === message.accountId);
-  if (!view) return null;
+const proofLink = (proof: string) => proof.startsWith("https://") ? <a className={textLink} href={proof} target="_blank" rel="noreferrer">{proof}</a> : proof;
+
+function Heading({ title, children }: { title: string; children: ReactNode }) {
+  return <header className="space-y-2"><h2 className="text-xl font-semibold wrap-anywhere">{title}</h2>{children}</header>;
+}
+
+function ReplyBody({ state, item }: ScreenProps & { item: ReplyItem }) {
+  const { message: { contactId, accountId, actionId, address, at, text, overdue }, channel, project } = item;
+  const view = state.views[project];
+  const who = view?.people.find(row => row.contactId === contactId);
+  const first = view?.drafts.find(row => row.actionId === actionId);
+  const from = state.desks[project]?.accounts.find(row => row.id === accountId)?.sender ?? first?.from;
+  const lost = signedOut(projectRow(state, project), { accountId, channel, from });
   return (
     <>
-      <div className="space-y-4">
-        <Facts rows={[["From", item.title + (person?.company ? " · " + person.company : "")], ["Read in", account?.sender ?? message.accountId ?? "Unknown mailbox"],
-          ["Received", when(message.at)], ["Looks like", message.type]]} />
-        {message.text ? <p className="whitespace-pre-wrap wrap-anywhere">{message.text}</p>
-          : <p className="text-muted-foreground">The text is not kept here. Read it in the mailbox above.</p>}
-        <p><span className={quiet}>Suggested: </span>{message.next}</p>
-        {sent ? <details><summary className="cursor-pointer text-xs font-medium">What they answered</summary>
-          <p className="mt-2 rounded-md bg-background p-3 whitespace-pre-wrap wrap-anywhere">{sent.subject ? sent.subject + "\n\n" : ""}{sent.body}</p></details> : null}
-      </div>
-      {pane === "step" && message.contactId ? (
-        <div className="-mx-4 mt-4 border-t border-border lg:-mx-8">
-          <NextStep view={view} contactId={message.contactId} name={item.title} operator={state.list?.operator ?? ""} busy={state.busy === "change"} error={state.problem}
-            submit="Mark answered" note="Answer from the mailbox first. Then say what happens next." onClose={() => setPane("")}
-            onSave={step => void store.change(item.project, step, "Marked answered.").then(done => { if (done) after(); })} />
-        </div>
-      ) : null}
+      <Heading title={item.title + " replied"}>
+        {who ? <p className="text-muted-foreground">{[who.title, who.company].filter(Boolean).join(", ")}</p> : null}
+        <p className="wrap-anywhere">Answer {address ?? item.title}{from ? " from " + from : ""}{address && channel === "email" ? "" : by(channel)}.</p>
+        {lost ? <SignedOut project={project} accounts={[lost]} /> : null}
+        {address ? <div className="pt-1"><CopyButton value={address} label="Copy address" /></div> : null}
+      </Heading>
+      <Labelled label={"They wrote, " + when(at)}>
+        {overdue ? <p className="text-xs font-medium text-destructive">Your answer is overdue.</p> : null}
+        {text ? <Quote>{text}</Quote> : <p>The text is not kept here. Read it in the mailbox.</p>}
+      </Labelled>
+      {first ? <Details label="Your message">{first.subject ? <p className="font-medium">{first.subject}</p> : null}<p className="whitespace-pre-wrap wrap-anywhere">{first.body}</p></Details> : null}
     </>
   );
 }
 
-function CommentPane({ item }: { item: CommentItem }) {
-  const { comment } = item;
+function CommentBody({ item: { comment, channel } }: { item: CommentItem }) {
   return (
-    <div className="space-y-4">
-      <Facts rows={[["On", comment.platform], ["Kind", comment.eventKind.replaceAll("_", " ")], ["Seen", when(comment.observedAt)]]} />
-      <p className="whitespace-pre-wrap wrap-anywhere">{comment.redactedSnippet}</p>
-      {comment.draftReply ? <div className="rounded-md bg-background p-3"><p className={quiet}>Suggested reply</p><p className="whitespace-pre-wrap wrap-anywhere">{comment.draftReply}</p></div>
-        : <p className="text-muted-foreground">No reply is suggested.</p>}
-      {comment.threadUrl ? <a className="underline wrap-anywhere" href={comment.threadUrl} target="_blank" rel="noreferrer">Open the thread</a> : null}
+    <>
+      <Heading title={(comment.eventKind.includes("mention") ? "Mention on " : "Comment on ") + channelName(channel)}>
+        {comment.threadUrl ? <p><a className={textLink} href={comment.threadUrl} target="_blank" rel="noreferrer">Open the thread</a></p> : null}
+      </Heading>
+      <Labelled label={"They wrote, " + when(comment.observedAt)}><Quote>{comment.redactedSnippet}</Quote></Labelled>
+      {comment.draftReply ? <Labelled label="Suggested reply"><Words>{comment.draftReply}</Words></Labelled> : null}
+    </>
+  );
+}
+
+function CopyRow({ draft, text }: { draft: DraftItem["draft"]; text?: PostText }) {
+  return (
+    <div className="flex flex-wrap gap-2 pt-1">
+      {draft.to && draft.contactId ? <CopyButton value={draft.to} label="Copy address" /> : null}
+      {draft.subject ? <CopyButton value={draft.subject} label="Copy subject" /> : null}
+      <CopyButton value={text?.post ?? draft.body} label="Copy text" />
+      {text?.firstReply ? <CopyButton value={text.firstReply} label="Copy first reply" /> : null}
     </div>
   );
 }
 
-function DraftPane({ store, state, item, pane, setPane, after }: PaneProps & { item: DraftItem }) {
+function DraftBody({ state, item }: ScreenProps & { item: DraftItem }) {
+  const { draft, project, channel } = item;
+  const { contactId, from, to, accountId, campaign } = draft;
+  const view = state.views[project];
+  const row = projectRow(state, project);
+  const who = view?.people.find(one => one.contactId === contactId);
+  const text = contactId ? undefined : readPost(draft.body);
+  const asset = state.desks[project]?.assets.find(one => one.id === draft.asset);
+  const lost = signedOut(row, { accountId, channel, from });
+  const thread = !contactId && to?.startsWith("https://") ? to : undefined;
+  const place = contactId ? "To " + [who?.name, who?.company, to].filter(Boolean).join(", ") + (from ? ", from " + from : "") + (to && channel === "email" ? "" : by(channel))
+    : draft.unsure && from ? "Look for it on " + channelName(channel) + " as " + from : "From " + (from ?? "no account yet");
+  return (
+    <>
+      <Heading title={draft.subject ?? (contactId ? item.title : (thread ? "Comment on " : "Post on ") + channelName(channel))}>
+        <p className="text-muted-foreground wrap-anywhere">{place}.{contactId && !from ? " No account is chosen yet." : ""}</p>
+        {thread ? <p><a className={textLink} href={thread} target="_blank" rel="noreferrer">Open the thread</a></p> : null}
+        {lost ? <SignedOut project={project} accounts={[lost]} /> : null}
+        {draft.claimed && !draft.unsure ? <CopyRow draft={draft} text={text} /> : null}
+      </Heading>
+      <Words>{text?.post ?? draft.body}</Words>
+      {text?.firstReply ? <Labelled label="First reply"><Words>{text.firstReply}</Words></Labelled> : null}
+      {asset ? <Video asset={asset} /> : null}
+      {view?.messages.filter(one => one.actionId === draft.actionId).map(reply => (
+        <Labelled key={reply.id} label={"They answered, " + when(reply.at)}>{reply.text ? <Quote>{reply.text}</Quote> : <p>The text is not kept here. Read it in the mailbox.</p>}</Labelled>
+      ))}
+      <Details label="Details">
+        <Facts rows={[["Project", row?.name ?? project], ...(campaign ? [["Campaign", campaign] as const] : []), ["Written", when(draft.createdAt)],
+          ...(draft.sentAt ? [["Sent", when(draft.sentAt)] as const] : []), ...(draft.proof ? [["Proof", proofLink(draft.proof)] as const] : []),
+          ...(text?.internal.length ? [["Not part of the post", text.internal.join("\n")] as const] : [])]} />
+      </Details>
+    </>
+  );
+}
+
+function EditDraft({ store, state, item, route, setPane, decide }: PaneProps & { item: DraftItem }) {
   const { draft, project } = item;
   const view = state.views[project];
-  const person = view?.people.find(row => row.contactId === draft.contactId);
   const row = view?.wave.find(one => one.contactId === draft.contactId);
-  const text = draft.contactId ? undefined : readPost(draft.body);
-  const asset = state.desks[project]?.assets.find(one => one.id === draft.asset);
-  const replies = view?.messages.filter(one => one.actionId === draft.actionId) ?? [];
-  const busy = state.busy.endsWith(":" + draft.actionId);
-  const decide = (decision: DraftDecision, message: string) => void store.decide(project, decision, message).then(done => { if (done) after(); });
+  if (!view) return null;
+  const openNew = () => {
+    const made = inboxItems("approve", store.get().views[project] ?? view, []).find(one => one.kind === "draft" && one.draft.contactId === draft.contactId);
+    if (store.get().route === route && made) store.go(toItem(made, route.project));
+  };
   return (
-    <>
-      <div className="space-y-4">
-        <Facts rows={[person ? ["To", person.name + " · " + person.company] : ["Post on", draft.channel], ["From", draft.from ?? "No account chosen"],
-          ...(draft.subject ? [["Subject", draft.subject] as const] : [])]} />
-        {draft.state === "held" || draft.reason.startsWith("Check whether") ? <Hold reason={draft.reason} /> : null}
-        {text ? <PostBody text={text} /> : <p className="whitespace-pre-wrap wrap-anywhere">{draft.body}</p>}
-        {asset ? <Video asset={asset} /> : null}
-        {replies.map(reply => <div key={reply.id} className="rounded-md bg-background p-3"><p className={quiet}>{reply.type} · {when(reply.at)}</p><p className="whitespace-pre-wrap wrap-anywhere">{reply.text || reply.next}</p></div>)}
-        <p className={quiet}>{state.list?.projects.find(one => one.id === project)?.name} · {draft.campaign || "No campaign"} · made {when(draft.createdAt)}</p>
-      </div>
-      {pane === "skip" ? (
-        <div className="-mx-4 mt-4 border-t border-border lg:-mx-8">
-          <Editor binding={approve} title="Skip this message" submit="Skip it" busy={busy} error={state.problem} onClose={() => setPane("")}
-            onSave={read => decide({ action: "skip", actionId: draft.actionId, reason: read("reason") }, "Skipped.")}>
-            <Field binding={approve} first wide label="Why" name="reason" placeholder="Wrong person" />
-          </Editor>
-        </div>
-      ) : null}
-      {pane === "edit" && view ? (
-        <div className="-mx-4 mt-4 border-t border-border lg:-mx-8">
-          <Editor binding={approve} title="Edit this email" submit="Save as a new draft" busy={busy} error={state.problem} onClose={() => setPane("")}
-            note="The old draft is skipped and a new one waits for approval. The pitch and ask come from the segment."
-            onSave={read => {
-              const [opener, source] = [read("opener"), read("source")];
-              void store.decide(project, {
-                action: "edit", actionId: draft.actionId, subject: read("subject"), ...(opener ? { opener } : {}), ...(source ? { source } : {}),
-              }, "A new draft is ready to read.").then(done => { if (done) setPane(""); });
-            }}>
-            <Field binding={approve} first wide label="Subject" name="subject" value={draft.subject ?? ""} />
-            {row?.pass === 2 ? null : <>
-              <Field binding={approve} label="Opening sentence" name="opener" value={row?.opener ?? ""} long={240} required={false} hint="One true sentence, up to 240 characters, no link" />
-              <Field binding={approve} wide label="Public page it comes from" name="source" type="url" required={false} list={knownPages(view, draft.contactId ?? "")} />
-            </>}
-          </Editor>
-        </div>
-      ) : null}
-      {pane === "report" ? <Report store={store} state={state} item={item} setPane={setPane} after={after} /> : null}
-    </>
+    <Editor binding={approve} title="Edit this email" submit="Save as a new draft" busy={saving(state, draft.actionId)} onClose={() => setPane("")}
+      note="The pitch and the ask come from the segment. You approve the new draft next."
+      onSave={read => {
+        const [opener, source] = [read("opener"), read("source")];
+        return decide({ action: "edit", actionId: draft.actionId, subject: read("subject"), ...(opener ? { opener } : {}), ...(source ? { source } : {}) },
+          "Ready to read again: " + item.title).then(done => {
+          if (done) openNew();
+          return done;
+        });
+      }}>
+      <Field binding={approve} first wide label="Subject" name="subject" value={draft.subject ?? ""} />
+      {row?.pass === 2 ? null : <>
+        <Field binding={approve} label="Opening sentence" name="opener" value={row?.opener ?? ""} long={240} required={false} hint="One true sentence, up to 240 characters, no link" />
+        <Field binding={approve} wide label="Public page it comes from" name="source" type="url" required={false} list={knownPages(view, draft.contactId ?? "")} />
+      </>}
+    </Editor>
   );
 }
 
-const answers = [["sent", "I sent it"], ["not-sent", "I did not send it"], ["not-sure", "Not sure"]] as const;
-
-function Report({ store, state, item, setPane, after }: Omit<PaneProps, "pane"> & { item: DraftItem | ReceiptItem }) {
-  const [answer, setAnswer] = useState<typeof answers[number][0] | "">("");
-  const busy = state.busy === "report:" + item.id;
-  const labels = { sent: "Link to it, or the receipt", "not-sent": "What stopped you", "not-sure": "What you saw" };
+function Choices({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
   return (
-    <div className="mt-4 space-y-3" role="group" aria-label="What happened" tabIndex={-1} ref={focusOnMount}>
-      <div className="flex flex-wrap gap-1.5">
-        {answers.map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={answer === id} className={button + (answer === id ? " bg-secondary" : "")} onClick={() => setAnswer(id)}
-            data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">{label}</button>
-        ))}
-        {answer ? null : <button type="button" className={button} onClick={() => setPane("")}>Cancel</button>}
-      </div>
-      {answer ? (
-        <div className="-mx-4 border-t border-border lg:-mx-8">
-          <Editor key={answer} binding={outcome} title={answers.find(([id]) => id === answer)?.[1] ?? ""} submit="Save" busy={busy} error={state.problem} onClose={() => setPane("")}
-            note={answer === "not-sure" ? "Do not send it again. This person stays on hold until you find out." : answer === "not-sent" ? "This message is closed. Prepare a new one if you still want to write." : undefined}
-            onSave={read => void store.decide(item.project, { action: "report", actionId: item.id, answer, evidence: read("evidence") }, "Saved.").then(done => { if (done) after(); })}>
-            <Field binding={outcome} first wide label={labels[answer]} name="evidence" />
-          </Editor>
-        </div>
-      ) : null}
+    <div role="group" aria-label={label} tabIndex={-1} ref={focusOnMount} className="flex w-full flex-wrap items-center gap-2 outline-none"
+      onKeyDown={event => { if (event.key === "Escape") onClose(); }}>
+      <p className="w-full font-medium">{label}</p>
+      {children}
+      <button type="button" className={button + " border-transparent"} onClick={onClose}>Cancel</button>
     </div>
   );
 }
 
-function Actions({ store, state, item, pane, after, held, opener }: Omit<PaneProps, "setPane"> & {
-  item: InboxItem; held: boolean; opener: (key: string) => { ref: (element: HTMLElement | null) => void; onClick: () => void };
-}) {
-  const named = !!state.list?.operator;
-  if (pane) return null;
-  const nameLink = named ? null : <a className={primary} href={toSetup()}>Add your name to decide</a>;
-  if (item.kind === "reply") {
-    return item.message.contactId ? <button type="button" className={primary} {...opener("step")}
-      data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Mark answered</button> : null;
-  }
-  if (item.kind === "comment") {
-    const { comment } = item;
-    const answer = (action: "approve" | "dismiss" | "stop") => void store.answerComment(item.project, comment, action).then(done => { if (done) after(); });
-    return nameLink ?? <>
-      {comment.draftFingerprint && comment.draftReply && !held ? <button type="button" className={primary} onClick={() => answer("approve")}
-        data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button> : null}
-      <button type="button" className={button} onClick={() => answer("dismiss")}>No reply needed</button>
-      <button type="button" className={danger} onClick={() => answer("stop")}
-        data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button>
-    </>;
-  }
-  if (item.kind === "receipt") {
-    return nameLink ?? <button type="button" className={primary} {...opener("report")}
-      data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">Say what happened</button>;
-  }
-  const { draft, project } = item;
-  if (draft.state === "sent") return null;
-  if (nameLink) return nameLink;
-  if (draft.state === "ready-to-click") {
-    const text = draft.contactId ? undefined : readPost(draft.body);
-    return <>
-      {draft.claimed ? null : held ? null : <button type="button" className={primary} onClick={() => void store.decide(project, { action: "start", actionId: draft.actionId }, "Checked. Send it by hand now, then say what happened.")}
-        data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="reserve">Start sending by hand</button>}
-      {draft.claimed ? <button type="button" className={primary} {...opener("report")}
-        data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">Say what happened</button> : null}
-      <CopyButton value={text?.post ?? draft.body} label="Copy text" />
-      {draft.subject ? <CopyButton value={draft.subject} label="Copy subject" /> : null}
-      {text?.firstReply ? <CopyButton value={text.firstReply} label="Copy first reply" /> : null}
-      {draft.claimed ? null : <button type="button" className={button} {...opener("skip")}>Skip</button>}
-    </>;
-  }
-  const ready = approvalReady(named, true, draft.state === "held" || held, true) && !state.busy;
-  return <>
-    <button type="button" className={primary} aria-disabled={!ready} onClick={() => {
-      if (ready) void store.decide(project, { action: "approve", actionId: draft.actionId, subject: draft.subject, body: draft.body }, "Approved.").then(done => { if (done) after(); });
-    }} data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">{state.busy === "approve:" + draft.actionId ? "Approving" : "Approve"}</button>
-    {draft.contactId && draft.actionId.startsWith("prospect-") && !held ? <button type="button" className={button} {...opener("edit")}
-      data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Edit</button> : null}
-    <button type="button" className={button} {...opener("skip")}
-      data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Skip</button>
-  </>;
+function NameForm({ store, state }: ScreenProps) {
+  return (
+    <form autoComplete="off" className="flex w-full flex-wrap items-end gap-2" onSubmit={event => {
+      event.preventDefault();
+      const name = new FormData(event.currentTarget).get("name");
+      const message = event.currentTarget.closest("article");
+      if (typeof name === "string") void store.name(name.trim()).then(done => { if (done) message?.focus(); });
+    }}>
+      <label className="w-56 max-w-full text-xs font-medium">Your name, kept with every decision
+        <Input name="name" required maxLength={60} placeholder="Maya Lopez" className={control}
+          data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady" />
+      </label>
+      <button type="submit" className={primary} aria-disabled={!!state.busy}
+        data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">{state.busy === "name" ? "Saving" : "Save name"}</button>
+    </form>
+  );
 }
 
-function Detail({ store, state, item, after, back }: ScreenProps & { item: InboxItem; after: () => void; back: string }) {
+const outcomes = [["sent", "I sent it", "Marked as sent: "], ["not-sent", "I did not send it", "Closed without sending: "], ["not-sure", "Not sure", "Check later: "]] as const;
+
+// spec/app/index.md, "A person reports what happened on the site"
+function Outcome({ item, unsure, typed, keep, act, decide, state }: PaneProps & { item: DraftItem | ReceiptItem; unsure: boolean }) {
+  const choicesRef = useRef<HTMLDivElement>(null);
+  return (
+    <form role="group" aria-label="What happened" autoComplete="off" tabIndex={-1} ref={focusOnMount} className="w-full space-y-3 outline-none"
+      onChange={event => { event.currentTarget.dataset.changed = ""; }}
+      onSubmit={event => {
+        event.preventDefault();
+        const chosen = event.nativeEvent.submitter?.getAttribute("value");
+        const [answer, , done] = outcomes.find(([id]) => id === chosen) ?? outcomes[0];
+        const value = new FormData(event.currentTarget).get("evidence");
+        const evidence = typeof value === "string" ? value.trim() : "";
+        if (state.busy) return;
+        delete event.currentTarget.dataset.changed;
+        keep(evidence);
+        const save = () => decide({ action: "report", actionId: item.id, answer, evidence: evidence || "Not sure" }, done + person(item));
+        if (answer === "not-sure") void save();
+        else act(save);
+      }}>
+      {unsure ? null : <p className="font-medium">Send it by hand now, then say what happened.</p>}
+      <label className="block max-w-md text-xs font-medium">Link, receipt or note
+        <Input name="evidence" required maxLength={320} defaultValue={typed} className={control} onKeyDown={event => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            choicesRef.current?.focus();
+          }}
+          data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome" />
+      </label>
+      <div role="group" aria-label="Choose what happened" tabIndex={-1} ref={choicesRef} className="flex w-fit flex-wrap gap-2 rounded-md outline-offset-4">
+        {outcomes.map(([answer, label]) => unsure && answer === "not-sure" ? null : (
+          <button key={answer} type="submit" value={answer} formNoValidate={answer === "not-sure"} aria-disabled={!!state.busy} className={answer === "sent" ? primary : button}
+            data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">{label}</button>
+        ))}
+      </div>
+    </form>
+  );
+}
+
+const reasons = ["Wrong person", "The copy needs work", "Wrong time", "A newer version replaces it"] as const;
+
+function Skip({ state, pane, setPane, act, decide, item, opener }: PaneProps & { item: DraftItem; opener: Opener }) {
+  if (pane !== "skip") {
+    return <button type="button" className={button} {...opener("skip")}
+      data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Skip</button>;
+  }
+  return (
+    <Choices label="Why skip it?" onClose={() => setPane("")}>
+      {reasons.map(reason => (
+        <button key={reason} type="button" className={button} aria-disabled={!!state.busy} onClick={single(() => act(() => decide({ action: "skip", actionId: item.id, reason }, "Skipped: " + person(item))))}
+          data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">{reason}</button>
+      ))}
+      <button type="button" className={button} onClick={() => setPane("other")}
+        data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Other</button>
+    </Choices>
+  );
+}
+
+function StopWriting({ store, next, save }: Pick<PaneProps, "store" | "next"> & { save: () => Promise<boolean> }) {
+  return (
+    <Ask binding={{ "data-story": 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"', "data-quint": "suppress" }} final yes="Stop writing"
+      title="Stop writing to this person? This cannot be undone here." onYes={async () => { if (await save()) store.go(next); }}
+      trigger={open => <button type="button" className={danger + " border-transparent"} onClick={open}
+        data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button>} />
+  );
+}
+
+// spec/app/index.md, "A next step takes a reply off the list"
+function ReplyActions({ store, state, item, next, pane, setPane, act, opener }: PaneProps & { item: ReplyItem; opener: Opener }) {
+  const answer = (choice: ReplyChoice) => act(() => store.answerReply(item, choice));
+  const days = laterDays(state.views[item.project]?.asOf ?? item.at);
+  if (!item.message.contactId) return <p className="text-muted-foreground">This sender is not on your list of people. Answer from the mailbox.</p>;
+  if (pane === "later") {
+    return (
+      <Choices label="When should it come back?" onClose={() => setPane("")}>
+        {days.map(([label, due]) => <button key={due} type="button" className={button} aria-disabled={!!state.busy} onClick={single(() => answer({ action: "later", due }))}
+          data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">{label}</button>)}
+        <button type="button" className={button} onClick={() => setPane("date")}
+          data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Pick a date</button>
+      </Choices>
+    );
+  }
+  if (pane === "date") {
+    return (
+      <form autoComplete="off" className="flex w-full flex-wrap items-end gap-2" onKeyDown={event => { if (event.key === "Escape") setPane(""); }}
+        onSubmit={event => {
+          event.preventDefault();
+          const due = new FormData(event.currentTarget).get("due");
+          if (typeof due === "string") answer({ action: "later", due });
+        }}>
+        <label className="text-xs font-medium">Bring it back on
+          <Input type="date" name="due" required min={days[0]?.[1]} ref={focusOnMount} className={control}
+            data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits" />
+        </label>
+        <button type="submit" className={primary} aria-disabled={!!state.busy}
+          data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Save</button>
+        <button type="button" className={button + " border-transparent"} onClick={() => setPane("")}>Cancel</button>
+      </form>
+    );
+  }
+  return (
+    <>
+      <button type="button" className={primary} aria-disabled={!!state.busy} onClick={single(() => answer({ action: "answered" }))}
+        data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Answered</button>
+      <button type="button" className={button} {...opener("later")}
+        data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Later</button>
+      <StopWriting store={store} next={next} save={() => store.answerReply(item, { action: "stop" })} />
+    </>
+  );
+}
+
+function CommentActions({ store, state, item, next, act, block }: PaneProps & { item: CommentItem; block?: Block }) {
+  const { comment, project } = item;
+  const answer = (action: "approve" | "dismiss" | "stop") => () => store.answerComment(project, comment, action);
+  return (
+    <>
+      {block ? <Reason {...block} /> : comment.draftFingerprint && comment.draftReply ? (
+        <button type="button" className={primary} aria-disabled={!!state.busy} onClick={single(() => act(answer("approve")))}
+          data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button>
+      ) : null}
+      <button type="button" className={button} aria-disabled={!!state.busy} onClick={single(() => act(answer("dismiss")))}
+        data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">No reply needed</button>
+      <StopWriting store={store} next={next} save={answer("stop")} />
+    </>
+  );
+}
+
+function Actions(props: PaneProps & { opener: Opener }) {
+  const { store, state, item, next, pane, act, decide, opener } = props;
+  if (saving(state, item.id)) return <p role="status" className="text-muted-foreground">Saving</p>;
+  if (item.kind === "draft" && item.draft.state === "sent") return null;
+  if (!state.list?.operator) {
+    return <><NameForm store={store} state={state} />{item.kind === "reply" && item.message.contactId ? <StopWriting store={store} next={next} save={() => store.answerReply(item, { action: "stop" })} /> : null}</>;
+  }
+  const block = blocked(props);
+  if (item.kind === "reply") return <ReplyActions {...props} item={item} />;
+  if (item.kind === "comment") return <CommentActions {...props} item={item} block={block} />;
+  if (item.kind === "receipt") return <Outcome {...props} item={item} unsure />;
+  const { draft } = item;
+  if (draft.claimed || draft.unsure) return <Outcome {...props} item={item} unsure={draft.unsure} />;
+  if (pane === "other" || pane === "edit") return null;
+  if (pane === "skip") return <Skip {...props} item={item} />;
+  const click = item.list === "click";
+  const ready = approvalReady(true, true, !!block, true) && !state.busy;
+  return (
+    <>
+      {block ? <Reason {...block} /> : click ? (
+        <button type="button" className={primary} aria-disabled={!ready} onClick={single(() => {
+          if (ready) void decide({ action: "start", actionId: draft.actionId }, "Ready to send: " + person(item));
+        })} data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="reserve">Start sending by hand</button>
+      ) : (
+        <button type="button" className={primary} aria-disabled={!ready} onClick={single(() => {
+          act(() => decide({ action: "approve", actionId: draft.actionId, subject: draft.subject, body: draft.body }, "Approved: " + person(item)));
+        })} data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Approve</button>
+      )}
+      {!block && !click && draft.contactId && draft.actionId.startsWith("prospect-") ? <button type="button" className={button} {...opener("edit")}
+        data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Edit</button> : null}
+      <Skip {...props} item={item} />
+    </>
+  );
+}
+
+function Unsure({ item }: { item: DraftItem | ReceiptItem }) {
+  return (
+    <p role="note" aria-label="May have been sent" className="flex items-start gap-2 rounded-lg bg-destructive-wash px-4 py-3 text-destructive">
+      <span className="mt-1.5 flex"><Dot tone="bad" /></span>
+      <span>This may have been sent. Do not send it again.{item.channel === "email" ? " All email in this project waits until you find out." : ""}</span>
+    </p>
+  );
+}
+
+const openMessage = (element: HTMLElement | null) => {
+  element?.scrollIntoView({ block: "start" });
+  element?.focus({ preventScroll: true });
+};
+
+function Message(props: MessageProps) {
+  const { store, state, item, route, next, typed, keep } = props;
   const [pane, setPane] = useState<Pane>("");
   const focus = useReturnFocus();
-  const { list } = state;
-  const held = !!list?.lockdown || !!list?.projects.find(row => row.id === item.project)?.paused;
-  const shared = { store, state, pane, setPane, after };
-  const opener = (key: string) => ({ ref: focus.opener(key), onClick: () => { focus.returnTo(key); setPane(key === "skip" || key === "edit" || key === "step" ? key : "report"); } });
+  const act = (save: () => Promise<boolean>) => {
+    if (state.busy) return;
+    void save();
+    store.go(next);
+  };
+  const decide = (decision: DraftDecision, done: string) => store.decide(item.project, decision, done, { title: person(item), href: toItem(item, route.project) });
+  const shared: PaneProps = { ...props, pane, setPane, act, decide };
+  const opener: Opener = key => ({ ref: focus.opener(key), onClick: () => { focus.returnTo(key); setPane(key); } });
+  const mayBeSent = item.kind === "receipt" || item.kind === "draft" && item.draft.unsure;
   return (
-    <article aria-label={item.title} tabIndex={-1} ref={focusOnMount} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
-      <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3 lg:px-8">
-        <a className={button + " lg:hidden"} href={back}>Back</a>
-        <div className="min-w-0"><h2 className="truncate font-semibold">{item.title}</h2><p className={quiet + " truncate"}>{item.channel} · <a className="underline" href={toProject(item.project)}>{list?.projects.find(row => row.id === item.project)?.name}</a></p></div>
-      </header>
-      <div className="min-h-0 flex-1 px-4 py-4 lg:overflow-y-auto lg:px-8">
-        <div className="max-w-3xl">
-          {item.kind === "reply" ? <ReplyPane {...shared} item={item} /> : item.kind === "comment" ? <CommentPane item={item} />
-            : item.kind === "draft" ? <DraftPane {...shared} item={item} />
-              : <><Hold reason={item.line} />{pane === "report" ? <Report {...shared} item={item} /> : null}</>}
+    <article aria-label={item.title} tabIndex={-1} ref={openMessage} className="flex min-h-0 min-w-0 flex-1 flex-col outline-none">
+      <div className="min-h-0 flex-1 px-4 pt-2 pb-10 lg:overflow-y-auto lg:px-8 lg:pt-8 xl:px-12">
+        <div className={column + " space-y-7"}>
+          <a className="mb-0 flex min-h-11 w-fit items-center font-medium text-primary lg:hidden" href={toInbox(route.project, route.tab)}>Back</a>
+          {mayBeSent ? <Unsure item={item} /> : null}
+          {item.kind === "reply" ? <ReplyBody store={store} state={state} item={item} /> : item.kind === "comment" ? <CommentBody item={item} />
+            : item.kind === "draft" ? <DraftBody store={store} state={state} item={item} />
+              : <>
+                <Heading title={item.title}><p className="text-muted-foreground">Look for it in the account, then say what happened.</p></Heading>
+                <Details label="Details"><Facts rows={[["Reference", item.id]]} /></Details>
+              </>}
+          {item.kind === "draft" && (pane === "edit" || pane === "other") ? (
+            <div className="overflow-hidden rounded-lg border border-border">
+              {pane === "edit" ? <EditDraft {...shared} item={item} /> : (
+                <Editor binding={approve} title="Why skip it?" submit="Skip" busy={!!state.busy} onClose={() => setPane("")}
+                  onSave={read => {
+                    const reason = read("reason");
+                    keep(reason);
+                    act(() => decide({ action: "skip", actionId: item.id, reason }, "Skipped: " + person(item)));
+                  }}>
+                  <Field binding={approve} first wide label="Reason" name="reason" value={typed} />
+                </Editor>
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
-      <div className="sticky bottom-0 flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 empty:hidden lg:px-8">
-        <Actions {...shared} item={item} held={held} opener={opener} />
-        {held && item.kind === "draft" && item.draft.state !== "sent" ? <span className="text-xs text-warn">{list?.lockdown ? "Everything is stopped." : "This project is paused."}</span> : null}
-        {item.kind === "draft" && item.draft.state === "to-approve" ? <span className={quiet + " ml-auto hidden lg:inline"}>j and k move · a approves · s skips</span> : null}
+      <div className="bottom-0 shrink-0 border-t border-border bg-card px-4 py-3 [@media(min-height:36rem)]:sticky has-[>div:empty]:hidden lg:px-8 lg:py-4 xl:px-12">
+        <div className={column + " flex flex-wrap items-center gap-2"}><Actions {...shared} opener={opener} /></div>
       </div>
     </article>
   );
 }
 
+function ItemRow({ state, item, route, current, named }: Pick<ScreenProps, "state"> & { item: InboxItem; route: InboxRoute; current: boolean; named: boolean }) {
+  const overdue = item.kind === "reply" && item.message.overdue;
+  const place = item.channel === "email" ? "" : channelName(item.channel);
+  const begun = item.kind === "draft" && item.list === "click" && item.draft.claimed ? "Started" : "";
+  const age = item.list === "reply" ? waited(item.at, state.views[item.project]?.asOf ?? item.at) : item.kind === "draft" && item.draft.sentAt ? shortDay(item.draft.sentAt) : "";
+  const row = projectRow(state, item.project);
+  const paused = !route.project && row?.paused && !item.tone && !state.list?.lockdown && (item.list === "approve" || item.list === "click");
+  const tone = paused ? "warn" : item.tone;
+  const line = paused ? "Paused" : item.line;
+  return (
+    <li>
+      <a href={toItem(item, route.project)} aria-current={current ? "true" : undefined} ref={current ? showOnMount : undefined}
+        className={"block space-y-0.5 rounded-lg px-3 py-2.5 -outline-offset-2 hover:bg-secondary " + (current ? "lg:bg-accent" : "")}>
+        <span className="flex items-baseline justify-between gap-3">
+          <span className="truncate font-medium">{item.title}</span>
+          <span className={"shrink-0 text-xs " + (overdue ? "font-medium text-destructive" : "text-muted-foreground")}>
+            {saving(state, item.id) ? "Saving" : overdue ? "Overdue" : [place, begun, age].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span className={"flex min-w-0 flex-1 items-center gap-1.5 " + (tone === "bad" ? "text-destructive" : tone ? "text-warn" : "")}>
+            {tone ? <Dot tone={tone} /> : null}<span className="truncate">{line}</span></span>
+          {named && row && !line.startsWith(row.name) ? <span className="max-w-1/3 shrink-0 truncate">{row.name}</span> : null}
+        </span>
+      </a>
+    </li>
+  );
+}
+
+// spec/app/index.md, "Each message sits in one list"
+function Holds({ state, projects }: Pick<ScreenProps, "state"> & { projects: readonly ProjectRow[] }) {
+  return projects.map(row => {
+    const view = state.views[row.id];
+    const hold = view && (projects.length === 1 || !row.paused) && sharedHold(row, view, !!state.list?.lockdown);
+    return hold ? (
+      <div key={row.id} className="px-3 text-xs">
+        <Reason href={hold.href} text={(projects.length === 1 ? "" : row.name + ": ") + hold.cause + (hold.approved ? " " + String(hold.approved) + " approved message" + (hold.approved === 1 ? " waits." : "s wait.") : "")} />
+      </div>
+    ) : null;
+  });
+}
+
+const works = ({ toCheck, toReply, toApprove, toClick }: ProjectRow) => needsPerson(toCheck, toReply, toApprove, toClick);
+
+function Nothing({ state, route }: Pick<ScreenProps, "state"> & { route: InboxRoute }) {
+  const projects = state.list?.projects ?? [];
+  const here = projects.find(row => row.id === route.project);
+  const sent = route.tab === "sent";
+  const link = sent && projects.some(row => (!route.project || row === here) && works(row)) ? ["See what waits", toInbox(route.project)]
+    : here && !sent && projects.length > 1 ? ["See all projects", toInbox()] : here ? ["Open " + here.name, toHome(here)] : ["Open Today", "#/"];
+  return <Empty title={sent ? "Nothing sent yet." : here && projects.length > 1 ? "Nothing waits in " + here.name + "." : "Nothing waits for you."}><a className={button + " mt-3"} href={link[1]}>{link[0]}</a></Empty>;
+}
+
+function Gone({ state, route, next }: Pick<ScreenProps, "state"> & { route: InboxRoute; next: string }) {
+  const sent = projectsOf(state, route).flatMap(row => {
+    const view = state.views[row.id];
+    return view ? inboxItems("sent", view, []) : [];
+  });
+  const found = route.item && route.tab !== "sent" ? openItem(sent, route) : undefined;
+  return (
+    <Empty title="This message is no longer waiting.">
+      {found ? <p>It was sent. <a className={textLink + " text-foreground"} href={toItem(found, route.project)}>Read it</a></p> : null}
+      <a className={button + " mt-3"} href={next || toInbox(route.project)}>{next ? "Next message" : "Open the inbox"}</a>
+    </Empty>
+  );
+}
+
 export function Inbox({ store, state, route }: ScreenProps & { route: InboxRoute }) {
   const { list, views, desks, loading } = state;
-  const projects = (list?.projects ?? []).filter(row => !row.error && (!route.project || row.id === route.project));
-  const lists = new Map(inboxTabs.map(([id]) => [id, projects.flatMap(row => {
+  const [shown, setShown] = useState<{ readonly route: InboxRoute; readonly item: InboxItem }>();
+  const [typed, setTyped] = useState<Readonly<Partial<Record<string, string>>>>({});
+  const sent = route.tab === "sent";
+  const chosen = projectsOf(state, route);
+  const projects = chosen.filter(row => !row.error);
+  const found = projects.flatMap(row => {
     const view = views[row.id];
-    return view ? inboxItems(id, view, desks[row.id]?.metaCua?.triageItems ?? []) : [];
-  })]));
-  const items = lists.get(route.tab) ?? [];
-  const index = Math.max(0, items.findIndex(row => row.id === route.item));
-  const selected = items.at(index);
-  const show = (position: number) => {
-    const item = items[position];
-    if (item) store.go(toInbox(route.project, route.tab, item.id));
-  };
-  const after = () => {
-    const rest = items.filter(item => item !== selected);
-    store.go(toInbox(route.project, route.tab, rest[nextItem(index, rest.length)]?.id));
-  };
+    return view ? inboxItems(sent ? "sent" : "todo", view, desks[row.id]?.metaCua?.triageItems ?? []) : [];
+  });
+  const items = sent ? found.toSorted((a, b) => b.at - a.at) : sortGroups(found);
+  const read = projects.every(row => views[row.id]);
+  const first = route.item || !loading || projects.every(row => views[row.id] && desks[row.id]) ? openItem(items, route) : undefined;
+  if (first && shown?.route !== route) setShown({ route, item: first });
+  const selected = route.item || shown?.route !== route ? first : items.find(({ id, project }) => id === shown.item.id && project === shown.item.project);
+  const index = selected ? items.indexOf(selected) : -1;
+  const following = selected && nextAfter(items, selected);
+  const next = following ? toItem(following, route.project) : toInbox(route.project);
   const keys = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.nativeEvent.isComposing) return;
-    if (event.target instanceof HTMLElement && event.target.matches("input, textarea, select")) return;
-    if (event.key === "j") show(Math.min(index + 1, items.length - 1));
-    else if (event.key === "k") show(Math.max(index - 1, 0));
-    else if (event.key === "a" || event.key === "s") {
-      const label = event.key === "a" ? "Approve" : "Skip";
-      event.currentTarget.querySelectorAll("button").forEach(node => { if (node.textContent === label) node.click(); });
-    } else return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing || event.key !== "j" && event.key !== "k") return;
+    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, dialog, video")) return;
+    const item = items[event.key === "j" ? index + 1 : index - 1];
+    if (item) store.go(toItem(item, route.project));
     event.preventDefault();
   };
-  const back = toInbox(route.project, route.tab);
+  const several = new Set(items.map(item => item.project)).size > 1;
+  const rows = (group: readonly InboxItem[]) => (
+    <ul className="space-y-0.5">
+      {group.map(item => <ItemRow key={item.project + item.id} state={state} item={item} route={route} current={item === selected} named={several} />)}
+    </ul>
+  );
+  if (list && route.project && !chosen.length) return <Empty title="This project is not here"><a className={button + " mt-3"} href={toInbox()}>Open the inbox</a></Empty>;
+  const place = "min-h-0 min-w-0 flex-1 lg:flex ";
   return (
-    <section aria-label="Inbox" className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row" onKeyDown={keys}>
-      <div className={"min-h-0 shrink-0 flex-col border-b border-border lg:flex lg:w-96 lg:border-r lg:border-b-0 " + (route.item && selected ? "hidden" : "flex")}>
-        <div className="flex items-center justify-between gap-2 px-4 pt-3">
-          <h1 className="text-lg font-semibold">Inbox</h1>
-          <label className="text-xs"><span className="sr-only">Project</span>
-            <select value={route.project} className="min-h-9 max-w-44 rounded-md border border-input bg-card px-2 text-sm" onChange={event => store.go(toInbox(event.target.value, route.tab))}
-              data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">
-              <option value="">All projects</option>
-              {list?.projects.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
-            </select>
-          </label>
+    <section aria-label="Inbox" className="flex min-h-full min-w-0 flex-1 flex-col lg:min-h-0 lg:flex-row" onKeyDown={keys}>
+      <div className={"min-h-0 shrink-0 flex-col lg:flex lg:w-80 lg:border-r lg:border-border xl:w-96 " + (route.item ? "hidden" : "flex")}>
+        <div className="space-y-3 px-4 pt-5 pb-5 lg:px-5 lg:pt-8">
+          <div className="flex min-h-9 items-center justify-between gap-3">
+            <h1 tabIndex={-1} ref={focusTitle} className="text-xl font-semibold outline-none">Inbox</h1>
+            {list && list.projects.length > 1 ? (
+              <select aria-label="Project" value={route.project} className="min-h-9 max-w-44 min-w-0 rounded-md border border-input bg-card px-2 text-sm pointer-coarse:min-h-11"
+                onChange={event => store.go(toInbox(event.target.value, sent ? "sent" : "todo"))}
+                data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">
+                <option value="">All projects</option>
+                {list.projects.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+              </select>
+            ) : null}
+          </div>
+          <nav aria-label="Inbox pages" className="flex gap-5">
+            {([["todo", "To do"], ["sent", "Sent"]] as const).map(([tab, label]) => (
+              <a key={tab} href={toInbox(route.project, tab)} aria-current={sent === (tab === "sent") ? "page" : undefined}
+                className="inline-flex min-h-9 items-center border-b-2 border-transparent font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:text-foreground pointer-coarse:min-h-11"
+                data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">{label}</a>
+            ))}
+          </nav>
         </div>
-        <nav aria-label="Inbox lists" className="flex shrink-0 gap-1 overflow-x-auto border-b border-border px-2">
-          {inboxTabs.map(([id, label]) => (
-            <a key={id} href={toInbox(route.project, id)} aria-current={id === route.tab ? "page" : undefined}
-              className={"inline-flex min-h-10 shrink-0 items-center gap-1 border-b-2 px-2 text-xs " + (id === route.tab ? "border-foreground font-medium" : "border-transparent text-muted-foreground hover:text-foreground")}
-              data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">
-              {label}{lists.get(id)?.length ? <span className="tabular-nums">{lists.get(id)?.length}</span> : null}</a>
+        <div className="min-h-0 flex-1 space-y-5 px-1 pb-6 lg:overflow-y-auto lg:px-2">
+          {chosen.filter(row => row.error).map(row => <p key={row.id} className="flex items-center gap-2 px-3 text-xs text-destructive"><Dot tone="bad" />{row.name} could not be read.</p>)}
+          {sent ? null : <Holds state={state} projects={projects} />}
+          {sent ? rows(items) : inboxGroups(items).map(({ list: group, label, items: held }) => (
+            <section key={group} aria-label={label}>
+              <h2 className="px-3 pb-1 text-xs font-medium text-muted-foreground">{label}</h2>
+              {rows(held)}
+            </section>
           ))}
-        </nav>
-        <ul className="min-h-0 flex-1 divide-y divide-border lg:overflow-y-auto">
-          {items.map((item, position) => (
-            <li key={item.project + item.id}>
-              <a href={toInbox(route.project, route.tab, item.id)} aria-current={position === index ? "true" : undefined}
-                className={"block px-4 py-2.5 hover:bg-secondary " + (position === index ? "lg:bg-secondary" : "")}>
-                <span className="flex items-center gap-2"><Dot tone={item.kind === "receipt" || item.line.startsWith("Check whether") ? "bad" : item.kind === "draft" && item.draft.state === "held" ? "warn" : item.kind === "draft" && item.draft.state === "sent" ? "quiet" : "ok"} />
-                  <span className="truncate font-medium">{item.title}</span><span className={quiet + " ml-auto shrink-0"}>{item.channel}</span></span>
-                <span className={quiet + " mt-0.5 block truncate pl-4"}>{item.line}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
+        </div>
       </div>
       {selected ? (
-        <div className={"min-h-0 min-w-0 flex-1 lg:flex " + (route.item ? "flex" : "hidden")}>
-          <Detail key={selected.project + selected.id} store={store} state={state} item={selected} after={after} back={back} />
+        <div className={place + (route.item ? "flex" : "hidden")}>
+          <Message key={selected.project + selected.id} store={store} state={state} item={selected} route={route} next={next}
+            typed={typed[selected.id] ?? ""} keep={text => setTyped({ ...typed, [selected.id]: text })} />
         </div>
-      ) : loading && !projects.every(row => views[row.id]) ? <p role="status" className="flex-1 px-4 py-10 text-center text-muted-foreground">Reading messages</p>
-        : <div className="flex-1"><Empty title={{ reply: "No replies wait", approve: "Nothing to approve", click: "Nothing to send by hand", sent: "Nothing is confirmed as sent yet" }[route.tab]} /></div>}
+      ) : loading ? <p role="status" className="flex-1 px-4 py-10 text-center text-muted-foreground lg:pt-26">Reading messages</p>
+        : !read ? <div className="flex-1"><Empty title="The messages could not be read."><button type="button" className={button + " mt-3"} onClick={() => void store.refresh()}>Refresh</button></Empty></div>
+          : items.length || route.item ? <div className={place + (route.item ? "flex" : "hidden")}><div className="flex-1 lg:pt-16"><Gone state={state} route={route} next={items[0] ? toItem(items[0], route.project) : ""} /></div></div>
+            : <div className="flex-1 lg:pt-16"><Nothing state={state} route={route} /></div>}
     </section>
   );
 }

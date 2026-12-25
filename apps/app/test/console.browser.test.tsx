@@ -7,7 +7,7 @@ import { Console } from "../src/console/Console.tsx";
 import { openStore } from "../src/console/store.ts";
 import "../src/main.css";
 import { consoleFetch } from "./support/console-fetch.ts";
-import { projects } from "./support/console-fixture.ts";
+import { now, projects } from "./support/console-fixture.ts";
 
 let server: ReturnType<typeof consoleFetch>;
 let opened: { root: Root; container: HTMLElement; stop: AbortController } | undefined;
@@ -29,6 +29,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   location.hash = "";
   document.documentElement.classList.remove("dark", "light");
+  document.documentElement.style.fontSize = "";
 });
 
 function open(hash = "#/") {
@@ -44,9 +45,22 @@ function open(hash = "#/") {
 const button = (name: string) => page.getByRole("button", { name, exact: true });
 const link = (name: string) => page.getByRole("link", { name, exact: true });
 const row = (name: string) => page.getByRole("article", { name, exact: true });
+const box = (name: string) => page.getByRole("textbox", { name, exact: true });
+const group = (name: string) => page.getByRole("region", { name, exact: true });
+const inDialog = (title: string, name: string) => page.getByRole("dialog", { name: title, exact: false }).getByRole("button", { name, exact: true });
+const show = (name: string) => row(name).getByRole("button", { expanded: false }).click();
+const seen = (name: string) => expect.element(page.getByText(name, { exact: true }).first()).toBeVisible();
 const sent = (path: string) => server.calls.filter(call => call.path === path).map(call => call.body);
-const drafts = "/api/pipeline/field-notes/drafts";
-const project = "/api/pipeline/field-notes";
+const project = "/api/pipeline/field-notes", drafts = project + "/drafts", replies = project + "/reply", holds = "/api/pipeline/hold";
+const inboxStory = 'spec/app/index.md, "Story: Approve messages and answer replies"', releaseStory = 'spec/engine/index.md, "Story: Review an action before release"';
+const post = "Inspection notes that stay with the van.";
+const comeBack = () => { window.dispatchEvent(new Event("focus")); };
+const refuseOnce = (path: string, error: string) => {
+  server.answers.set(path, () => {
+    server.answers.delete(path);
+    return Response.json({ error }, { status: 409 });
+  });
+};
 async function linked(name: string, story: string, quint: string) {
   const control = button(name);
   await expect.element(control).toHaveAttribute("data-story", story);
@@ -56,30 +70,56 @@ async function linked(name: string, story: string, quint: string) {
 it("shows what each project waits for, where to go next and nothing private", async () => {
   open();
   await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
-  await expect.element(page.getByText("Practice ledger")).toBeVisible();
+  await expect.element(page.getByText("Practice", { exact: true })).toBeVisible();
   const today = page.getByRole("region", { name: "Projects today" });
-  await expect.element(today.getByText("Read and approve the prepared emails. 2 waiting.")).toBeVisible();
-  await expect.element(today.getByText("Nothing waits for you")).toBeVisible();
+  await expect.element(today.getByRole("link", { name: "1 may have been sent" })).toHaveAttribute("data-quint", "needsPerson");
+  await expect.element(today.getByRole("link", { name: "2 to answer" })).toBeVisible();
+  await expect.element(today.getByRole("link", { name: "1 to send by hand" })).toBeVisible();
+  await expect.element(today.getByText("Add who you want to reach.")).toBeVisible();
+  await expect.element(today.getByText("Nothing waits for you.")).not.toBeInTheDocument();
   expect(today.element().textContent).not.toMatch(/Rowan|Sam|checklist before Friday/u);
-  await expect.element(today.getByRole("link", { name: "3 to approve" })).toHaveAttribute("data-quint", "needsPerson");
-  await today.getByRole("link", { name: "3 to approve" }).click();
+  await today.getByRole("link", { name: "4 to approve" }).click();
   await expect.element(row("Noor Ellis")).toBeVisible();
   expect(location.hash).toBe("#/inbox/field-notes/approve");
 });
 
-it("keeps the other projects usable when one cannot be read and says so in plain words", async () => {
+it("names a signed-out account until somebody signs in again", async () => {
   const [first, second] = projects().projects;
+  if (!first || !second) throw new Error("The fixture has no projects");
+  server.accounts["field-notes"] = [{ id: "fleet-x", channel: "x", sender: "fieldnotes", status: "ready", dailyCap: 4, warmupDay: 10, profile: "Field Notes",
+    login: "needs-login", owner: "maya", vaultItem: "fieldnotes X" }];
+  server.setList({ projects: [{ ...first, signedOut: [{ id: "fleet-x", channel: "x", sender: "fieldnotes" }] }, second] });
+  open();
+  const lost = page.getByRole("region", { name: "Projects today" }).getByRole("link", { name: "fieldnotes on X is signed out" });
+  await expect.element(lost).toHaveAttribute("data-quint", "needsPerson");
+  await lost.click();
+  await expect.element(row("X fieldnotes").getByText("fieldnotes X")).toBeVisible();
+  await button("I signed in").click();
+  await expect.element(row("X fieldnotes").getByText("Signed in")).toBeVisible();
+  expect(sent(project + "/accounts")).toEqual([{ id: "fleet-x", channel: "x", sender: "fieldnotes", profile: "Field Notes", owner: "maya", vaultItem: "fieldnotes X", login: "ready" }]);
+  await link("Today").click();
+  await expect.element(page.getByRole("region", { name: "Projects today" })).toBeVisible();
+  await expect.element(lost).not.toBeInTheDocument();
+});
+
+it("keeps the other projects usable when one cannot be read, and says when the screen is old", async () => {
+  const [first, second] = projects().projects;
+  if (!first || !second) throw new Error("The fixture has no projects");
   server.setList({ projects: [first, { ...second, error: "This project could not be read." }] });
   open();
-  await expect.element(page.getByRole("alert").getByText("This project could not be read.", { exact: false })).toBeVisible();
-  await expect.element(page.getByRole("link", { name: "3 to approve" })).toBeVisible();
+  await expect.element(page.getByRole("alert").getByText("This project could not be read.")).toBeVisible();
+  await expect.element(link("4 to approve")).toBeVisible();
+  await expect.element(button("Refresh")).not.toBeInTheDocument();
   server.answers.set("/api/pipeline", () => { throw new TypeError("offline"); });
-  await button("Refresh").first().click();
-  await expect.element(page.getByText("The console stopped. Start it again with pnpm console, then refresh.")).toBeVisible();
-  await expect.element(page.getByRole("link", { name: "3 to approve" })).toBeVisible();
+  comeBack();
+  await expect.element(page.getByText("Not refreshed since", { exact: false })).toBeVisible();
+  await button("Refresh").click();
+  await expect.element(page.getByText("The console stopped. Start it again with pnpm console, then refresh.", { exact: false })).toBeVisible();
+  await expect.element(link("4 to approve")).toBeVisible();
   server.answers.clear();
-  await button("Try again").click();
+  await button("Refresh").click();
   await expect.element(page.getByText("The console stopped.", { exact: false })).not.toBeInTheDocument();
+  await expect.element(page.getByText("Not refreshed since", { exact: false })).not.toBeInTheDocument();
 });
 
 it("starts an empty ledger with one way to add a project", async () => {
@@ -87,27 +127,44 @@ it("starts an empty ledger with one way to add a project", async () => {
   open();
   await expect.element(page.getByText("No projects yet")).toBeVisible();
   await link("Add a project").click();
-  await expect.element(page.getByRole("heading", { name: "Setup" })).toBeVisible();
+  await expect.element(page.getByRole("form", { name: "Add a project" })).toBeVisible();
 });
 
 // spec/engine/index.md, "Story: Freeze and isolate products"
-it("pauses one project and stops everything with a reason, and keeps the holding choices open", async () => {
+it("pauses one project and stops everything after one question, and keeps the holding choices open", async () => {
   open("#/project/field-notes/segments");
   await linked("Pause project", 'spec/engine/index.md, "Story: Freeze and isolate products"', "operational");
   await button("Pause project").click();
-  await page.getByLabelText("Pause this project? Say why.").fill("Offer changed");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("This project is paused.", { exact: false })).toBeVisible();
-  expect(sent("/api/pipeline/hold")).toEqual([{ op: "pause", reason: "Offer changed", project: "field-notes" }]);
+  await inDialog("Pause Field Notes?", "Cancel").click();
+  expect(sent(holds)).toEqual([]);
+  await button("Pause project").click();
+  await inDialog("Pause Field Notes?", "Pause project").click();
+  await seen("Field Notes is paused.");
+  expect(sent(holds)).toEqual([{ op: "pause", project: "field-notes" }]);
   const fleet = row("Fleet teams");
+  await show("Fleet teams");
   await expect.element(fleet.getByRole("button", { name: "Turn off" })).toBeVisible();
   await expect.element(fleet.getByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-  await link("Companies 2").click();
+  await link("Companies").click();
+  await show("Northfield Transit");
   await expect.element(row("Northfield Transit").getByRole("button", { name: "Set aside" })).toBeVisible();
   await button("Stop everything").click();
-  await page.getByLabelText("Stop every project now? Say why.").fill("Check a complaint");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Everything is stopped by maya", { exact: false })).toBeVisible();
+  await inDialog("Stop every project now?", "Stop everything").click();
+  await expect.element(group("Safety").getByText("Everything is stopped by maya", { exact: false })).toBeVisible();
+  await button("Lift the stop").click();
+  await inDialog("Lift the stop on every project?", "Lift the stop").click();
+  await expect.element(group("Safety")).not.toBeInTheDocument();
+  expect(sent(holds).slice(1)).toEqual([{ op: "lockdown" }, { op: "unlock" }]);
+});
+
+it("notices a stop that somebody made in another window", async () => {
+  open("#/inbox/field-notes/approve");
+  await expect.element(button("Approve")).toBeVisible();
+  server.setList({ lockdown: { reviewer: "ines", at: now } });
+  comeBack();
+  await expect.element(group("Safety").getByText("Everything is stopped by ines", { exact: false })).toBeVisible();
+  await expect.element(row("Noor Ellis").getByText("Everything is stopped.")).toBeVisible();
+  await expect.element(button("Approve")).not.toBeInTheDocument();
 });
 
 // spec/app/index.md, "Story: Work one project from research to results"
@@ -115,14 +172,15 @@ it("pauses one project and stops everything with a reason, and keeps the holding
 it("approves, focuses, edits and turns off a segment", async () => {
   open("#/project/field-notes/segments");
   const yards = row("Rental yards");
+  await expect.element(yards.getByText("Waits for your approval")).toBeVisible();
   await yards.getByRole("button", { name: "Approve" }).click();
-  await expect.element(yards.getByText("Approved", { exact: true })).toBeVisible();
+  await expect.element(yards.getByText("In use", { exact: true })).toBeVisible();
   await yards.getByRole("button", { name: "Focus on this" }).click();
   await expect.element(yards.getByText("In focus. Other segments wait")).toBeVisible();
   await yards.getByRole("button", { name: "Edit" }).click();
-  await expect.element(page.getByLabelText("Name", { exact: true })).toHaveFocus();
-  await page.getByLabelText("Follow-up pitch").fill("One yard saved an hour a day.");
-  await page.getByLabelText("Follow-up ask").fill("Worth a look?");
+  await expect.element(box("Name")).toHaveFocus();
+  await box("Follow-up pitch").fill("One yard saved an hour a day.");
+  await box("Follow-up ask").fill("Worth a look?");
   await button("Save segment").click();
   await expect.element(yards.getByRole("button", { name: "Edit" })).toHaveFocus();
   await yards.getByRole("button", { name: "Turn off" }).click();
@@ -131,75 +189,152 @@ it("approves, focuses, edits and turns off a segment", async () => {
   expect(sent(project)[2]?.followup).toEqual({ pitch: "One yard saved an hour a day.", ask: "Worth a look?" });
 });
 
-it("adds several companies, sets one aside and says exactly why another is held", async () => {
+it("adds several companies, keeps the list when a save is refused, sets one aside and says why another is held", async () => {
   open("#/project/field-notes/companies");
-  await expect.element(row("Lakeside Freight").getByText("Wait 14 days between contacts at one company. Next try 15 Mar", { exact: false })).toBeVisible();
+  await expect.element(row("Lakeside Freight").getByText("Wait 14 days between contacts at one company. Next try 15 Mar")).toBeVisible();
+  await expect.element(row("Quarry Lines").getByText("Existing relationship")).toBeVisible();
   await button("Add several").click();
-  await page.getByLabelText("One company per line").fill("Hill Works | hillworks.example | 70 | 60 | https://hillworks.example/jobs\nWest Bay | WestBay.example | 40 | 30 | Trade show");
+  const lines = "Hill Works | hillworks.example | 70 | 60 | https://hillworks.example/jobs\nWest Bay | WestBay.example | 40 | 30 | Trade show";
+  await box("One company per line").fill(lines);
+  refuseOnce(project, "Hill Works is already on the list.");
   await button("Add companies").click();
-  await expect.element(page.getByText("2 companies added.")).toBeVisible();
-  expect(sent(project)[0]?.rows).toMatchObject([{ domain: "hillworks.example", value: 70, segment: "fleet" }, { domain: "westbay.example", evidence: "Trade show" }]);
+  await expect.element(page.getByRole("alert").getByText("Hill Works is already on the list.", { exact: false })).toBeVisible();
+  await expect.element(box("One company per line")).toHaveValue(lines);
+  await button("Add companies").click();
+  await seen("2 companies added.");
+  expect(sent(project)[1]?.rows).toMatchObject([{ domain: "hillworks.example", value: 70, segment: "fleet" }, { domain: "westbay.example", evidence: "Trade show" }]);
+  await show("Northfield Transit");
   await row("Northfield Transit").getByRole("button", { name: "Set aside" }).click();
-  await expect.element(page.getByText("Northfield Transit is set aside. Nobody there will be contacted.")).toBeVisible();
+  await seen("Northfield Transit is set aside. Nobody there will be contacted.");
+  await expect.element(row("Northfield Transit").getByText("Do not contact")).toBeVisible();
 });
 
 it("clears a buyer and writes an opening sentence from a page already on file", async () => {
   open("#/project/field-notes/people");
-  await expect.element(row("Kit Marsh").getByText("No verified address")).toBeVisible();
-  await expect.element(row("Ash Vale").getByRole("button")).not.toBeInTheDocument();
+  await expect.element(row("Kit Marsh").getByText("Waits for approval")).toBeVisible();
+  await show("Ash Vale");
+  await expect.element(row("Ash Vale").getByText("They asked to stop or are on the stop list.")).toBeVisible();
+  expect(row("Ash Vale").getByRole("button").elements()).toHaveLength(1);
+  await show("Noor Ellis");
   await row("Noor Ellis").getByRole("button", { name: "Set role" }).click();
   await page.getByRole("combobox", { name: "Role in the decision" }).selectOptions("approver");
-  await page.getByLabelText("Evidence").fill("Team page, https://lakeside.example/team");
+  await box("Evidence").fill("Team page, https://lakeside.example/team");
   await button("Save role").click();
+  await seen("Noor Ellis's role is saved.");
+  await show("Rowan Day");
   await row("Rowan Day").getByRole("button", { name: "Opening sentence" }).click();
   await expect.element(page.getByLabelText("Public page it comes from")).toHaveValue("https://northfield.example/team");
-  await page.getByRole("textbox", { name: "Opening sentence" }).fill("Your team posted two depot roles this week.");
+  await box("Opening sentence").fill("Your team posted two depot roles this week.");
   await button("Save sentence").click();
-  await expect.element(page.getByText("Opening sentence saved.")).toBeVisible();
+  await seen("Opening sentence saved.");
   expect(sent(project)).toMatchObject([{ op: "buyer", contactId: "noor", authority: "approver" }, { op: "opener", contactId: "rowan", source: "https://northfield.example/team" }]);
+});
+
+it("asks before it throws typed words away, and throws nothing away without a yes", async () => {
+  open("#/project/field-notes/people");
+  await show("Rowan Day");
+  await row("Rowan Day").getByRole("button", { name: "Next step" }).click();
+  await box("Next step").fill("Call the depot");
+  await link("Companies").click();
+  await inDialog("Discard your changes?", "Keep editing").click();
+  await expect.element(box("Next step")).toHaveValue("Call the depot");
+  expect(location.hash).toBe("#/project/field-notes/people");
+  await button("Cancel").click();
+  await expect.element(button("Keep editing")).toHaveFocus();
+  await button("Keep editing").click();
+  await expect.element(box("Next step")).toHaveValue("Call the depot");
+  await link("Companies").click();
+  await inDialog("Discard your changes?", "Discard").click();
+  await expect.element(row("Northfield Transit")).toBeVisible();
+  expect(sent(project)).toEqual([]);
 });
 
 // spec/app/index.md, "Story: Approve messages and answer replies"
 it("previews the exact emails, then prepares only those drafts", async () => {
   open("#/project/field-notes/email");
-  await expect.element(page.getByText("2 people still to get a first email.", { exact: false })).toBeVisible();
-  await linked("Preview 1 email", 'spec/app/index.md, "Story: Approve messages and answer replies"', "approvalReady");
+  await seen("2 people still to get a first email.");
+  await linked("Preview 1 email", inboxStory, "approvalReady");
   await button("Preview 1 email").click();
   const exact = row("Email to Rowan Day");
   await expect.element(exact.getByText("rowan@northfield.example", { exact: false })).toBeVisible();
   await expect.element(exact.getByText("Reply STOP to opt out.", { exact: false })).toBeVisible();
   expect(sent(drafts)).toEqual([]);
   await button("Prepare 1 draft").click();
-  await expect.element(page.getByText("Drafts are in the inbox, ready to approve.")).toBeVisible();
+  await seen("Drafts are in the inbox, ready to approve.");
   expect(sent(drafts)).toEqual([{ action: "create", contactIds: ["rowan"], preview: "c".repeat(64) }]);
   await expect.element(page.getByText("Nobody is ready for an email")).toBeVisible();
 });
 
-it("clears several messages by keyboard and leaves the held post in place", async () => {
+it("puts a message that may have been sent first and never offers it as safe to send", async () => {
+  open("#/inbox");
+  const lost = row("Message from desk@fieldnotes.example");
+  await expect.element(lost).toHaveFocus();
+  await expect.element(lost.getByRole("note", { name: "May have been sent" }).getByText("Do not send it again.", { exact: false })).toBeVisible();
+  expect(group("Inbox").getByRole("region").elements().map(node => node.getAttribute("aria-label"))).toEqual(["Check first", "Reply", "Approve", "Send by hand"]);
+  for (const name of ["Approve", "Start sending by hand", "Copy text", "Skip", "Not sure"]) await expect.element(button(name)).not.toBeInTheDocument();
+  await linked("I did not send it", inboxStory, "clickOutcome");
+  await button("I did not send it").click();
+  expect(sent(drafts)).toEqual([]);
+  await box("Link, receipt or note").fill("Not in the sent folder");
+  await button("I did not send it").click();
+  await expect.element(row("Sam Reed")).toHaveFocus();
+  await seen("Closed without sending: Message from desk@fieldnotes.example");
+  await expect.element(group("Check first")).not.toBeInTheDocument();
+  expect(sent(drafts)).toEqual([{ action: "report", actionId: "mail-lost", answer: "not-sent", evidence: "Not in the sent folder" }]);
+});
+
+it("clears several messages, decides once on a double click and leaves the held post in place", async () => {
   open("#/inbox/field-notes/approve");
   await expect.element(row("Noor Ellis")).toHaveFocus();
   await expect.element(row("Noor Ellis").getByText("Field Notes keeps inspection records", { exact: false })).toBeVisible();
-  await userEvent.keyboard("a");
-  await expect.element(row("Kit Marsh")).toHaveFocus();
-  await userEvent.keyboard("s");
-  const why = page.getByLabelText("Why");
-  await expect.element(why).toHaveFocus();
-  await why.fill("as a wrong person");
-  await userEvent.keyboard("{Enter}");
+  await linked("Approve", inboxStory, "approvalReady");
+  await button("Approve").dblClick({ delay: 60 });
+  await expect.element(row("Kit Marsh")).toBeVisible();
+  await seen("Approved: Noor Ellis");
+  await button("Skip").click();
+  await expect.element(page.getByRole("group", { name: "Why skip it?" })).toHaveFocus();
+  await button("Wrong person").click();
   await expect.element(row("Drew Lane")).toHaveFocus();
-  await expect.element(row("Drew Lane").getByText("No account chosen")).toBeVisible();
-  await userEvent.keyboard("a");
-  const held = row("fleet-pilot");
+  await seen("Skipped: Kit Marsh");
+  await expect.element(row("Drew Lane").getByText("No account is chosen yet.", { exact: false })).toBeVisible();
+  await button("Approve").click();
+  const held = row(post);
   await expect.element(held).toHaveFocus();
-  await expect.element(held.getByRole("note", { name: "Not part of the post" }).getByText("Needs Legal Review: yes, pricing line", { exact: false })).toBeVisible();
-  await userEvent.keyboard("a");
-  await expect.element(held.getByRole("button", { name: "Approve" })).toHaveAttribute("aria-disabled", "true");
+  await expect.element(held.getByText("Legal must check this first: pricing line.", { exact: false })).toBeVisible();
+  await expect.element(button("Approve")).not.toBeInTheDocument();
+  await held.getByText("Details", { exact: true }).click();
+  await expect.element(held.getByText("Needs Legal Review: yes, pricing line", { exact: false })).toBeVisible();
   expect(sent(drafts).map(body => [body.action, body.actionId])).toEqual([["approve", "prospect-noor"], ["skip", "prospect-kit"], ["approve", "prospect-drew-2"]]);
-  expect(sent(drafts)[0]).toMatchObject({ subject: "Field Notes for Lakeside Freight", body: server.views["field-notes"]?.drafts.find(item => item.actionId === "prospect-noor")?.body });
-  expect(sent(drafts)[1]?.reason).toBe("as a wrong person");
+  expect(sent(drafts)[0]).toMatchObject({ subject: "Field Notes for Lakeside Freight", body: expect.stringContaining("Hi Noor,") as string });
+  expect(sent(drafts)[1]?.reason).toBe("Wrong person");
 });
 
-it("moves with j and k and does not act while someone types", async () => {
+it("moves on at the click, and a slow save leaves typed words alone", async () => {
+  open("#/inbox/field-notes/approve");
+  const release = server.wait(drafts);
+  await button("Approve").click();
+  await expect.element(row("Kit Marsh")).toHaveFocus();
+  await expect.element(page.getByRole("link", { name: /^Noor Ellis/u }).getByText("Saving")).toBeVisible();
+  await button("Skip").click();
+  await button("Other").click();
+  await box("Reason").fill("Left the company in May");
+  release();
+  await seen("Approved: Noor Ellis");
+  await expect.element(box("Reason")).toHaveValue("Left the company in May");
+  refuseOnce(drafts, "This changed in another window.");
+  await button("Skip").click();
+  await expect.element(row("Drew Lane")).toHaveFocus();
+  await link("Kit Marsh: This changed in another window.").click();
+  await expect.element(row("Kit Marsh")).toBeVisible();
+  await button("Skip").click();
+  await button("Other").click();
+  await expect.element(box("Reason")).toHaveValue("Left the company in May");
+  await button("Skip").click();
+  await seen("Skipped: Kit Marsh");
+  expect(sent(drafts).map(body => body.action)).toEqual(["approve", "skip", "skip"]);
+});
+
+it("moves with j and k, does not act while someone types and opens the new draft after an edit", async () => {
   open("#/inbox/field-notes/approve");
   await expect.element(row("Noor Ellis")).toHaveFocus();
   await userEvent.keyboard("j");
@@ -207,82 +342,133 @@ it("moves with j and k and does not act while someone types", async () => {
   await userEvent.keyboard("k");
   await expect.element(row("Noor Ellis")).toHaveFocus();
   await button("Edit").click();
-  await page.getByRole("textbox", { name: "Opening sentence" }).fill("a kind sentence, just as it is");
+  await box("Opening sentence").click();
+  await userEvent.keyboard("just a kind sentence");
   await button("Save as a new draft").click();
-  await expect.element(page.getByText("A new draft is ready to read.")).toBeVisible();
-  expect(sent(drafts)).toMatchObject([{ action: "edit", actionId: "prospect-noor", opener: "a kind sentence, just as it is" }]);
+  await seen("Ready to read again: Noor Ellis");
+  await expect.element(row("Noor Ellis").getByText("just a kind sentence", { exact: false })).toBeVisible();
+  expect(location.hash).toBe("#/inbox/field-notes/approve/prospect-noor-again");
+  expect(sent(drafts)).toMatchObject([{ action: "edit", actionId: "prospect-noor", opener: "just a kind sentence" }]);
 });
 
-it("reads a reply, marks it answered with a next step and shows the comment that waits", async () => {
+it("never puts another message in the place of one that is gone", async () => {
+  open("#/inbox/field-notes/approve");
+  await expect.element(row("Noor Ellis")).toHaveFocus();
+  const all = server.views["field-notes"]?.drafts ?? [];
+  server.setView("field-notes", { drafts: all.filter(item => item.actionId !== "prospect-noor") });
+  comeBack();
+  await expect.element(page.getByText("This message is no longer waiting.")).toBeVisible();
+  await expect.element(page.getByRole("article")).not.toBeInTheDocument();
+  await expect.element(button("Approve")).not.toBeInTheDocument();
+  location.hash = "#/inbox/field-notes/approve/prospect-kit";
+  await expect.element(row("Kit Marsh")).toBeVisible();
+  server.setView("field-notes", { drafts: all.map(item => item.actionId === "prospect-kit" ? { ...item, state: "sent" as const } : item) });
+  comeBack();
+  await expect.element(page.getByText("It was sent.", { exact: false })).toBeVisible();
+  await link("Read it").click();
+  await expect.element(row("Kit Marsh")).toBeVisible();
+  await expect.element(button("Approve")).not.toBeInTheDocument();
+  expect(sent(drafts)).toEqual([]);
+});
+
+it("puts a reply off until its day, brings it back and closes it when it is answered", async () => {
   open("#/inbox/field-notes/reply");
   const reply = row("Sam Reed");
   await expect.element(reply.getByText("Can you send the checklist before Friday?", { exact: false })).toBeVisible();
-  await expect.element(reply.getByText("desk@fieldnotes.example", { exact: true })).toBeVisible();
-  await linked("Mark answered", 'spec/app/index.md, "Story: Approve messages and answer replies"', "replyWaits");
-  await button("Mark answered").click();
-  await page.getByLabelText("Next step").fill("Send the checklist");
-  await userEvent.keyboard("{Enter}");
+  await seen("Answer sam@hillworks.example from desk@fieldnotes.example by email.");
+  await linked("Answered", inboxStory, "replyWaits");
+  await button("Later").click();
+  await expect.element(page.getByRole("group", { name: "When should it come back?" })).toHaveFocus();
+  await button("In 3 days").click();
   await expect.element(row("Public comment")).toHaveFocus();
-  expect(sent(project)).toMatchObject([{ op: "followup", contactId: "sam", owner: "maya", next: "Send the checklist", status: "open" }]);
+  await seen("Back on 13 Mar: Sam Reed");
+  await expect.element(page.getByRole("link", { name: /^Sam Reed/u })).not.toBeInTheDocument();
   await expect.element(row("Public comment").getByText("Yes. Notes sync when you are back online.")).toBeVisible();
+  await button("Approve reply").click();
+  await seen("Reply approved.");
+  server.setView("field-notes", { asOf: now + 3 * 86_400_000 });
+  comeBack();
+  await page.getByRole("link", { name: /^Sam Reed/u }).click();
+  await button("Answered").click();
+  await seen("Answered: Sam Reed");
+  await expect.element(group("Reply")).not.toBeInTheDocument();
+  const [message] = server.views["field-notes"]?.messages ?? [];
+  expect(sent(replies)).toEqual([{ action: "later", contactId: "sam", seenAt: message?.at, due: "2027-03-13" }, { action: "answered", contactId: "sam", seenAt: message?.at }]);
 });
 
-it("records each of the three outcomes of sending by hand", async () => {
-  open("#/inbox/field-notes/click");
-  await link("Drew Lane email Field Notes for West Bay").click();
-  for (const [answer, label, evidence] of [["I sent it", "Link to it, or the receipt", "https://mail.fieldnotes.example/sent/1"]] as const) {
-    await button("Say what happened").click();
-    await expect.element(page.getByRole("group", { name: "What happened" })).toHaveFocus();
-    await button("Not sure").click();
-    await expect.element(page.getByText("Do not send it again.", { exact: false })).toBeVisible();
-    await button("I did not send it").click();
-    await expect.element(page.getByText("This message is closed.", { exact: false })).toBeVisible();
-    await button(answer).click();
-    await page.getByLabelText(label).fill(evidence);
-    await button("Save").click();
-  }
-  await expect.poll(() => sent(drafts)).toEqual([{ action: "report", actionId: "mail-ready", answer: "sent", evidence: "https://mail.fieldnotes.example/sent/1" }]);
-  await link("Sent 2").click();
-  await expect.element(page.getByRole("list").getByRole("link", { name: /Drew Lane/u })).toBeVisible();
-});
-
-it("asks for a name before anyone can decide, and keeps typed text when a save fails", async () => {
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+it("asks once before a stop, takes it without a name, and takes a name inside the message", async () => {
   server.setList({ operator: null });
-  open("#/inbox/field-notes/approve");
-  await expect.element(row("Noor Ellis").getByRole("link", { name: "Add your name to decide" })).toBeVisible();
+  open("#/inbox/field-notes/reply");
+  await linked("They asked to stop", 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"', "suppress");
+  await button("They asked to stop").click();
+  await inDialog("Stop writing to this person?", "Cancel").click();
+  expect(sent(replies)).toEqual([]);
+  await button("They asked to stop").click();
+  await inDialog("Stop writing to this person?", "Stop writing").click();
+  await seen("Nobody will write to Sam Reed again.");
+  expect(sent(replies)).toEqual([{ action: "stop", contactId: "sam" }]);
+  await page.getByRole("link", { name: /^Noor Ellis/u }).click();
   await expect.element(button("Approve")).not.toBeInTheDocument();
-  await link("Add your name to decide").click();
-  await page.getByLabelText("Short name").fill("maya");
+  await box("Your name, kept with every decision").fill("maya");
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Reviewing as maya.")).toBeVisible();
-  location.hash = "#/project/field-notes/people";
-  await row("Rowan Day").getByRole("button", { name: "Next step" }).click();
-  const next = page.getByLabelText("Next step");
-  await next.fill("Call the depot");
-  server.answers.set(project, () => Response.json({ error: "Someone else changed this project. Refresh, then try again." }, { status: 409 }));
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("form", { name: "Next step with Rowan Day" }).getByRole("alert").getByText("Someone else changed this project.", { exact: false })).toBeVisible();
-  await expect.element(next).toHaveValue("Call the depot");
+  await seen("Reviewing as maya.");
+  await expect.element(row("Noor Ellis")).toHaveFocus();
+  await expect.element(button("Approve")).toBeVisible();
+});
+
+// spec/app/index.md, "A person reports what happened on the site"
+it("records each of the three outcomes of sending by hand", async () => {
+  open("#/inbox/field-notes/click/mail-ready");
+  await box("Link, receipt or note").fill("The page did not open");
+  await button("I did not send it").click();
+  await seen("Closed without sending: Drew Lane");
+  location.hash = "#/inbox/field-notes/approve/prospect-noor";
+  await button("Approve").click();
+  await seen("Approved: Noor Ellis");
+  location.hash = "#/inbox/field-notes/click/prospect-noor";
+  await linked("Start sending by hand", releaseStory, "reserve");
+  await expect.element(button("Copy text")).not.toBeInTheDocument();
+  await button("Start sending by hand").click();
+  await expect.element(page.getByRole("group", { name: "What happened" })).toHaveFocus();
+  await expect.element(button("Copy text")).toBeVisible();
+  await button("Not sure").click();
+  await expect.element(page.getByText("Do not send it again.", { exact: false })).toBeVisible();
+  await expect.element(group("Check first").getByRole("link", { name: /^Noor Ellis/u })).toBeVisible();
+  await expect.element(button("Copy text")).not.toBeInTheDocument();
+  await expect.element(button("Not sure")).not.toBeInTheDocument();
+  await box("Link, receipt or note").fill("https://mail.fieldnotes.example/sent/1");
+  await button("I sent it").click();
+  await seen("Marked as sent: Noor Ellis");
+  expect(sent(drafts).filter(body => body.action === "report")).toEqual([
+    { action: "report", actionId: "mail-ready", answer: "not-sent", evidence: "The page did not open" },
+    { action: "report", actionId: "prospect-noor", answer: "not-sure", evidence: "Not sure" },
+    { action: "report", actionId: "prospect-noor", answer: "sent", evidence: "https://mail.fieldnotes.example/sent/1" },
+  ]);
+  await link("Sent").click();
+  await expect.element(page.getByRole("list").getByRole("link", { name: /^Noor Ellis/u })).toBeVisible();
 });
 
 // spec/app/index.md, "Story: Set up projects, accounts and domains"
 it("adds a project and an account, and checks only the project's own domain on request", async () => {
-  open("#/setup/field-notes");
-  await expect.element(page.getByText("Signed in", { exact: false })).toBeVisible();
+  open("#/setup");
+  await expect.element(page.getByText("No service is connected.")).toBeVisible();
   await button("Add a project").click();
   for (const [label, value] of [["Name", "Tide Tables"], ["Website", "https://tidetables.example"], ["Offer", "Tide charts for small ports"], ["Who it is for", "Harbor masters"], ["Goal", "5 pilots by June"], ["Places", "Lisbon, Porto"]] as const) {
-    await page.getByRole("form", { name: "Add a project" }).getByLabelText(label, { exact: true }).fill(value);
+    await page.getByRole("form", { name: "Add a project" }).getByRole("textbox", { name: label, exact: true }).fill(value);
   }
-  await page.getByRole("form", { name: "Add a project" }).getByRole("button", { name: "Add project" }).click();
-  await expect.element(page.getByText("Tide Tables is added.")).toBeVisible();
+  await button("Add project").click();
+  await expect.element(page.getByRole("heading", { name: "Tide Tables" })).toBeVisible();
   expect(sent("/api/pipeline")).toEqual([{ name: "Tide Tables", url: "https://tidetables.example", offer: "Tide charts for small ports", audience: "Harbor masters", goal: "5 pilots by June", markets: ["Lisbon", "Porto"] }]);
   await button("Add an account").click();
-  await page.getByLabelText("Short ID").fill("fleet-linked");
   await page.getByRole("combobox", { name: "Channel" }).selectOptions("linkedin");
-  await page.getByLabelText("Address or handle").fill("fieldnotes-demo");
+  await box("Address or handle").fill("fieldnotes-demo");
   await button("Save account").click();
-  await expect.element(page.getByText("linkedin · fleet-linked")).toBeVisible();
-  const domains = page.getByRole("region", { name: "Domains" });
+  await expect.element(row("LinkedIn fieldnotes-demo").getByText("LinkedIn is signed out")).toBeVisible();
+  expect(sent("/api/pipeline/tide-tables/accounts")).toEqual([{ channel: "linkedin", sender: "fieldnotes-demo", profile: null, owner: "maya", vaultItem: null, login: "needs-login" }]);
+  location.hash = "#/setup/field-notes";
+  await expect.element(row("Email desk@fieldnotes.example").getByText("Signed in")).toBeVisible();
+  const domains = group("Domains");
   await expect.element(domains.getByText("A free mailbox. Its provider manages the records.")).toBeVisible();
   expect(domains.getByRole("button").elements()).toHaveLength(1);
   await domains.getByRole("button", { name: "Check now" }).click();
@@ -290,36 +476,43 @@ it("adds a project and an account, and checks only the project's own domain on r
   await expect.element(page.getByRole("complementary", { name: "Records for fieldnotes.example" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(domains.getByRole("button", { name: "Show records" })).toHaveFocus();
+  await page.getByText("Connect an agent").click();
   await expect.element(page.getByText("pnpm gtm mcp --project field-notes")).toBeVisible();
 });
 
 // spec/engine/index.md, "Story: Publish social posts"
-it("shows posts without internal lines, and results with what early users said", async () => {
+it("lists posts with their state, shows loose media, and says what early users did", async () => {
   open("#/project/field-notes/posts");
-  const post = row("x post");
-  await expect.element(post.getByText("Inspection notes that stay with the van.")).toBeVisible();
-  await expect.element(post.getByRole("note").getByText("Target: public", { exact: false })).toBeVisible();
-  await expect.element(row("Walkaround cut")).toBeVisible();
+  const waiting = group("Waiting").getByRole("link", { name: post, exact: false });
+  await expect.element(waiting.getByText("Held")).toBeVisible();
+  await expect.element(waiting).toHaveAttribute("data-quint", "publishable");
   await expect.element(row("Walkaround cut").getByText("The file is not on this computer.")).toBeVisible();
+  await expect.element(page.getByText("Still to check: quality")).toBeVisible();
   await expect.element(row("Van card").getByRole("img", { name: "Van card" })).toBeInTheDocument();
   await expect.element(row("Van card").getByText("The file is not on this computer.")).not.toBeInTheDocument();
+  await waiting.click();
+  await expect.element(row(post).getByRole("heading", { name: "Post on X" })).toBeVisible();
   location.hash = "#/project/field-notes/results";
-  await expect.element(page.getByRole("table", { name: "By segment" })).toBeVisible();
+  await expect.element(page.getByText("2 emailed, 1 replied, 0 meetings.")).toBeVisible();
   await expect.element(page.getByText("1 joined. 1 left within 60 seconds.")).toBeVisible();
 });
 
 const screens = ["#/", "#/project/field-notes/segments", "#/project/field-notes/companies", "#/project/field-notes/people", "#/project/field-notes/warm-up",
-  "#/project/field-notes/email", "#/project/field-notes/results", "#/project/field-notes/posts", "#/inbox/field-notes/approve/prospect-noor", "#/setup/field-notes"];
-it("fits a phone on every screen and keeps every target large enough", async () => {
-  await page.viewport(390, 844);
-  open();
-  await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
-  for (const hash of screens) {
-    location.hash = hash;
-    await expect.element(page.getByRole("main").getByRole("heading").first()).toBeVisible();
-    expect({ hash, width: document.documentElement.scrollWidth }).toEqual({ hash, width: 390 });
-    const small = page.getByRole("button").elements().filter(node => node.tagName === "BUTTON" && node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().height < 36);
-    expect(small.map(node => node.textContent)).toEqual([]);
+  "#/project/field-notes/email", "#/project/field-notes/results", "#/project/field-notes/posts", "#/inbox", "#/inbox/field-notes/approve/prospect-noor", "#/setup", "#/setup/field-notes"];
+it("fits a phone on every screen, also a small one with large text, and keeps every target large enough", async () => {
+  for (const [width, height, text] of [[390, 844, ""], [320, 640, "200%"]] as const) {
+    await page.viewport(width, height);
+    document.documentElement.style.fontSize = text;
+    open();
+    await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
+    for (const hash of screens) {
+      location.hash = hash;
+      await expect.element(page.getByRole("main").getByRole("heading").first()).toBeVisible();
+      const wide = [...document.querySelectorAll("header *, main *")].filter(node => !node.closest("[aria-label='Project steps'], .sr-only") && node.getBoundingClientRect().right > width + 1);
+      expect({ hash, width: document.documentElement.scrollWidth, wide: wide.map(node => node.outerHTML.slice(0, 80)) }).toEqual({ hash, width, wide: [] });
+      const small = page.getByRole("button").elements().filter(node => node.tagName === "BUTTON" && node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().height < 36);
+      expect(small.map(node => node.textContent)).toEqual([]);
+    }
   }
 });
 
@@ -330,6 +523,7 @@ it("goes from the phone list to one message and back", async () => {
   await expect.element(row("Noor Ellis")).not.toBeInTheDocument();
   await page.getByRole("link", { name: /^Noor Ellis/u }).click();
   await expect.element(row("Noor Ellis")).toBeVisible();
+  await expect.element(button("Approve")).toBeInViewport();
   await link("Back").click();
   await expect.element(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
 });

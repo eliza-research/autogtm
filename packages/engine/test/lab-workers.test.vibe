@@ -236,7 +236,7 @@ module t {
       expect(results.filter(row => row.command === "deliver").map(row => row.id)).toEqual(["first-avery-sent", "first-devin-sent", "second-sam-sent", "last-avery-sent"]);
       expect(step("held")).toEqual({ "wave.0.ready": false, "wave.0.reason": "Daily outreach cap reached" });
       expect(step("too-soon")).toEqual({ "emails.length": 0, "held.0.reason": "Wait 48 hours after the last company attempt" });
-      expect(step("stopped")).toMatchObject({ "held.0.reason": "Suppressed or restricted contact" });
+      expect(step("stopped")).toMatchObject({ "held.0.reason": "They asked to stop or may not be contacted" });
       expect(step("conversation")).toMatchObject({ "emails.length": 0, "held.length": 2 });
       expect(step("final")).toMatchObject({ "actions.length": 4, "totals.sent": 4 });
       expect(stdout).not.toMatch(/@|Avery Rowan|two-minute sample|[a-f0-9]{64}/iu);

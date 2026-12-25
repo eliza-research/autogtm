@@ -29,7 +29,7 @@ A segment is one group of people with one problem, one pitch and one ask. Nothin
 - Every write needs the `revision` you last read. If it is refused as out of date, read the view again and check what changed. Do not just resend.
 - Editing a segment sends it back to review and cancels its approval.
 - When any segment is focused, only focused ones are worked on. A disabled one stops everywhere.
-- Choose an `id` from `audiences`. If you see "Choose an existing audience ID", either use one of those or add an audience with `brief-review PRODUCT`: preview the changed `brief` with a `reason`, show it, then repeat with `preview` and `reviewer`. If you see "Revisit the segment against the current product brief", propose the segment again.
+- Choose an `id` from `audiences`. If you see "Choose an existing audience ID", either use one of those or add an audience with `brief-review PRODUCT`: preview the changed `brief` with a `reason`, show it, then repeat with `preview` and `reviewer`. If you see "The project brief changed. Save this segment again first", propose the segment again.
 - Use one to eight `roles`. Fields are single lines of up to 320 characters. Pitch and ask must read well joined by one space, without a link.
 
 ## Ask the operator

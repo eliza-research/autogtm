@@ -27,7 +27,7 @@ const person = S.Struct({
 const buyer = S.Struct({ contactId: S.String, domain: S.String, evidence: S.String, authority: S.Literals(authorities) });
 const wave = S.Struct({
   contactId: S.String, name: S.String, domain: S.String, segment: S.String, authority: S.String, score: S.Int,
-  reason: S.String, ready: S.Boolean, pass: S.Literals([1, 2]), opener: reason,
+  reason: S.String, ready: S.Boolean, owed: S.Boolean, pass: S.Literals([1, 2]), opener: reason,
 });
 const signal = S.Struct({
   domain: S.String, kind: S.Literals(signalKinds), source: S.String, observedOn: S.String, evidence: S.String, current: S.Boolean,
@@ -39,7 +39,10 @@ const draft = S.Struct({
   actionId: S.String, contactId: S.NullOr(S.String), channel: S.String, subject: reason, body: S.String,
   state: S.Literals(["to-approve", "ready-to-click", "sent", "held"]), reason: S.String, createdAt: S.Int,
 });
-const letter = S.Struct({ ...draft.fields, from: reason, campaign: S.String, asset: reason, claimed: S.Boolean });
+const letter = S.Struct({
+  ...draft.fields, to: reason, from: reason, accountId: S.String, campaign: S.String, asset: reason, approved: S.Boolean, claimed: S.Boolean,
+  unsure: S.Boolean, sentAt: time, proof: reason,
+});
 const message = S.Struct({
   id: S.String, actionId: S.NullOr(S.String), contactId: S.NullOr(S.String), accountId: S.NullOr(S.String),
   channel: S.NullOr(S.String), type: S.String, at: S.Int, text: S.String, answered: S.Boolean, next: S.String,
@@ -61,7 +64,7 @@ const counts = S.Record(S.String, S.Int);
 
 export const pipelineView = S.Struct({
   productId: S.String, simulated: S.Boolean, asOf: S.Int, revision: S.NonEmptyString, observer: S.Boolean, enabled: S.Boolean,
-  next: S.String, segments: list(segment), companies: list(company), people: list(person), buyers: list(buyer), wave: list(wave),
+  next: S.String, hold: reason, segments: list(segment), companies: list(company), people: list(person), buyers: list(buyer), wave: list(wave),
   signals: list(signal), followups: list(nextStep),
   inbox: S.Struct({ unanswered: S.Int, uncertain: S.Int, review: S.Int, threads: list(thread), receipts: list(receipt) }),
   nativeMail: S.Struct({ clear: S.Boolean, uncertain: S.Int, uncredited: S.Int, gmail: list(gmail) }),
@@ -80,14 +83,15 @@ export const pipelineView = S.Struct({
   }),
 });
 
-export const consoleView = S.Struct({ ...pipelineView.fields, drafts: list(letter) });
+export const consoleView = S.Struct({ ...pipelineView.fields, drafts: list(letter), messages: list(S.Struct({ ...message.fields, address: reason })) });
 
 const lockdown = S.NullOr(S.Struct({ reviewer: S.String, at: S.Int }));
+export const holdAnswer = S.Struct({ lockdown, paused: list(S.String) });
 export const pipelineList = S.Struct({
   simulated: S.Boolean, operator: reason, lockdown,
   projects: list(S.Struct({
-    id: S.String, name: S.String, simulated: S.Boolean, paused: S.Boolean, next: S.String, counts, toReply: S.Int,
-    toApprove: S.Int, toClick: S.Int, nextAt: time, error: reason,
+    id: S.String, name: S.String, simulated: S.Boolean, paused: S.Boolean, next: S.String,
+    step: S.Literals(["segments", "companies", "people", "email"]), toCheck: S.Int, toReply: S.Int, toApprove: S.Int, toClick: S.Int, signedOut: list(S.Struct({ id: S.String, channel: S.String, sender: S.String })), error: reason,
   })),
 });
 
@@ -100,6 +104,11 @@ export const previewReply = S.Struct({
 const account = S.Struct({
   id: S.String, channel: S.String, sender: S.String, status: S.String, dailyCap: S.Int, warmupDay: S.Int,
   profile: reason, login: S.Literals(["ready", "needs-login", "warming", "unknown"]), owner: reason, vaultItem: reason,
+  postalAddress: reason,
+});
+export const accountDraft = S.Struct({
+  id: S.optionalKey(S.String), channel: S.String, sender: S.String, profile: reason, login: account.fields.login, owner: reason, vaultItem: reason,
+  postalAddress: S.optionalKey(S.String),
 });
 export const accountList = S.Struct({ accounts: list(account) });
 
@@ -122,7 +131,7 @@ export const syncStatus = S.Struct({
 const domain = S.String;
 const change = [
   S.Struct({
-    op: S.Literal("segment"), id: S.String, name: S.String, problem: S.String, roles: list(S.String), pitch: S.String, ask: S.String,
+    op: S.Literal("segment"), id: S.optionalKey(S.String), name: S.String, problem: S.String, roles: list(S.String), pitch: S.String, ask: S.String,
     evidence: S.String, followup: S.optionalKey(followup),
   }),
   S.Struct({ op: S.Literal("decide"), id: S.String, status: S.Literals(segmentDecisions) }),
@@ -161,6 +170,12 @@ export const draftDecision = S.Union([
   S.Struct({ actionId: S.String, action: S.Literal("report"), answer: S.Literals(["sent", "not-sent", "not-sure"]), evidence: S.String }),
 ]);
 
+export const replyAnswer = S.Union([
+  S.Struct({ action: S.Literal("answered"), contactId: S.String, seenAt: S.Int }),
+  S.Struct({ action: S.Literal("later"), contactId: S.String, seenAt: S.Int, due: S.String }),
+  S.Struct({ action: S.Literal("stop"), contactId: S.String }),
+]);
+
 export type EngineView = typeof pipelineView.Type;
 export type PipelineView = typeof consoleView.Type;
 export type PipelineList = typeof pipelineList.Type;
@@ -172,8 +187,11 @@ export type Draft = PipelineView["drafts"][number];
 export type Message = PipelineView["messages"][number];
 export type PipelineChange = typeof pipelineChange.Type;
 export type DraftDecision = typeof draftDecision.Type;
+export type ReplyAnswer = typeof replyAnswer.Type;
+export type SignedOut = ProjectRow["signedOut"][number];
 export type Preview = typeof previewReply.Type;
 export type AccountRow = typeof account.Type;
+export type NewAccount = typeof accountDraft.Type;
 export type DomainReport = typeof domainReport.Type;
 export type DomainRow = typeof domainList.Type["domains"][number];
 export type SyncStatus = typeof syncStatus.Type;

@@ -4,12 +4,13 @@ import { copiedContact, followupOpen, prospectBounceHold, prospectFirst, prospec
 import { active } from "./authority.vibe";
 import { canonical, checkPermission, counted, currentFit, day, excludesEmployer, fitBinding, isSuppressed, linkedKeys, personalMail, postal, targetFor } from "./contacts.vibe";
 import { earlierTouches } from "./earlier-records.vibe";
+import { instantlyClear } from "./instantly-state.vibe";
 import { fingerprint, requireThat } from "./ledger.vibe";
-import { inboxClear } from "./native-mail-status.vibe";
+import { inboxClear, nativeMailStatus } from "./native-mail-status.vibe";
 import { checkProspectBody } from "./prospect-message.vibe";
 import { prospectSocialUsage, socialAliases, socialDay } from "./prospect-social-usage.vibe";
 import { addressUsable } from "./prospect-routes.vibe";
-import { areaActive, companyActive, contactCompany, currentSignal, firmName, prospectingEnabled, readOnce } from "./prospecting-gates.vibe";
+import { areaApproved, companyActive, companyApproved, contactCompany, currentSignal, firmName, prospectingEnabled, readOnce } from "./prospecting-gates.vibe";
 import type { Action, Contact, Tables } from "./records.vibe";
 import { publicUrl } from "./research.vibe";
 import { threadSender } from "./thread-sender.vibe";
@@ -19,7 +20,7 @@ type Row = {
   contactId: string; name: string; domain: string; segment: string; authority: string;
   score: number; reason: string; ready: boolean; pass: 1 | 2; opener: string | null;
 };
-export type Standing = Row & { opens: number | null; routed: boolean };
+export type Standing = Row & { opens: number | null; owed: boolean; routed: boolean };
 type First = { at: number; email: boolean; copied?: true; before?: true };
 type Omitted = string | ReadonlySet<string>;
 
@@ -215,23 +216,26 @@ export function mailboxVerified(tables: Tables, person: Contact, domain: string)
     addressUsable(tables, target));
 }
 
+export const onHold = "This project is paused or everything is stopped";
+export const restricted = "They asked to stop or may not be contacted";
+
 function qualification(tables: Tables, productId: string, person: Contact, domain: string, at: number) {
-  if (restrictedPerson(tables, person)) return "Suppressed or restricted contact";
-  if (!person.fit.audience || !person.fit.market) return "Review audience and market fit";
+  if (restrictedPerson(tables, person)) return restricted;
+  if (!person.fit.audience || !person.fit.market) return "Check that this person fits the audience and market";
   const { brief } = tables.products.get(productId);
   const audience = brief.audiences?.find(row => row.id === person.segment);
   const channels = audience?.channels ?? brief.channels;
   const channel = channels.find(route => postal.has(route) && (!person.scope || person.scope.channel === route ||
     (person.scope.channel === "email" && !person.profiles[route])) && (person.profiles[route] || person.profiles.email));
-  if (!channel) return "Verify a business mailbox and channel";
+  if (!channel) return "Add a checked work address";
   if ((person.role === "investor" || brief.motion === "fundraise" || channel === "vc") &&
-    !(person.basis === "intro" && person.introduction)) return "Review the required introduction";
+    !(person.basis === "intro" && person.introduction)) return "Get an introduction first";
   try {
-    if (!matchesEmployer(person, domain, targetFor(person, channel))) return "Verify this mailbox on an employer page";
+    if (!matchesEmployer(person, domain, targetFor(person, channel))) return "Find this address on an employer page first";
     checkPermission(tables, productId, person, channel, audience?.campaign ?? person.scope?.campaign ?? "", at,
       { kind: "message", ...fitBinding(person) });
   } catch (error) {
-    return error instanceof Error ? error.message : "Review contact authorization";
+    return error instanceof Error ? error.message : "Check that you may write to this person";
   }
   return "";
 }
@@ -252,11 +256,14 @@ export function prospectStanding(source: Tables, productId: string, at: number, 
   const { limits } = tables.products.get(productId);
   const capped = prior.sent + socialCapacity(tables, at).total >= limits.sends;
   const available = active(tables, productId);
-  const inbox = inboxClear(tables, at, typeof omit === "string" ? omit : undefined);
+  const mail = nativeMailStatus(tables, at, typeof omit === "string" ? omit : undefined);
+  const inbox = instantlyClear(tables, at) && mail.clear;
+  const everyone = !available ? onHold : mail.uncertain ? "Check the message that may have been sent first" :
+    !inbox ? "Read this project's mailbox first" : capped ? "Daily outreach cap reached" : "";
   const current = new Set(tables.prospectSignals.list().filter(signal => currentSignal(signal.observedOn, at)).map(signal => signal.domain));
-  const segments = new Map(tables.prospectSegments.list().map(row => [row.id, { row, active: areaActive(tables, productId, row.id) }]));
+  const segments = new Map(tables.prospectSegments.list().map(row => [row.id, { row, approved: areaApproved(tables, productId, row.id) }]));
   const firms = new Map(tables.prospectCompanies.list().map(row => [row.domain, { row,
-    active: companyActive(tables, productId, row.domain), held: prior.bounceHeld(row.domain), firm: prior.employer(row.domain) }]));
+    approved: companyApproved(tables, productId, row.domain), held: prior.bounceHeld(row.domain), firm: prior.employer(row.domain) }]));
   const ranked = tables.prospectBuyers.list().flatMap(buyer => {
     const { contactId, authority, domain } = buyer;
     const person = contacts.get(contactId);
@@ -265,32 +272,29 @@ export function prospectStanding(source: Tables, productId: string, at: number, 
     const company = firms.get(domain);
     const keys = [...keysOf(person)];
     const score = prospectRank(person.score, company?.row.value ?? 0, company?.row.urgency ?? 0, authority, current.has(domain));
-    const hold = !available ? "Workspace or product on hold" : !inbox ? "Reconcile inbox coverage" :
-      capped ? "Daily outreach cap reached" :
-      keys.some(key => prior.engaged.has(key)) ? "Pending or same-day social interaction" : "";
-    const issue = !segments.get(segment)?.active ? "Review segment approval and focus" :
-      !company || company.row.segment !== segment || !company.active ||
-      firmName(person.company) !== firmName(company.row.name) ? "Review employer and existing relationships" :
+    const hold = everyone || (keys.some(key => prior.engaged.has(key)) ? "A social step is open or was done today" : "");
+    const issue = !segments.get(segment)?.approved ? "Approve this segment first" :
+      !company || company.row.segment !== segment || !company.approved ||
+      firmName(person.company) !== firmName(company.row.name) ? "Check this person's company first" :
       company.held ? "Two emails bounced here. Check the company and save it again" :
-      authority === "blocker" ? "Choose a decision maker" : qualification(tables, productId, person, domain, at);
+      authority === "blocker" ? "Choose someone who decides" : qualification(tables, productId, person, domain, at);
     const firm = company?.firm ?? prior.employer(domain);
     const emails = prior.emails(keys);
     const heard = prior.answered.has(firm) || keys.some(key => prior.answered.has(key));
     const bounced = keys.some(key => prior.bounced.has(key));
-    const eligible = available ? !issue : company?.row.status === "prospect" && !restrictedPerson(tables, person);
     const last = prior.last.get(firm);
     return [{ row: { contactId, name, segment, domain, authority, score }, hold, issue, keys, firm, emails, heard, bounced,
       pending: prior.pending.has(firm) || keys.some(key => prior.pending.has(key)),
-      waiting: eligible && !emails.length && !heard && !bounced,
+      owed: !issue && !emails.length && !heard && !bounced,
       elapsed: last === undefined ? Number.MAX_SAFE_INTEGER : at - last, last: last ?? 0,
       followup: segments.get(segment)?.row.followup, opener: tables.prospectOpeners.find(contactId)?.text ?? null,
       routed: mailboxVerified(tables, person, domain) }];
   });
   ranked.sort((a, b) => b.row.score - a.row.score || (a.row.contactId < b.row.contactId ? -1 : a.row.contactId > b.row.contactId ? 1 : 0));
-  const remaining = ranked.filter(entry => entry.waiting).length;
+  const remaining = ranked.filter(entry => entry.owed).length;
   const selected = new Set<string>();
   const rows = ranked.map((entry): Standing => {
-    const { row, hold, issue, keys, firm, emails, heard, bounced, pending, elapsed, last, followup, opener, routed } = entry;
+    const { row, hold, issue, keys, firm, emails, heard, bounced, pending, owed, elapsed, last, followup, opener, routed } = entry;
     const first = !selected.has(firm) && !keys.some(key => selected.has(key));
     const [original] = emails;
     const touched = emails.length > 0;
@@ -307,25 +311,25 @@ export function prospectStanding(source: Tables, productId: string, at: number, 
     const opens = open && available && inbox ? Math.max(touched ? original.at + prospectFollowupWait : 0, last + 2 * day,
       capped ? (Math.floor(at / day) + 1) * day : 0) : null;
     const contacted = "Already contacted in this project";
-    const reason = hold || issue || (heard ? "Review the existing conversation or follow-up" :
-      bounced ? "The address bounced. Verify another person at this company" :
-      pending ? "A draft or unresolved attempt is outstanding" :
+    const reason = hold || issue || (heard ? "Finish the open conversation with this company first" :
+      bounced ? "The address bounced. Find someone else at this company" :
+      pending ? "Another message to this company is not finished" :
       emails.length > 1 ? contacted + ". The one follow-up was sent" :
       touched && !repeats ? contacted :
       touched && !followup ? contacted + ". Add a reviewed follow-up to this segment" :
       touched && remaining ? contacted + ". The follow-up waits for " + remaining + " first contact" + (remaining === 1 ? "" : "s") :
       touched && sinceFirst < prospectFollowupWait ? contacted + ". The follow-up opens on " + shortDay(original.at + prospectFollowupWait) :
       !first ? "A higher-ranked buyer is first" : !ready ? "Wait 48 hours after the last company attempt" :
-      touched ? "Follow-up candidate. Check sender, timing and quotas" :
-        "First contact candidate. Check sender, timing and quotas");
-    return { ...row, ready, reason, pass: touched ? 2 : 1, opener, opens, routed };
+      touched ? "Ready for a follow-up" :
+        "Ready for a first email");
+    return { ...row, ready, reason, pass: touched ? 2 : 1, opener, opens, owed, routed };
   });
   const followups = rows.flatMap(row => row.pass === 2 && row.opens !== null ? [row.opens] : []);
   const exhausted = remaining === 0 && rows.some(row => row.pass === 2);
   const pass: { number: 1 | 2; remainingFirst: number; opensAt: number | null } = { number: exhausted ? 2 : 1,
     remainingFirst: remaining, opensAt: exhausted && followups.length ? Math.min(...followups) : null };
   const reviewed = (contactId: string) => reviewHash(tables, contactId, tables.prospectBuyers.get(contactId).domain);
-  return { prior, keysOf, rows, pass, reviewed };
+  return { prior, keysOf, rows, pass, reviewed, hold: everyone || null };
 }
 
 export function prospectWave(tables: Tables, productId: string, at: number, omit?: string): Row[] {
@@ -393,9 +397,9 @@ export function prospectBinding(tables: Tables, productId: string,
     const firm = prior.employer(domain);
     requireThat(inboxClear(tables, at, packet.id) && !prior.answered.has(firm) && !prior.pending.has(firm) &&
       !keys.some(key => prior.answered.has(key) || prior.pending.has(key) || prior.touched.has(key)),
-    "Review the inbox, existing conversation or outstanding attempt");
+    "Read the mailbox, then finish any existing conversation or outstanding draft first");
     requireThat(!social.pending && prior.sent + social.total < limits.sends &&
-      !keys.some(key => social.recipients.has(key) || prior.engaged.has(key)), "Pending or same-day social interaction or cap reached");
+      !keys.some(key => social.recipients.has(key) || prior.engaged.has(key)), "A social step is open or was done today, or today's limit is reached");
     if (packet.kind === "message") {
       const rank = (role: typeof buyer, lead: Contact) => prospectRank(lead.score, company.value, company.urgency, role.authority, false);
       const first = !tables.prospectBuyers.list().some(other => {
@@ -417,7 +421,7 @@ export function prospectBinding(tables: Tables, productId: string,
   }
   const row = selection ? selection.get(contactId) : prospectWave(tables, productId, at, packet.id).find(item => item.contactId === contactId);
   requireThat(row?.ready, row?.reason ?? "Review this decision maker for the prospecting wave");
-  requireThat(matchesEmployer(person, domain, targetFor(person, packet.channel)), "Verify this mailbox on an employer page");
+  requireThat(matchesEmployer(person, domain, targetFor(person, packet.channel)), "Find this address on an employer page first");
   checkProspectBody(tables, productId, packet, person, segment, row.pass);
   return binding;
 }

@@ -28,14 +28,18 @@ module t {
 
   // spec/engine/index.md, "Follow up once after the list is exhausted"
   test("one follow-up opens after everyone has had a first email and nobody gets a third", () => {
-    const { send, advance, view, ready, sent, person, company, w } = pilot();
+    const { send, advance, view, ready, sent, person, company, run, w } = pilot();
     expect(view().pass).toEqual({ number: 1, remainingFirst: 3, opensAt: null });
+    run("pause", { reason: "A quiet day" });
+    expect(view()).toMatchObject({ pass: { remainingFirst: 3 }, wave: Array(3).fill({ ready: false, owed: true }) });
+    run("resume", { reason: "Back at work" });
     expect(send("ana") && send("cat")).toBe(true);
     expect(company(west)).toMatchObject({ stage: "Emailed", held: "Wait 48 hours after the last company attempt", nextAt: w.now() + 2 * dayMs });
     advance(15);
     expect(view().pass).toEqual({ number: 1, remainingFirst: 1, opensAt: null });
     expect(ready()).toEqual(["ben"]);
     expect(person("ana")).toMatchObject({ stage: "Emailed", reason: "Already contacted in this project. The follow-up waits for 1 first contact" });
+    expect(view().wave.filter(row => row.owed).map(row => row.contactId)).toEqual(["ben"]);
     expect(send("cat")).toBe(false);
     expect(send("ben")).toBe(true);
     expect(view().pass).toEqual({ number: 2, remainingFirst: 0, opensAt: w.now() - dayMs });
@@ -151,21 +155,21 @@ module t {
     change({ op: "company", ...firm("south.example"), status: "relationship" });
     add({ id: "eve", domain: east, authority: "champion", email: "", more: { linkedin: "https://www.linkedin.com/in/eve-guide" } });
     expect(["ana", "ben", "cat", "eve"].map(id => person(id)?.stage)).toEqual(["Ready", "Enriched", "Ready", "Found"]);
-    expect(person("eve")).toMatchObject({ domain: east, routes: ["linkedin"], lastTouchAt: null, reason: "Verify a business mailbox and channel" });
+    expect(person("eve")).toMatchObject({ domain: east, routes: ["linkedin"], lastTouchAt: null, reason: "Add a checked work address" });
     expect(company("north.example")).toMatchObject({ stage: "Found", held: "Find a decision maker at this company", nextAt: null });
     expect(company("south.example")).toMatchObject({ stage: "Do not contact", held: "Existing relationship" });
     send("ana");
     send("cat");
     reply("ana", "Yes, when can we meet?");
     expect(person("ana")).toMatchObject({ stage: "Replied" });
-    expect(company(west)).toMatchObject({ stage: "Replied", held: "Review the existing conversation or follow-up", nextAt: null });
+    expect(company(west)).toMatchObject({ stage: "Replied", held: "Finish the open conversation with this company first", nextAt: null });
     expect(view().messages).toMatchObject([{ contactId: "ana", accountId: desk.id, channel: "email", text: "Yes, when can we meet?", answered: false }]);
     run("attribute", { id: "visit-1", event: "meeting", actionId: view().messages[0].actionId, evidence: "Calendar receipt" });
     expect(person("ana")).toMatchObject({ stage: "Meeting" });
     expect(view().results).toMatchObject([{ kind: "segment", label: "Guides", emailed: 2, replied: 1, meetings: 1 }]);
     advance();
     stop("ana");
-    expect(person("ana")).toMatchObject({ stage: "Do not contact", reason: "Opted out or suppressed" });
+    expect(person("ana")).toMatchObject({ stage: "Do not contact", reason: "They asked to stop or are on the stop list" });
     expect(view()).toMatchObject({ inbox: { unanswered: 0 }, counts: { Found: 1, Enriched: 1, Emailed: 1, "Do not contact": 1, Ready: 0 } });
     expect(view().messages.every(row => row.answered)).toBe(true);
     stop("cat");

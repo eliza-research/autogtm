@@ -1,35 +1,51 @@
 // spec/engine/index.md, "Review an audience before working on its companies"
 import { useState } from "react";
 import type { PartProps } from "./Project.tsx";
-import { prospect, useReturnFocus } from "./screen.ts";
-import { button, Choice, Editor, Empty, Field, Hold, Panel, quiet, type Read, SearchBox, Stage } from "./ui.tsx";
+import { toProject } from "./route.ts";
+import { day, firstSentence, prospect, useReturnFocus, word } from "./screen.ts";
+import { never, standings } from "./standing.ts";
+import { button, Choice, Editor, Empty, Field, Panel, primary, quiet, type Read, Row, SearchBox, Status } from "./ui.tsx";
 import { type Company, companyStates, signalKinds } from "./view.ts";
 
 const stateWords: Record<Company["status"], string> = { prospect: "Can be contacted", relationship: "Existing relationship", excluded: "Do not contact" };
 
+const plainDomain = (text: string) => text.trim().toLowerCase().replace(/^https?:\/\//u, "").replace(/^www\./u, "").replace(/[/?#].*$/u, "");
+const score = (text: string) => /^\d+$/u.test(text) && Number(text) <= 100;
+
 function readRows(text: string, segment: string) {
-  return text.split("\n").map(line => line.trim()).filter(Boolean).map(line => {
-    const [name = "", domain = "", value = "50", urgency = "50", ...evidence] = line.split("|").map(part => part.trim());
-    return { name, domain: domain.toLowerCase(), segment, status: "prospect" as const, value: Number(value) || 0, urgency: Number(urgency) || 0, evidence: evidence.join(" | ") };
-  });
+  const rows = [];
+  for (const [index, line] of text.split("\n").entries()) {
+    if (!line.trim()) continue;
+    const [name = "", domain = "", value = "", urgency = "", ...rest] = line.split("|").map(part => part.trim());
+    const evidence = rest.join(" | ");
+    if (!name || !domain.includes(".") || !evidence) return "Line " + String(index + 1) + " needs a name, a domain, two numbers and a reason.";
+    if (!score(value) || !score(urgency)) return "Line " + String(index + 1) + " needs a value and an urgency from 0 to 100.";
+    rows.push({ name, domain: plainDomain(domain), segment, status: "prospect" as const, value: Number(value), urgency: Number(urgency), evidence });
+  }
+  return rows;
 }
 
-export function Companies({ state, view, can, save }: PartProps) {
+export function Companies({ store, state, project, view, can, save }: PartProps) {
   const [editing, setEditing] = useState("");
   const [query, setQuery] = useState("");
   const focus = useReturnFocus();
   const usable = view.segments.filter(row => row.active).map(row => [row.id, row.name] as const);
+  const segments = new Map(view.segments.map(row => [row.id, row.name]));
   const open = (key: string) => { focus.returnTo(key); setEditing(key); };
   const close = () => setEditing("");
   const busy = state.busy === "change";
   const company = (read: Read, row?: Company) => ({
-    op: "company" as const, domain: row?.domain ?? read("domain").toLowerCase(), name: read("name"), segment: read("segment"),
+    op: "company" as const, domain: row?.domain ?? plainDomain(read("domain")), name: read("name"), segment: read("segment"),
     status: companyStates.find(item => item === read("status")) ?? "prospect", value: Number(read("value")), urgency: Number(read("urgency")), evidence: read("evidence"),
   });
-  const done = (saved: boolean) => { if (saved) close(); };
+  const closing = async (saved: Promise<boolean>) => {
+    const done = await saved;
+    if (done) close();
+    return done;
+  };
   const editor = (row?: Company) => (
-    <Editor binding={prospect} title={row ? "Edit " + row.name : "Add a company"} submit="Save company" busy={busy} error={state.problem} onClose={close}
-      onSave={read => void save(company(read, row), "Company saved.").then(done)}>
+    <Editor binding={prospect} title={row ? "Edit " + row.name : "Add a company"} submit="Save company" busy={busy} onClose={close}
+      onSave={read => closing(save(company(read, row), "Company saved."))}>
       <Field binding={prospect} first label="Company name" name="name" value={row?.name} />
       <Field binding={prospect} label="Website domain" name="domain" value={row?.domain} readOnly={!!row} placeholder="company.example" />
       <Choice binding={prospect} label="Segment" name="segment" value={row?.segment ?? usable[0]?.[0]} options={row ? view.segments.map(item => [item.id, item.name]) : usable} />
@@ -40,73 +56,87 @@ export function Companies({ state, view, can, save }: PartProps) {
     </Editor>
   );
   const batch = (
-    <Editor binding={prospect} title="Add several companies" submit="Add companies" busy={busy} error={state.problem} onClose={close}
-      note="All or none are added, up to 50 at a time." onSave={read => {
+    <Editor binding={prospect} title="Add several companies" submit="Add companies" busy={busy} onClose={close}
+      note="Every line needs all five parts. All or none are added, up to 50 at a time." onSave={read => {
         const rows = readRows(read("rows"), read("segment"));
-        void save({ op: "companies", rows }, String(rows.length) + " companies added.").then(done);
+        if (typeof rows === "string") return store.refuse(rows);
+        return closing(save({ op: "companies", rows }, String(rows.length) + (rows.length === 1 ? " company added." : " companies added.")));
       }}>
       <Choice binding={prospect} first label="Segment" name="segment" value={usable[0]?.[0]} options={usable} />
       <Field binding={prospect} label="One company per line" name="rows" long={12_000} placeholder="Hill Works | hillworks.example | 70 | 60 | https://hillworks.example/jobs"
-        hint="Name | domain | value | urgency | evidence" />
+        hint="Name | domain | value | urgency | why it fits, with a link" />
     </Editor>
   );
   const signal = (row: Company) => (
-    <Editor binding={prospect} title={"Add a signal for " + row.name} submit="Save signal" busy={busy} error={state.problem} onClose={close}
-      note="A signal is a public event that makes now a good time. It counts for 30 days." onSave={read => {
+    <Editor binding={prospect} title={"Add a signal for " + row.name} submit="Save signal" busy={busy} onClose={close}
+      note="A public event that makes now a good time. It counts for 30 days." onSave={read => {
         const kind = signalKinds.find(item => item === read("kind"));
-        if (kind) void save({ op: "signal", domain: row.domain, kind, source: read("source"), observedOn: read("observedOn"), evidence: read("evidence") }, "Signal saved.").then(done);
+        return kind && closing(save({ op: "signal", domain: row.domain, kind, source: read("source"), observedOn: read("observedOn"), evidence: read("evidence") }, "Signal saved."));
       }}>
-      <Choice binding={prospect} first label="What happened" name="kind" options={signalKinds.map(item => [item, item])} />
-      <Field binding={prospect} label="Seen on" name="observedOn" type="date" max={new Date(view.asOf).toISOString().slice(0, 10)} />
+      <Choice binding={prospect} first label="What happened" name="kind" options={signalKinds.map(item => [item, word(item)])} />
+      <Field binding={prospect} label="Seen on" name="observedOn" type="date" max={day(view.asOf)} />
       <Field binding={prospect} label="Public page" name="source" type="url" wide />
       <Field binding={prospect} label="What it says" name="evidence" long={320} />
     </Editor>
   );
+  const standing = standings(view);
+  const placed = new Map(view.companies.map(row => [row.domain, standing.company(row)]));
+  const last = ({ domain }: Company) => Number(placed.get(domain)?.place === never.place);
   const words = query.trim().toLowerCase();
   const rows = view.companies.filter(row => (row.name + " " + row.domain + " " + row.stage).toLowerCase().includes(words))
-    .toSorted((a, b) => Number(!!a.held) - Number(!!b.held) || b.value * b.urgency - a.value * a.urgency);
+    .toSorted((a, b) => last(a) - last(b) || Number(!!a.held) - Number(!!b.held) || b.value * b.urgency - a.value * a.urgency);
+  const adds = can(false) && usable.length > 0 && editing !== "new" && editing !== "batch";
+  const add = (look: string) => <>
+    <button type="button" className={look} ref={focus.opener("new")} onClick={() => open("new")}
+      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Add a company</button>
+    <button type="button" className={button} ref={focus.opener("batch")} onClick={() => open("batch")}
+      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Add several</button>
+  </>;
+  const some = view.companies.length > 0;
   return (
-    <Panel title="Companies" note={can(false) && !usable.length ? "Approve a segment first. Then add companies to it." : "Every company shows where it stands, or why it is held."}
-      actions={can(false) && usable.length && !["new", "batch"].includes(editing) ? <>
-        <button type="button" className={button} ref={focus.opener("new")} onClick={() => open("new")}
-          data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Add a company</button>
-        <button type="button" className={button} ref={focus.opener("batch")} onClick={() => open("batch")}
-          data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Add several</button>
-      </> : null}>
-      {editing === "new" ? editor() : editing === "batch" ? batch : null}
-      {view.companies.length > 8 ? <div className="max-w-sm px-4 pb-3 lg:px-6"><SearchBox label="Find a company" value={query} onChange={setQuery} /></div> : null}
-      {!view.companies.length && !editing ? <Empty title="No companies yet"><p>Add the companies you want to reach. Set aside the ones you already know.</p></Empty> : null}
-      {view.companies.length && !rows.length ? <Empty title="No company matches" /> : null}
-      <ul className="divide-y divide-border border-y border-border">
+    <Panel untitled title="Companies">
+      {some && (adds || view.companies.length > 8) ? (
+        <div className="flex flex-wrap items-end gap-2 px-4 pb-4 lg:px-6">
+          {view.companies.length > 8 ? <div className="min-w-48 flex-1"><SearchBox label="Find a company" value={query} onChange={setQuery} /></div> : null}
+          {adds ? <div className="ml-auto flex flex-wrap gap-2">{add(button)}</div> : null}
+        </div>
+      ) : null}
+      {editing === "new" || editing === "batch" ? <div className="mb-4">{editing === "new" ? editor() : batch}</div> : null}
+      {!some && editing !== "new" && editing !== "batch" ? (
+        <Empty title="No companies yet">
+          <p>{usable.length ? "Add the companies you want to reach." : "A company needs an approved segment first."}</p>
+          {adds ? <div className="mt-4 flex flex-wrap justify-center gap-2">{add(primary)}</div>
+            : usable.length ? null : <a className={primary + " mt-4"} href={toProject(project)}>Go to Segments</a>}
+        </Empty>
+      ) : null}
+      {some && !rows.length ? <Empty title="No company matches" /> : null}
+      <ul>
         {rows.map(row => {
-          const key = row.domain;
+          const { domain, name, segment, value, urgency, evidence, held } = row;
+          const signals = view.signals.filter(item => item.domain === domain && item.current);
           const aside = row.status !== "prospect";
+          const place = placed.get(domain);
           return (
-            <li key={key}>
-              {editing === key ? editor(row) : editing === "signal:" + key ? signal(row) : (
-                <article aria-label={row.name} className="grid gap-x-6 gap-y-2 px-4 py-3 lg:grid-cols-12 lg:px-6">
-                  <div className="min-w-0 lg:col-span-4">
-                    <h3 className="font-medium">{row.name}</h3>
-                    <p className={quiet + " wrap-anywhere"}>{row.domain} · value {row.value} · urgency {row.urgency}</p>
-                  </div>
-                  <div className="min-w-0 space-y-1 lg:col-span-5">
-                    <Stage name={row.stage} />
-                    {row.held ? <Hold reason={row.held} nextAt={row.nextAt} /> : null}
-                    {view.signals.filter(item => item.domain === key && item.current).map(item =>
-                      <p key={item.kind + item.source} className={quiet + " wrap-anywhere"}>{item.kind}: {item.evidence}</p>)}
-                  </div>
-                  <div className="flex flex-wrap content-start gap-1.5 lg:col-span-3 lg:justify-end">
-                    {can(false) ? <button type="button" className={button} ref={focus.opener(key)} onClick={() => open(key)}
-                      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Edit</button> : null}
-                    {can(false) && !aside ? <button type="button" className={button} ref={focus.opener("signal:" + key)} onClick={() => open("signal:" + key)}
-                      data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Add signal</button> : null}
-                    {can(true) && !aside ? <button type="button" className={button} onClick={() => {
-                      const { domain, name, segment, value, urgency, evidence } = row;
-                      void save({ op: "company", domain, name, segment, value, urgency, evidence, status: "excluded" }, name + " is set aside. Nobody there will be contacted.");
-                    }} data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen">Set aside</button> : null}
-                  </div>
-                </article>
-              )}
+            <li key={domain} tabIndex={-1} ref={focus.holder("row:" + domain)}>
+              <Row label={name} title={name} note={domain} status={place?.text ? <Status {...place} /> : null}>
+                {editing === domain ? <div className="-mx-4 lg:-mx-6">{editor(row)}</div>
+                  : editing === "signal:" + domain ? <div className="-mx-4 lg:-mx-6">{signal(row)}</div> : <>
+                    {held && held !== view.hold && firstSentence(held) !== held ? <p>{held}.</p> : null}
+                    {signals.map(item => <p key={item.kind + item.source} className="wrap-anywhere"><span className="font-medium">{word(item.kind)}.</span> {item.evidence}</p>)}
+                    <p className="wrap-anywhere">{evidence}</p>
+                    <p className={quiet}>{segments.get(segment) ?? segment}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {can(false) ? <button type="button" className={button} ref={focus.opener(domain)} onClick={() => open(domain)}
+                        data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Edit</button> : null}
+                      {can(false) && !aside ? <button type="button" className={button} ref={focus.opener("signal:" + domain)} onClick={() => open("signal:" + domain)}
+                        data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Add signal</button> : null}
+                      {can(true) && !aside ? <button type="button" className={button} onClick={() => {
+                        focus.returnTo("row:" + domain);
+                        void save({ op: "company", domain, name, segment, value, urgency, evidence, status: "excluded" }, name + " is set aside. Nobody there will be contacted.");
+                      }} data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen">Set aside</button> : null}
+                    </div>
+                  </>}
+              </Row>
             </li>
           );
         })}

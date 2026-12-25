@@ -5,6 +5,7 @@ import { resolveConsoleDbPath } from "./console-bridge.ts";
 import { consolePlugin } from "./console-plugin.ts";
 import { readWorkspaceMeta } from "./ledger-reader.ts";
 import { operatorName, saveOperator } from "./operator.ts";
+import { shortId } from "./pipeline-setup.ts";
 
 const USAGE = [
   "AutoGTM operator console, on this computer only. It never sends.",
@@ -15,7 +16,7 @@ const USAGE = [
   "  --db PATH         SQLite ledger path (defaults to AUTOGTM_DB or ~/.autogtm/simulation.sqlite)",
   "  --port PORT       Loopback port on 127.0.0.1 (defaults to AUTOGTM_CONSOLE_PORT or 4173)",
   "  --media-dir PATH  Optional media directory for digest-verified MP4 playback",
-  "  --operator NAME   Your short name on every decision (defaults to AUTOGTM_OPERATOR or the name saved in Setup)",
+  "  --operator NAME   Your name on every decision (defaults to AUTOGTM_OPERATOR or the name saved in Setup)",
   "  -h, --help        Show this message",
   "",
 ].join("\n");
@@ -53,10 +54,11 @@ async function run() {
 
   process.env.AUTOGTM_CONSOLE = "1";
   process.env.AUTOGTM_DB = dbPath;
-  if (values.operator && !operatorName.test(values.operator)) {
-    throw new Error("Use 2 to 64 lowercase letters, numbers or hyphens for --operator, starting with a letter");
+  const operator = values.operator === undefined ? undefined : shortId(values.operator);
+  if (operator !== undefined && !operatorName.test(operator)) {
+    throw new Error("Write your name with at least two letters for --operator, for example 'Maya Lopez'");
   }
-  if (values.operator) saveOperator({ dbPath }, values.operator);
+  if (operator) saveOperator({ dbPath }, operator);
   if (values["media-dir"]) process.env.AUTOGTM_MEDIA_DIR = values["media-dir"];
 
   const configFile = fileURLToPath(new URL("../vite.config.ts", import.meta.url));

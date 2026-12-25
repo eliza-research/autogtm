@@ -7,6 +7,12 @@
   color-scheme: light dark;
 }
 
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
+}
+
 :root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
 }

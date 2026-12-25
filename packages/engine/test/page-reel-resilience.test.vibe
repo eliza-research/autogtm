@@ -240,7 +240,7 @@ module t {
       expect(tables.pageReels.samples.list()).toEqual([]);
       expect(() => job.attest(first.submittedAt)).toThrow();
       const copy = approve("copy");
-      await expect(copy.send({scenario:"success"})).rejects.toThrow("outstanding account claim");
+      await expect(copy.send({scenario:"success"})).rejects.toThrow("already started from this account");
       restart();
       const result = await job.track();
       expect(result.action).toMatchObject({state:{phase:"Confirmed",attempts:1},receipt:"page-reel:"+first.videoId});

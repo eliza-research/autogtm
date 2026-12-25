@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { PartProps } from "./Project.tsx";
 import { toProject } from "./route.ts";
-import { day, firstSentence, prospect, useReturnFocus, word } from "./screen.ts";
+import { day, prospect, shortDay, useReturnFocus, word } from "./screen.ts";
 import { never, standings } from "./standing.ts";
 import { button, Choice, Editor, Empty, Field, Panel, primary, quiet, type Read, Row, SearchBox, Status } from "./ui.tsx";
 import { type Company, companyStates, signalKinds } from "./view.ts";
@@ -112,7 +112,7 @@ export function Companies({ store, state, project, view, can, save }: PartProps)
       {some && !rows.length ? <Empty title="No company matches" /> : null}
       <ul>
         {rows.map(row => {
-          const { domain, name, segment, value, urgency, evidence, held } = row;
+          const { domain, name, segment, value, urgency, evidence, held, nextAt } = row;
           const signals = view.signals.filter(item => item.domain === domain && item.current);
           const aside = row.status !== "prospect";
           const place = placed.get(domain);
@@ -121,7 +121,7 @@ export function Companies({ store, state, project, view, can, save }: PartProps)
               <Row label={name} title={name} note={domain} status={place?.text ? <Status {...place} /> : null}>
                 {editing === domain ? <div className="-mx-4 lg:-mx-6">{editor(row)}</div>
                   : editing === "signal:" + domain ? <div className="-mx-4 lg:-mx-6">{signal(row)}</div> : <>
-                    {held && held !== view.hold && firstSentence(held) !== held ? <p>{held}.</p> : null}
+                    {held && held !== view.hold && !place?.text.startsWith(held) ? <p>{held}.{nextAt ? " Next try " + shortDay(nextAt) + "." : ""}</p> : null}
                     {signals.map(item => <p key={item.kind + item.source} className="wrap-anywhere"><span className="font-medium">{word(item.kind)}.</span> {item.evidence}</p>)}
                     <p className="wrap-anywhere">{evidence}</p>
                     <p className={quiet}>{segments.get(segment) ?? segment}</p>

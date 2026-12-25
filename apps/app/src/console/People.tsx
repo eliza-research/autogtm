@@ -68,7 +68,7 @@ export function People({ state, project, view, can, save }: PartProps) {
     return (
       <>
         {reason === view.hold || letter && letter.list !== "sent" && !letter.held && !stopped ? null : <p>{reason.replace(/[.]?$/u, ".")}</p>}
-        {step ? <p><span className="font-medium">{word(step.owner)} by {shortDay(Date.parse(step.due + "T12:00"))}:</span> {step.next}</p> : null}
+        {step && !stopped ? <p><span className="font-medium">{word(step.owner)} by {shortDay(Date.parse(step.due + "T12:00"))}:</span> {step.next}</p> : null}
         {opener && !stopped ? <p className="max-w-prose wrap-anywhere"><span className={quiet + " block"}>The email opens with</span>{opener}</p> : null}
         <p className={quiet}>{[authority ? word(authority) : "", ...routes.length ? routes.map(channelName) : ["No address or profile yet"],
           lastTouchAt ? "Last contact " + shortDay(lastTouchAt) : "Never contacted"].filter(Boolean).join(" · ")}</p>

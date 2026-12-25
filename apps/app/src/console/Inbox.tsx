@@ -45,7 +45,7 @@ function blocked({ state, item }: ScreenProps & { item: InboxItem }): Block | un
   const shared = sharedHold(row, view, false);
   if (row.paused || draft?.state === "held") return shared ? { text: shared.cause, href: shared.href } : { text: "Reading messages" };
   const first = item.list === "click" && draft?.accountId ? started(view, draft) : undefined;
-  return first && { text: "Finish the message to " + first.title + " first.", href: toItem(first) };
+  return first && { text: "Finish " + (first.kind === "draft" && first.draft.contactId ? "the message to " + first.title : "“" + short(first.title) + "”") + " first.", href: toItem(first) };
 }
 
 function Reason({ text, href }: Block) {
@@ -218,34 +218,32 @@ const outcomes = [["sent", "I sent it", "Marked as sent: "], ["not-sent", "I did
 // spec/app/index.md, "A person reports what happened on the site"
 function Outcome({ item, unsure, typed, keep, act, decide, state }: PaneProps & { item: DraftItem | ReceiptItem; unsure: boolean }) {
   const choicesRef = useRef<HTMLDivElement>(null);
+  const report = (form: HTMLFormElement | null, answer: typeof outcomes[number][0], done: string) => {
+    if (!form || state.busy || answer !== "not-sure" && !form.reportValidity()) return;
+    const value = new FormData(form).get("evidence");
+    const evidence = typeof value === "string" ? value.trim() : "";
+    delete form.dataset.changed;
+    keep(evidence);
+    const save = () => decide({ action: "report", actionId: item.id, answer, evidence: evidence || "Not sure" }, done + person(item));
+    if (answer === "not-sure") void save();
+    else act(save);
+  };
   return (
     <form role="group" aria-label="What happened" autoComplete="off" tabIndex={-1} ref={focusOnMount} className="w-full space-y-3 outline-none"
       onChange={event => { event.currentTarget.dataset.changed = ""; }}
       onSubmit={event => {
         event.preventDefault();
-        const chosen = event.nativeEvent.submitter?.getAttribute("value");
-        const [answer, , done] = outcomes.find(([id]) => id === chosen) ?? outcomes[0];
-        const value = new FormData(event.currentTarget).get("evidence");
-        const evidence = typeof value === "string" ? value.trim() : "";
-        if (state.busy) return;
-        delete event.currentTarget.dataset.changed;
-        keep(evidence);
-        const save = () => decide({ action: "report", actionId: item.id, answer, evidence: evidence || "Not sure" }, done + person(item));
-        if (answer === "not-sure") void save();
-        else act(save);
+        choicesRef.current?.focus();
       }}>
       {unsure ? null : <p className="font-medium">Send it by hand now, then say what happened.</p>}
       <label className="block max-w-md text-xs font-medium">Link, receipt or note
-        <Input name="evidence" required maxLength={320} defaultValue={typed} className={control} onKeyDown={event => {
-            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            choicesRef.current?.focus();
-          }}
+        <Input name="evidence" required maxLength={320} defaultValue={typed} className={control}
           data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome" />
       </label>
       <div role="group" aria-label="Choose what happened" tabIndex={-1} ref={choicesRef} className="flex w-fit flex-wrap gap-2 rounded-md outline-offset-4">
-        {outcomes.map(([answer, label]) => unsure && answer === "not-sure" ? null : (
-          <button key={answer} type="submit" value={answer} formNoValidate={answer === "not-sure"} aria-disabled={!!state.busy} className={answer === "sent" ? primary : button}
+        {outcomes.map(([answer, label, done]) => unsure && answer === "not-sure" ? null : (
+          <button key={answer} type="button" aria-disabled={!!state.busy} className={answer === "sent" ? primary : button}
+            onClick={event => { if (event.detail <= 1) report(event.currentTarget.form, answer, done); }}
             data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">{label}</button>
         ))}
       </div>
@@ -272,17 +270,17 @@ function Skip({ state, pane, setPane, act, decide, item, opener }: PaneProps & {
   );
 }
 
-function StopWriting({ store, next, save }: Pick<PaneProps, "store" | "next"> & { save: () => Promise<boolean> }) {
+function StopWriting({ store, route, next, save }: Pick<PaneProps, "store" | "route" | "next"> & { save: () => Promise<boolean> }) {
   return (
     <Ask binding={{ "data-story": 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"', "data-quint": "suppress" }} final yes="Stop writing"
-      title="Stop writing to this person? This cannot be undone here." onYes={async () => { if (await save()) store.go(next); }}
+      title="Stop writing to this person? This cannot be undone here." onYes={async () => { if (await save() && store.get().route === route) store.go(next); }}
       trigger={open => <button type="button" className={danger + " border-transparent"} onClick={open}
         data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button>} />
   );
 }
 
 // spec/app/index.md, "A next step takes a reply off the list"
-function ReplyActions({ store, state, item, next, pane, setPane, act, opener }: PaneProps & { item: ReplyItem; opener: Opener }) {
+function ReplyActions({ store, state, item, route, next, pane, setPane, act, opener }: PaneProps & { item: ReplyItem; opener: Opener }) {
   const answer = (choice: ReplyChoice) => act(() => store.answerReply(item, choice));
   const days = laterDays(state.views[item.project]?.asOf ?? item.at);
   if (!item.message.contactId) return <p className="text-muted-foreground">This sender is not on your list of people. Answer from the mailbox.</p>;
@@ -320,12 +318,12 @@ function ReplyActions({ store, state, item, next, pane, setPane, act, opener }: 
         data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Answered</button>
       <button type="button" className={button} {...opener("later")}
         data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Later</button>
-      <StopWriting store={store} next={next} save={() => store.answerReply(item, { action: "stop" })} />
+      <StopWriting store={store} route={route} next={next} save={() => store.answerReply(item, { action: "stop" })} />
     </>
   );
 }
 
-function CommentActions({ store, state, item, next, act, block }: PaneProps & { item: CommentItem; block?: Block }) {
+function CommentActions({ store, state, item, route, next, act, block }: PaneProps & { item: CommentItem; block?: Block }) {
   const { comment, project } = item;
   const answer = (action: "approve" | "dismiss" | "stop") => () => store.answerComment(project, comment, action);
   return (
@@ -336,17 +334,17 @@ function CommentActions({ store, state, item, next, act, block }: PaneProps & { 
       ) : null}
       <button type="button" className={button} aria-disabled={!!state.busy} onClick={single(() => act(answer("dismiss")))}
         data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">No reply needed</button>
-      <StopWriting store={store} next={next} save={answer("stop")} />
+      <StopWriting store={store} route={route} next={next} save={answer("stop")} />
     </>
   );
 }
 
 function Actions(props: PaneProps & { opener: Opener }) {
-  const { store, state, item, next, pane, act, decide, opener } = props;
+  const { store, state, item, route, next, pane, act, decide, opener } = props;
   if (saving(state, item.id)) return <p role="status" className="text-muted-foreground">Saving</p>;
   if (item.kind === "draft" && item.draft.state === "sent") return null;
   if (!state.list?.operator) {
-    return <><NameForm store={store} state={state} />{item.kind === "reply" && item.message.contactId ? <StopWriting store={store} next={next} save={() => store.answerReply(item, { action: "stop" })} /> : null}</>;
+    return <><NameForm store={store} state={state} />{item.kind === "reply" && item.message.contactId ? <StopWriting store={store} route={route} next={next} save={() => store.answerReply(item, { action: "stop" })} /> : null}</>;
   }
   const block = blocked(props);
   if (item.kind === "reply") return <ReplyActions {...props} item={item} />;
@@ -444,7 +442,7 @@ function ItemRow({ state, item, route, current, named }: Pick<ScreenProps, "stat
   const begun = item.kind === "draft" && item.list === "click" && item.draft.claimed ? "Started" : "";
   const age = item.list === "reply" ? waited(item.at, state.views[item.project]?.asOf ?? item.at) : item.kind === "draft" && item.draft.sentAt ? shortDay(item.draft.sentAt) : "";
   const row = projectRow(state, item.project);
-  const paused = !route.project && row?.paused && !item.tone && !state.list?.lockdown && (item.list === "approve" || item.list === "click");
+  const paused = !route.project && (state.list?.projects.length ?? 0) > 1 && row?.paused && !item.tone && !state.list?.lockdown && (item.list === "approve" || item.list === "click");
   const tone = paused ? "warn" : item.tone;
   const line = paused ? "Paused" : item.line;
   return (

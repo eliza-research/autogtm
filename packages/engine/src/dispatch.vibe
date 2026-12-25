@@ -281,6 +281,7 @@ module impl {
     return { account, product, verifiedUnsubscribe: packet.unsubscribe };
   }
 
+  const stepOpen = "Finish the warm-up step already started from this account first";
   const usedToday = (tables: Tables, at: number, except?: string) => tables.actions.list().filter(item => item.packet.id !== except &&
     counted(item) && (reserved(item) || Math.floor((item.reservedAt ?? 0) / day) === Math.floor(at / day)));
 
@@ -290,7 +291,7 @@ module impl {
     const used = usedToday(tables, at, row.packet.id);
     const social = socialCapacity(tables, at, account.id);
     const sent = used.filter(item => item.packet.accountId === account.id).length + social.onAccount;
-    requireThat(!social.pending, "Reconcile the outstanding social interaction first");
+    requireThat(!social.pending, stepOpen);
     requireThat(!account.takeover && account.risk <= 24 && account.warmupDay > 0, "Unhealthy account");
     requireThat(sent < account.dailyCap, "Daily account cap reached");
     requireThat(outreachSendable(contactSafetyEligible(false, false, false, product.paused),
@@ -312,7 +313,8 @@ module impl {
     const onAccount = used.filter(item => item.packet.accountId === account.id);
     const social = socialCapacity(tables, at, account.id);
     const sent = onAccount.length + social.onAccount;
-    requireThat(!onAccount.some(reserved) && !social.pending, "Finish the message already started from this account first");
+    requireThat(!social.pending, stepOpen);
+    requireThat(!onAccount.some(reserved), "Finish the message already started from this account first");
     const healthy = !account.takeover && account.risk <= 24 && account.warmupDay > 0;
     requireThat(publishable(row.state.phase === "Approved", !!row.reviewedBy, healthy, packet.dueAt ?? 0, at, product.paused),
       "Unapproved, pending schedule or unhealthy account");

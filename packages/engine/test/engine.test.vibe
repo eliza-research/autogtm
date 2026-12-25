@@ -88,7 +88,7 @@ module t {
       await expect(deliver(w,id,{...release,intent:"publish"},{browser})).rejects.toThrow("intent");
       const started = deliver(w,id,release,{browser});
       expect(() => other.run(id,"reconcile",{id:message.id,...approval,outcome:"cancelled"})).toThrow("Active execution");
-      await expect(deliver(other,id,release,{browser})).rejects.toThrow("outstanding");
+      await expect(deliver(other,id,release,{browser})).rejects.toThrow("already started from this account");
       const result = await started;
       expect(result.action.state).toEqual({phase:"Confirmed",attempts:1});
       expect(result.replies).toMatchObject([{type:"positive",human:true}]);
@@ -914,7 +914,7 @@ module t {
       expect(tables.accounts.get(account.id).takeover).toBe(true);
       run("resolve",{id:account.id,evidence:"Re-authenticated"});
       const next = approve({...message,id:"another"});
-      expect(() => w.store.transaction(() => reserve(tables,id,next.id,w.now(),next.fingerprint))).toThrow("outstanding");
+      expect(() => w.store.transaction(() => reserve(tables,id,next.id,w.now(),next.fingerprint))).toThrow("already started from this account");
       expect(() => reject(release)).toThrow("non-delivery");
       run("reconcile",{...approval,id:message.id,outcome:"cancelled",evidence:"Confirmed missing in sent mail and drafts"});
       expect(w.store.transaction(() => reserve(tables,id,next.id,w.now(),next.fingerprint)).state.phase).toBe("Reserved");

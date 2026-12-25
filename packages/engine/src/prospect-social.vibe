@@ -11,7 +11,7 @@ module impl {
   import { inboxClear } from "./native-mail-status.vibe";
   import { prospectSocialUsage, socialAliases, socialCopy as copy, socialDay, socialPlatform as platform, socialProposal as proposal,
     socialRow as row } from "./prospect-social-usage.vibe";
-  import { prospectHistory, prospectKeys } from "./prospect-wave.vibe";
+  import { onHold, prospectHistory, prospectKeys, restricted as mayNotContact } from "./prospect-wave.vibe";
   import { areaActive, companyActive, contactCompany, firmName } from "./prospecting-gates.vibe";
   import { label, personAlias, type Tables } from "./records.vibe";
   import { publicUrl } from "./research.vibe";
@@ -94,14 +94,18 @@ module impl {
     const healthy = account.productId === productId && ownsSender(tables,account) && !account.takeover && !account.suspended &&
       account.risk <= maxPlatformReportRisk && account.warmupDay > 0 && account.dailyCap > 0 &&
       ownsProfile && sender !== recipient && product.brief.channels.includes(channel);
-    const eligible = pulledStopsReadable(tables) && !contact.minor && !contact.banned && !recipientStopped(tables,contact.profiles) &&
+    const allowed = pulledStopsReadable(tables) && !contact.minor && !contact.banned && !recipientStopped(tables,contact.profiles) &&
       !socialAliases(contact.profiles).some(alias => isSuppressed(tables,alias)) &&
-      !excluded(tables,productId,contact) && ![...contact.sources,...Object.values(contact.profiles)].some(restricted) &&
-      (!campaign || campaign.id === contact.segment) && areaActive(tables,productId,contact.segment) &&
+      !excluded(tables,productId,contact) && ![...contact.sources,...Object.values(contact.profiles)].some(restricted);
+    const eligible = allowed && (!campaign || campaign.id === contact.segment) && areaActive(tables,productId,contact.segment) &&
       !!domain && companyActive(tables,productId,domain);
     const key = fingerprint([productId,channel,data.kind,post || recipient]);
-    requireThat(domain && prospectSocialReady(active(tables,productId), healthy, eligible,
-      freshObservation(data.observedAt,at,day), !!duplicate?.(key)), "Check the segment, company, account and contact, the source age, and that this is not a duplicate");
+    const fresh = freshObservation(data.observedAt,at,day), repeated = !!duplicate?.(key);
+    const open = active(tables,productId);
+    requireThat(domain && prospectSocialReady(open, healthy, eligible, fresh, repeated),
+      !open ? onHold : !allowed ? mayNotContact : !fresh ? "Look at the page again. It was seen more than a day ago" :
+        repeated ? "This step is already suggested" : healthy ? "Approve this person's segment and company first" :
+          "Check that your account is signed in and can be used");
     const segment = tables.prospectSegments.get(contact.segment);
     const company = tables.prospectCompanies.get(domain);
     requireThat(company.segment === contact.segment && firmName(company.name) === firmName(contact.company),

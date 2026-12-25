@@ -117,7 +117,7 @@ module t {
     expect(() => run("draft",{ ...mail("bea"),body:"Other pitch" })).toThrow("pitch");
     run("draft",mail("bea"));
     const competing = { ...mail("alex","second"), accountId:"other", campaign:"winter" };
-    expect(() => sibling.run(product,"draft",competing)).toThrow("outstanding");
+    expect(() => sibling.run(product,"draft",competing)).toThrow("not finished");
     expect(tables.actions.list()).toHaveLength(1);
     review({ op:"company", ...company, status:"relationship" });
     expect(() => approve("invite")).toThrow();
@@ -250,7 +250,7 @@ module t {
     expect(() => run("draft",direct("peer","early"))).toThrow("higher-ranked");
     run("draft",direct("guest","note"));
     expect(ready()).toEqual([]);
-    expect(() => run("draft",mail("bea"))).toThrow("outstanding");
+    expect(() => run("draft",mail("bea"))).toThrow("not finished");
     approve("note");
     claim("note");
     reconcile("note","confirmed");
@@ -343,7 +343,7 @@ module t {
       run("reply",{ id:"question",actionId:"invite",from:"prior@" + host,body:"Yes, when can we meet?" });
       run("advance",{ milliseconds:interval });
       expect(ready()).toEqual(["dee"]);
-      expect(() => run("draft",mail("alex","next"))).toThrow("existing conversation");
+      expect(() => run("draft",mail("alex","next"))).toThrow("open conversation");
     });
 
   // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"

@@ -29,13 +29,13 @@ export function Email({ store, state, project, view, can }: PartProps) {
   const { pass, wave, drafts } = view;
   const waiting = new Set(drafts.filter(row => row.state !== "sent").map(row => row.contactId));
   const ready = wave.filter(row => row.ready && !waiting.has(row.contactId));
-  const chosen = ready.filter(row => !left.has(row.contactId)).slice(0, most);
+  const ticked = ready.filter(row => !left.has(row.contactId));
+  const chosen = ticked.slice(0, most);
   const preview = state.preview?.project === project ? state.preview : undefined;
   const people = new Map(view.people.map(row => [row.contactId, row]));
   const names = (id: string) => people.get(id)?.name ?? id;
   const held = new Map<string, string[]>();
   for (const { ready: open, owed, reason, name } of wave) if (owed && !open && reason !== view.hold) held.set(reason, [...held.get(reason) ?? [], name]);
-  const noMailbox = [...held.keys()].find(reason => reason.startsWith("Add a mailbox"));
   const heldCount = [...held.values()].reduce((sum, list) => sum + list.length, 0);
   const toggle = (id: string) => {
     const next = new Set(left);
@@ -56,7 +56,7 @@ export function Email({ store, state, project, view, can }: PartProps) {
           {can(false) && ready.length ? <button type="button" className={preview ? button : primary} aria-disabled={!chosen.length || !!state.busy} onClick={() => {
             if (chosen.length) void store.preview(project, chosen.map(row => row.contactId));
           }} data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">
-            {state.busy === "preview" ? "Preparing" : "Preview " + String(chosen.length) + (chosen.length === 1 ? " email" : " emails")}</button> : null}
+            {state.busy === "preview" ? "Preparing" : (ticked.length > most ? "Preview the first " : "Preview ") + String(chosen.length) + (chosen.length === 1 ? " email" : " emails")}</button> : null}
         </div>
       ) : null}
       <Mailboxes project={project} view={view} />
@@ -71,7 +71,7 @@ export function Email({ store, state, project, view, can }: PartProps) {
                 {state.busy === "drafts" ? "Saving" : "Prepare " + String(preview.emails.length) + (preview.emails.length === 1 ? " draft" : " drafts")}</button> : null}
             </div>
           </div>
-          {preview.held.map(row => <p key={row.contactId}><strong>{names(row.contactId)}</strong> is held. {row.reason}</p>)}
+          {preview.held.map(row => <p key={row.contactId}><strong>{names(row.contactId)}</strong> is held. {row.reason.startsWith("Add a mailbox") ? <a className={textLink} href={toSetup(project)}>{row.reason}</a> : row.reason}</p>)}
           {preview.emails.map(email => (
             <article key={email.contactId} aria-label={"Email to " + email.name} className="rounded-lg border border-border bg-card p-5">
               <h4 className="text-base font-semibold wrap-anywhere">{email.subject}</h4>
@@ -99,7 +99,7 @@ export function Email({ store, state, project, view, can }: PartProps) {
         </ul>
       ) : preview || view.people.length && (view.hold || !can(false)) ? null : (
         <Empty title="Nobody is ready for an email">
-          {noMailbox ? <><p>{noMailbox}.</p><a className={primary + " mt-4"} href={toSetup(project)}>Go to Accounts</a></> : view.people.length ? <a className={button + " mt-4"} href={toProject(project, "people")}>See what each person needs</a>
+          {view.people.length ? <a className={button + " mt-4"} href={toProject(project, "people")}>See what each person needs</a>
             : <a className={primary + " mt-4"} href={toProject(project, "companies")}>Go to Companies</a>}
         </Empty>
       )}

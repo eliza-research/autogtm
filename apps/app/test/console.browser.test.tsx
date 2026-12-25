@@ -7,7 +7,7 @@ import { Console } from "../src/console/Console.tsx";
 import { openStore } from "../src/console/store.ts";
 import "../src/main.css";
 import { consoleFetch } from "./support/console-fetch.ts";
-import { now, projects } from "./support/console-fixture.ts";
+import { fieldNotes, now, projects } from "./support/console-fixture.ts";
 
 let server: ReturnType<typeof consoleFetch>;
 let opened: { root: Root; container: HTMLElement; stop: AbortController } | undefined;
@@ -122,6 +122,16 @@ it("keeps the other projects usable when one cannot be read, and says when the s
   await expect.element(page.getByText("Not refreshed since", { exact: false })).not.toBeInTheDocument();
 });
 
+it("names the open screen and starts a keyboard at its heading", async () => {
+  open();
+  await expect.element(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  for (const [name, title] of [["Setup", "Setup · AutoGTM"], ["Today", "Today · AutoGTM"]] as const) {
+    await link(name).click();
+    await expect.element(page.getByRole("heading", { name, exact: true })).toHaveFocus();
+    expect(document.title).toBe(title);
+  }
+});
+
 it("starts an empty ledger with one way to add a project", async () => {
   server.setList({ projects: [], operator: null });
   open();
@@ -191,7 +201,9 @@ it("approves, focuses, edits and turns off a segment", async () => {
 
 it("adds several companies, keeps the list when a save is refused, sets one aside and says why another is held", async () => {
   open("#/project/field-notes/companies");
-  await expect.element(row("Lakeside Freight").getByText("Wait 14 days between contacts at one company. Next try 15 Mar")).toBeVisible();
+  await expect.element(row("Lakeside Freight").getByText("Waits for approval")).toBeVisible();
+  await show("Lakeside Freight");
+  await expect.element(row("Lakeside Freight").getByText("Wait 14 days between contacts at one company. Next try 15 Mar.")).toBeVisible();
   await expect.element(row("Quarry Lines").getByText("Existing relationship")).toBeVisible();
   await button("Add several").click();
   const lines = "Hill Works | hillworks.example | 70 | 60 | https://hillworks.example/jobs\nWest Bay | WestBay.example | 40 | 30 | Trade show";
@@ -209,11 +221,13 @@ it("adds several companies, keeps the list when a save is refused, sets one asid
   await expect.element(row("Northfield Transit").getByText("Do not contact")).toBeVisible();
 });
 
-it("clears a buyer and writes an opening sentence from a page already on file", async () => {
+it("clears a buyer, writes an opening sentence from a page already on file and plans nothing for a person who opted out", async () => {
+  server.setView("field-notes", { followups: [{ contactId: "ash", owner: "office", due: "2027-03-12", next: "Call Ash back", status: "open" }] });
   open("#/project/field-notes/people");
   await expect.element(row("Kit Marsh").getByText("Waits for approval")).toBeVisible();
   await show("Ash Vale");
   await expect.element(row("Ash Vale").getByText("They asked to stop or are on the stop list.")).toBeVisible();
+  await expect.element(row("Ash Vale").getByText("Call Ash back", { exact: false })).not.toBeInTheDocument();
   expect(row("Ash Vale").getByRole("button").elements()).toHaveLength(1);
   await show("Noor Ellis");
   await row("Noor Ellis").getByRole("button", { name: "Set role" }).click();
@@ -263,6 +277,34 @@ it("previews the exact emails, then prepares only those drafts", async () => {
   await seen("Drafts are in the inbox, ready to approve.");
   expect(sent(drafts)).toEqual([{ action: "create", contactIds: ["rowan"], preview: "c".repeat(64) }]);
   await expect.element(page.getByText("Nobody is ready for an email")).toBeVisible();
+});
+
+it("says when a preview covers only the first fifty, and links a mailbox that cannot send to its account", async () => {
+  const [ready] = fieldNotes().wave;
+  if (!ready) throw new Error("The fixture has nobody ready");
+  server.setView("field-notes", { wave: Array.from({ length: 51 }, (_, index) => ({ ...ready, contactId: "person-" + String(index), name: "Person " + String(index) })) });
+  server.answers.set(project + "/preview", () => Response.json({ preview: "c".repeat(64), emails: [], held: [{ contactId: "rowan", reason: "Add a mailbox that can send, with its postal address" }] }));
+  open("#/project/field-notes/email");
+  await button("Preview the first 50 emails").click();
+  await seen("Nobody can get an email now");
+  await link("Add a mailbox that can send, with its postal address").click();
+  await expect.element(row("Email desk@fieldnotes.example")).toBeVisible();
+  expect(sent(project + "/preview")[0]?.contactIds).toHaveLength(50);
+});
+
+it("keeps the messages it could read, and says so when the rest did not load or a link is old", async () => {
+  server.answers.set("/api/console/products/field-notes", () => Response.json({ error: "The comments could not be read." }, { status: 502 }));
+  open("#/inbox");
+  await expect.element(page.getByRole("alert").getByText("The comments could not be read.")).toBeVisible();
+  await expect.element(page.getByRole("link", { name: /^Noor Ellis/u })).toBeVisible();
+  await expect.element(page.getByRole("link", { name: /^Public comment/u })).not.toBeInTheDocument();
+  server.answers.clear();
+  await button("Refresh").click();
+  await expect.element(page.getByRole("link", { name: /^Public comment/u })).toBeVisible();
+  location.hash = "#/inbox/gone/approve";
+  await seen("This project is not here");
+  await link("Open the inbox").click();
+  await expect.element(page.getByRole("link", { name: /^Noor Ellis/u })).toBeVisible();
 });
 
 it("puts a message that may have been sent first and never offers it as safe to send", async () => {
@@ -375,7 +417,7 @@ it("puts a reply off until its day, brings it back and closes it when it is answ
   open("#/inbox/field-notes/reply");
   const reply = row("Sam Reed");
   await expect.element(reply.getByText("Can you send the checklist before Friday?", { exact: false })).toBeVisible();
-  await seen("Answer sam@hillworks.example from desk@fieldnotes.example by email.");
+  await seen("Answer sam@hillworks.example from desk@fieldnotes.example.");
   await linked("Answered", inboxStory, "replyWaits");
   await button("Later").click();
   await expect.element(page.getByRole("group", { name: "When should it come back?" })).toHaveFocus();
@@ -397,6 +439,28 @@ it("puts a reply off until its day, brings it back and closes it when it is answ
 });
 
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+it("keeps a confirmed stop while another save runs, and says so when the stop itself is refused", async () => {
+  open("#/inbox/field-notes/approve");
+  const release = server.wait(drafts);
+  await button("Approve").click();
+  await page.getByRole("link", { name: /^Sam Reed/u }).click();
+  await button("They asked to stop").click();
+  const question = page.getByRole("dialog", { name: "Stop writing to this person?", exact: false });
+  await question.getByRole("button", { name: "Stop writing" }).click();
+  await expect.element(question.getByRole("button", { name: "Saving" })).toBeVisible();
+  expect(sent(replies)).toEqual([]);
+  refuseOnce(replies, "The ledger is busy. Try again.");
+  release();
+  await expect.element(link("Sam Reed: The ledger is busy. Try again.")).toBeVisible();
+  await expect.element(row("Sam Reed")).toBeVisible();
+  await button("They asked to stop").click();
+  await inDialog("Stop writing to this person?", "Stop writing").click();
+  await seen("Nobody will write to Sam Reed again.");
+  await expect.element(page.getByRole("link", { name: /^Sam Reed/u })).not.toBeInTheDocument();
+  expect(sent(drafts).map(body => body.action)).toEqual(["approve"]);
+  expect(sent(replies)).toEqual([{ action: "stop", contactId: "sam" }, { action: "stop", contactId: "sam" }]);
+});
+
 it("asks once before a stop, takes it without a name, and takes a name inside the message", async () => {
   server.setList({ operator: null });
   open("#/inbox/field-notes/reply");
@@ -418,6 +482,29 @@ it("asks once before a stop, takes it without a name, and takes a name inside th
 });
 
 // spec/app/index.md, "A person reports what happened on the site"
+it("records a past send while the project is paused, and never because of the Enter key", async () => {
+  open("#/inbox/field-notes/click/mail-ready");
+  await expect.element(button("I sent it")).toBeVisible();
+  const [first, second] = projects().projects;
+  if (!first || !second) throw new Error("The fixture has no projects");
+  server.setList({ projects: [{ ...first, paused: true }, second] });
+  comeBack();
+  await seen("Field Notes is paused.");
+  await box("Link, receipt or note").fill("Did not go, the mailbox refused it");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("group", { name: "Choose what happened" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(sent(drafts)).toEqual([]);
+  await box("Link, receipt or note").fill("https://mail.fieldnotes.example/sent/2");
+  await button("I sent it").click();
+  await seen("Marked as sent: Drew Lane");
+  expect(sent(drafts)).toEqual([{ action: "report", actionId: "mail-ready", answer: "sent", evidence: "https://mail.fieldnotes.example/sent/2" }]);
+  location.hash = "#/inbox/field-notes/sent/mail-ready";
+  await row("Drew Lane").getByText("Details", { exact: true }).click();
+  await expect.element(link("https://mail.fieldnotes.example/sent/2")).toBeVisible();
+  await expect.element(page.getByRole("link", { name: /^Drew Lane 10 Mar/u })).toBeVisible();
+});
+
 it("records each of the three outcomes of sending by hand", async () => {
   open("#/inbox/field-notes/click/mail-ready");
   await box("Link, receipt or note").fill("The page did not open");
@@ -426,6 +513,12 @@ it("records each of the three outcomes of sending by hand", async () => {
   location.hash = "#/inbox/field-notes/approve/prospect-noor";
   await button("Approve").click();
   await seen("Approved: Noor Ellis");
+  location.hash = "#/inbox/field-notes/click/prospect-noor";
+  await expect.element(button("Start sending by hand")).not.toBeInTheDocument();
+  await link("Finish “Message from desk@fieldnotes.example” first.").click();
+  await box("Link, receipt or note").fill("Not in the sent folder");
+  await button("I did not send it").click();
+  await seen("Closed without sending: Message from desk@fieldnotes.example");
   location.hash = "#/inbox/field-notes/click/prospect-noor";
   await linked("Start sending by hand", releaseStory, "reserve");
   await expect.element(button("Copy text")).not.toBeInTheDocument();
@@ -442,6 +535,7 @@ it("records each of the three outcomes of sending by hand", async () => {
   await seen("Marked as sent: Noor Ellis");
   expect(sent(drafts).filter(body => body.action === "report")).toEqual([
     { action: "report", actionId: "mail-ready", answer: "not-sent", evidence: "The page did not open" },
+    { action: "report", actionId: "mail-lost", answer: "not-sent", evidence: "Not in the sent folder" },
     { action: "report", actionId: "prospect-noor", answer: "not-sure", evidence: "Not sure" },
     { action: "report", actionId: "prospect-noor", answer: "sent", evidence: "https://mail.fieldnotes.example/sent/1" },
   ]);
@@ -466,6 +560,18 @@ it("adds a project and an account, and checks only the project's own domain on r
   await button("Save account").click();
   await expect.element(row("LinkedIn fieldnotes-demo").getByText("LinkedIn is signed out")).toBeVisible();
   expect(sent("/api/pipeline/tide-tables/accounts")).toEqual([{ channel: "linkedin", sender: "fieldnotes-demo", profile: null, owner: "maya", vaultItem: null, login: "needs-login" }]);
+  await button("Add an account").click();
+  await box("Address or handle").fill("zoe@tidetables.example");
+  await button("Save account").click();
+  const mailbox = row("Email zoe@tidetables.example");
+  await mailbox.getByRole("button", { name: "I signed in" }).click();
+  await expect.element(mailbox.getByText("Cannot send yet")).toBeVisible();
+  await expect.element(mailbox.getByText("Signed in", { exact: true })).not.toBeInTheDocument();
+  await show("Email zoe@tidetables.example");
+  await mailbox.getByRole("button", { name: "Edit" }).click();
+  await box("Postal address for emails").fill("2 Demo Plaza");
+  await button("Save account").click();
+  await expect.element(mailbox.getByText("Signed in", { exact: true })).toBeVisible();
   location.hash = "#/setup/field-notes";
   await expect.element(row("Email desk@fieldnotes.example").getByText("Signed in")).toBeVisible();
   const domains = group("Domains");
@@ -484,7 +590,7 @@ it("adds a project and an account, and checks only the project's own domain on r
 it("lists posts with their state, shows loose media, and says what early users did", async () => {
   open("#/project/field-notes/posts");
   const waiting = group("Waiting").getByRole("link", { name: post, exact: false });
-  await expect.element(waiting.getByText("Held")).toBeVisible();
+  await expect.element(waiting.getByText("Legal must check")).toBeVisible();
   await expect.element(waiting).toHaveAttribute("data-quint", "publishable");
   await expect.element(row("Walkaround cut").getByText("The file is not on this computer.")).toBeVisible();
   await expect.element(page.getByText("Still to check: quality")).toBeVisible();
@@ -493,12 +599,17 @@ it("lists posts with their state, shows loose media, and says what early users d
   await waiting.click();
   await expect.element(row(post).getByRole("heading", { name: "Post on X" })).toBeVisible();
   location.hash = "#/project/field-notes/results";
-  await expect.element(page.getByText("2 emailed, 1 replied, 0 meetings.")).toBeVisible();
+  await expect.element(page.getByText("It is too early to change the pitch.", { exact: false })).toBeVisible();
+  expect(group("Results").getByRole("listitem").elements().map(node => node.textContent)).toEqual(["Emailed2", "Replied1", "Meetings0"]);
   await expect.element(page.getByText("1 joined. 1 left within 60 seconds.")).toBeVisible();
 });
 
 const screens = ["#/", "#/project/field-notes/segments", "#/project/field-notes/companies", "#/project/field-notes/people", "#/project/field-notes/warm-up",
   "#/project/field-notes/email", "#/project/field-notes/results", "#/project/field-notes/posts", "#/inbox", "#/inbox/field-notes/approve/prospect-noor", "#/setup", "#/setup/field-notes"];
+const scrolls = (node: Element) => {
+  for (let at = node.parentElement; at && at.tagName !== "MAIN"; at = at.parentElement) if (getComputedStyle(at).overflowX === "auto") return true;
+  return false;
+};
 it("fits a phone on every screen, also a small one with large text, and keeps every target large enough", async () => {
   for (const [width, height, text] of [[390, 844, ""], [320, 640, "200%"]] as const) {
     await page.viewport(width, height);
@@ -508,7 +619,7 @@ it("fits a phone on every screen, also a small one with large text, and keeps ev
     for (const hash of screens) {
       location.hash = hash;
       await expect.element(page.getByRole("main").getByRole("heading").first()).toBeVisible();
-      const wide = [...document.querySelectorAll("header *, main *")].filter(node => !node.closest("[aria-label='Project steps'], .sr-only") && node.getBoundingClientRect().right > width + 1);
+      const wide = [...document.querySelectorAll("header *, main *")].filter(node => !node.closest(".sr-only") && !scrolls(node) && node.getBoundingClientRect().right > width + 1);
       expect({ hash, width: document.documentElement.scrollWidth, wide: wide.map(node => node.outerHTML.slice(0, 80)) }).toEqual({ hash, width, wide: [] });
       const small = page.getByRole("button").elements().filter(node => node.tagName === "BUTTON" && node.getBoundingClientRect().height > 0 && node.getBoundingClientRect().height < 36);
       expect(small.map(node => node.textContent)).toEqual([]);

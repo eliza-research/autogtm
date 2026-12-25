@@ -119,6 +119,22 @@ it("counts a post that may have been sent apart from the ones to send, and waits
   expect((await api.list()).projects[0]).toMatchObject({ toCheck: 0, toClick: 0 });
 }, 90_000);
 
+// spec/app/index.md, "A person reports what happened on the site"
+it("records a past send while the project is paused and everything is stopped, and releases nothing", async () => {
+  const { api, phase } = await open();
+  await api.name("maya");
+  await api.decide(product, { action: "approve", actionId: "clear", subject: null, body: posts.clear });
+  await api.decide(product, { action: "start", actionId: "clear" });
+  await api.hold("pause", product);
+  await api.hold("lockdown");
+  const evidence = "https://x.com/fieldnotes/status/7";
+  const view = await api.decide(product, { action: "report", actionId: "clear", answer: "sent", evidence });
+  expect(phase("clear")).toBe("Confirmed");
+  expect(view?.drafts.find(row => row.actionId === "clear")).toMatchObject({ state: "sent", proof: evidence, sentAt: expect.any(Number) as number });
+  expect(["blocked", "marked"].map(phase)).toEqual(["Draft", "Draft"]);
+  expect(await api.list()).toMatchObject({ lockdown: { reviewer: "maya" }, projects: [{ paused: true, toCheck: 0, toClick: 0 }] });
+}, 90_000);
+
 const conversations = `
   const { reserve } = await import(new URL("dispatch.vibe", engine));
   const { Schema } = await import("effect");
@@ -211,6 +227,11 @@ it("saves which browser profile each account uses on a live ledger, and never a 
   await expect(api.saveAccount(product, added)).rejects.toThrow("This account is already here");
   await expect(api.saveAccount(product, { ...added, sender: " " })).rejects.toThrow("Write the address or handle");
   await expect(api.saveAccount(product, { ...x, vaultItem: "password: tide-table" })).rejects.toThrow("looks like a password");
+  const email = { ...added, channel: "email", sender: "not an email" };
+  await expect(api.saveAccount(product, email)).rejects.toThrow("Write a full email address");
+  const zoe = async (more: object) => (await api.saveAccount(product, { ...email, sender: "zoe@fieldnotes.internal", ...more })).accounts.find(row => row.sender.startsWith("zoe"));
+  expect(await zoe({})).toMatchObject({ status: "not enrolled", postalAddress: null });
+  expect(await zoe({ postalAddress: "2 Demo Plaza" })).toMatchObject({ status: "ready", postalAddress: "2 Demo Plaza" });
   expect((await api.accounts(product)).accounts.find(row => row.id === "x-main")).toEqual({ ...x, ...enrolled });
 }, 90_000);
 

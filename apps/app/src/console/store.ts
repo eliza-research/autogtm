@@ -91,11 +91,15 @@ export function createStore(api: Api, page: Page) {
   const loadSocial = async (id: string) => { const items = await api.social(id); set({ social: { ...state.social, [id]: items } }); };
   const inboxProjects = (project: string) => project ? [project] : state.list?.projects.filter(row => !row.error).map(row => row.id) ?? [];
   async function loadInbox(project: string) {
-    for (const id of inboxProjects(project)) {
-      if (!known(id)) continue;
-      await readView(id);
-      await loadDesk(id).catch(() => undefined);
+    const reads: Promise<void>[] = [];
+    for (const id of inboxProjects(project).filter(known)) {
+      for (const read of [readView, loadDesk]) {
+        const one = read(id);
+        reads.push(one);
+        await one.catch(() => undefined);
+      }
     }
+    await Promise.all(reads);
   }
   async function loadRoute(route: Route) {
     if (route.screen === "project" && known(route.project)) {

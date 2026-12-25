@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-3K4Nl6W997FyhY6tLW+1NjfuisKLYNMLPrrJ2f3AyiU='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-RS9HBe7Lo6Xkp8EWATirGPP9pLYhNEz0CA5Mr0961XQ='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-//hdpWJp36iOyp73RM/zEvA5EphlIPTatZFCr5KVBLE='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-+trtGl+95zmV/W/BRELRbqKkeC2uM7u8g1SYfq3v7iw='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -227,176 +227,112 @@ input, select, textarea { width: 100%; padding: .5rem .8rem; border: 1px solid v
 input:is([type="checkbox"], [type="radio"]) { flex: none; width: 1.05rem; height: 1.05rem; padding: 0; accent-color: var(--primary) }
 </style>
 <style>
-header .wrap, .top, .between { justify-content: space-between }
-main.wrap { max-width: 70rem; padding-block: 2rem }
-header .brand { gap: 1rem }
-header .brand span { padding-left: 1rem; border-left: 1px solid var(--border); letter-spacing: 0; font: .875rem var(--font-mono) }
+header .wrap, .between { justify-content: space-between }
+main.wrap { max-width: 51rem; padding-block: 2rem }
 h1, h2 { margin: 0 }
-.layout { display: grid; gap: var(--space); grid-template-columns: 1.35fr 1fr; align-items: start }
-.stack { display: grid; gap: var(--space) }
-.panel { padding: var(--gutter); display: grid; gap: 1rem }
+h1 { font-size: 1.25rem; letter-spacing: -.03em }
+main { gap: 1.5rem }
+.panel { padding: var(--gutter); display: grid; gap: 1.25rem; box-shadow: none }
 .panel > h2 { padding: 0 }
+.project { display: grid; grid-template-columns: 10rem 1fr; gap: .5rem 1.5rem; align-items: center }
 nav a.button { color: inherit; text-decoration: none; min-height: 2.5rem }
 select { width: auto }
-.headline { border-left: .25rem solid var(--primary); padding: .625rem 1rem; background: var(--accent) }
-.headline b { margin-right: .75rem; color: var(--primary) }
-dt { font-weight: 600 }
-dl, form { display: grid; gap: .75rem }
-label { display: grid; gap: .25rem; font-size: .875rem; font-weight: 600 }
-input { font-weight: 400 }
-.details, .fields { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr }
-article { border-top: 1px solid var(--border); padding-top: 1rem; display: grid; gap: .375rem }
+form { display: grid; gap: .75rem }
+label { display: grid; gap: .25rem; font-size: .8125rem; font-weight: 600 }
+input, select { font-weight: 400 }
+.fields { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr }
+article { border-top: 1px solid var(--border); padding-top: 1rem; display: grid; gap: .5rem }
+summary { cursor: pointer; padding-block: .5rem }
 button { min-height: 2.5rem }
-button:enabled:hover { border-color: var(--primary); box-shadow: var(--shadow-sm) }
-button.primary:enabled:hover { background: var(--foreground) }
-output { font-weight: 600 }
-#followup { padding-top: 1rem; border-top: 1px dashed var(--input) }
+button:enabled:hover { border-color: var(--primary) }
 .summary { color: var(--warn); font-weight: 600 }
-.mail { display: grid; grid-template-columns: 1fr auto; gap: .5rem 1rem }
-.mail dt { color: var(--foreground) }
-.mail dd { font-size: .8125rem; font-variant-numeric: tabular-nums }
-.mail dd:nth-of-type(even) { grid-column: 1 / -1; color: var(--muted-foreground); padding-bottom: .25rem }
+.quarter { --part: 25% }
+.none { --part: 0% }
+.bars { display: grid; gap: 1rem }
+.bars div { display: flex; justify-content: space-between; padding-bottom: .75rem; background: linear-gradient(var(--primary) 0 0) bottom left / var(--part, 100%) .5rem no-repeat, linear-gradient(var(--border) 0 0) bottom left / 100% .5rem no-repeat }
 @media (max-width: 48rem) {
-  .layout, .fields, .details { grid-template-columns: 1fr }
+  .fields, .project { grid-template-columns: 1fr }
   header .wrap { padding-block: .75rem; gap: .5rem }
 }
 </style>
 </head>
 <body>
 <header><div class="wrap">
-  <div class="brand">AutoGTM <span>Field Notes</span></div>
-  <nav aria-label="Screens"><a href="#today">Today</a><a href="#project">Project</a><a href="#messages">Inbox</a><a href="#setup">Setup</a></nav>
-  <span class="pill ok">Local rehearsal · No sends</span>
+  <div class="brand">AutoGTM</div>
+  <nav aria-label="Screens"><a href="#today">Today</a><a href="#messages">Inbox</a><a href="#setup">Setup</a></nav>
+  <span class="quiet">Practice</span>
 </div></header>
 <main data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" class="wrap" aria-label="Prospecting">
-  <div class="top"><h1>Prospecting</h1><p class="quiet">Fictional records · Reload to reset</p></div>
   <section id="today" class="panel" aria-label="Today" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">
-    <h2>Today</h2>
-    <article>
-      <h3>Field Notes</h3>
-      <div class="row" id="waiting">
-        <a class="button" href="#messages" data-count="check" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 may have been sent</a>
-        <a class="button" href="#messages" data-count="reply" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">2 to answer</a>
-        <a class="button" href="#messages" data-count="approve" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to approve</a>
-        <a class="button" href="#messages" data-count="click" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to send by hand</a></div>
-      <p id="clear" hidden>Nothing waits for you.</p>
-      <div class="row"><button type="button" id="pause" data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">Pause project</button></div>
-      <output class="quiet" id="paused"></output>
-    </article>
-    <article><h3>Harbor Desk</h3><p class="quiet">Add who you want to reach.</p></article>
+    <h1>Today</h1>
+    <div class="project"><h2>Field Notes</h2>
+      <div class="row"><span class="summary" id="paused" hidden>Paused</span><div class="row" id="waiting"><a class="button" href="#messages" data-count="check" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 may have been sent</a><a class="button" href="#messages" data-count="reply" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">2 to answer</a><a class="button" href="#messages" data-count="approve" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to approve</a><a class="button" href="#messages" data-count="click" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">1 to send by hand</a></div></div></div>
+    <p id="clear" hidden>Nothing waits for you.</p>
+    <div class="project"><h2>Harbor Desk</h2><a class="quiet" href="#segments" data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">Add who you want to reach.</a></div>
   </section>
-  <nav id="project" class="row" aria-label="Field Notes sections" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="isSection">
-    <a class="button" href="#segments">Segments</a><a class="button" href="#companies">Companies</a><a class="button" href="#people">People</a><a class="button" href="#warm-up">Warm up</a><a class="button" href="#messages">Email</a><a class="button" href="#results">Results</a>
-  </nav>
-  <p class="headline"><b>Next decision</b><span id="next">Review the proposed segment before choosing a buyer.</span></p>
-  <div class="layout">
-    <div class="stack">
-      <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="segments" class="panel" aria-label="Segments">
-        <div class="row between"><h2>Segments</h2><output id="status" class="pill warn">Fleet teams is proposed</output></div>
-        <h3 id="name">Fleet teams</h3>
-        <dl>
-          <div><dt>Problem</dt><dd id="problem">Shift leaders lose time finding the last device inspection.</dd></div>
-          <div><dt>Roles</dt><dd id="roles">Operations director, Fleet manager</dd></div>
-          <div><dt>Pitch</dt><dd id="pitch">Keep a shared inspection log on each vehicle’s phone.</dd></div>
-          <div><dt>Ask</dt><dd id="ask">Would you walk us through one shift handover?</dd></div>
-          <div><dt>Evidence</dt><dd id="evidence">Dispatch workshop · Interview notes, 12 June</dd></div>
-        </dl>
-        <div class="row" id="actions">
-          <button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="button" class="primary" aria-label="Approve Fleet teams" value="approved">Approve</button>
-          <button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="button" aria-label="Focus Fleet teams" value="focused">Focus</button>
-          <button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="button" aria-label="Disable Fleet teams" value="disabled">Disable</button>
-          <button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="button" aria-label="Edit Fleet teams" value="edit">Edit</button>
-        </div>
-        <form data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" hidden id="editor" autocomplete="off">
-          <label>Segment name<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="name" required maxlength="320"></label>
-          <label>Problem<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="problem" required maxlength="320"></label>
-          <label>Roles<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="roles" required maxlength="320"></label>
-          <label>Pitch<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="pitch" required maxlength="320"></label>
-          <label>Ask<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="ask" required maxlength="320"></label>
-          <label>Evidence<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="evidence" required maxlength="320"></label>
-          <div class="row"><button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="submit" class="primary">Save segment</button><button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="button" id="cancel">Cancel</button></div>
-          <p class="quiet">Saving changes returns this proposal to review.</p>
-        </form>
-        <article><div class="row between"><h3>Workshop leads</h3><span class="pill ok" id="other">Approved</span></div>
-          <p class="quiet">Focus limits research to the selected segment. Each message needs separate review.</p>
-        </article>
-      </section>
-      <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="companies" class="panel" aria-label="Companies and signals">
-        <h2>Companies and signals</h2>
-        <div class="row between"><h3>Northfield Transit</h3><code>northfield.example</code></div>
-        <p>Hiring · 14 June · The careers page lists three new depot managers.</p>
-        <p class="quiet">Value 90 / 100 · Urgency 72 / 100</p>
-        <label>Company decision
-          <select data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="company">
-            <option value="prospect">Prospect</option>
-            <option value="relationship">Existing relationship</option>
-            <option value="excluded">Exclude from research</option>
-          </select>
-        </label>
-      </section>
-    </div>
-    <div class="stack">
-      <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="people" class="panel" aria-label="Ranked buyers">
-        <div class="row between"><h2>First wave</h2><span class="pill" id="ready">0 ready</span></div>
-        <p class="quiet">One person per company. A reply or pending receipt pauses the next approach.</p>
-        <article>
-          <div class="row between"><h3>Rowan Day · 92</h3><span id="buyer" class="pill warn">Held</span></div>
-          <p>Operations director · Northfield Transit</p><p class="quiet" id="reason">Segment needs review.</p>
-        </article>
-        <article>
-          <div class="row between"><h3>Ellis Lee · 76</h3><span class="pill warn">Held</span></div>
-          <p>Fleet manager · Northfield Transit</p><p class="quiet">A higher-ranked buyer is first at this company.</p>
-        </article>
-      </section>
-      <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady" id="warm-up" class="panel" aria-label="Social review">
-        <div class="row between"><h2>Social review</h2><button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady" type="button" id="social">Load social queue</button></div>
-        <output class="quiet" id="social-result">Check for suggestions before adding a new interaction.</output>
-      </section>
-      <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" class="panel" aria-label="Inbox and follow-ups">
-        <h2>Inbox and follow-ups</h2>
-        <div>
-          <p class="summary">2 unanswered · 1 uncertain · 1 for review</p>
-          <p class="quiet">Simulated clock · <time id="clock" datetime="2026-06-18T13:30:00Z">18 June 2026, 13:30 UTC</time></p>
-        </div>
-        <article>
-          <h3>fleet-mail · email</h3>
-          <p class="quiet">Last read 13:24 UTC · 1 unanswered · 1 uncertain</p>
-          <dl class="mail">
-            <dt>Sam Reed · Hill Works</dt><dd>12:50 UTC</dd>
-            <dd>Asked for a sample inspection checklist by email.</dd>
-            <dt>Drew Lane · West Bay</dt><dd>13:11 UTC</dd>
-            <dd>Receipt queued. Check Sent and reconcile the outcome.</dd>
-          </dl>
-        </article>
-        <article>
-          <h3>workshop-team · LinkedIn</h3>
-          <p class="quiet">Last read 13:10 UTC · 1 unanswered · 1 for review</p>
-          <dl class="mail">
-            <dt>Blair Chen · Highline</dt><dd>11:55 UTC</dd>
-            <dd>Confirm the workshop date with the organizer.</dd>
-            <dt>Unmatched reply</dt><dd>12:03 UTC</dd>
-            <dd>Verify the source account and original thread.</dd>
-          </dl>
-        </article>
-        <form data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="followup" autocomplete="off">
-          <div class="row between"><h3>Follow-up for Sam Reed</h3><output id="timing" class="pill bad">Overdue</output></div>
-          <div class="fields">
-            <label>Owner<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="owner" required maxlength="63" value="sales-lead"></label>
-            <label>Due date<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="date" name="due" required value="2026-06-17"></label>
-          </div>
-          <label>Next action<input data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" name="next" required maxlength="320" value="Review the checklist with the product lead"></label>
-          <div class="row"><button data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" type="submit">Save follow-up</button></div>
-          <output class="quiet" id="saved"></output>
-        </form>
-      </section>
-    </div>
-  </div>
+  <section id="project" class="panel" aria-label="Field Notes">
+    <div class="row between"><h1>Field Notes</h1><button type="button" id="pause" data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="operational">Pause project</button></div>
+    <nav class="row" aria-label="Project steps" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="isSection"><a class="button" href="#segments">Segments</a><a class="button" href="#companies">Companies</a><a class="button" href="#people">People</a><a class="button" href="#warm-up">Warm up</a><a class="button" href="#email">Email</a><a class="button" href="#results">Results</a><a class="button" href="#posts">Posts</a></nav>
+  </section>
+  <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="segments" class="panel" aria-label="Segments">
+    <h2>Segments</h2>
+    <article aria-label="Fleet teams">
+      <div class="row between"><h3 id="name">Fleet teams</h3><output id="status">Waits for your approval</output></div>
+      <p><span id="pitch">Keep a shared inspection log on each vehicle’s phone.</span> <span id="ask">Would you walk us through one shift handover?</span></p>
+      <details><summary class="quiet">Who they are</summary><p id="problem">Shift leaders lose time finding the last device inspection.</p><p id="roles">Operations director, Fleet manager</p><p id="evidence">Dispatch workshop, interview notes, 12 June</p></details>
+      <div class="row" id="actions"><button type="button" class="primary" value="approved" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Approve</button><button type="button" value="focused" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Focus on this</button><button type="button" value="edit" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Edit</button><button type="button" value="disabled" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen">Turn off</button></div>
+      <form data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" hidden id="editor" autocomplete="off">
+        <div class="fields"><label>Name<input name="name" required maxlength="320" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision"></label><label>Who decides<input name="roles" required maxlength="320" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision"></label><label>Problem they have<input name="problem" required maxlength="320" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision"></label><label>Pitch<input name="pitch" required maxlength="320" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision"></label><label>Ask<input name="ask" required maxlength="320" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision"></label><label>Evidence<input name="evidence" required maxlength="320" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision"></label></div>
+        <div class="row"><button type="submit" class="primary" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Save segment</button><button type="button" id="cancel" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Cancel</button></div>
+      </form>
+    </article>
+    <article aria-label="Workshop leads"><div class="row between"><h3>Workshop leads</h3><output id="other">In use</output></div></article>
+  </section>
+  <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="companies" class="panel" aria-label="Companies">
+    <h2>Companies</h2>
+    <article aria-label="Northfield Transit">
+      <div class="row between"><h3>Northfield Transit</h3><output id="firm">Approve this segment first</output></div>
+      <p>Hiring. The careers page lists three new depot managers.</p>
+      <label>Contact<select data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="company"><option value="prospect">Can be contacted</option><option value="relationship">Existing relationship</option><option value="excluded">Do not contact</option></select></label>
+    </article>
+  </section>
+  <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision" id="people" class="panel" aria-label="People">
+    <h2>People</h2>
+    <article aria-label="Rowan Day"><div class="row between"><h3>Rowan Day</h3><output id="buyer">Approve this segment first</output></div><p class="quiet">Operations director, Northfield Transit</p></article>
+    <article aria-label="Ellis Lee"><div class="row between"><h3>Ellis Lee</h3><span class="quiet">Waits for Rowan Day</span></div><p class="quiet">Fleet manager, Northfield Transit</p></article>
+    <article aria-label="Sam Reed"><div class="row between"><h3>Sam Reed</h3><output id="timing">Next step by 17 Jun</output></div><p class="quiet">Yard director, Hill Works</p>
+      <form data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen" id="followup" autocomplete="off">
+        <div class="fields"><label>Next step<input name="next" required maxlength="320" value="Review the checklist with the product lead" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen"></label><label>Owner<input name="owner" required maxlength="63" value="sales-lead" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen"></label><label>Due<input name="due" type="date" required value="2026-06-17" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen"></label></div>
+        <div class="row"><button type="submit" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen">Save next step</button></div>
+      </form>
+    </article>
+  </section>
+  <section data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady" id="warm-up" class="panel" aria-label="Warm up">
+    <h2>Warm up</h2>
+    <article aria-label="Follow for Rowan Day" id="step" hidden><div class="row between"><h3>Rowan Day</h3><output id="checked">Check it first</output></div><p class="quiet">Follow on X</p>
+      <div class="row"><button type="button" class="primary" id="review" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">I checked the page and the person</button></div></article>
+    <div id="nothing"><p class="quiet">Follow, like or comment before you email. You can skip this step.</p><div class="row"><button type="button" id="social" data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectSocialReady">Suggest a step</button></div></div>
+  </section>
+  <section id="email" class="panel" aria-label="Email">
+    <h2>Email</h2>
+    <div class="row between"><p id="owed">1 person still to get a first email.</p><button type="button" class="primary" id="preview" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Preview 1 email</button></div>
+    <article id="exact" aria-label="Email to Rowan Day" hidden><h3>Field Notes for Northfield Transit</h3><p class="quiet">To Rowan Day, rowan@northfield.example, from desk@fieldnotes.example</p><p>Hi Rowan, <span id="copy"></span></p><p class="quiet">Reply STOP to opt out.</p></article>
+  </section>
+  <section id="results" class="panel" aria-label="Results" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen">
+    <h2>Results</h2>
+    <p>It is too early to change the pitch. Look again at 100 emailed.</p>
+    <dl class="bars"><div><dt>Emailed</dt><dd>4</dd></div><div class="quarter"><dt>Replied</dt><dd>1</dd></div><div class="none"><dt>Meetings</dt><dd>0</dd></div></dl>
+  </section>
+  <section id="posts" class="panel" aria-label="Posts">
+    <h2>Posts</h2>
+    <article data-story='spec/engine/index.md, "Story: Publish social posts"' data-quint="publishable"><div class="row between"><h3>Inspection notes that stay with the van.</h3><span class="summary">Legal must check</span></div><p class="quiet">X</p></article>
+  </section>
   <section id="messages" class="panel" aria-label="Messages">
-    <div class="row between"><h2>Inbox</h2>
+    <div class="row between"><h1>Inbox</h1>
       <div class="row" id="pages"><button type="button" value="todo" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">To do</button><button type="button" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">Sent</button></div></div>
     <article id="drew" aria-label="Drew Lane">
-      <h3>Drew Lane, West Bay</h3>
       <p class="alert bad" data-list="check">This may have been sent. Do not send it again. All email in this project waits until you find out.</p>
+      <h3>Drew Lane, West Bay</h3>
       <form data-list="check" autocomplete="off">
         <label>Link, receipt or note<input name="evidence" required maxlength="320" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome"></label>
         <div class="row"><button type="button" class="primary" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I sent it</button><button type="button" value="gone" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I did not send it</button></div>
@@ -404,7 +340,7 @@ output { font-weight: 600 }
     </article>
     <article id="blair" aria-label="Blair Fox">
       <h3>Blair Fox replied</h3>
-      <p>Answer blair@quarry.example by email.</p>
+      <p class="quiet">Answer blair@quarry.example from desk@fieldnotes.example.</p>
       <p>This looks useful. Can you send the checklist before Friday?</p>
       <div class="row" id="choices"><button type="button" class="primary" value="answered" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Answered</button><button type="button" value="later" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Later</button><button type="button" value="ask" data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button></div>
       <div class="row" id="days" role="group" aria-label="When should it come back?" hidden><button type="button" value="19 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Tomorrow</button><button type="button" value="21 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">In 3 days</button><button type="button" value="25 Jun" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Next week</button></div>
@@ -417,86 +353,71 @@ output { font-weight: 600 }
       <div class="row"><button type="button" class="primary" value="reply" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button><button type="button" value="dismiss" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">No reply needed</button></div>
     </article>
     <article id="noor" aria-label="Noor Ellis">
-      <h3 id="subject">Inspection notes at Lakeside Freight</h3>
-      <p class="quiet">To Noor Ellis, Lakeside Freight, from desk@fieldnotes.example by email.</p>
+      <p class="alert bad" data-list="check">This may have been sent. Do not send it again.</p>
+      <h3>Inspection notes at Lakeside Freight</h3>
+      <p class="quiet">To Noor Ellis, Lakeside Freight, noor@lakeside.example, from desk@fieldnotes.example.</p>
       <p id="body">Hi Noor, two depot roles opened this month. Could we show you one shift handover?</p>
-      <div class="row" data-list="approve" id="decide"><button type="button" class="primary" value="approve" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Approve</button><button type="button" value="edit" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Edit</button><button type="button" value="why" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Skip</button></div>
+      <p class="summary" id="cause" hidden></p>
+      <div class="row" data-list="approve" id="decide"><button type="button" class="primary" value="approve" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady" data-held>Approve</button><button type="button" value="edit" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady" data-held>Edit</button><button type="button" value="why" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Skip</button></div>
       <div class="row" id="reasons" role="group" aria-label="Why skip it?" hidden><button type="button" value="skip" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Wrong person</button><button type="button" value="skip" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">The copy needs work</button><button type="button" value="skip" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Wrong time</button></div>
       <form id="rewrite" hidden autocomplete="off" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">
         <label>Email text<textarea name="body" rows="4" required maxlength="4000" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady"></textarea></label>
         <div class="row"><button type="submit" class="primary" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="approvalReady">Save as a new draft</button></div>
       </form>
-      <div class="row" data-list="click"><button type="button" class="primary" value="start" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="reserve">Start sending by hand</button></div>
-      <p class="alert bad" data-list="check">This may have been sent. Do not send it again.</p>
+      <div class="row" data-list="click"><button type="button" class="primary" value="start" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="reserve" data-held>Start sending by hand</button></div>
       <form data-list="started check" autocomplete="off">
         <p data-list="started">Send it by hand now, then say what happened.</p>
         <label>Link, receipt or note<input name="evidence" required maxlength="320" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome"></label>
-        <div class="row"><button type="button" class="primary" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I sent it</button><button type="button" value="gone" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I did not send it</button><button type="button" value="check" data-list="started" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">Not sure</button></div>
+        <div class="row"><button type="button" class="primary" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I sent it</button><button type="button" value="gone" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I did not send it</button><button type="button" value="check" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome" data-list="started">Not sure</button></div>
       </form>
     </article>
     <p id="empty" hidden>Nothing waits for you.</p>
     <output id="said"></output>
   </section>
-  <section class="panel" aria-label="Posts">
-    <h2>Posts</h2>
-    <article data-story='spec/engine/index.md, "Story: Publish social posts"' data-quint="publishable"><h3>Inspection notes that stay with the van.</h3><p class="quiet">X</p><p class="summary">Legal must check this first: pricing line.</p></article>
-  </section>
-  <section id="results" class="panel" aria-label="Results" data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen"><h2>Results</h2><p>1 emailed, 1 replied, 0 meetings.</p></section>
   <section id="setup" class="panel" aria-label="Setup">
-    <h2>Setup</h2>
+    <h1>Setup</h1>
     <form id="add" autocomplete="off" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable"><div class="fields">
-      <label>Project name<input name="name" required maxlength="80" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable"></label>
-      <label>Website<input name="site" type="url" required maxlength="200" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable"></label></div>
+      <label>Name<input name="name" required maxlength="80" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable"></label><label>Website<input name="site" type="url" required maxlength="200" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable"></label></div>
       <div class="row"><button type="submit" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable">Add project</button></div><output class="quiet" id="added"></output></form>
-    <article data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="mayOwn"><h3>desk@fieldnotes.example</h3><p class="quiet">Email · Signed in · up to 20 a day · browser profile Field Notes</p></article>
-    <article><h3>fieldnotes.example</h3><div class="row"><button type="button" id="check" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable">Check domain</button></div><output class="quiet" id="domain">Not checked yet.</output></article>
+    <article data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="mayOwn" aria-label="Email desk@fieldnotes.example"><div class="row between"><h3>Email</h3><span class="quiet">Signed in</span></div><p class="quiet">desk@fieldnotes.example</p></article>
+    <article data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="mayOwn" aria-label="Email hello@fieldnotes.example"><div class="row between"><h3>Email</h3><span class="summary">Cannot send yet</span></div><p class="quiet">hello@fieldnotes.example</p><p>Add a postal address before this mailbox sends.</p></article>
+    <article aria-label="fieldnotes.example"><div class="row between"><h3>fieldnotes.example</h3><button type="button" id="check" data-story='spec/app/index.md, "Story: Set up projects, accounts and domains"' data-quint="domainCheckable">Check now</button></div><output class="quiet" id="domain"></output></article>
   </section>
 </main>
 <script>
 const byId = id => document.getElementById(id);
-const editor = byId("editor");
-const company = byId("company");
-const actions = byId("actions");
+const part = (name, visible) => { byId(name).hidden = !visible; };
+const [editor, company, actions] = [byId("editor"), byId("company"), byId("actions")];
+const words = { proposed: "Waits for your approval", approved: "In use", focused: "In focus. Other segments wait", disabled: "Off" };
 let status = "proposed";
 function refresh() {
-  const name = byId("name").textContent;
-  const active = status === "approved" || status === "focused";
-  const ready = active && company.value === "prospect";
-  byId("status").textContent = name + " is " + status;
-  byId("status").className = active ? "pill ok" : "pill warn";
-  byId("other").textContent = status === "focused" ? "Outside focus" : "Approved";
-  byId("other").className = status === "focused" ? "pill muted" : "pill ok";
-  byId("ready").textContent = ready ? "1 ready" : "0 ready";
-  byId("buyer").textContent = ready ? "Ready" : "Held";
-  byId("buyer").className = ready ? "pill ok" : "pill warn";
-  byId("reason").textContent = company.value === "excluded" ? "Company excluded from research." :
-    company.value === "relationship" ? "Existing relationship. Check with the account owner." :
-    status === "disabled" ? "Segment disabled." : active ? "First buyer for review." : "Segment needs review.";
-  byId("next").textContent = status === "proposed" ? "Review the proposed segment before choosing a buyer." :
-    ready ? "Check the buyer’s role and permission before drafting." : "Review the hold or research another company.";
-  for (const button of actions.querySelectorAll("button")) {
-    button.setAttribute("aria-label", button.textContent + " " + name);
-    button.disabled = button.value === status;
-  }
+  const active = status === "approved" || status === "focused", known = company.value;
+  const standing = known === "excluded" ? "Do not contact" : known === "relationship" ? "Existing relationship" : active ? "Ready for a first email" : "Approve this segment first";
+  byId("status").textContent = words[status];
+  byId("other").textContent = status === "focused" ? "Waits while another is in focus" : "In use";
+  byId("firm").textContent = byId("buyer").textContent = standing;
+  part("preview", active && known === "prospect");
+  part("exact", false);
+  byId("copy").textContent = byId("pitch").textContent + " " + byId("ask").textContent;
+  for (const button of actions.children) button.hidden = button.value === status || button.value === "focused" && status !== "approved";
 }
 function edit(open) {
   actions.hidden = open;
   editor.hidden = !open;
-  if (open) {
-    for (const field of editor.querySelectorAll("input")) {
-      field.setCustomValidity("");
-      field.value = byId(field.name).textContent;
-    }
-    editor.querySelector("input").focus();
+  if (!open) return;
+  for (const field of editor.querySelectorAll("input")) {
+    field.setCustomValidity("");
+    field.value = byId(field.name).textContent;
   }
+  editor.querySelector("input").focus();
 }
-for (const button of actions.querySelectorAll("button")) {
-  button.addEventListener("click", () => {
-    if (button.value === "edit") return edit(true);
-    status = button.value;
-    refresh();
-  });
-}
+actions.addEventListener("click", event => {
+  const { value } = event.target;
+  if (!value) return;
+  if (value === "edit") return edit(true);
+  status = value;
+  refresh();
+});
 byId("cancel").addEventListener("click", () => edit(false));
 editor.addEventListener("input", event => event.target.setCustomValidity(""));
 editor.addEventListener("submit", event => {
@@ -515,46 +436,46 @@ editor.addEventListener("submit", event => {
   refresh();
 });
 company.addEventListener("change", refresh);
-byId("social").addEventListener("click", () => {
-  byId("social-result").textContent = "No social suggestions yet.";
-});
+byId("social").addEventListener("click", () => { part("step", true); part("nothing", false); });
+byId("review").addEventListener("click", event => { byId("checked").textContent = "Checked"; event.currentTarget.hidden = true; });
+byId("preview").addEventListener("click", () => part("exact", true));
+const dayName = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 byId("followup").addEventListener("submit", event => {
   event.preventDefault();
-  const data = new FormData(event.currentTarget);
-  const due = data.get("due");
-  const today = byId("clock").dateTime.slice(0, 10);
-  byId("timing").textContent = due < today ? "Overdue" : due === today ? "Due today" : "Scheduled";
-  byId("timing").className = due < today ? "pill bad" : due === today ? "pill warn" : "pill ok";
-  byId("saved").textContent = "Saved for " + data.get("owner") + " · " + data.get("due") + " · " + data.get("next");
+  byId("timing").textContent = "Next step by " + dayName.format(new Date(new FormData(event.currentTarget).get("due")));
 });
 const messages = byId("messages");
 const names = { drew: "Drew Lane", blair: "Blair Fox", comment: "Public comment", noor: "Noor Ellis" };
 const places = { drew: "check", blair: "reply", comment: "reply", noor: "approve" };
 const order = ["check", "reply", "approve", "click", "started"];
-let open = "todo";
+let open = "todo", paused = false;
 function show() {
   const waiting = Object.entries(places).filter(([, place]) => order.includes(place));
   const shown = open === "sent" ? Object.entries(places).filter(([, place]) => place === "sent") : waiting;
-  for (const id in places) byId(id).hidden = !shown.some(([key]) => key === id);
+  for (const id in places) part(id, shown.some(([key]) => key === id));
   for (const [id, place] of shown.sort((a, b) => order.indexOf(a[1]) - order.indexOf(b[1]))) {
     byId("empty").before(byId(id));
-    for (const part of byId(id).querySelectorAll("[data-list]")) part.hidden = !part.dataset.list.split(" ").includes(place);
+    for (const item of byId(id).querySelectorAll("[data-list]")) item.hidden = !item.dataset.list.split(" ").includes(place);
   }
-  byId("empty").hidden = shown.length > 0;
+  const cause = paused ? "Field Notes is paused." : places.drew === "check" ? "All email waits until you check the message to Drew Lane." : "";
+  byId("cause").textContent = cause;
+  part("cause", cause && ["approve", "click"].includes(places.noor));
+  for (const button of messages.querySelectorAll("[data-held]")) button.hidden = !!cause;
+  part("empty", !shown.length);
   byId("empty").textContent = open === "sent" ? "Nothing sent yet." : "Nothing waits for you.";
   for (const button of byId("pages").children) {
     button.setAttribute("aria-pressed", button.value === open);
     button.disabled = button.value === open;
   }
-  const words = { check: "may have been sent", reply: "to answer", approve: "to approve", click: "to send by hand" };
+  const labels = { check: "may have been sent", reply: "to answer", approve: "to approve", click: "to send by hand" };
   for (const link of byId("waiting").children) {
     const count = waiting.filter(([, place]) => (place === "started" ? "click" : place) === link.dataset.count).length;
-    link.textContent = count + " " + words[link.dataset.count];
+    link.textContent = count + " " + labels[link.dataset.count];
     link.hidden = !count;
   }
-  byId("clear").hidden = waiting.length > 0;
+  part("clear", !waiting.length);
+  part("paused", paused);
 }
-function part(name, visible) { byId(name).hidden = !visible; }
 messages.addEventListener("click", event => {
   const button = event.target.closest("button[type=button]");
   if (!button) return;
@@ -588,15 +509,15 @@ byId("rewrite").addEventListener("submit", event => {
   byId("said").textContent = "Ready to read again: Noor Ellis";
 });
 byId("pause").addEventListener("click", event => {
-  const paused = event.currentTarget.textContent === "Pause project";
+  paused = !paused;
   event.currentTarget.textContent = paused ? "Resume project" : "Pause project";
-  byId("paused").textContent = paused ? "Field Notes is paused." : "";
+  show();
 });
 byId("add").addEventListener("submit", event => {
   event.preventDefault();
-  byId("added").textContent = "Added " + new FormData(event.currentTarget).get("name") + ". Next, propose a segment.";
+  byId("added").textContent = "Added " + new FormData(event.currentTarget).get("name") + ".";
 });
-byId("check").addEventListener("click", () => { byId("domain").textContent = "Reserved example name. It is never looked up."; });
+byId("check").addEventListener("click", () => { byId("domain").textContent = "A made-up name for practice. It is never looked up."; });
 show();
 refresh();
 </script>

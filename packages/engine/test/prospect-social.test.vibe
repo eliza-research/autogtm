@@ -96,7 +96,7 @@ module t {
       }});
       await expect(social(command)).rejects.toThrow("Refresh");
       run("account",{...account,id:"second",sender:"@another"});
-      await expect(social({...request,accountId:"second"})).rejects.toThrow("duplicate");
+      await expect(social({...request,accountId:"second"})).rejects.toThrow("already suggested");
       expect(w.tables(productId).actions.list()).toEqual([]);
       expect(w.tables(productId).results.list()).toEqual([]);
       const reopened = new Workspace(file);
@@ -125,7 +125,7 @@ module t {
       const reviewed = select(await social(review));
       run("advance",{milliseconds:86_400_000});
       expect(socialSummary(w,productId)).toMatchObject({held:1,reviewed:1});
-      await expect(social({op:"rehearse",...reviewed})).rejects.toThrow("source age");
+      await expect(social({op:"rehearse",...reviewed})).rejects.toThrow("more than a day ago");
       const skipped = await social({op:"skip",...reviewed,reviewer});
       expect(skipped).toMatchObject({status:"skipped",held:false});
       await expect(social({op:"review",...select(skipped),...verified})).rejects.toThrow("closed");
@@ -136,7 +136,7 @@ module t {
       const { w,social,approved,propose,run } = setup("x",true,false);
       const item = await social({...propose,kind:"comment",post:"https://x.com/organizer/status/5",body:"Is there a waitlist?"});
       expect(item).toMatchObject({held:true,status:"proposed"});
-      await expect(social({op:"review",...select(item),...verified})).rejects.toThrow("consent");
+      await expect(social({op:"review",...select(item),...verified})).rejects.toThrow("not agreed to comments");
       expect(await social({op:"rehearse",...await approved()})).toMatchObject({status:"rehearsed"});
       const [person] = prospecting(w,productId).people;
       expect(person).toMatchObject({stage:"Warming",lastTouchAt:w.now()});
@@ -187,7 +187,7 @@ module t {
       const { social,run,propose,approved } = setup("instagram");
       await approved({...propose,kind:"like",post:"https://instagram.com/p/post-id"});
       run("contact",{...member,profiles:{...member.profiles,instagram:"@alternate"}});
-      await expect(social({...propose,contactId:"alternate",kind:"like",post:"https://www.instagram.com/reel/post-id/"})).rejects.toThrow("duplicate");
+      await expect(social({...propose,contactId:"alternate",kind:"like",post:"https://www.instagram.com/reel/post-id/"})).rejects.toThrow("already suggested");
     });
 
     test("a new link between two routes prevents a second same-day interaction with the same person", async () => {
@@ -245,13 +245,13 @@ module t {
       update({op:"buyer",contactId:member.id,domain,authority:"buyer",evidence:"Program director"});
       const task = {op:"followup",contactId:member.id,owner:reviewer,due:"2026-01-05",next:"Confirm schedule"};
       update({...task,status:"open"});
-      await expect(social({op:"rehearse",...selected})).rejects.toThrow("open follow-up");
+      await expect(social({op:"rehearse",...selected})).rejects.toThrow("open conversation");
       expect(socialSummary(w,productId)).toMatchObject({held:1,rehearsed:0});
       update({...task,status:"done"});
       const id = "invite";
       run("draft",{id,accountId:"mail",channel:"email",contactId:member.id,source:"https://field.example/",campaign,
         kind:"message",subject:"Workshop",body:"Coordinate a workshop. Discuss availability.\n\nField\n1 Studio Lane\nReply STOP to opt out."});
-      await expect(social({op:"rehearse",...selected})).rejects.toThrow("pending mail");
+      await expect(social({op:"rehearse",...selected})).rejects.toThrow("Email to this company is still open");
       const digest = tables.actions.get(id).fingerprint;
       run("approve",{id,fingerprint:digest,reviewer});
       w.store.transaction(() => reserve(tables,productId,id,w.now(),digest));
@@ -320,7 +320,7 @@ module t {
       await expect(social({op:"abandon",...read,reviewer})).rejects.toThrow();
       expect(await social({op:"abandon",...read,reviewer,emulatorGone:true})).toMatchObject({status:"skipped",held:false});
       expect(socialSummary(w,productId)).toMatchObject({pending:0,rehearsed:0,skipped:1});
-      await expect(social(propose)).rejects.toThrow("duplicate");
+      await expect(social(propose)).rejects.toThrow("already suggested");
     });
 
     test("live mode refuses automation and records only a reviewed human observation", async () => {

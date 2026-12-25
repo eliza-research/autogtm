@@ -127,8 +127,10 @@ export function sharedHold({ id, name, paused }: ProjectRow, view: PipelineView,
     : { cause: view.hold + ".", href: toProject(id, "email"), approved };
 }
 
-export const started = (view: PipelineView, { actionId, accountId }: Draft) => inboxItems("todo", view, [])
-  .find((item): item is DraftItem => item.kind === "draft" && item.draft.claimed && item.id !== actionId && item.draft.accountId === accountId);
+export function started(view: PipelineView, { actionId, accountId }: Draft) {
+  const open = new Set([...view.drafts.filter(row => row.claimed), ...view.inbox.receipts].filter(row => row.accountId === accountId).map(row => row.actionId));
+  return inboxItems("todo", view, []).find(item => item.id !== actionId && open.has(item.id));
+}
 
 interface Sender { readonly accountId: string | null; readonly channel: string | null; readonly from?: string | null }
 export const signedOut = (row: ProjectRow | undefined, used: Sender): SignedOut | undefined =>

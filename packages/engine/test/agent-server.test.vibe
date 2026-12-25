@@ -283,7 +283,7 @@ module t {
         steps: ["account", "segment", "decision", "company", "buyer", "review"].map(step => ({ step, ok: true })), wave: [{ contactId, ready: true }] });
       expect(data(await client.call("gtm_preview_email", { contactIds: [contactId] }))).toMatchObject({ emails: [{ contactId }], drafts: [] });
       expect(data(await client.call("gtm_simulate", { scenario: { company: { op: "company", ...company, name: "Another" }, followup: { op: "followup" } } })))
-        .toMatchObject({ steps: [{ step: "company", ok: false, note: expect.stringContaining("repurpose") }] });
+        .toMatchObject({ steps: [{ step: "company", ok: false, note: expect.stringContaining("belongs to another company") }] });
       expect(data(await client.call("gtm_simulate", { scenario: { advanceDays: 2 } }))).toMatchObject({ steps: [{ step: "advanceDays", ok: true }] });
     } finally { await client.close(); }
     expect(recorded(db).actions).toEqual([]);

@@ -12,6 +12,7 @@ import { chromium, type Locator, type Page } from "playwright";
 import { expect, it } from "vitest";
 import { defaultEngineMainPath } from "../server/console-bridge.ts";
 import { createApi } from "../src/console/api.ts";
+import { inboxItems } from "../src/console/inbox.ts";
 
 const story = 'spec/engine/index.md, "Story: Run a local prospecting pipeline"';
 const product = "fleet-sales";
@@ -40,54 +41,59 @@ async function choose(page: Page, name: string, value: string, quint?: string) {
   await field.selectOption(value);
 }
 
-async function socialQueue(page: Page) {
-  await press(page, "Load social queue", "prospectSocialReady");
-  await page.getByText("No social suggestions yet.", { exact: true }).waitFor();
-}
-
 it("reviews a segment, holds a company and assigns a next step in the standalone prototype", async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
     await page.goto(new URL("../../../prototype/prospecting.html", import.meta.url).href);
-    await press(page, "Approve Fleet teams");
-    expect(await page.getByText("Fleet teams is approved").isVisible()).toBe(true);
-    await press(page, "Focus Fleet teams");
-    expect(await page.getByText("Outside focus").isVisible()).toBe(true);
-    await choose(page, "Company decision", "relationship");
-    expect(await page.getByText("Existing relationship. Check with the account owner.").isVisible()).toBe(true);
-    await choose(page, "Company decision", "excluded");
-    expect(await page.getByText("Company excluded from research.").isVisible()).toBe(true);
-    await choose(page, "Company decision", "prospect");
-    await press(page, "Disable Fleet teams");
-    expect(await page.getByText("Segment disabled.").isVisible()).toBe(true);
-    await press(page, "Edit Fleet teams");
-    await fill(page, { Roles: "buyer,,manager" });
-    await press(page, "Save segment");
-    expect(await page.getByText("Fleet teams is disabled").isVisible()).toBe(true);
-    await fill(page, { Roles: "buyer, manager", Pitch: revisedPitch });
-    await press(page, "Save segment");
-    expect(await page.getByText(revisedPitch).isVisible()).toBe(true);
-    expect(await page.getByText("Fleet teams is proposed").isVisible()).toBe(true);
-    await socialQueue(page);
-    const inbox = page.getByRole("region", { name: "Inbox and follow-ups" });
-    for (const text of ["2 unanswered · 1 uncertain · 1 for review", "fleet-mail · email", "workshop-team · LinkedIn",
-      "Sam Reed · Hill Works", "Receipt queued. Check Sent and reconcile the outcome.", "Overdue"]) {
-      expect(await inbox.getByText(text, { exact: true }).isVisible()).toBe(true);
-    }
-    await fill(page, { Owner: "office", "Due date": "2027-06-25", "Next action": "Review notes" });
-    await press(page, "Save follow-up");
-    expect(await page.getByText("Saved for office · 2027-06-25 · Review notes").isVisible()).toBe(true);
-    expect(await inbox.getByText("Scheduled", { exact: true }).isVisible()).toBe(true);
     const screen = (name: string) => page.getByRole("region", { name, exact: true });
-    const messages = screen("Messages"), today = screen("Today");
+    const [segments, companies, people, warmUp, email, messages, today, setup] = ["Segments", "Companies", "People", "Warm up", "Email", "Messages", "Today", "Setup"].map(screen) as Locator[];
+    const says = async (place: Locator, text: string) => { expect(await place.getByText(text, { exact: true }).first().isVisible()).toBe(true); };
+    await says(segments, "Waits for your approval");
+    await press(segments, "Approve");
+    expect(await segments.getByText("In use", { exact: true }).count()).toBe(2);
+    await press(segments, "Focus on this");
+    await says(segments, "Waits while another is in focus");
+    await says(people, "Ready for a first email");
+    await choose(page, "Contact", "relationship");
+    await says(companies.getByRole("status"), "Existing relationship");
+    await choose(page, "Contact", "excluded");
+    await says(people.getByRole("status"), "Do not contact");
+    expect(await email.getByRole("button", { name: "Preview 1 email" }).count()).toBe(0);
+    await choose(page, "Contact", "prospect");
+    await email.getByRole("button", { name: "Preview 1 email" }).click();
+    expect(await email.getByRole("article", { name: "Email to Rowan Day" }).isVisible()).toBe(true);
+    await segments.getByRole("button", { name: "Turn off", exact: true }).click();
+    await says(segments, "Off");
+    await press(segments, "Edit");
+    await fill(page, { "Who decides": "buyer,,manager" });
+    await press(segments, "Save segment");
+    await says(segments, "Off");
+    await fill(page, { "Who decides": "buyer, manager", Pitch: revisedPitch });
+    await press(segments, "Save segment");
+    await says(segments, revisedPitch);
+    await says(segments, "Waits for your approval");
+    await press(warmUp, "Suggest a step", "prospectSocialReady");
+    await says(warmUp, "Check it first");
+    await press(warmUp, "I checked the page and the person", "prospectSocialReady");
+    await says(warmUp, "Checked");
+    await people.getByLabel("Due").fill("2027-06-25");
+    await people.getByRole("button", { name: "Save next step" }).click();
+    await says(people, "Next step by 25 Jun");
     const act = (name: string, on: string) => messages.getByRole("article", { name: on }).getByRole("button", { name, exact: true }).click();
     const told = async (text: string) => { expect(await messages.getByRole("status").getByText(text, { exact: true }).isVisible()).toBe(true); };
-    expect(await today.getByRole("link").allTextContents()).toEqual(["1 may have been sent", "2 to answer", "1 to approve"]);
+    const waits = () => today.getByRole("link").allTextContents();
+    const start = "Add who you want to reach.";
+    expect(await waits()).toEqual(["1 may have been sent", "2 to answer", "1 to approve", start]);
     expect(await messages.getByRole("article").first().getAttribute("aria-label")).toBe("Drew Lane");
+    await says(messages, "All email waits until you check the message to Drew Lane.");
+    expect(await messages.getByRole("article", { name: "Noor Ellis" }).getByRole("button").allTextContents()).toEqual(["Skip"]);
     await act("I did not send it", "Drew Lane");
     expect(await today.getByRole("link", { name: "1 may have been sent" }).count()).toBe(1);
-    await messages.getByRole("article", { name: "Drew Lane" }).getByLabel("Link, receipt or note").fill("Not in the sent folder");
+    const note = messages.getByRole("article", { name: "Drew Lane" }).getByLabel("Link, receipt or note");
+    await note.fill("Not in the sent folder");
+    await note.press("Enter");
+    expect(await today.getByRole("link", { name: "1 may have been sent" }).count()).toBe(1);
     await act("I did not send it", "Drew Lane");
     await told("Closed without sending: Drew Lane");
     await act("Edit", "Noor Ellis");
@@ -98,20 +104,25 @@ it("reviews a segment, holds a company and assigns a next step in the standalone
     await told("Approved: Noor Ellis");
     await act("Start sending by hand", "Noor Ellis");
     await act("Not sure", "Noor Ellis");
-    expect(await today.getByRole("link").allTextContents()).toEqual(["1 may have been sent", "2 to answer"]);
+    expect(await waits()).toEqual(["1 may have been sent", "2 to answer", start]);
+    await page.getByRole("button", { name: "Pause project" }).click();
+    await says(today, "Paused");
     await messages.getByRole("article", { name: "Noor Ellis" }).getByLabel("Link, receipt or note").fill("https://mail.fieldnotes.example/sent/1");
     await act("I sent it", "Noor Ellis");
+    await told("Marked as sent: Noor Ellis");
+    await page.getByRole("button", { name: "Resume project" }).click();
     await act("They asked to stop", "Blair Fox");
     await act("Cancel", "Blair Fox");
     await act("Later", "Blair Fox");
     await act("In 3 days", "Blair Fox");
     await told("Back on 21 Jun: Blair Fox");
     await act("Approve reply", "Public comment");
-    expect(await today.getByText("Nothing waits for you.").isVisible()).toBe(true);
+    await says(today, "Nothing waits for you.");
     await messages.getByRole("button", { name: "Sent", exact: true }).click();
     expect(await messages.getByRole("article").allTextContents()).toEqual([expect.stringContaining("Noor")]);
-    await screen("Setup").getByRole("button", { name: "Check domain" }).click();
-    expect(await screen("Setup").getByText("Reserved example name. It is never looked up.").isVisible()).toBe(true);
+    await says(setup, "Cannot send yet");
+    await setup.getByRole("button", { name: "Check now" }).click();
+    await says(setup, "A made-up name for practice. It is never looked up.");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
     await browser.close();
@@ -339,6 +350,12 @@ it("takes a project from a segment to approved, edited and skipped emails, and t
       expect(ledger(path).find(row => row.contactId === "rowan")?.phase).toBe("Uncertain");
       const today = await api.list();
       expect(today.projects[0]).toMatchObject({ toCheck: 1, toReply: 0, toApprove: 0, toClick: 1 });
+      expect(inboxItems("check", await api.view(product), []).map(row => [row.title, row.line])).toEqual([["Rowan Day", "May have been sent"]]);
+      await page.goto(origin + "/#/");
+      await page.getByRole("link", { name: "1 may have been sent", exact: true }).click();
+      const uncertain = page.getByRole("region", { name: "Check first", exact: true }).getByRole("link");
+      await uncertain.first().waitFor();
+      expect(await uncertain.count()).toBe(1);
       expect(errors).toEqual([]);
     } catch (cause) {
       const alerts = await page.getByRole("alert").allTextContents();

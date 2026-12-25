@@ -15,6 +15,7 @@ import {
   readMetaCuaSnapshot,
   readMetaTriageRecord,
 } from "./meta-cua-reader.ts";
+import { changed } from "./pipeline-records.ts";
 
 const PLATFORM_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
 const TAG_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,47}$/u;
@@ -180,10 +181,10 @@ async function handleTriageApprove(
     const stored = readMetaTriageRecord(ctx.dbPath, productId, triageId);
     if (!stored) throw ctx.makeError(404, `Unknown meta triage item: ${triageId}`);
     if (stored.status !== "pending_approval" || !stored.draftFingerprint) {
-      throw ctx.makeError(409, `Triage item ${triageId} is not pending approval`);
+      throw ctx.makeError(409, changed);
     }
     if (stored.draftFingerprint !== draftFingerprint) {
-      throw ctx.makeError(409, "Triage draft fingerprint changed; refresh before approving");
+      throw ctx.makeError(409, changed);
     }
     const meta = readWorkspaceMeta(ctx.dbPath);
     const payload: Record<string, unknown> = {
@@ -232,10 +233,10 @@ async function handleTriageDismiss(
     const stored = readMetaTriageRecord(ctx.dbPath, productId, triageId);
     if (!stored) throw ctx.makeError(404, `Unknown meta triage item: ${triageId}`);
     if (stored.status !== "pending_approval" || !stored.draftFingerprint) {
-      throw ctx.makeError(409, `Triage item ${triageId} is not pending approval`);
+      throw ctx.makeError(409, changed);
     }
     if (stored.draftFingerprint !== expectedFingerprint) {
-      throw ctx.makeError(409, "Triage draft fingerprint changed; refresh before dismissing");
+      throw ctx.makeError(409, changed);
     }
     const meta = readWorkspaceMeta(ctx.dbPath);
     const payload: Record<string, unknown> = {

@@ -46,14 +46,14 @@ module t {
     expect(() => review({ ...proposal, id: "publishers" })).toThrow("brief-review");
     expect(() => review({ ...proposal, roles: ["Director", "director"] })).toThrow("distinct buying roles");
     review(proposal);
-    expect(() => review(company)).toThrow("active segment");
+    expect(() => review(company)).toThrow("Approve this segment first");
     review(decision);
     review({ ...proposal, id: "agencies", name: "Agencies", pitch: "Compare event locations." });
     review({ ...decision, id: "agencies" });
     expect(active()).toEqual(["agencies", "venues"]);
     review({ ...decision, id: "agencies", status: "focused" });
     expect(active()).toEqual(["agencies"]);
-    expect(() => review(company)).toThrow("active segment");
+    expect(() => review(company)).toThrow("Approve this segment first");
     review({ ...decision, id: "agencies", status: "disabled" });
     expect(active()).toEqual(["venues"]);
     expect(review({ ...proposal, pitch: "Coordinate two rooms." }).segments.find(row => row.id === proposal.id))
@@ -63,7 +63,7 @@ module t {
     const { preview } = S.decodeUnknownSync(S.Struct({ preview: S.String }))(run("brief-review", change));
     run("brief-review", { ...change, preview, reviewer });
     expect(active()).toEqual([]);
-    expect(() => review(decision)).toThrow("current product brief");
+    expect(() => review(decision)).toThrow("project brief changed");
     review({ ...proposal, pitch: "Coordinate a paid pilot." });
     review(decision);
     expect(active()).toEqual(["venues"]);
@@ -90,11 +90,11 @@ module t {
     review(decision);
     const before = review({ ...company, domain: "WWW.Hall.Example", status: "relationship" });
     expect(before.companies).toMatchObject([{ domain: company.domain, status: "relationship" }]);
-    expect(() => review({ ...company, name: "West   HALL", domain: "another.example" })).toThrow("alias");
-    expect(() => review({ ...company, name: "Other", domain: "sales.hall.example" })).toThrow("alias");
-    expect(() => review({ ...company, name: "Other" })).toThrow("repurpose");
+    expect(() => review({ ...company, name: "West   HALL", domain: "another.example" })).toThrow("already here under another name");
+    expect(() => review({ ...company, name: "Other", domain: "sales.hall.example" })).toThrow("already here under another name");
+    expect(() => review({ ...company, name: "Other" })).toThrow("belongs to another company");
     expect(() => review({ ...company, name: "Other", domain: "team.blocked.example" })).toThrow("Excluded");
-    expect(() => review({ ...company, name: "Other", domain: "gmail.com" })).toThrow("own domain");
+    expect(() => review({ ...company, name: "Other", domain: "gmail.com" })).toThrow("own web domain");
     expect(() => review(signal)).toThrow("employer hold");
     expect(read()).toEqual(before);
   });
@@ -105,7 +105,7 @@ module t {
     const first = review(signal);
     expect(first.signals).toMatchObject([{ observedOn: "2028-02-29", current: true }]);
     for (const observedOn of ["2027-02-29", "2028-02-30", "2028-02-29T00:00:00Z"]) {
-      expect(() => review({ ...signal, observedOn })).toThrow("valid prospecting review");
+      expect(() => review({ ...signal, observedOn })).toThrow("in the wrong form");
     }
     const tomorrow = { ...signal, observedOn: "2028-03-01" };
     expect(() => review(tomorrow)).toThrow("through today");
@@ -134,7 +134,7 @@ module t {
     review({ ...decision, status: "disabled" });
     run("unlock", { reviewer, reason });
     expect(read()).toMatchObject({ segments: [{ active: false, status: "disabled" }], companies: [{ status: "excluded" }] });
-    expect(() => review(company)).toThrow("active segment");
+    expect(() => review(company)).toThrow("Approve this segment first");
   });
 
   // spec/engine/index.md, "Reconcile a mailbox within its project"
@@ -147,8 +147,8 @@ module t {
       basis: "research", minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true } });
     const task = { op: "followup", contactId, status: "open", owner: "account-owner", due: "2028-03-01", next: "Review scope" };
     expect(() => review({ ...task, status: "done" })).toThrow("Open the next step");
-    expect(() => review({ ...task, due: "2028-04-31" })).toThrow("valid prospecting review");
-    expect(() => review({ ...task, owner: "owner@example.com" })).toThrow("valid prospecting review");
+    expect(() => review({ ...task, due: "2028-04-31" })).toThrow("in the wrong form");
+    expect(() => review({ ...task, owner: "owner@example.com" })).toThrow("in the wrong form");
     expect(review(task).next).not.toContain(task.owner);
     run("advance", { milliseconds: 1 });
     const due = read();

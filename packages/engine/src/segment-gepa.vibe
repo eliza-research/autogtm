@@ -6,7 +6,7 @@ module impl {
   import { active, requireOwnWork } from "./authority.vibe";
   import { companyWaveSchema } from "./company-waves.vibe";
   import type { Workspace } from "./engine.vibe";
-  import { decode, parse, requireThat } from "./ledger.vibe";
+  import { decode, fingerprint, parse, requireThat } from "./ledger.vibe";
   import { summarizePixelIntent } from "./pixel-intent.vibe";
   import { amount, id, label, text } from "./records.vibe";
   import {
@@ -386,7 +386,11 @@ module impl {
     copyVariant: S.NullOr(id),
     copyStyle: opt(S.Literals(COPY_STYLES)),
     subject: S.NullOr(label),
+    companyDomain: opt(S.NullOr(label)),
+    slotId: opt(S.NullOr(id)),
+    touchNumber: opt(amount),
     status: label,
+    replyText: opt(S.NullOr(text)),
     bounced60sReason: opt(S.NullOr(text)),
   });
 
@@ -435,7 +439,17 @@ module impl {
     for (const candidate of ["A", "B", "C", "D", "E", "F", "G", "H"]) {
       if (!used.has(candidate)) return candidate;
     }
-    return `V${existing.length + 1}`;
+    let next = existing.length + 1;
+    while (used.has(`V${next}`)) next += 1;
+    return `V${next}`;
+  }
+
+  function variantName(row: AggregatedVariant, variants: readonly AggregatedVariant[]): string {
+    return variants.some(other => other !== row && other.variant === row.variant) ? `${row.variant} (${row.copyStyle})` : row.variant;
+  }
+
+  function segmentLabelOf(raw: string): string {
+    return raw.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 320).replace(/\p{Cs}$/u, "").trim();
   }
 
   function pctLabel(bps: number | null): string {
@@ -458,6 +472,7 @@ module impl {
 
   function aggregateVariants(workspace: Workspace, productId: string, minSample: number): AggregatedVariant[] {
     const buckets = new Map<string, {
+      variant: string;
       copyStyle: CopyStyle;
       segment: string | null;
       subject: string | null;
@@ -473,12 +488,13 @@ module impl {
       reasons: Set<string>;
     }>();
 
-    const ensureBucket = (variant: string) => {
-      const key = variant.trim();
+    const ensureBucket = (variant: string, copyStyle: CopyStyle = "segment_3line") => {
+      const key = `${variant} ${copyStyle}`;
       let bucket = buckets.get(key);
       if (!bucket) {
         bucket = {
-          copyStyle: "segment_3line",
+          variant,
+          copyStyle,
           segment: null,
           subject: null,
           sent: 0,
@@ -499,60 +515,76 @@ module impl {
 
     const pixelSummary = summarizePixelIntent(workspace, productId);
     const pixelByAction = new Map(pixelSummary.rollups.map(rollup => [rollup.actionId, rollup]));
-    const seenActionIds = new Set<string>();
-
-    const waves = workspace.store.collection(productId, "gojiberry-company-wave", companyWaveSchema).list();
-    for (const wave of waves) {
-      for (const slot of wave.slots) {
-        if (!["sent", "replied", "stopped", "bounced"].includes(slot.status)) continue;
-        const variant = slot.copyVariant ?? "A";
-        const bucket = ensureBucket(variant);
-        bucket.sent += 1;
-        if (slot.status === "replied") bucket.replies += 1;
-        if (slot.status === "stopped") bucket.stopped += 1;
-        if (slot.status === "bounced") bucket.bounced += 1;
-        if (slot.actionId) {
-          seenActionIds.add(slot.actionId);
-          const px = pixelByAction.get(slot.actionId);
-          if (px) {
-            bucket.genuineOpens += px.genuineOpens;
-            bucket.pixelGenuineClicks += px.genuineClicks;
-            bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
-          }
-        }
-      }
-    }
+    const addPixels = (bucket: ReturnType<typeof ensureBucket>, actionId: string) => {
+      const px = pixelByAction.get(actionId);
+      if (!px) return;
+      bucket.genuineOpens += px.genuineOpens;
+      bucket.pixelGenuineClicks += px.genuineClicks;
+      bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
+    };
+    const addOutcome = (bucket: ReturnType<typeof ensureBucket>, status: string) => {
+      if (status === "replied") bucket.replies += 1;
+      if (status === "stopped") bucket.stopped += 1;
+      if (status === "bounced") bucket.bounced += 1;
+    };
 
     const cuaRows = workspace.store
       .collection(productId, "gojiberry-cua-action", S.Unknown)
       .list()
       .map(row => decode(cuaReadSchema, row));
-    for (const row of cuaRows) {
-      if (!row.copyVariant) continue;
-      const bucket = ensureBucket(row.copyVariant);
-      if (row.copyStyle) bucket.copyStyle = row.copyStyle;
-      if (!bucket.subject && row.subject) bucket.subject = row.subject;
-      if (row.bounced60sReason && row.bounced60sReason.trim()) {
-        bucket.reasons.add(row.bounced60sReason.trim());
-      }
-      if (!seenActionIds.has(row.actionId) && ["completed_by_human", "replied", "stopped", "bounced"].includes(row.status)) {
+    const cuaById = new Map(cuaRows.map(row => [row.actionId, row]));
+    const slotKey = (companyDomain: string, slotId: string) => `${companyDomain} ${slotId}`;
+    const outcomeRows = new Map(cuaRows.flatMap(row => row.companyDomain && row.slotId && row.copyVariant
+      ? [[`${slotKey(row.companyDomain, row.slotId)} ${row.status}`, row] as const] : []));
+    const deliveredRows = cuaRows.filter(row => row.companyDomain && row.slotId && row.copyVariant &&
+      (row.status === "replied" || row.status === "bounced" || (row.status === "stopped" && row.replyText)));
+    const slotSends = new Map<string, { touches: number; uncounted: number }>();
+    const seenActionIds = new Set<string>();
+
+    const waves = workspace.store.collection(productId, "gojiberry-company-wave", companyWaveSchema).list();
+    for (const wave of waves) {
+      for (const slot of wave.slots) {
+        const key = slotKey(wave.companyDomain, slot.id);
+        const delivered = deliveredRows.filter(row => row.companyDomain === wave.companyDomain && row.slotId === slot.id);
+        const touches = Math.max(slot.lastContactedAt === null ? 0 : slot.touchCount ?? 1, ...delivered.map(row => row.touchNumber ?? 1));
+        slotSends.set(key, { touches, uncounted: touches - 1 });
+        if (touches === 0) continue;
+        const latest = slot.actionId ? cuaById.get(slot.actionId) : delivered[0];
+        const bucket = ensureBucket(slot.copyVariant ?? "A", latest?.copyStyle);
         bucket.sent += 1;
-        if (row.status === "replied") bucket.replies += 1;
-        if (row.status === "stopped") bucket.stopped += 1;
-        if (row.status === "bounced") bucket.bounced += 1;
-        const px = pixelByAction.get(row.actionId);
-        if (px) {
-          bucket.genuineOpens += px.genuineOpens;
-          bucket.pixelGenuineClicks += px.genuineClicks;
-          bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
+        for (const outcome of ["replied", "stopped", "bounced"]) {
+          const row = latest?.status === outcome ? latest : outcomeRows.get(`${key} ${outcome}`);
+          if (slot.status !== outcome && !row) continue;
+          addOutcome(row?.copyVariant && (row.touchNumber ?? 1) <= touches ? ensureBucket(row.copyVariant, row.copyStyle) : bucket, outcome);
+        }
+        if (slot.actionId) {
+          seenActionIds.add(slot.actionId);
+          addPixels(bucket, slot.actionId);
         }
       }
     }
 
+    for (const row of cuaRows) {
+      if (!row.copyVariant) continue;
+      const bucket = ensureBucket(row.copyVariant, row.copyStyle);
+      if (!bucket.subject && row.subject) bucket.subject = row.subject;
+      if (row.bounced60sReason && row.bounced60sReason.trim()) {
+        bucket.reasons.add(row.bounced60sReason.trim());
+      }
+      if (seenActionIds.has(row.actionId) || !["completed_by_human", "replied", "stopped", "bounced"].includes(row.status)) continue;
+      const key = row.companyDomain && row.slotId ? slotKey(row.companyDomain, row.slotId) : null;
+      const recorded = key ? slotSends.get(key) : undefined;
+      if (recorded && (row.touchNumber ?? 1) > recorded.touches) continue;
+      if (!recorded || recorded.uncounted > 0) bucket.sent += 1;
+      if (recorded) recorded.uncounted -= 1;
+      else if (!key || outcomeRows.get(`${key} ${row.status}`) === row) addOutcome(bucket, row.status);
+      addPixels(bucket, row.actionId);
+    }
+
     const trackedRecords = gepaVariantCollection(workspace, productId).list();
     for (const rec of trackedRecords) {
-      const bucket = ensureBucket(rec.variant);
-      if (rec.copyStyle) bucket.copyStyle = rec.copyStyle;
+      const sole = [...buckets.values()].filter(item => item.variant === rec.variant);
+      const bucket = ensureBucket(rec.variant, rec.copyStyle ?? (sole.length === 1 ? sole[0].copyStyle : undefined));
       if (rec.segment) bucket.segment = rec.segment;
       if (rec.subject) bucket.subject = rec.subject;
       bucket.sent += rec.sent;
@@ -568,9 +600,9 @@ module impl {
       }
     }
 
-    return [...buckets.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([variant, b]): AggregatedVariant => {
+    return [...buckets.values()]
+      .sort((a, b) => a.variant.localeCompare(b.variant) || a.copyStyle.localeCompare(b.copyStyle))
+      .map((b): AggregatedVariant => {
         const totalGenuineClicks = b.pixelGenuineClicks + b.utmClicks;
         const sampleSize = b.sent;
         const clickRateBps = sampleSize > 0 ? Math.min(10_000, Math.round((totalGenuineClicks / sampleSize) * 10_000)) : null;
@@ -579,7 +611,7 @@ module impl {
         const negativeRateBps = sampleSize > 0 ? Math.min(10_000, Math.round(((b.stopped + b.bounced) / sampleSize) * 10_000)) : null;
         const safetyScoreBps = negativeRateBps !== null ? Math.max(0, 10_000 - negativeRateBps) : null;
         return {
-          variant,
+          variant: b.variant,
           copyStyle: b.copyStyle,
           segment: b.segment,
           subject: b.subject,
@@ -607,7 +639,7 @@ module impl {
   function buildMutationBriefs(
     variants: readonly AggregatedVariant[],
     winners: readonly AggregatedVariant[],
-    losers: ReadonlyArray<{ variant: string; killReason: string }>,
+    losers: readonly string[],
     holding: readonly AggregatedVariant[],
     minSample: number,
     segmentLabel: string,
@@ -623,7 +655,7 @@ module impl {
 
     if (winners.length === 0 && losers.length === 0) {
       const deficits = holding.length > 0
-        ? holding.map(v => `${v.variant} needs ${Math.max(0, minSample - v.sampleSize)} more sends (${v.sampleSize}/${minSample})`).join("; ")
+        ? holding.map(v => `${variantName(v, variants)} needs ${Math.max(0, minSample - v.sampleSize)} more sends (${v.sampleSize}/${minSample})`).join("; ")
         : `0 sends recorded; send at least ${minSample} human-reviewed messages per variant before killing or crowning winners`;
       return [{
         nextVariantId: nextId,
@@ -648,7 +680,7 @@ module impl {
         mutationAxis: "bounce_objection_fix",
         diagnosis: `60-second bounce interviews surfaced concrete friction: "${allBounceReasons[0]}"${allBounceReasons.length > 1 ? ` (+${allBounceReasons.length - 1} more)` : ""}.`,
         keepConstraints,
-        proposedChange: `Mutate Line 2 of ${leadWinner ? `Pareto winner ${leadWinner.variant}` : "next batch"} to answer "${allBounceReasons[0]}" upfront in plain English before asking for interest.`,
+        proposedChange: `Mutate Line 2 of ${leadWinner ? `Pareto winner ${variantName(leadWinner, variants)}` : "next batch"} to answer "${allBounceReasons[0]}" upfront in plain English before asking for interest.`,
         suggestedSubject: `${segmentLabel} clarity`,
         suggestedCta: "Want a 2-minute walkthrough?",
         minSampleRequired: minSample,
@@ -657,17 +689,18 @@ module impl {
 
     if (winners.length > 0) {
       const lead = winners[0];
+      const leadName = variantName(lead, variants);
       const nextAfter = briefs.length > 0 ? nextVariantLabel([...variants.map(v => v.variant), nextId]) : nextId;
       const hasClicksLowMeetings = (lead.clickRateBps ?? 0) >= 1_000 && (lead.meetingRateBps ?? 0) < 500;
       briefs.push({
         nextVariantId: nextAfter,
         parentVariant: lead.variant,
         mutationAxis: hasClicksLowMeetings ? "cta_friction" : "subject_angle",
-        diagnosis: `Variant ${lead.variant} leads Pareto frontier over ${lead.sampleSize} sends (clicks ${pctLabel(lead.clickRateBps)}, replies ${pctLabel(lead.replyRateBps)}, meetings ${pctLabel(lead.meetingRateBps)}, safety ${pctLabel(lead.safetyScoreBps)}).${losers.length > 0 ? ` Killed ${losers.length} clear loser(s): ${losers.map(l => l.variant).join(", ")}.` : ""}`,
+        diagnosis: `Variant ${leadName} leads Pareto frontier over ${lead.sampleSize} sends (clicks ${pctLabel(lead.clickRateBps)}, replies ${pctLabel(lead.replyRateBps)}, meetings ${pctLabel(lead.meetingRateBps)}, safety ${pctLabel(lead.safetyScoreBps)}).${losers.length > 0 ? ` Killed ${losers.length} clear loser(s): ${losers.join(", ")}.` : ""}`,
         keepConstraints,
         proposedChange: hasClicksLowMeetings
-          ? `Preserve ${lead.variant}'s subject and value prop (driving ${pctLabel(lead.clickRateBps)} genuine clicks) and tighten Line 3 CTA to lower meeting friction.`
-          : `Clone ${lead.variant}'s winning body and test a tighter 2-3 word segment-anchored subject line against ${lead.variant} for ${minSample} sends.`,
+          ? `Preserve ${leadName}'s subject and value prop (driving ${pctLabel(lead.clickRateBps)} genuine clicks) and tighten Line 3 CTA to lower meeting friction.`
+          : `Clone ${leadName}'s winning body and test a tighter 2-3 word segment-anchored subject line against ${leadName} for ${minSample} sends.`,
         suggestedSubject: `${segmentLabel} pilot`,
         suggestedCta: hasClicksLowMeetings
           ? "Open to a 10-minute demo this week?"
@@ -679,7 +712,7 @@ module impl {
         nextVariantId: nextId,
         parentVariant: null,
         mutationAxis: "segment_reframe",
-        diagnosis: `All ${losers.length} qualified variant(s) (${losers.map(l => l.variant).join(", ")}) underperformed over >=${minSample} sends with zero traction or high STOP/bounce rate.`,
+        diagnosis: `All ${losers.length} qualified variant(s) (${losers.join(", ")}) underperformed over >=${minSample} sends with zero traction or high STOP/bounce rate.`,
         keepConstraints,
         proposedChange: `Retire underperforming angles and reframe Line 2 around a sharper verified off-X pain point for ${segmentLabel} teams before sending the next ${minSample}-lead cohort.`,
         suggestedSubject: `${segmentLabel} pain`,
@@ -700,7 +733,7 @@ module impl {
     if (input.op === "adapter-plan") {
       const plan = planDiscoveryAdapters({
         ...(input.targetLeads !== undefined ? { targetLeads: input.targetLeads } : {}),
-        segment: input.segment ?? product.brief.audiences?.[0]?.audience ?? product.brief.audience,
+        segment: segmentLabelOf(input.segment ?? product.brief.audiences?.[0]?.audience ?? product.brief.audience),
         ...(input.enabledProviders !== undefined ? { enabledProviders: input.enabledProviders } : {}),
         ...(input.byokConfigured !== undefined ? { byokConfigured: input.byokConfigured } : {}),
         ...(input.maxBudgetCents !== undefined ? { maxBudgetCents: input.maxBudgetCents } : {}),
@@ -725,8 +758,13 @@ module impl {
         requireOwnWork(tables, "records its variant results");
         const now = workspace.now();
         const col = gepaVariantCollection(workspace, productId);
-        const key = input.variant.trim();
-        const existing = col.find(key);
+        const tracked = col.list().filter(row => row.variant === input.variant);
+        const existing = input.copyStyle === undefined ? (tracked.length === 1 ? tracked[0] : undefined)
+          : tracked.find(row => row.copyStyle === input.copyStyle) ?? tracked.find(row => row.copyStyle === undefined);
+        requireThat(existing || input.copyStyle !== undefined || tracked.length === 0,
+          `Name the copy style: variant ${input.variant} has results for more than one`);
+        const key = existing?.id ?? (tracked.length === 0 && !col.find(input.variant) ? input.variant
+          : `gepa-${fingerprint([input.variant, input.copyStyle]).slice(0, 14)}`);
         const reasons = new Set(existing?.bounced60sReasons ?? []);
         if (input.bounced60sReason && input.bounced60sReason.trim()) {
           reasons.add(input.bounced60sReason.trim());
@@ -735,7 +773,7 @@ module impl {
         const record: GepaVariantRecord = {
           id: key,
           productId,
-          variant: key,
+          variant: input.variant,
           ...(resolvedCopyStyle !== undefined ? { copyStyle: resolvedCopyStyle } : {}),
           segment: input.segment?.trim() ?? existing?.segment ?? null,
           subject: input.subject?.trim() ?? existing?.subject ?? null,
@@ -750,7 +788,7 @@ module impl {
           bounced60sReasons: [...reasons].sort(),
           updatedAt: now,
         };
-        col.put(record.id, record, now, `gepa variant ${key} updated`);
+        col.put(record.id, record, now, `gepa variant ${input.variant} updated`);
         return {
           op: "record" as const,
           ok: true as const,
@@ -769,52 +807,58 @@ module impl {
     const qualified = variants.filter(v => v.sampleSize >= minSample);
     const holding = variants.filter(v => v.sampleSize < minSample);
 
-    const toxicOrZero = new Map<string, string>();
+    const nameOf = (v: AggregatedVariant) => variantName(v, variants);
+    const styleOf = (v: AggregatedVariant) => nameOf(v) === v.variant ? {} : { copyStyle: v.copyStyle };
+
+    const toxicOrZero = new Map<AggregatedVariant, string>();
     for (const v of qualified) {
       if ((v.negativeRateBps ?? 0) >= 3_000) {
         toxicOrZero.set(
-          v.variant,
+          v,
           `High STOP/bounce rate (${pctLabel(v.negativeRateBps)}) across ${v.sampleSize} sends`,
         );
       } else if (v.totalGenuineClicks === 0 && v.replies === 0 && v.meetings === 0) {
         toxicOrZero.set(
-          v.variant,
+          v,
           `Zero genuine engagement (0 clicks, 0 replies, 0 meetings) across ${v.sampleSize} sends`,
         );
       }
     }
 
-    const healthyQualified = qualified.filter(v => !toxicOrZero.has(v.variant));
+    const healthyQualified = qualified.filter(v => !toxicOrZero.has(v));
     const paretoWinners: AggregatedVariant[] = [];
     const killedLosers: Array<{
       variant: string;
+      copyStyle?: CopyStyle;
       sampleSize: number;
       dominatedBy: string[];
       killReason: string;
     }> = [];
 
     for (const candidate of healthyQualified) {
-      const dominators = healthyQualified.filter(other => other.variant !== candidate.variant && dominates(other, candidate));
+      const dominators = healthyQualified.filter(other => other !== candidate && dominates(other, candidate));
       if (dominators.length === 0) {
         paretoWinners.push(candidate);
       } else {
         const topDom = dominators[0];
         killedLosers.push({
           variant: candidate.variant,
+          ...styleOf(candidate),
           sampleSize: candidate.sampleSize,
-          dominatedBy: dominators.map(d => d.variant),
-          killReason: `Pareto-dominated by ${topDom.variant} (meetings ${pctLabel(topDom.meetingRateBps)} vs ${pctLabel(candidate.meetingRateBps)}, replies ${pctLabel(topDom.replyRateBps)} vs ${pctLabel(candidate.replyRateBps)}, clicks ${pctLabel(topDom.clickRateBps)} vs ${pctLabel(candidate.clickRateBps)})`,
+          dominatedBy: dominators.map(nameOf),
+          killReason: `Pareto-dominated by ${nameOf(topDom)} (meetings ${pctLabel(topDom.meetingRateBps)} vs ${pctLabel(candidate.meetingRateBps)}, replies ${pctLabel(topDom.replyRateBps)} vs ${pctLabel(candidate.replyRateBps)}, clicks ${pctLabel(topDom.clickRateBps)} vs ${pctLabel(candidate.clickRateBps)})`,
         });
       }
     }
 
     for (const v of qualified) {
-      const reason = toxicOrZero.get(v.variant);
+      const reason = toxicOrZero.get(v);
       if (reason) {
         killedLosers.push({
           variant: v.variant,
+          ...styleOf(v),
           sampleSize: v.sampleSize,
-          dominatedBy: paretoWinners.map(w => w.variant),
+          dominatedBy: paretoWinners.map(nameOf),
           killReason: reason,
         });
       }
@@ -834,10 +878,11 @@ module impl {
         : ("frontier_computed" as const);
 
     const segmentLabel = deriveSegmentPhrase(input.segment ?? product.brief.audiences?.[0]?.audience ?? product.brief.audience);
-    const mutationBriefs = buildMutationBriefs(variants, paretoWinners, killedLosers, holding, minSample, segmentLabel);
+    const mutationBriefs = buildMutationBriefs(variants, paretoWinners,
+      killedLosers.map(v => v.copyStyle ? `${v.variant} (${v.copyStyle})` : v.variant), holding, minSample, segmentLabel);
     const adapterPlan = planDiscoveryAdapters({
       targetLeads: input.targetLeads ?? 25,
-      segment: input.segment ?? segmentLabel,
+      segment: segmentLabelOf(input.segment ?? segmentLabel),
       ...(input.enabledProviders !== undefined ? { enabledProviders: input.enabledProviders } : {}),
       ...(input.byokConfigured !== undefined ? { byokConfigured: input.byokConfigured } : {}),
       ...(input.maxBudgetCents !== undefined ? { maxBudgetCents: input.maxBudgetCents } : {}),
@@ -861,6 +906,7 @@ module impl {
       killedLosers,
       holdingForSample: holding.map(v => ({
         variant: v.variant,
+        ...styleOf(v),
         sampleSize: v.sampleSize,
         remainingNeeded: Math.max(0, minSample - v.sampleSize),
       })),

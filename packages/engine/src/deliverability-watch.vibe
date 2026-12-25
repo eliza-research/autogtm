@@ -24,7 +24,7 @@ module impl {
   import type { Workspace } from "./engine.vibe";
   import { signalRecordSchema } from "./gojiberry-signals.vibe";
   import { listTriageItems } from "./inbox-triage.vibe";
-  import { parse, requireThat } from "./ledger.vibe";
+  import { decode, parse, requireThat } from "./ledger.vibe";
   import { liveActivityItemSchema } from "./live-activity.vibe";
   import { summarizePixelIntent } from "./pixel-intent.vibe";
   import { amount, id, label, text } from "./records.vibe";
@@ -81,6 +81,7 @@ module impl {
     severity: S.Literals(["critical", "high", "medium"]),
     message: label,
     detectedAt: amount,
+    clearsAt: opt(amount),
   });
 
   export const domainWatchRecordSchema = S.Struct({
@@ -143,7 +144,7 @@ module impl {
     verifiedSelectors: opt(S.Array(label)),
     providerHint: opt(S.NullOr(label)),
     fixCount: opt(amount),
-    report: opt(inlineDomainReportSchema),
+    report: opt(S.Unknown),
   });
 
   const watchListSchema = S.Struct({
@@ -251,12 +252,11 @@ module impl {
   }
 
   function detectDomainRegressions(
-    previous: DomainWatchSnapshot | undefined,
+    previous: DomainWatchSnapshot,
     current: DomainWatchSnapshot,
     domain: string,
     at: number,
   ): DomainWatchRegression[] {
-    if (!previous) return [];
     const regressions: DomainWatchRegression[] = [];
 
     if (previous.mxValid && !current.mxValid) {
@@ -282,12 +282,13 @@ module impl {
         message: `${domain} DMARC record disappeared or became invalid.`,
         detectedAt: at,
       });
-    } else if (dmarcPolicyRank(current.dmarcPolicy) < dmarcPolicyRank(previous.dmarcPolicy)) {
+    } else if (current.dmarcPolicy && dmarcPolicyRank(current.dmarcPolicy) < dmarcPolicyRank(previous.dmarcPolicy)) {
       regressions.push({
         code: "dmarc_policy_weakened",
         severity: "high",
         message: `${domain} DMARC policy weakened from p=${previous.dmarcPolicy ?? "none"} to p=${current.dmarcPolicy ?? "none"}.`,
         detectedAt: at,
+        clearsAt: dmarcPolicyRank(previous.dmarcPolicy),
       });
     }
     if (previous.dkimValid && !current.dkimValid) {
@@ -312,9 +313,35 @@ module impl {
         severity: current.score < 60 ? "high" : "medium",
         message: `${domain} DNS score dropped by ${previous.score - current.score} points (${previous.score} -> ${current.score}).`,
         detectedAt: at,
+        clearsAt: previous.score - 9,
       });
     }
     return regressions;
+  }
+
+  function stillRegressed({ code, clearsAt }: DomainWatchRegression, latest: DomainWatchSnapshot, current: DomainWatchSnapshot): boolean {
+    if (code === "mx_regressed") return !current.mxValid;
+    if (code === "spf_regressed") return !current.spfValid;
+    if (code === "dmarc_regressed") return !current.dmarcPresent || !current.dmarcValid;
+    if (code === "dkim_regressed") return !current.dkimValid;
+    if (code === "dmarc_policy_weakened") return dmarcPolicyRank(current.dmarcPolicy) < (clearsAt ?? dmarcPolicyRank(latest.dmarcPolicy) + 1);
+    if (code === "dns_score_dropped") return current.score < (clearsAt ?? latest.score + 10);
+    return !current.readyForColdEmail;
+  }
+
+  function openRegressions(
+    existing: DomainWatchRecord | undefined,
+    current: DomainWatchSnapshot,
+    domain: string,
+  ): DomainWatchRegression[] {
+    if (!existing) return [];
+    const carried = new Map(existing.regressions.filter(item => stillRegressed(item, existing.latest, current)).map(item => [item.code, item]));
+    const found = detectDomainRegressions(existing.latest, current, domain, current.checkedAt).map(item => {
+      const first = carried.get(item.code);
+      carried.delete(item.code);
+      return { ...item, ...first, severity: item.severity, message: item.message };
+    });
+    return [...found, ...carried.values()];
   }
 
   function computeTrend(history: readonly DomainWatchSnapshot[], regressions: readonly DomainWatchRegression[]): "improving" | "stable" | "degrading" {
@@ -351,17 +378,19 @@ module impl {
     const tables = workspace.tables(productId);
     requireThat(active(tables, productId), "Select an active project");
 
-    const rawDomain = input.report?.domain ?? input.domain;
+    const report = input.report === undefined ? undefined : decode(inlineDomainReportSchema, input.report);
+    const rawDomain = report?.domain ?? input.domain;
     requireThat(rawDomain, "Provide domain or a check-domain report to record");
     const domain = normalizeTargetDomain(rawDomain);
     requireThat(domain, `Invalid sending domain: ${rawDomain}`);
 
     const now = workspace.now();
     const checkedAt = input.checkedAt ?? now;
+    requireThat(checkedAt <= now, "checkedAt cannot be in the future");
 
     let snapshot: DomainWatchSnapshot;
-    if (input.report) {
-      snapshot = snapshotFromReport(input.report, checkedAt);
+    if (report) {
+      snapshot = snapshotFromReport(report, checkedAt);
     } else if (input.score !== undefined) {
       const mxValid = input.mxValid ?? input.score >= 25;
       const spfValid = input.spfValid ?? input.score >= 50;
@@ -397,10 +426,13 @@ module impl {
       requireOwnWork(workspace.tables(productId), "records its domain checks");
       const col = watchCollection(workspace, productId);
       const existing = col.find(domain);
-      const previous = existing?.latest;
-      const regressions = detectDomainRegressions(previous, snapshot, domain, checkedAt);
-      const scoreDelta = previous ? snapshot.score - previous.score : 0;
-      const history = [...(existing?.history ?? []), snapshot].slice(-30);
+      const history = [...(existing?.history ?? []), snapshot].sort((a, b) => a.checkedAt - b.checkedAt).slice(-30);
+      if (existing && snapshot.checkedAt < existing.latest.checkedAt) {
+        return col.put(domain, { ...existing, history, trend: computeTrend(history, existing.regressions), updatedAt: now },
+          now, `earlier deliverability watch check (${domain})`);
+      }
+      const regressions = openRegressions(existing, snapshot, domain);
+      const scoreDelta = existing ? snapshot.score - existing.latest.score : 0;
       const trend = computeTrend(history, regressions);
       const watchState = computeDomainWatchState(snapshot, regressions);
 
@@ -509,7 +541,9 @@ module impl {
     const gepaRecords = workspace.store.collection(productId, "gepa-variant", gepaVariantRecordSchema).list();
     const triageItems = listTriageItems(workspace, productId);
 
-    const seenActionIds = new Set<string>();
+    const drafts = cuaActions.filter(action => action.actionType === "cold_email_draft"
+      && ["completed_by_human", "replied", "stopped", "bounced"].includes(action.status));
+    const slotActionIds = new Set<string>();
     let sent = 0;
     let bounced = 0;
     let stopped = 0;
@@ -525,24 +559,25 @@ module impl {
       }
       for (const slot of wave.slots) {
         if (!["sent", "replied", "stopped", "bounced"].includes(slot.status)) continue;
-        const touches = Math.max(1, slot.touchCount ?? 1);
-        sent += touches;
-        if (slot.status === "bounced") bounced += 1;
-        if (slot.status === "stopped") stopped += 1;
-        if (slot.status === "replied") waveReplies += 1;
-        if (slot.actionId) seenActionIds.add(slot.actionId);
+        const slotDrafts = drafts.filter(action => action.actionId === slot.actionId
+          || (action.companyDomain === wave.companyDomain && action.slotId === slot.id));
+        for (const action of slotDrafts) slotActionIds.add(action.actionId);
+        if (slot.lastContactedAt === null && slotDrafts.length === 0) continue;
+        const ended = (status: "bounced" | "stopped" | "replied") =>
+          Math.max(Number(slot.status === status), slotDrafts.filter(action => action.status === status).length);
+        sent += Math.max(1, slot.touchCount ?? 1, slotDrafts.length);
+        bounced += ended("bounced");
+        stopped += ended("stopped");
+        waveReplies += ended("replied");
       }
     }
 
-    for (const action of cuaActions) {
-      if (action.actionType !== "cold_email_draft") continue;
-      if (seenActionIds.has(action.actionId)) continue;
-      if (["completed_by_human", "replied", "stopped", "bounced"].includes(action.status)) {
-        sent += 1;
-        if (action.status === "bounced") bounced += 1;
-        if (action.status === "stopped") stopped += 1;
-        if (action.status === "replied") waveReplies += 1;
-      }
+    for (const action of drafts) {
+      if (slotActionIds.has(action.actionId)) continue;
+      sent += 1;
+      if (action.status === "bounced") bounced += 1;
+      if (action.status === "stopped") stopped += 1;
+      if (action.status === "replied") waveReplies += 1;
     }
 
     let gepaMeetings = 0;
@@ -561,6 +596,7 @@ module impl {
 
     const triageHumanReplies = triageItems.filter(item =>
       item.status !== "closed_stop"
+      && item.replyBucket !== null
       && item.replyBucket !== "ooo_away"
       && item.replyBucket !== "bounce"
       && item.replyBucket !== "stop_optout",
@@ -614,6 +650,7 @@ module impl {
     let withValidBusinessEmail = 0;
     let riskyRoleOrDisposableCount = 0;
     let invalidSyntaxCount = 0;
+    let guessedCount = 0;
     let suppressedOrExcludedCount = 0;
     let atlCount = 0;
     let btlCount = 0;
@@ -642,6 +679,8 @@ module impl {
           invalidSyntaxCount += 1;
         } else if (isDisposableDomain(emailDomain) || isRoleAddress(localPart)) {
           riskyRoleOrDisposableCount += 1;
+        } else if (lead.provenance.email === "pattern-inferred") {
+          guessedCount += 1;
         } else {
           withValidBusinessEmail += 1;
         }
@@ -670,9 +709,12 @@ module impl {
     if (extUnverified > 0) {
       verifyGateReasons.push(`${extUnverified} lead(s) have unverified MX/deliverability status — run gtm_verify_email before release.`);
     }
+    if (guessedCount > 0) {
+      verifyGateReasons.push(`${guessedCount} lead(s) have a guessed, unverified address — run gtm_enrich again with inferPattern and the MX check on.`);
+    }
     const verifyGatePassed = verifyGateReasons.length === 0;
 
-    const totalEmailChecked = Math.max(1, withValidBusinessEmail + totalRisky + totalInvalid + extUnverified + (input?.verifyStats?.verifiedCount ?? 0));
+    const totalEmailChecked = Math.max(1, withValidBusinessEmail + totalRisky + totalInvalid + extUnverified + guessedCount + (input?.verifyStats?.verifiedCount ?? 0));
     const cleanVerifiedRatio = eligibleLeads > 0 || (input?.verifyStats?.verifiedCount ?? 0) > 0
       ? (withValidBusinessEmail + (input?.verifyStats?.verifiedCount ?? 0)) / totalEmailChecked
       : 0;

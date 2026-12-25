@@ -141,6 +141,10 @@ module impl {
     return { ...held, dossierDigest: fingerprint(held) };
   }
 
+  function clamp(value: string, max = 320): string {
+    return [...value.replace(/[\s\p{Cc}]+/gu, " ").trim()].slice(0, max).join("").trim();
+  }
+
   function tokenize(parts: readonly (string | null | undefined)[]): Set<string> {
     const out = new Set<string>();
     const stop = new Set(["the", "and", "for", "with", "from", "that", "this", "into", "over", "your", "our", "are", "all", "new", "via", "per", "not", "only"]);
@@ -192,7 +196,7 @@ module impl {
       if (/offline agent/iu.test(trimmed)) {
         guardrails.push("Claims rule: describe as on-device agent and offline chat — never 'offline agent'.");
       } else {
-        guardrails.push(`Brief exclusion guardrail: avoid ${trimmed}.`);
+        guardrails.push(clamp(`Brief exclusion guardrail: avoid ${trimmed}.`));
       }
     }
     return guardrails.slice(0, 10);
@@ -238,8 +242,8 @@ module impl {
 
     const briefAudience = tables.products.get(productId).brief.audience;
     const inferredTitle = targetRole
-      ?? briefAudience.split(/[,;]/u)[0]?.trim().slice(0, 80)
-      ?? "Founder / VP Operations";
+      ?? (clamp(briefAudience.split(/[,;]/u)[0] ?? "", 80)
+        || "Founder / VP Operations");
     return {
       foundInLedger: false,
       name: null,
@@ -264,7 +268,8 @@ module impl {
     signals: readonly AccountDossier["buyingSignals"][number][];
     wave: CompanyWave | undefined;
   }): AccountDossier["suggestedCopyVariant"] {
-    const contactName = params.dm.name ?? `${params.company} team`;
+    const contactName = params.dm.name ?? "";
+    const greet = (copy: string) => params.dm.name ? copy : copy.replace(/^Hi there,/u, () => `Hi ${params.company} team,`);
     const verifiedSignals = params.signals.filter(s => s.source !== "wave_state" && s.score > 0);
     const topSignal = verifiedSignals[0];
     const cleanValueProp = params.productDescription.replace(/\boffline\s+agent\b/giu, "on-device agent");
@@ -289,7 +294,7 @@ module impl {
         variant: "A",
         angle: "Reply Method 4-step (Trigger -> Problem -> Proof -> low-friction CTA)",
         subject: built.subject,
-        opener: built.exactCopy,
+        opener: greet(built.exactCopy),
         rationale: `Trigger-backed ${topSignal.kind} draft (score ${topSignal.score}, lint ${built.lint.score}/100) for Wave ${params.dm.waveTier}.`,
       };
     }
@@ -307,7 +312,7 @@ module impl {
       variant: "B",
       angle: "Shaw 3-line segment-first draft (plain-English value prop + soft CTA)",
       subject: built.subject,
-      opener: built.exactCopy,
+      opener: greet(built.exactCopy),
       rationale: params.wave
         ? `Wave ${params.dm.waveTier} segment_3line variant B rotation (${params.wave.slots.length} committee slots tracked).`
         : `Segment-first 3-line Copy B variant for ${params.domain}.`,
@@ -369,7 +374,7 @@ module impl {
         suggestedDriver: "crawl4ai",
       },
     ];
-    return items;
+    return items.map(item => ({ ...item, sweepAction: clamp(item.sweepAction) }));
   }
 
   export function researchAccount(
@@ -442,7 +447,7 @@ module impl {
       buyingSignals.push({
         source: "research_capture",
         kind: "public_page",
-        summary: (cap.summary || cap.title || cap.facts[0] || `Captured public page ${cap.url}`).slice(0, 320),
+        summary: clamp(cap.summary) || clamp(cap.title) || clamp(cap.facts[0] ?? "") || clamp(`Captured public page ${cap.url}`),
         score: 70,
         observedAt: cap.at,
       });
@@ -460,7 +465,7 @@ module impl {
       buyingSignals.push({
         source: "operator_note",
         kind: "research_note",
-        summary: input.notes.slice(0, 500),
+        summary: [...input.notes].slice(0, 500).join("").trim(),
         score: 72,
         observedAt: now,
       });
@@ -524,7 +529,7 @@ module impl {
 
     const personalizationHooks: string[] = [];
     for (const sig of companySignals.filter(s => !s.excluded).slice(0, 3)) {
-      personalizationHooks.push(`${sig.kind}: ${sig.summary.slice(0, 180)}`);
+      personalizationHooks.push(`${sig.kind}: ${clamp(sig.summary, 180)}`);
     }
     if (hasHiring) {
       personalizationHooks.push(`${company} is actively hiring — anchor outreach to scaling operational velocity without adding manual overhead.`);
@@ -533,7 +538,7 @@ module impl {
       personalizationHooks.push(`Address ${dm.name} (${dm.title}) directly as Wave ${dm.waveTier} buying-committee owner.`);
     }
     if (input.notes) {
-      personalizationHooks.push(`Operator note: ${input.notes.slice(0, 180)}`);
+      personalizationHooks.push(`Operator note: ${clamp(input.notes, 180)}`);
     }
     if (personalizationHooks.length === 0) {
       personalizationHooks.push(`Tie ${brief.name} directly to ${dm.title} workflow priorities at ${company}.`);
@@ -543,8 +548,8 @@ module impl {
     const waveState = {
       status: wave ? wave.status : (externallyStopped ? "fenced_stopped" : "unplanned"),
       activeSlots: wave ? wave.slots.filter(s => s.status === "queued" || s.status === "warm_staged" || s.status === "warm_completed").length : 0,
-      nextEligibleSlot: nextQueuedSlot ? `${nextQueuedSlot.name} (${nextQueuedSlot.title}, W${nextQueuedSlot.waveTier})` : null,
-      fenceReason: wave?.fenceReason ?? briefExcl ?? (externallyStopped ? "Domain or contact on global STOP suppression list" : null),
+      nextEligibleSlot: nextQueuedSlot ? clamp(`${nextQueuedSlot.name} (${nextQueuedSlot.title}, W${nextQueuedSlot.waveTier})`) : null,
+      fenceReason: wave?.fenceReason ?? (briefExcl && clamp(briefExcl)) ?? (externallyStopped ? "Domain or contact on global STOP suppression list" : null),
     };
 
     const claimsGuardrails = buildClaimsGuardrails(tables, productId);
@@ -580,7 +585,7 @@ module impl {
       buyingSignals,
       waveState,
       recommendedDecisionMaker: dm,
-      personalizationHooks: personalizationHooks.slice(0, 6),
+      personalizationHooks: personalizationHooks.slice(0, 6).map(hook => clamp(hook)),
       suggestedCopyVariant,
       claimsGuardrails,
       cuaResearchChecklist,

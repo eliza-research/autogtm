@@ -8,6 +8,7 @@ module impl {
   import { normalizeDomainValue, signalRecordSchema } from "./gojiberry-signals.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { summarizePixelIntent } from "./pixel-intent.vibe";
+  import { storedReplyHolds } from "./inbox-triage.vibe";
   import { prospectingEnabled } from "./prospecting-gates.vibe";
   import { amount, id, label, type Tables } from "./records.vibe";
   import {
@@ -148,7 +149,7 @@ module impl {
   const recordEventRequestSchema = S.Struct({
     op: S.Literal("record-event"),
     companyDomain: label,
-    slotId: opt(id),
+    slotId: opt(S.NullOr(id)),
     event: S.Literals(["reply", "stop", "unsubscribe", "bounce", "decline", "minor"]),
     reason: opt(label),
   });
@@ -196,10 +197,11 @@ module impl {
   }
 
   // spec/engine/index.md, "Rank each company once and preserve the first pass"
-  export function isCurrentWave(workspace: Workspace, wave: CompanyWave, recipients?: ReadonlyMap<string, string | null>) {
+  export function isCurrentWave(workspace: Workspace, wave: CompanyWave, recipients?: ReadonlyMap<string, string | null>,
+    held = storedReplyHolds(workspace, wave.productId)) {
     const tables = workspace.tables(wave.productId);
     if (!active(tables, wave.productId) || prospectingEnabled(tables) ||
-      wave.status !== "active" || isCompanyExternallySuppressed(tables, wave)) return false;
+      wave.status !== "active" || isCompanyExternallySuppressed(tables, wave) || held(wave)) return false;
     const leads = workspace.store.collection(wave.productId, "gojiberry-enrichment", enrichedLeadSchema);
     const owners = recipients ?? recipientOwners(leads.list());
     if (new Set(wave.slots.map(slot => slot.leadId)).size !== wave.slots.length) return false;
@@ -294,6 +296,7 @@ module impl {
         const defaultMaxTouches = resolvedCadenceMode === "kiss_3touch"
           ? Math.min(4, Math.max(1, options?.maxTouches ?? 3))
           : 1;
+        const cadenceChanged = resolvedCadenceMode !== (prior?.cadenceMode ?? "single_touch");
 
         const slots: WaveSlot[] = sortedLeads.map((lead, idx) => {
           const existing = priorSlots.get(lead.id);
@@ -301,7 +304,7 @@ module impl {
           if (existing) {
             const slotMaxTouches = options?.maxTouches !== undefined
               ? (resolvedCadenceMode === "kiss_3touch" ? options.maxTouches : 1)
-              : (existing.maxTouches ?? defaultMaxTouches);
+              : ((cadenceChanged ? undefined : existing.maxTouches) ?? defaultMaxTouches);
             return {
               ...existing,
               contactId: lead.contactId ?? existing.contactId,
@@ -312,13 +315,13 @@ module impl {
               xHandle: lead.xHandle,
               waveTier: lead.waveTier,
               lineLevel: resolvedLineLevel,
-              copyVariant: options?.copyVariant ?? existing.copyVariant,
+              copyVariant: (existing.lastContactedAt === null ? options?.copyVariant : undefined) ?? existing.copyVariant,
               signalScore: Math.max(existing.signalScore, domainSignalScore),
               maxTouches: slotMaxTouches,
             };
           }
           return {
-            id: `w${lead.waveTier}-${idx + 1}-${lead.id.slice(0, 12)}`,
+            id: `w${lead.waveTier}-${idx + 1}-${fingerprint(lead.id).slice(0, 12)}`,
             leadId: lead.id,
             contactId: lead.contactId,
             name: lead.name,
@@ -420,6 +423,7 @@ module impl {
     const tables = workspace.tables(productId);
     const now = workspace.now();
     const domainFilter = companyDomain ? normalizeDomainValue(companyDomain) : null;
+    const held = storedReplyHolds(workspace, productId);
     const recipients = recipientOwners(workspace.store.collection(productId, "gojiberry-enrichment", enrichedLeadSchema).list());
     const waves = waveCollection(workspace, productId).list()
       .filter(wave => !domainFilter || wave.companyDomain === domainFilter)
@@ -495,21 +499,22 @@ module impl {
 
     for (const { wave, nextSlot } of waves) {
       const externallyStopped = isCompanyExternallySuppressed(tables, wave);
-      if (wave.status !== "active" || externallyStopped) {
-        const status: CompanyWaveStatus = wave.status !== "active" ? wave.status : "fenced_stopped";
+      const waiting = held(wave);
+      if (wave.status !== "active" || externallyStopped || waiting) {
+        const status: CompanyWaveStatus = wave.status !== "active" ? wave.status : externallyStopped && waiting !== "fenced_bounced" ? "fenced_stopped" : waiting ?? "active";
         const blockedSlots = wave.slots.filter(slot =>
           slot.status === "queued" || slot.status === "warm_staged" || slot.status === "warm_completed").length;
         fencedCompanies.push({
           companyDomain: wave.companyDomain,
           companyName: wave.companyName,
           status,
-          fenceReason: wave.fenceReason ?? (externallyStopped ? "Suppressed in global STOP list" : null),
+          fenceReason: wave.fenceReason ?? (waiting ? "Held by a saved triage reply" : externallyStopped ? "Suppressed in global STOP list" : null),
           blockedSlots,
         });
         continue;
       }
 
-      if (!nextSlot || tables.sendsElsewhere() || wave.productId !== productId || !isCurrentWave(workspace, wave, recipients)) continue;
+      if (!nextSlot || tables.sendsElsewhere() || wave.productId !== productId || !isCurrentWave(workspace, wave, recipients, held)) continue;
 
       const isKissFollowUp = (wave.cadenceMode ?? "single_touch") === "kiss_3touch" && nextSlot.status === "sent";
       if (isKissFollowUp) {
@@ -743,7 +748,7 @@ module impl {
         warmCompletedAt: nextStatus === "completed" ? now : slot.warmCompletedAt,
         warmSkipped: nextStatus === "skipped" ? true : slot.warmSkipped,
       };
-      const nextSlots = wave.slots.map(item => item.id === slot.id ? updatedSlot : item);
+      const nextSlots = wave.slots.map(item => item === slot ? updatedSlot : item);
       wavesCol.put(domain, { ...wave, slots: nextSlots, updatedAt: now }, now, `wave slot warm ${input.action}`);
 
       return {
@@ -816,7 +821,7 @@ module impl {
       const resolvedThreadSubject = nextEligible.threadSubject ?? cleanSubject;
       const nextWaveUnlockAt = now + wave.waveWindowDays * day;
       const updatedSlots = wave.slots.map(slot =>
-        slot.id === nextEligible.id
+        slot === nextEligible
           ? {
               ...slot,
               status: "sent" as const,
@@ -868,10 +873,8 @@ module impl {
       const now = workspace.now();
       const wavesCol = waveCollection(workspace, productId);
       const wave = wavesCol.get(domain);
-      const targetSlot = input.slotId
-        ? wave.slots.find(slot => slot.id === input.slotId)
-        : wave.slots.find(slot => slot.status === "sent") ?? wave.slots[0];
-      requireThat(wave.productId === productId && targetSlot, "Unknown wave slot for this project");
+      const named = input.slotId ? wave.slots.find(slot => slot.id === input.slotId) : undefined;
+      requireThat(wave.productId === productId && (named || !input.slotId), "Unknown wave slot for this project");
 
       const isStop = input.event === "stop" || input.event === "unsubscribe" || input.event === "decline" || input.event === "minor";
       if (!isStop) requireOwnWork(tables, "records its replies and bounces");
@@ -881,14 +884,25 @@ module impl {
       const nextSlotStatus: WaveSlotStatus = isStop ? "stopped" : isBounce ? "bounced" : "replied";
       const reason = input.reason ?? (isStop ? `Company-wide STOP (${input.event})` : isBounce ? "Domain bounce fence" : "Human reply received — company paused");
 
-      if (isStop) {
-        const lead = workspace.store.collection(productId, "gojiberry-enrichment", enrichedLeadSchema).find(targetSlot.leadId);
-        block(tables, { ...profilesOf(lead ?? targetSlot), ...profilesOf(targetSlot) }, now, input.event);
-        block(tables, { website: "https://" + domain }, now, input.event);
+      const contacted = input.slotId === undefined
+        ? wave.slots.filter(slot => slot.lastContactedAt !== null).sort((a, b) => (b.lastContactedAt ?? 0) - (a.lastContactedAt ?? 0))
+        : [];
+      requireThat(!isBounce || contacted.length < 2, `Several people at ${domain} were emailed. Add slotId for the person whose address bounced: ` +
+        contacted.map(slot => `${slot.id} (${slot.name})`).join(", "));
+      const targetSlot = named ?? (isStop || contacted.length === 1 ? contacted[0] : undefined);
+
+      // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+      if (isStop || isBounce) {
+        const leads = workspace.store.collection(productId, "gojiberry-enrichment", enrichedLeadSchema);
+        const possible = isStop && input.slotId === undefined ? (contacted.length ? contacted : wave.slots) : targetSlot ? [targetSlot] : [];
+        for (const slot of possible) {
+          block(tables, { ...profilesOf(leads.find(slot.leadId) ?? slot), ...profilesOf(slot) }, now, input.event);
+        }
+        if (isStop) block(tables, { website: "https://" + domain }, now, input.event);
       }
 
       const updatedSlots = wave.slots.map(slot =>
-        slot.id === targetSlot.id && slot.status !== "stopped" && (slot.status !== "bounced" || isStop)
+        slot === targetSlot && slot.status !== "stopped" && (slot.status !== "bounced" || isStop)
           ? { ...slot, status: nextSlotStatus, nextTouchAt: null } : { ...slot, nextTouchAt: null });
       const updatedWave: CompanyWave = {
         ...wave,
@@ -978,11 +992,17 @@ module impl {
     const tables = workspace.tables(productId);
     const now = workspace.now();
     const domainFilter = companyDomain ? normalizeDomainValue(companyDomain) : null;
+    const held = storedReplyHolds(workspace, productId);
     const waves = waveCollection(workspace, productId).list()
       .filter(wave => !domainFilter || wave.companyDomain === domainFilter)
-      .map(wave => wave.status === "active" && isCompanyExternallySuppressed(tables, wave)
-        ? { ...wave, status: "fenced_stopped" as const, fenceReason: wave.fenceReason ?? "Suppressed in global STOP list" }
-        : wave)
+      .map(wave => {
+        if (wave.status !== "active") return wave;
+        const waiting = held(wave);
+        if (waiting !== "fenced_bounced" && isCompanyExternallySuppressed(tables, wave)) {
+          return { ...wave, status: "fenced_stopped" as const, fenceReason: wave.fenceReason ?? (waiting ? "Held by a saved triage reply" : "Suppressed in global STOP list") };
+        }
+        return waiting ? { ...wave, status: waiting, fenceReason: wave.fenceReason ?? "Held by a saved triage reply" } : wave;
+      })
       .sort((a, b) => a.companyDomain.localeCompare(b.companyDomain));
     const warmTouches = warmCollection(workspace, productId).list()
       .filter(touch => !domainFilter || touch.companyDomain === domainFilter);

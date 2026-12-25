@@ -11,6 +11,8 @@ module impl {
   import { gigStore, stage } from "./gig-store.vibe";
   import { accountOpen, machineState, openingStore, sentToday } from "./opening-store.vibe";
   import { closeoutChecks } from "./paid-close.vibe";
+  import { mailReviews } from "./correspondence.vibe";
+  import { nativeMailStatus } from "./native-mail-status.vibe";
 
   // spec/engine/applications.md, "Story: Prepare an application"
   // spec/engine/applications.md, "Story: Never apply twice"
@@ -33,9 +35,20 @@ module impl {
     const actions = tables.actions.list();
     let paid: ReturnType<typeof paidChecks> | undefined, closing: ReturnType<typeof closeoutChecks> | undefined;
     let payments: ReturnType<ReturnType<typeof gigStore>["payments"]["list"]> | undefined;
+    let reviews: ReturnType<typeof mailReviews> | undefined, threads: ReturnType<typeof nativeMailStatus>["gmail"] | undefined;
+    let replies: ReturnType<typeof tables.deliveryHistory> | undefined;
     return ({ command, pointer }: Pick<Items[number]["next"], "command" | "pointer">) => {
-      const [, list, key] = pointer.split("/");
+      const [, list, key, last] = pointer.split("/");
       const index = Number(key);
+      if (command === "mail-review") {
+        const held = (reviews ??= mailReviews(w, productId)).at(Number(list))?.actionDigest;
+        return actions.find(row => row.fingerprint === held)?.packet.id;
+      }
+      if (list === "nativeMail") return (threads ??= nativeMailStatus(tables, w.now()).gmail).at(Number(last))?.actionId;
+      if (list === "replies") {
+        const reply = (replies ??= tables.deliveryHistory()).at(index);
+        return reply?.deliveryId ?? reply?.actionId;
+      }
       if (list === "actions") return command === "status" ? actions.at(index)?.packet.id : undefined;
       if (list === "payments") return (payments ??= gigStore(w, productId).payments.list()).at(index)?.id;
       if (list !== "placements") return undefined;

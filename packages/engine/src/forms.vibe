@@ -37,7 +37,6 @@ module impl {
     const CONTAINER = [".ashby-application-form-field-entry", "li.application-question", "div.application-question", ".field-wrapper",
       "fieldset", ".form-group", ".form-field", '[class*="FormField"]', '[class*="form-field"]', '[data-qa*="question"]', ".question",
       ".field", '[class*="question"]'].join(",");
-    const root = document.querySelector('form.application--form, #application-form, form#application_form, .ashby-application-form-container, form[action*="apply"], form') ?? document.body;
     const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").replace(/[✱*]+\s*$/g, "").replace(/^\s*[✱*]+/, "").trim();
     const mark = (s: string | null | undefined) => /[✱*]\s*$/.test((s ?? "").trim()) || /\(required\)/i.test(s ?? "");
     const own = (node: Element | null) => {
@@ -61,6 +60,9 @@ module impl {
       if (s.display === "none" || s.visibility === "hidden") return false;
       return (r.width > 0 && r.height > 0) || ((el.type === "radio" || el.type === "checkbox") && el.checkVisibility());
     };
+    const asked = (form: Element) => [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")]
+      .filter(el => !["hidden", "submit", "button", "reset", "image", "search"].includes(el.type) && visible(el));
+    const weight = (form: Element) => asked(form).some(el => el.type === "file") ? 1000 : asked(form).length;
     const GROUPS = '[class*="_yesno_"], [class*="yesno"], [role="radiogroup"]';
     const containerOf = (el: Element | null) => el?.closest(CONTAINER) ?? null;
     const optionLabel = (lab: Element) => lab instanceof HTMLLabelElement &&
@@ -84,6 +86,20 @@ module impl {
       if (!raw) raw = ("placeholder" in el ? el.placeholder : "") || el.name || el.id || "";
       return raw;
     };
+    const isSubmit = (b: Element) => {
+      const t = ((b.textContent ?? "") || (b as HTMLInputElement).value || "").trim();
+      return /submit|send application|apply now|^apply$/i.test(t) && !/upload|autofill|\b(with|via|using) (my |your )?(linkedin|indeed|google|facebook|seek)\b/i.test(t);
+    };
+    const submits = (within: ParentNode) => [...within.querySelectorAll('button, input[type="submit"]')].filter(isSubmit);
+    const inForm = (el: Element) => !!("form" in el && el.form) || !!el.closest("form");
+    const outside = asked(document.body).filter(el => !inForm(el));
+    const forms = [...document.querySelectorAll("form")].filter(weight).sort((a, b) => weight(b) - weight(a));
+    const known = document.querySelector('form.application--form, #application-form, form#application_form, .ashby-application-form-container, form[action*="apply"]');
+    const formless = !known && outside.some(el => el.type === "file") && outside.some(el => el.type === "email" || /\be-?mail\b/i.test(labelFor(el))) &&
+      submits(document).some(b => !inForm(b)) &&
+      !forms.some(form => weight(form) >= 1000 || (asked(form).length >= outside.length && submits(form).length > 0));
+    const root = known ?? (formless ? undefined : forms.at(0)) ?? document.body;
+    const inside = <T extends Element>(selector: string) => [...root.querySelectorAll<T>(selector)].filter(el => !formless || !inForm(el));
     const holdsOnly = (box: Element, el: Element) => [...box.querySelectorAll<HTMLInputElement>("input, select, textarea, " + GROUPS)].every(x =>
       x.contains(el) || el.contains(x) || ["hidden", "submit", "button", "reset", "image", "search"].includes(x.type) || x.tabIndex === -1 && x.matches("input") ||
       (x.matches(GROUPS) ? !x.checkVisibility() : !visible(x)));
@@ -114,7 +130,7 @@ module impl {
     const groups = new Map<string, RawField>();
     const handled = new Set<Element>();
     let idx = 0;
-    for (const g of root.querySelectorAll(GROUPS)) {
+    for (const g of inside(GROUPS)) {
       const buttons = [...g.querySelectorAll("button")];
       if (buttons.length < 2 || !g.checkVisibility({ visibilityProperty: true })) continue;
       const c = containerOf(g.parentElement ?? g) ?? g.parentElement;
@@ -128,7 +144,7 @@ module impl {
       fields.push({ idx: i, kind: "buttons", label: clean(raw), required: mark(raw) || !!box?.querySelector('[class*="required" i]') || /_required_/.test(box?.innerHTML ?? ""),
         options: buttons.map(b => clean(b.textContent)), name: "", id: "" });
     }
-    for (const el of root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")) {
+    for (const el of inside<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input, select, textarea")) {
       if (handled.has(el)) continue;
       const type = (el.type || el.tagName).toLowerCase();
       if (["hidden", "submit", "button", "reset", "image", "search"].includes(type)) continue;
@@ -137,7 +153,7 @@ module impl {
       if (el.closest(".select-shell, .select__container") && el.getAttribute("role") !== "combobox" && !el.id) continue;
       if (el.disabled || (!visible(el) && type !== "file")) continue;
       if (el instanceof HTMLInputElement && (type === "radio" || (type === "checkbox" && el.name &&
-        root.querySelectorAll(`input[type="checkbox"][name="${CSS.escape(el.name)}"]`).length > 1))) {
+        inside(`input[type="checkbox"][name="${CSS.escape(el.name)}"]`).length > 1))) {
         const key = type + ":" + (el.name || "anon" + idx);
         let g = groups.get(key);
         if (!g) {
@@ -182,12 +198,7 @@ module impl {
       const x = elements.get(a.idx), y = elements.get(b.idx);
       return x && y && x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
     });
-    const isSubmit = (b: Element) => {
-      const t = ((b.textContent ?? "") || (b as HTMLInputElement).value || "").trim();
-      return /submit|send application|apply now|^apply$/i.test(t) && !/upload|autofill|\b(with|via|using) (my |your )?(linkedin|indeed|google|facebook|seek)\b/i.test(t);
-    };
-    const submit = [...root.querySelectorAll('button[type="submit"], input[type="submit"], button')].find(isSubmit) ??
-      [...document.querySelectorAll('button, input[type="submit"]')].find(isSubmit);
+    const submit = submits(root).find(b => !formless || !inForm(b)) ?? submits(document).at(0);
     submit?.setAttribute("data-js-submit", "1");
     return { fields, hasSubmit: !!submit, url: location.href };
   }

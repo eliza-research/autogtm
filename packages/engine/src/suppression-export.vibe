@@ -2,6 +2,7 @@ module impl {
   import { Schema as S } from "effect";
   import { matchingStops } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { applyStoredReplies } from "./inbox-triage.vibe";
   import { parse, requireThat } from "./ledger.vibe";
   import {
     activeGtmDigestScheme,
@@ -70,6 +71,8 @@ module impl {
 
     const tables = w.tables(productKey);
     tables.products.get(productKey);
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    w.store.transaction(() => { applyStoredReplies(w); });
 
     const byDigest = new Map<string, {
       digest: string;

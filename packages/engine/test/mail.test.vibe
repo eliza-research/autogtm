@@ -14,6 +14,7 @@ module t {
   import { submission } from "../src/mail-mime.vibe";
   import { inboxClear, nativeMailStatus } from "../src/native-mail-status.vibe";
   import { outcomes } from "../src/outcomes.vibe";
+  import { portfolio } from "../src/portfolio.vibe";
   import { prospectSync } from "../src/prospect-sync.vibe";
   import {
     checkMailCredential, createGmailDraft, readGmailReplies, saveMailDraft, startMailEmulator, verifyGmailSender, type MailThread,
@@ -609,6 +610,7 @@ module t {
     const result = await poll();
     expect(result).toEqual({ replies: [], review: [item.id] });
     expect(mailReviews(workspace, product)).toEqual([{ id: fingerprint([sender, item.id]), actionDigest: thread.fingerprint, reason }]);
+    expect(portfolio(workspace).rows[0].next).toMatchObject({ group: "safety", subject: proposal.id });
     expect(tables.replies.list()).toEqual([]);
     expect(tables.suppressed.list()).toMatchObject([{ reason }, { reason }]);
     expect(run("status", {})).toMatchObject({ totals: { replies: 0, positive: 0, stopped: 1 } });

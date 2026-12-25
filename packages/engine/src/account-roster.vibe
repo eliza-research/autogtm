@@ -149,7 +149,7 @@ module impl {
     return parse(seedFileSchema, readFixture("launch/account-roster-seed")).entries;
   }
 
-  function rosterCollection(workspace: Workspace, projectId: string) {
+  function rosterCollection(workspace: Pick<Workspace, "store">, projectId: string) {
     return workspace.store.collection(projectId, "gojiberry-account-roster", accountRosterEntrySchema);
   }
 
@@ -183,7 +183,7 @@ module impl {
     return written.sort((a, b) => a.projectId.localeCompare(b.projectId) || a.id.localeCompare(b.id));
   }
 
-  export function listAccountRoster(workspace: Workspace, projectId?: string): AccountRosterEntry[] {
+  export function listAccountRoster(workspace: Pick<Workspace, "store">, projectId?: string): AccountRosterEntry[] {
     const products = workspace.store.collection("workspace", "product", productRecord);
     const selected = projectId ? [products.get(projectId)] : products.list();
     const results = selected.flatMap(item => rosterCollection(workspace, item.brief.id).list());

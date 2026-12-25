@@ -3,7 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { listAccountRoster } from "./account-roster.vibe";
-  import { active, requireSendingCopy } from "./authority.vibe";
+  import { active, requireOwnWork, requireSendingCopy } from "./authority.vibe";
   import { classifyReply } from "./inbound.vibe";
   import {
     companyWaveSchema,
@@ -18,11 +18,13 @@ module impl {
     loadCuaSkill,
     type AnyCuaPlatform,
   } from "./cua-runner.vibe";
-  import { demandValidationRecordSchema } from "./demand-aeo.vibe";
+  import { address, employerSiteStopped, excludesEmployer, recipientStopped } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { signalRecordSchema } from "./gojiberry-signals.vibe";
+  import { applyStoredReplies, haltOutreach, replyRefusal, withoutNotice } from "./inbox-triage.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { contentItemSchema } from "./project-sync.vibe";
+  import { headerAddress } from "./network-bridge-crypto.vibe";
   import { amount, id, label, product as productRecord, text } from "./records.vibe";
   import {
     COPY_STYLES,
@@ -257,46 +259,11 @@ module impl {
       };
     }
 
-    if (params.copyStyle === "reply_method_4step") {
-      const replyCopy = buildReplyMethodEmailCopy({
-        projectName: params.projectName,
-        projectUrl: params.projectUrl,
-        companyName: params.companyName,
-        contactName: params.contactName,
-        segment: params.segment,
-        valueProp: params.valueProp,
-        postalAddress: params.postalAddress,
-        copyVariant: params.copyVariant,
-        triggerSummary: params.triggerSummary,
-        triggerKind: params.triggerKind,
-        painProblem: params.painProblem,
-        peerProof: params.peerProof,
-        lineLevel: params.lineLevel,
-        claimsGuardrails: params.claimsGuardrails,
-      });
-      return {
-        subject: replyCopy.subject,
-        exactCopy: replyCopy.exactCopy,
-        copyStyle: replyCopy.copyStyle,
-        touchKind: "initial",
-        lint: replyCopy.lint,
-      };
-    }
-
-    const built = buildSegmentFirstColdEmailCopy(params);
-    const lint = lintColdEmailCopy({
-      subject: built.subject,
-      body: built.exactCopy,
-      claimsGuardrails: params.claimsGuardrails,
-      touchKind: "initial",
+    const { subject, exactCopy, copyStyle, lint } = buildReplyMethodEmailCopy({
+      ...params,
+      triggerSummary: params.copyStyle === "reply_method_4step" ? params.triggerSummary : null,
     });
-    return {
-      subject: built.subject,
-      exactCopy: built.exactCopy,
-      copyStyle: "segment_3line",
-      touchKind: "initial",
-      lint,
-    };
+    return { subject, exactCopy, copyStyle, touchKind: "initial", lint };
   }
 
   function mapChannelToCuaPlatform(channel: string, persona: string, hasRealMedia = false): AnyCuaPlatform | null {
@@ -329,6 +296,12 @@ module impl {
     return "social_post_draft";
   }
 
+  function contentRoute(platform: AnyCuaPlatform, channel: string | undefined, recipient: string): { channel: string; handle: string } {
+    const named = platform === "freefall" || platform === "video-upload" ? channel?.trim().toLowerCase() ?? platform : platform;
+    const routes: Record<string, string> = { gmail: "email", twitter: "x" };
+    return { channel: address.test(recipient.trim()) ? "email" : routes[named] ?? named, handle: recipient.trim() };
+  }
+
   function collectProjectCandidates(
     workspace: Workspace,
     productId: string,
@@ -359,12 +332,6 @@ module impl {
         topSignalByDomain.set(sig.companyDomain, { kind: sig.kind, summary: sig.summary, score: sig.compositeScore });
       }
     }
-    const latestDemand = workspace.store.collection(productId, "demand-validation", demandValidationRecordSchema)
-      .list()
-      .sort((a, b) => b.evaluatedAt - a.evaluatedAt)[0];
-    const demandPain = latestDemand?.normieProfiles[0]?.samplePainQuote
-      ?? latestDemand?.painThreads[0]?.painSummary
-      ?? null;
     const claimsGuardrails = (prod.brief.exclusions ?? []).map(item => item.trim()).filter(Boolean);
 
     const candidates: CuaNextActionRecord[] = [];
@@ -391,7 +358,6 @@ module impl {
         copyStyle: requestedCopyStyle ?? "segment_3line",
         triggerSummary: topSig?.summary ?? null,
         triggerKind: topSig?.kind ?? null,
-        painProblem: demandPain,
         lineLevel: email.lineLevel ?? lead?.lineLevel ?? null,
         claimsGuardrails,
         touchKind,
@@ -466,12 +432,20 @@ module impl {
       });
     }
 
+    const employerStopped = ({ channel, handle }: ReturnType<typeof contentRoute>) => {
+      const domain = channel === "email" ? headerAddress(handle).split("@")[1]?.toLowerCase() : undefined;
+      return domain !== undefined && (employerSiteStopped(tables, "https://" + domain) ||
+        [...waveMap.values()].some(wave => wave.status === "fenced_stopped" && excludesEmployer(domain, wave.companyDomain)));
+    };
     const contents = workspace.store.collection(productId, "gojiberry-content", contentItemSchema).list();
     for (const item of contents) {
       if (item.productId !== productId || item.status !== "approved" || !item.complianceChecked) continue;
       const realMediaPath = resolveRealMediaPath(workspace, productId, item);
       const platform = mapChannelToCuaPlatform(item.channel, item.persona, realMediaPath !== null);
       if (!platform) continue;
+      const routes = item.recipient ? [item.recipient, ...item.recipient.split(/[,;]/u)].filter(part => part.trim())
+        .map(part => contentRoute(platform, item.channel, part)) : [];
+      if (routes.some(route => recipientStopped(tables, { [route.channel]: route.handle }) || employerStopped(route))) continue;
       const actionId = `cua-cnt-${fingerprint([productId, item.id, platform]).slice(0, 14)}`;
       const skill = loadCuaSkill(platform);
       const resolvedSubject = item.subject ?? item.title;
@@ -519,6 +493,7 @@ module impl {
     const input = parse(nextActionRequestSchema, value ?? {});
     const requestedProduct = selectedProject(input);
     return workspace.store.transaction(() => {
+      applyStoredReplies(workspace);
       const now = workspace.now();
       const targetProducts = requestedProduct ? [requestedProduct] :
         workspace.store.collection("workspace", "product", productRecord).list().map(p => p.brief.id).sort();
@@ -552,8 +527,11 @@ module impl {
           if (prior.status.startsWith("paused_")) {
             pausedActionIds.push(prior.actionId);
             if (allowResumePaused && !selected) {
+              const restyled = !input.copyStyle && prior.copyStyle && prior.copyStyle !== candidate.copyStyle
+                ? collectProjectCandidates(workspace, pid, now, prior.copyStyle).find(item => item.actionId === prior.actionId)
+                : undefined;
               selected = {
-                ...candidate,
+                ...(restyled ?? candidate),
                 screenshotPath: prior.screenshotPath,
                 replyText: prior.replyText,
                 notes: prior.notes,
@@ -654,27 +632,50 @@ module impl {
   }
 
   function effectiveStatus(existing: CuaNextActionRecord, input: typeof recordOutcomeRequestSchema.Type): CuaRecordedStatus {
-    if (input.status !== "replied" || !input.replyText) return input.status;
-    const signal = classifyReply({ channel: existing.platform, text: input.replyText });
-    if (["stop", "minor", "decline", "report"].includes(signal)) return "stopped";
-    return signal === "bounce" ? "bounced" : "replied";
+    if (!input.replyText || input.status === "stopped" || input.status === "bounced") return input.status;
+    const reply = { channel: existing.platform, text: input.replyText };
+    if (replyRefusal(reply)) return "stopped";
+    return input.status === "replied" && classifyReply(reply) === "bounce" && classifyReply(withoutNotice(reply)) !== "positive" ? "bounced" : input.status;
+  }
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function applyReplyOutcome(workspace: Workspace, action: CuaNextActionRecord, status: "stopped" | "replied" | "bounced") {
+    const { projectId, companyDomain, slotId, platform, target } = action;
+    const event = status === "replied" ? "reply" as const
+      : status === "bounced" ? "bounce" as const
+        : (action.replyText && replyRefusal({ channel: platform, text: action.replyText })) || "stop" as const;
+    const wave = companyDomain ? workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema).find(companyDomain) : undefined;
+    const recorded = wave ? recordWaveEvent(workspace, projectId, {
+      op: "record-event",
+      companyDomain: wave.companyDomain,
+      slotId: wave.slots.some(slot => slot.id === slotId) ? slotId : null,
+      event,
+    }) : undefined;
+    const item = action.contentItemId
+      ? workspace.store.collection(projectId, "gojiberry-content", contentItemSchema).find(action.contentItemId)
+      : undefined;
+    if (item && target === `${platform}:${item.persona}`) return { waveUpdated: false, fenceTriggered: null };
+    const people = target.split(/[,;]/u).filter(part => address.test(headerAddress(part.trim())));
+    const halted = (people.length > 1 ? people : [target]).map(part => contentRoute(platform, item?.channel, part)).map(route =>
+      haltOutreach(workspace, {
+        projectId, platform: route.channel, senderHandle: route.handle, event: people.length > 1 ? "pause" : event, reason: `CUA outcome ${status} (${target})`,
+      }).waveStatus);
+    const fenceTriggered = recorded?.status ?? halted.find(value => value !== null) ?? null;
+    return { waveUpdated: fenceTriggered !== null, fenceTriggered,
+      ...(people.length > 1 ? { note: "Several people received this message, so nobody was suppressed and any matching company wave was paused. Record the reply in gtm_triage under the address that sent it." } : {}) };
   }
 
   function applyOutcome(workspace: Workspace, action: CuaNextActionRecord, status: CuaRecordedStatus, now: number) {
     const { projectId, companyDomain, slotId, reviewer, actionType } = action;
-    if (status === "stopped" || status === "replied" || status === "bounced") {
-      if (!companyDomain || !slotId) return { waveUpdated: false, fenceTriggered: null };
-      const result = recordWaveEvent(workspace, projectId, {
-        op: "record-event", companyDomain, slotId,
-        event: status === "stopped" ? "stop" : status === "bounced" ? "bounce" : "reply",
-      });
-      return { waveUpdated: true, fenceTriggered: result.status };
-    }
+    if (status === "stopped" || status === "replied" || status === "bounced") return applyReplyOutcome(workspace, action, status);
     if (status.startsWith("paused_")) return { waveUpdated: false, fenceTriggered: null };
+    // spec/engine/index.md, "Each product's Gmail runs in its own signed-in browser profile"
+    const past = status === "completed_by_human" || status === "skipped";
     const current = collectProjectCandidates(workspace, projectId, now, action.copyStyle).find(candidate => candidate.actionId === action.actionId);
-    requireThat(current && current.copySha256 === action.copySha256 && current.target === action.target &&
-      current.skillSha256 === action.skillSha256 && current.browserProfileId === action.browserProfileId &&
-      current.copyVariant === action.copyVariant, "CUA action changed or is on hold");
+    requireThat(current && current.target === action.target &&
+      (past || (current.skillSha256 === action.skillSha256 && current.browserProfileId === action.browserProfileId)) &&
+      ((past && slotId) || (current.copySha256 === action.copySha256 && current.copyVariant === action.copyVariant)),
+    "CUA action changed or is on hold");
     if (status === "staged_ready_for_click") return { waveUpdated: false, fenceTriggered: null };
     if (companyDomain && slotId && actionType === "warm_social_touch") {
       const platform: WarmPlatform = action.platform === "x" ? "x" : "linkedin";
@@ -683,6 +684,18 @@ module impl {
         action: status === "skipped" ? "skip" : "complete",
         reviewer: reviewer ?? "cua-operator",
       });
+      return { waveUpdated: true, fenceTriggered: null };
+    }
+    if (companyDomain && slotId && actionType === "cold_email_draft" && status === "skipped") {
+      const waves = workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema);
+      const wave = waves.get(companyDomain);
+      waves.put(companyDomain, {
+        ...wave,
+        slots: wave.slots.map(slot => slot.id !== slotId ? slot : slot.status === "sent"
+          ? { ...slot, maxTouches: Math.max(1, slot.touchCount ?? 1), nextTouchAt: null }
+          : { ...slot, status: "skipped", nextTouchAt: null }),
+        updatedAt: now,
+      }, now, "company wave slot skipped");
       return { waveUpdated: true, fenceTriggered: null };
     }
     if (companyDomain && slotId && actionType === "cold_email_draft" && status === "completed_by_human") {
@@ -716,14 +729,36 @@ module impl {
     return { waveUpdated: false, fenceTriggered: null };
   }
 
+  function outcomeResult(outcome: CuaNextActionRecord, effect: ReturnType<typeof applyOutcome>, note?: string) {
+    const { actionId, projectId, status, screenshotPath } = outcome;
+    return {
+      op: "record-outcome" as const,
+      ok: true as const,
+      armed: false as const,
+      autoSend: false as const,
+      liveSends: 0 as const,
+      sends: 0 as const,
+      actionId,
+      projectId,
+      status,
+      screenshotPath,
+      ...effect,
+      requiresHumanAction: status === "staged_ready_for_click" || status.startsWith("paused_"),
+      ...(note ? { note } : {}),
+      outcome,
+    };
+  }
+
   export function recordOutcomeCommand(workspace: Workspace, value: unknown) {
     const input = parse(recordOutcomeRequestSchema, value);
     const requestedProduct = selectedProject(input);
     const bounced60sReasonInput = input.bounced60sReason ?? input.bounced_60s_reason;
     return workspace.store.transaction(() => {
       const existing = findStoredAction(workspace, input.actionId, requestedProduct);
-      const status = effectiveStatus(existing, input);
       const now = workspace.now();
+      const status = effectiveStatus(existing, input);
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      if (status !== "stopped") requireOwnWork(workspace.tables(existing.projectId), "records its outcomes");
       const nextBounced60sReason = bounced60sReasonInput ?? existing.bounced60sReason;
       const updated: CuaNextActionRecord = {
         ...existing,
@@ -735,7 +770,20 @@ module impl {
         reviewer: input.reviewer ?? existing.reviewer ?? "cua-operator",
         recordedAt: existing.status === status ? existing.recordedAt : now,
       };
-      const repeated = existing.status === status;
+      // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+      if (status === "replied" && input.replyText &&
+        ["away", "delay"].includes(classifyReply({ channel: existing.platform, text: input.replyText }))) {
+        const outcome: CuaNextActionRecord = isFinal(existing.status) && existing.status !== "completed_by_human"
+          ? existing : { ...updated, status: existing.status, recordedAt: existing.recordedAt };
+        if (fingerprint(outcome) !== fingerprint(existing)) {
+          actionCollection(workspace, existing.projectId).put(outcome.actionId, outcome, now, "cua automatic reply noted");
+        }
+        return outcomeResult(outcome, { waveUpdated: false, fenceTriggered: null },
+          "Automatic reply or delivery delay, not a human reply. The action status and company wave are unchanged.");
+      }
+      const minorAfterStop = existing.status === "stopped" && existing.replyText !== updated.replyText &&
+        replyRefusal({ channel: existing.platform, text: updated.replyText ?? "" }) === "minor";
+      const repeated = existing.status === status && !minorAfterStop;
       requireThat(!repeated || fingerprint(existing) === fingerprint(updated), "Conflicting evidence for a recorded outcome");
       requireThat(repeated || !isFinal(existing.status) || status === "stopped" ||
         (existing.status === "completed_by_human" && (status === "replied" || status === "bounced")) ||
@@ -745,21 +793,7 @@ module impl {
       if (!repeated) {
         actionCollection(workspace, existing.projectId).put(updated.actionId, updated, now, `cua outcome ${status}`);
       }
-      return {
-        op: "record-outcome" as const,
-        ok: true as const,
-        armed: false as const,
-        autoSend: false as const,
-        liveSends: 0 as const,
-        sends: 0 as const,
-        actionId: updated.actionId,
-        projectId: updated.projectId,
-        status,
-        screenshotPath: updated.screenshotPath,
-        ...effect,
-        requiresHumanAction: status === "staged_ready_for_click" || status.startsWith("paused_"),
-        outcome: updated,
-      };
+      return outcomeResult(updated, effect);
     });
   }
 }

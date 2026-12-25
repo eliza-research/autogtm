@@ -15,7 +15,9 @@ module impl {
   import { companyWaveSchema, isCompanyExternallySuppressed, warmTouchSchema } from "./company-waves.vibe";
   import { cuaNextActionRecordSchema } from "./cua-next-action.vibe";
   import { signalRecordSchema } from "./gojiberry-signals.vibe";
-  import { forgetInboxTriage } from "./inbox-triage.vibe";
+  import { applyStoredReplies, forgetInboxTriage } from "./inbox-triage.vibe";
+  import { liveActivityItemSchema } from "./live-activity.vibe";
+  import { contentItemSchema } from "./project-sync.vibe";
   import { forgetPixelEvents } from "./pixel-intent.vibe";
   import { enrichedLeadSchema, profilesOf } from "./waterfall-enrich.vibe";
   import { forgetCoverage } from "./coverage.vibe";
@@ -48,6 +50,47 @@ module impl {
   const key = S.Struct({ id });
   const commits = S.is(S.Struct({ preview: S.String, permission: S.String }));
   const withEvidence = S.Struct({ id, evidence: text });
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function forgetCuaAction(store: Ledger, productId: string, row: typeof cuaNextActionRecordSchema.Type, at: number) {
+    const actions = store.collection(productId, "gojiberry-cua-action", cuaNextActionRecordSchema);
+    actions.erase(row.actionId, at);
+    if (!["completed_by_human", "replied", "bounced", "stopped"].includes(row.status)) return;
+    const { bounced60sReason: _reason, ...sent } = row;
+    const actionId = "withheld-" + fingerprint(row.actionId);
+    actions.put(actionId, { ...sent, actionId, target:"withheld", companyDomain:null, slotId:null, contentItemId:null, subject:null,
+      exactCopy:"withheld", copySha256:fingerprint("withheld"), mediaPath:null, screenshotPath:null, replyText:null, notes:null }, at, "erased contact copy");
+  }
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function forgetRecipientCopy(store: Ledger, tables: Tables, productId: string, keys: ReadonlySet<string>, actionIds: Set<string>, at: number) {
+    const matches = (channel: string, value?: string | null) => {
+      const route = channel.toLowerCase().replace(/^twitter$/, "x");
+      return !!value && [value, ...value.split(/[,;]/)].some(part => [...linkedKeys(tables, { [route]:part })].some(key => keys.has(key)));
+    };
+    const contentIds = new Set<string>();
+    const content = store.collection(productId, "gojiberry-content", contentItemSchema);
+    for (const row of content.list()) {
+      if (!matches(row.channel, row.recipient)) continue;
+      contentIds.add(row.id);
+      content.erase(row.id, at);
+    }
+    const actions = store.collection(productId, "gojiberry-cua-action", cuaNextActionRecordSchema);
+    for (const row of actions.list()) {
+      if (!(row.contentItemId && contentIds.has(row.contentItemId)) && !matches(row.platform, row.target)) continue;
+      actionIds.add(row.actionId);
+      forgetCuaAction(store, productId, row, at);
+    }
+    forgetInboxTriage(store, tables, productId, keys, at);
+    const activity = store.collection(productId, "gojiberry-live-activity", liveActivityItemSchema);
+    for (const row of activity.list()) {
+      const from = matches(row.channel, row.fromAddr);
+      const to = matches(row.channel, row.toAddr);
+      const hidden = row.bodyPreview === "withheld" && row.externalKey.startsWith("withheld-");
+      if (from || to) activity.put(row.id, { ...row, externalKey:hidden ? row.externalKey : "withheld-" + fingerprint(row.externalKey.trim().toLowerCase()),
+        subject:null, bodyPreview:"withheld", permalink:null, ...(from ? { fromAddr:"withheld" } : {}), ...(to ? { toAddr:"withheld" } : {}) }, at, "erased contact copy");
+    }
+  }
 
   // spec/engine/index.md, "Story: Qualify contacts"
   // spec/engine/index.md, "Story: Measure acquisition"
@@ -91,10 +134,10 @@ module impl {
       if (!row.slotId || !row.companyDomain) continue;
       if (slotIds.has(row.companyDomain + ":" + row.slotId) || matches({ [row.platform]:row.target })) {
         actionIds.add(row.actionId);
-        actions.erase(row.actionId, at);
+        forgetCuaAction(store, productId, row, at);
       }
     }
-    forgetInboxTriage(store, tables, productId, keys, at);
+    forgetRecipientCopy(store, tables, productId, keys, actionIds, at);
     const repeats = forgetPixelEvents(store, productId, contact.id, actionIds, at);
     const signals = store.collection(productId, "gojiberry-signal", signalRecordSchema);
     for (const row of signals.list()) {
@@ -422,6 +465,8 @@ module impl {
             const { id: contactId } = parse(key, value);
             const network = tables.contacts.find(contactId) ? undefined : networkProfiles(this, productId, contactId);
             requireThat(!network || tables.cloud()?.role !== "member", "Forget this person on the computer that shared the project");
+            // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+            applyStoredReplies(this);
             forgetInBase(this.store, productId, contactId, at);
             const profiles = network ?? tables.contacts.get(contactId).profiles;
             const remaining = this.store.collection("workspace", "product", productRecord).list().flatMap(({ brief: { id: other } }) => [
@@ -434,13 +479,13 @@ module impl {
             requireThat(!related.some(reserved), "Reconcile pending actions before erasing");
             const actionIds = new Set(related.map(row => row.packet.id));
             if (network) {
+              forgetRecipientCopy(this.store, tables, productId, linkedKeys(tables, network), actionIds, at);
               block(tables, network, at, "erased");
               forgetEventAttributions(this, productId, contactId, actionIds, at);
               forgetCuaRecords(this, productId, actionIds, at);
               forgetMetaTriage(this, productId, { id: contactId, profiles: network }, actionIds, at);
               forgetActions(tables, productId, contactId, related, at);
               forgetNetworkContact(this, productId, contactId, at);
-              forgetInboxTriage(this.store, tables, productId, linkedKeys(tables, network), at);
               forgetInstantReplies(tables, at);
               this.purge(at);
               return result;

@@ -12,7 +12,7 @@ module impl {
   import { ingestSignalsInTx, scanLumaSignals, signalInputSchema, signalRecordSchema } from "./gojiberry-signals.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { summarizePixelIntent } from "./pixel-intent.vibe";
-  import { amount, brief, collections, id, label, product as productRecord, text } from "./records.vibe";
+  import { amount, brief, collections, id, label, product as productRecord, suppressionBridge, suppressionStop, text } from "./records.vibe";
   import { companyEnrichRequestSchema, enrichCompany, enrichedLeadSchema, recipientOwners } from "./waterfall-enrich.vibe";
 
   const opt = S.optionalKey;
@@ -116,6 +116,17 @@ module impl {
     }),
   });
 
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  const sharedReason = S.Literals(["stop", "decline", "report", "minor", "bounce", "erased", "restricted", "imported",
+    "network-stop", "shared-state-import"]);
+  const { digest: _digest, reason: _reason, at: _at, ...sharedBridge } = suppressionBridge.fields;
+  const sharedStopSchema = S.Struct({
+    ...suppressionStop.fields,
+    reason: sharedReason,
+    bridge: opt(S.Struct({ ...sharedBridge, reason: sharedReason })),
+    digests: S.NonEmptyArray(amount),
+  });
+
   export const sharedStateExportSchema = S.Struct({
     schemaVersion: S.Literal("autogtm-shared-state/v2"),
     exportedAt: amount,
@@ -125,6 +136,7 @@ module impl {
     zeroSecretsVerified: S.Literal(true),
     projects: S.Array(exportedProjectSchema),
     suppressionDigests: S.Array(sha256Hex),
+    suppressionStops: opt(S.Array(sharedStopSchema)),
     snapshotDigest: sha256Hex,
   });
 
@@ -581,10 +593,12 @@ module impl {
     const suppressionRows = workspace.store.db.prepare(
       "SELECT key FROM documents WHERE scope='workspace' AND collection='suppression' AND version=1 ORDER BY key",
     ).all() as Array<{ key?: unknown }>;
-    const suppressionDigests = suppressionRows
-      .map(row => (typeof row.key === "string" ? row.key : ""))
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    const waiting = collections(workspace.store, "workspace").replyStops().keys();
+    const suppressionDigests = [...new Set([...suppressionRows.map(row => (typeof row.key === "string" ? row.key : "")), ...waiting])]
       .filter(key => /^[a-f0-9]{64}$/u.test(key))
       .sort();
+    const suppressionStops = sharedStops(workspace, suppressionDigests);
 
     const base = {
       schemaVersion: "autogtm-shared-state/v2" as const,
@@ -595,10 +609,54 @@ module impl {
       zeroSecretsVerified: true as const,
       projects: exportedProjects,
       suppressionDigests,
+      ...(suppressionStops.length ? { suppressionStops } : {}),
     };
     assertNoRosterSecrets(base);
     const snapshotDigest = fingerprint(base);
     return { ...base, snapshotDigest };
+  }
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function sharedStops(workspace: Workspace, digests: readonly string[]) {
+    const { suppressed, suppressionBridges, replyStops } = collections(workspace.store, "workspace");
+    const shared = (reason: string) => S.is(sharedReason)(reason) ? reason : "shared-state-import" as const;
+    const groups = new Map<string, Omit<typeof sharedStopSchema.Type, "digests"> & { digests: [number, ...number[]] }>();
+    digests.forEach((digest, index) => {
+      const stop = suppressed.find(digest) ?? replyStops().get(digest) ?? suppressed.get(digest);
+      const bridge = suppressionBridges.find(digest);
+      const row = {
+        ...stop,
+        reason: shared(stop.reason),
+        ...(bridge ? { bridge: { digestScheme: bridge.digestScheme, channel: bridge.channel, permanent: bridge.permanent,
+          source: bridge.source, reason: shared(bridge.reason) } } : {}),
+      };
+      const key = JSON.stringify(row);
+      const group = groups.get(key);
+      if (group) group.digests.push(index);
+      else groups.set(key, { ...row, digests: [index] });
+    });
+    return [...groups.values()];
+  }
+
+  // spec/engine/index.md, "Projects are kept outside the codebase"
+  function importedState(workspace: Workspace, snapshot: SharedStateSnapshot) {
+    const current = exportSharedState(workspace, snapshot.projects.map(project => project.productId));
+    return stateFingerprint(current, !!snapshot.suppressionStops);
+  }
+
+  const stateFingerprint = (state: SharedStateSnapshot, stops: boolean) =>
+    fingerprint([state.projects, state.suppressionDigests, ...(stops ? [state.suppressionStops ?? []] : [])]);
+
+  // spec/engine/index.md, "Projects are kept outside the codebase"
+  export function sharedStateImportable(workspace: Workspace, snapshot: SharedStateSnapshot): boolean {
+    const { products, control } = collections(workspace.store, "workspace");
+    if (control.find("lockdown")?.locked) return false;
+    const held = new Set(products.list().map(row => row.brief.id));
+    if (!held.size) return true;
+    if (!snapshot.projects.every(project => held.has(project.productId))) return false;
+    const current = importedState(workspace, snapshot);
+    return current === stateFingerprint(snapshot, !!snapshot.suppressionStops) ||
+      current === workspace.store.collection("workspace", "hq-import-receipt", sha256Hex).find(snapshot.snapshotDigest);
   }
 
   export function importSharedState(workspace: Workspace, rawSnapshot: unknown) {
@@ -609,7 +667,7 @@ module impl {
       "Shared state mode or snapshotDigest mismatch");
 
     return workspace.store.transaction(() => {
-      const { products, control, suppressed } = collections(workspace.store, "workspace");
+      const { products, control, suppressed, suppressionBridges } = collections(workspace.store, "workspace");
       const result = {
         op: "import" as const,
         schemaVersion: snapshot.schemaVersion,
@@ -628,15 +686,9 @@ module impl {
       };
       requireThat(snapshot.projects.length && !control.find("lockdown")?.locked, "Expected projects and an unlocked simulation");
       const receipts = workspace.store.collection("workspace", "hq-import-receipt", sha256Hex);
-      const importedState = () => {
-        const current = exportSharedState(workspace, snapshot.projects.map(project => project.productId));
-        return fingerprint([current.projects, current.suppressionDigests]);
-      };
       if (products.list().length) {
-        const current = importedState();
-        requireThat(current === fingerprint([snapshot.projects, snapshot.suppressionDigests]) ||
-          current === receipts.find(snapshotDigest),
-          "Cannot overwrite existing projects with a stale snapshot. Use a fresh simulation ledger");
+        requireThat(sharedStateImportable(workspace, snapshot), "Cannot overwrite existing projects. This ledger differs from the snapshot. " +
+          "Import it into a fresh " + (workspace.simulated ? "simulation" : "live") + " ledger");
         return result;
       }
 
@@ -699,13 +751,19 @@ module impl {
         if (proj.wow) wowCollection(workspace, pid).put("tracker", proj.wow, now, "shared state wow import");
       }
 
-      for (const digest of snapshot.suppressionDigests) {
+      const stops = new Map((snapshot.suppressionStops ?? []).flatMap(({ digests, ...stop }) => digests.map(index => [index, stop] as const)));
+      requireThat([...stops.keys()].every(index => index < snapshot.suppressionDigests.length), "Unknown suppression digest in snapshot");
+      for (const [index, digest] of snapshot.suppressionDigests.entries()) {
+        const { bridge, ...stop } = stops.get(index) ?? { at: now, reason: "shared-state-import" };
         if (!suppressed.find(digest)) {
-          suppressed.put(digest, { at: now, reason: "shared-state-import" }, now, "shared state suppression import");
+          suppressed.put(digest, stop, now, "shared state suppression import");
           result.suppressionsImported += 1;
         }
+        if (bridge && !suppressionBridges.find(digest)) {
+          suppressionBridges.put(digest, { ...bridge, digest, at: stop.at }, now, "shared state suppression import");
+        }
       }
-      receipts.put(snapshotDigest, importedState(), now, "recorded paused simulation import");
+      receipts.put(snapshotDigest, importedState(workspace, snapshot), now, "recorded paused simulation import");
       return result;
     });
   }
@@ -932,6 +990,7 @@ export {
   projectsCommand,
   seedV2Projects,
   sharedStateExportSchema,
+  sharedStateImportable,
   wowTrackerSchema,
   type ApprovalItemKind,
   type ClipCampaign,

@@ -16,6 +16,7 @@ module t {
   import { aeoAuditCommand, demandCheckCommand } from "../src/demand-aeo.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
+  import { signalsCommand } from "../src/gojiberry-signals.vibe";
   import { executeCli } from "../src/main.vibe";
   import { pixelEventsCommand } from "../src/pixel-intent.vibe";
   import {
@@ -233,6 +234,86 @@ module t {
         hypothesis: "Bad secret test",
         notes: "api_key=sk-1234567890abcdef",
       })).toThrow(/secret|credential/i);
+    });
+
+    test("scores ordinary pain quotes and prices, and holds GO to the waitlist gate it states", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      function evaluate(input: Record<string, unknown>) {
+        const result = demandCheckCommand(w, "alpha-phone", { op: "evaluate", hypothesis: "Notes for field crews", ...input });
+        if (result.op !== "evaluate") throw new Error("Expected evaluate");
+        return result.record;
+      }
+      const thread = (painSummary: string, community = "r/HVAC") => [{ platform: "reddit", community, title: "Lost notes", painSummary }];
+
+      const lines = evaluate({ painThreads: thread("Notes vanish\n\nevery day") });
+      expect(lines.painThreads[0].painSummary).toBe("Notes vanish\n\nevery day");
+      expect(lines.normieProfiles[0].samplePainQuote).toBe("Notes vanish every day");
+      expect(evaluate({ painThreads: thread("Anyone else losing notes in basements\nIt is awful") }).normieProfiles[0].samplePainQuote).toBe("Anyone else losing notes in basements / It is awful");
+      expect(evaluate({ painThreads: thread("a".repeat(219) + " and more") }).normieProfiles[0].samplePainQuote).toBe("a".repeat(219));
+      expect(evaluate({ painThreads: thread("Notes vanish " + "a".repeat(400)) }).normieProfiles[0].topPainThemes).toContain("vanish");
+      expect(evaluate({ painThreads: thread("Notes vanish", "c".repeat(316)) }).normieProfiles[0].persona).toMatch(/^c+ member$/u);
+
+      for (const [text, pays] of [["I would hand over $200 today for a fix", true], ["$50 would be fine", true], ["Mine was $0 and still bad", false], ["Notes vanish", false]] as const) {
+        expect(evaluate({ painThreads: thread(text) }).painThreads[0].willingnessToPay, text).toBe(pays);
+      }
+
+      const strong = (count: number, waitlist: { visitors: number; signups: number }) => evaluate({
+        painThreads: Array.from({ length: count }, (_, idx) => ({
+          platform: "reddit", community: `r/crew${idx}`, title: `Lost notes ${idx}`, painSummary: "We pay monthly for a broken app", upvotesOrEngagement: 200,
+        })),
+        competitors: [{ name: "One", monthlyPriceCents: 9_900, complaintSummary: "Slow" }, { name: "Two", monthlyPriceCents: 9_900 }],
+        waitlist,
+      });
+      for (const waitlist of [{ visitors: 30_000, signups: 30 }, { visitors: 50_000, signups: 3 }]) {
+        const missed = strong(5, waitlist);
+        expect(missed.verdict).toBe("WAITLIST_TEST");
+        expect(missed.verdictReasons.join(" ")).toMatch(/missed its gate/u);
+        expect(missed.verdictReasons.join(" ")).not.toMatch(/cleared/u);
+      }
+      expect(strong(3, { visitors: 300, signups: 15 })).toMatchObject({ verdict: "GO" });
+      const thin = strong(1, { visitors: 300, signups: 40 });
+      expect(thin.verdict).toBe("WAITLIST_TEST");
+      expect(thin.verdictReasons.join(" ")).not.toMatch(/not yet proven/u);
+      expect(thin.nextValidationTest).toMatch(/do not repeat that test/u);
+      expect(() => strong(5, { visitors: 5, signups: 40 })).toThrow("Waitlist signups cannot exceed visitors");
+    });
+
+    test("keeps one AEO audit per domain, refuses an unreadable domain filter and reports only recorded rivals", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const audit = (domain: string, extra: Record<string, unknown> = {}) => aeoAuditCommand(w, "alpha-phone", {
+        op: "audit", domain, llmsTxtPresent: true, robotsAllowsAiCrawlers: true, ...extra,
+      });
+      function summary(domain?: string) {
+        const result = aeoAuditCommand(w, "alpha-phone", { op: "summary", ...(domain ? { domain } : {}) });
+        if (result.op !== "summary") throw new Error("Expected summary");
+        return result;
+      }
+
+      audit("docs.acme.example");
+      audit("docs-acme.example");
+      audit("docs.acme.example", { skillMdPresent: true });
+      expect(summary().auditedDomains).toBe(2);
+      expect(summary("docs.acme.example")).toMatchObject({ auditedDomains: 1, latestAudit: { domain: "docs.acme.example", signals: { skillMdPresent: true } } });
+      for (const op of ["summary", "list"]) {
+        expect(() => aeoAuditCommand(w, "alpha-phone", { op, domain: "localhost:3000" })).toThrow("Provide a valid public domain");
+      }
+
+      const endpoint = "https://acme.example/" + "a".repeat(299);
+      const long = audit("endpoint.example", { agentCallableEndpoints: [endpoint] });
+      if (long.op !== "audit") throw new Error("Expected audit");
+      expect(long.audit.signals.agentCallableEndpoints).toEqual([endpoint]);
+      expect(long.audit.fixes.map(fix => fix.code)).toContain("expand-agent-endpoints");
+
+      const gap = () => summary("endpoint.example").rankedFixes.find(fix => fix.code === "close-llm-citation-gap")?.action;
+      const check = (prompt: string, competitorsCited: string[] = []) => aeoAuditCommand(w, "alpha-phone", {
+        op: "record-citation", domain: "endpoint.example", prompt, engine: "claude", cited: false, competitorsCited,
+      });
+      for (const prompt of ["one", "two", "three"]) check(prompt);
+      expect(gap()).toMatch(/0\/3 tracked LLM prompts —/u);
+      check("four", ["Sonim"]);
+      expect(gap()).toMatch(/0\/4 tracked LLM prompts while Sonim appeared/u);
     });
 
     test("audits AEO + ACO signals deterministically (0-100 + ranked fixes) and tracks LLM citations", async () => {
@@ -545,6 +626,135 @@ module t {
       expect(evolved.killedLosers.every(l => l.sampleSize >= 10)).toBe(true);
       expect(evolved.mutationBriefs.some(b => b.mutationAxis === "bounce_objection_fix" && b.diagnosis.includes("pricing was unclear"))).toBe(true);
       expect(evolved.mutationBriefs.some(b => b.parentVariant === "B")).toBe(true);
+    });
+
+    async function twoCompanies(w: Workspace, plan: Record<string, unknown> = {}) {
+      w.create({ brief: { id: "trial", name: "Field Guide", url: "https://field.example/", description: "Plan group visits.",
+        audience: "Guides", goals: ["Arrange a trial"], markets: ["East"], channels: ["email"] } });
+      for (const company of ["east", "west"]) {
+        await enrichCommand(w, "trial", { op: "company", company, companyDomain: `${company}.example`,
+          contacts: [{ id: company, name: "Lee Park", title: "Director", email: `lee@${company}.example` }] });
+      }
+      wavesCommand(w, "trial", { op: "plan", requireWarmTouch: false, ...plan });
+    }
+
+    function sendNext(w: Workspace, copyStyle?: string) {
+      const packet = nextActionCommand(w, { projectId: "trial", actionType: "cold_email_draft", ...(copyStyle ? { copyStyle } : {}) }).packet;
+      if (!packet) throw new Error("Expected packet");
+      recordOutcomeCommand(w, { projectId: "trial", actionId: packet.actionId, status: "completed_by_human" });
+      return packet;
+    }
+
+    function evolve(w: Workspace, minSample = 10) {
+      const result = gepaEvolveCommand(w, "trial", { op: "evolve", minSample });
+      if (result.op !== "evolve") throw new Error("Expected evolve");
+      return result;
+    }
+
+    test("keeps results per copy style within one variant and compares the styles", async () => {
+      const { w } = makeWorkspace();
+      await twoCompanies(w);
+      signalsCommand(w, "trial", { op: "ingest", items: ["east", "west"].map(company => ({ kind: "funding_event", company,
+        companyDomain: `${company}.example`, personTitle: "Director", relevanceHint: 100, summary: "The museum opened a new visits program" })) });
+      expect(sendNext(w, "segment_3line").copyStyle).toBe("segment_3line");
+      const reply = sendNext(w, "reply_method_4step");
+      expect(reply.copyStyle).toBe("reply_method_4step");
+      recordOutcomeCommand(w, { projectId: "trial", actionId: reply.actionId, status: "replied" });
+      const result = evolve(w, 1);
+      expect(result.variants).toMatchObject([
+        { variant: "A", copyStyle: "reply_method_4step", sampleSize: 1, replies: 1 },
+        { variant: "A", copyStyle: "segment_3line", sampleSize: 1, replies: 0 },
+      ]);
+      expect(result.paretoWinners).toMatchObject([{ variant: "A", copyStyle: "reply_method_4step" }]);
+      expect(result.killedLosers).toMatchObject([{ variant: "A", copyStyle: "segment_3line", dominatedBy: ["A (reply_method_4step)"] }]);
+
+      const record = (input: Record<string, unknown>) => gepaEvolveCommand(w, "trial", { op: "record", variant: "R", ...input });
+      record({ copyStyle: "segment_3line", sentDelta: 4 });
+      record({ copyStyle: "reply_method_4step", sentDelta: 6, repliesDelta: 2 });
+      record({ copyStyle: "segment_3line", sentDelta: 1 });
+      expect(() => record({ sentDelta: 1 })).toThrow("Name the copy style");
+      expect(evolve(w).variants.filter(row => row.variant === "R")).toMatchObject([
+        { copyStyle: "reply_method_4step", sampleSize: 6, replies: 2 },
+        { copyStyle: "segment_3line", sampleSize: 5, replies: 0 },
+      ]);
+    });
+
+    test("credits a new copy variant only for unsent emails", async () => {
+      const { w } = makeWorkspace();
+      await twoCompanies(w);
+      sendNext(w);
+      const replanned = wavesCommand(w, "trial", { op: "plan", copyVariant: "C" });
+      if (replanned.op !== "plan") throw new Error("Expected plan");
+      expect(replanned.waves.map(wave => wave.slots[0].copyVariant)).toEqual(["A", "C"]);
+      expect(evolve(w).variants).toMatchObject([{ variant: "A", sampleSize: 1 }]);
+      expect(sendNext(w).copyVariant).toBe("C");
+      expect(evolve(w).variants).toMatchObject([{ variant: "A", sampleSize: 1 }, { variant: "C", sampleSize: 1 }]);
+    });
+
+    test("never counts a person who was not emailed as a send", async () => {
+      const { w } = makeWorkspace();
+      await twoCompanies(w);
+      const issued = nextActionCommand(w, { projectId: "trial", actionType: "cold_email_draft" }).packet;
+      recordOutcomeCommand(w, { projectId: "trial", actionId: issued?.actionId, status: "stopped" });
+      const west = wavesCommand(w, "trial", { op: "status", companyDomain: "west.example" });
+      if (west.op !== "status") throw new Error("Expected status");
+      wavesCommand(w, "trial", { op: "record-event", companyDomain: "west.example", slotId: west.waves[0].slots[0].id, event: "stop" });
+      expect(evolve(w, 1)).toMatchObject({ status: "insufficient_sample", totalTrackedSends: 0, killedLosers: [] });
+    });
+
+    test.each(["replied", "stopped", "bounced"] as const)("counts one %s outcome once across a follow-up thread", async status => {
+      const { w } = makeWorkspace();
+      await twoCompanies(w, { cadenceMode: "kiss_3touch" });
+      const first = sendNext(w);
+      sendNext(w);
+      w.run("trial", "advance", { milliseconds: 3 * 86_400_000 });
+      const second = sendNext(w);
+      expect(second).toMatchObject({ target: first.target, touchNumber: 2 });
+      recordOutcomeCommand(w, { projectId: "trial", actionId: first.actionId, status });
+      const outcomes = { replies: 0, stopped: 0, bounced: 0, [status === "replied" ? "replies" : status]: 1 };
+      expect(evolve(w).variants).toMatchObject([{ variant: "A", sampleSize: 3, ...outcomes }]);
+      recordOutcomeCommand(w, { projectId: "trial", actionId: second.actionId, status });
+      expect(evolve(w).variants).toMatchObject([{ variant: "A", sampleSize: 3, ...outcomes }]);
+    });
+
+    test.each(["replied", "bounced"] as const)("counts a person whose packet goes straight to %s as emailed", async status => {
+      const { w } = makeWorkspace();
+      await twoCompanies(w);
+      sendNext(w);
+      const issued = nextActionCommand(w, { projectId: "trial", actionType: "cold_email_draft", copyStyle: "reply_method_4step" }).packet;
+      recordOutcomeCommand(w, { projectId: "trial", actionId: issued?.actionId, status });
+      const result = evolve(w, 1);
+      expect(result.totalTrackedSends).toBe(2);
+      expect(result.variants.find(row => row.copyStyle === issued?.copyStyle)).toMatchObject({
+        sampleSize: issued?.copyStyle === "segment_3line" ? 2 : 1, replies: Number(status === "replied"), bounced: Number(status === "bounced") });
+    });
+
+    test("keeps researched complaint quotes out of the email to a buyer", async () => {
+      const { w } = makeWorkspace();
+      await twoCompanies(w);
+      signalsCommand(w, "trial", { op: "ingest", items: [{ kind: "hiring_spike", company: "east", companyDomain: "east.example", personTitle: "Director",
+        relevanceHint: 100, summary: "Hiring 8 regional visit guides" }] });
+      demandCheckCommand(w, "trial", { op: "evaluate", hypothesis: "Guides lose bookings by phone", targetAudience: "Guides",
+        painThreads: [{ platform: "reddit", community: "r/museums", title: "Phone bookings", painSummary: "Visitors lose their whole Saturday to phone bookings",
+          customerPersona: "Guide", willingnessToPay: true, upvotesOrEngagement: 84 }] });
+      const { packet } = nextActionCommand(w, { projectId: "trial", actionType: "cold_email_draft", copyStyle: "reply_method_4step" });
+      expect(packet).toMatchObject({ copyStyle: "reply_method_4step", companyDomain: "east.example" });
+      expect(packet?.exactCopy).not.toMatch(/Saturday|phone bookings/iu);
+    });
+
+    test("suggests an unused variant id and plans discovery for a long or multi-line audience", () => {
+      const { w } = makeWorkspace();
+      const brief = { id: "trial", name: "Field Guide", url: "https://field.example/", description: "Plan group visits.",
+        goals: ["Arrange a trial"], markets: ["East"], channels: ["email"] };
+      w.create({ brief: { ...brief, audience: `Guides\nand museum\tstaff ${"who plan visits ".repeat(40).trim()}` } });
+      for (const variant of ["A", "B", "C", "D", "E", "F", "G", "H", "V10"]) {
+        gepaEvolveCommand(w, "trial", { op: "record", variant, sentDelta: 1 });
+      }
+      expect(evolve(w).mutationBriefs[0].nextVariantId).toBe("V11");
+      const plan = gepaEvolveCommand(w, "trial", { op: "adapter-plan" });
+      if (plan.op !== "adapter-plan") throw new Error("Expected adapter-plan");
+      expect(plan.segment).toMatch(/^Guides and museum staff who plan visits/u);
+      expect(plan.segment?.length).toBeLessThanOrEqual(320);
     });
 
     test("supports Whop clipCampaign, hoodrat spoof/reaction_6s, and reply_suggest contentQueue metadata through export/import & approval", async () => {

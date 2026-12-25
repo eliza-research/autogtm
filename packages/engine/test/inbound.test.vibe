@@ -406,6 +406,23 @@ module t {
     expect(classifyReply({ channel: "email", text: "Yes, booked.\n\nReschedule\nCancel" })).toBe("positive");
   });
 
+  test("reads long repeated text in bounded time without changing the answer", () => {
+    for (const [unit, short] of [["a@", 24], ["a@b", 24], ["only ", 27], ["error: a@b ", 40]] as const) {
+      for (const count of [short, Math.floor(20_000 / unit.length)]) {
+        const text = unit.repeat(count);
+        const started = performance.now();
+        expect(classifyReply({ channel: "email", text }), unit).toBe("neutral");
+        expect(classifyReply({ channel: "email", text: text + "\nPlease unsubscribe me." }), unit).toBe("stop");
+        expect(performance.now() - started, unit + count).toBeLessThan(5000);
+      }
+    }
+    const notice = "a@b.example: <c@d.example>: your message to jane@acme.example was undeliverable";
+    for (const text of [notice, "** Re: " + notice, "##x@y5.1.1 - user unknown", "a@".repeat(9000) + "bundeliverable"]) {
+      expect(classifyReply({ channel: "email", text }), text.slice(0, 80)).toBe("bounce");
+    }
+    for (const text of ["Hi, only really only almost 16", "aged : just 15"]) expect(classifyReply({ channel: "email", text }), text).toBe("minor");
+  });
+
   test("does not read history or a list footer as the person's request", () => {
     const yes = "Yes, sounds good.\n\n-- \nBob Smith\nAcme\n\n" + quoted + "\n\n_______________________________________________\nTeam mailing list\nTo unsubscribe send an email to team-leave@acme.example";
     const history = "Yes, sounds good.\n\nFrom: Ana Reed <ana@northwind.example>\nSent: Tuesday, December 1, 2026 9:00 AM\nTo: Bob <bob@acme.example>\nSubject: Re: demo\n\n> How much is it?\n\nStop";

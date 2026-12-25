@@ -84,9 +84,12 @@ module t {
       expect(JSON.stringify(refunded)).not.toMatch(/private|studio|@|https:/iu);
       run("pause", { reason: "Review a disputed order" });
       const held = show();
-      expect(held.focus.reason).toBe("freeze");
+      expect(held.focus).toEqual({ reason: "freeze", summary: "Review why this product is paused before resuming any activity." });
       expect(() => growth(w, product, capture(held.preview))).toThrow(/active product/u);
       run("resume", { reason: "Checked" });
+      run("lockdown", { reason: "Check every sender", reviewer: "private-owner" });
+      expect(show().focus).toEqual({ reason: "freeze", summary: "Review the workspace freeze before resuming any activity." });
+      run("unlock", { reason: "Checked", reviewer: "private-owner" });
       const change = { brief: { ...brief, description: "A second edition" }, reason: "Changed offer" };
       const revision = key(run("brief-review", change));
       run("brief-review", { ...change, ...revision, reviewer: "owner" });

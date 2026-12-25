@@ -4,7 +4,7 @@ module impl {
   import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
   import { join, resolve } from "node:path";
   import { Schema as S } from "effect";
-  import { agenda } from "./agenda.vibe";
+  import { wholeAgenda } from "./agenda.vibe";
   import { experimentSummary } from "./experiment.vibe";
   import { registerAsset } from "./assets.vibe";
   import { makeVideo, renderVideo } from "./effectcraft.vibe";
@@ -29,17 +29,17 @@ module impl {
     requireThat(output.endsWith(".html"), "Use a new .html path");
     const view = workspace.store.transaction(() => {
       const report = snapshot(workspace.tables(productId), productId, workspace.now(), workspace.simulated);
-      const work = agenda(workspace,productId,{limit:100});
+      const work = wholeAgenda(workspace, productId);
+      const { target } = workspace.tables(productId).products.get(productId).brief;
       const queue = ownerQueue(work.items, pointer =>
         ["takeover", "suspended"].includes(report.accounts[Number(pointer.split("/").at(-1))]?.status ?? ""), actionNamer(workspace, productId));
-      if (work.nextOffset !== null) queue.push({ reason: "more", group: "agents", summary: "More work is waiting. Read the agenda report for the rest.", channels: [], count: 1, actions: [] });
       const experiments = experimentSummary(workspace,productId).experiments.map(({ decision, registration: { plan }, breaches, holds }) => {
         const reason = breaches.at(0)?.reason ?? holds.at(0);
         return { decision, channel: plan.channel, ...plan.campaign ? { campaign: plan.campaign } : {}, ...reason ? { reason } : {} };
       });
       const applications = applicationBoard(workspace, productId);
       const gigs = gigBoard(workspace, productId);
-      return { ...report, ledger: workspace.store.db.location(), progress: pipeline(workspace, productId), experiments, operations: {
+      return { ...report, ledger: workspace.store.db.location(), progress: pipeline(workspace, productId), ...target ? { stageOrder: target.stages } : {}, experiments, operations: {
         locked:work.locked, paused:work.paused, pending:work.total, safety:work.groups.safety ?? 0, receipts:work.groups.receipts ?? 0, queue,
       }, ...applications ? { applications } : {}, ...gigs ? { gigs } : {} };
     });

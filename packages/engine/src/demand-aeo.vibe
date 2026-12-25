@@ -302,7 +302,7 @@ module impl {
     "still", "every", "anyone", "someone", "help", "looking", "tool", "tools", "software", "app",
   ]);
 
-  const WTP_PATTERN = /\b(?:pay|paying|paid|budget|worth\s*\$|\$\d+|price|pricing|expensive|cost|costs|subscription|monthly|invoice|hubspot|salesforce|enterprise)\b/iu;
+  const WTP_PATTERN = /[$€£]\s?(?=[\d.,]*[1-9])\d|\b(?:pay|paying|paid|budget|price|pricing|expensive|cost|costs|subscription|monthly|invoice|hubspot|salesforce|enterprise)\b/iu;
 
   function demandCollection(workspace: Workspace, productId: string) {
     return workspace.store.collection(productId, "demand-validation", demandValidationRecordSchema);
@@ -312,6 +312,10 @@ module impl {
     return workspace.store.collection(productId, "aeo-audit", aeoAuditRecordSchema);
   }
 
+  function clipLine(value: string, max = 320): string {
+    return value.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, max).replace(/\p{Cs}$/u, "").trim();
+  }
+
   function extractThemes(texts: readonly string[]): string[] {
     const counts = new Map<string, number>();
     for (const raw of texts) {
@@ -319,7 +323,7 @@ module impl {
         .toLowerCase()
         .replace(/[^a-z0-9\s-]+/gu, " ")
         .split(/\s+/u)
-        .filter(word => word.length >= 4 && !STOP_WORDS.has(word));
+        .filter(word => word.length >= 4 && word.length <= 60 && !STOP_WORDS.has(word));
       const seenInItem = new Set<string>();
       for (const word of words) {
         if (seenInItem.has(word)) continue;
@@ -347,7 +351,7 @@ module impl {
     }>();
 
     for (const thread of threads) {
-      const persona = (thread.customerPersona ?? `${thread.community} member`).trim();
+      const persona = thread.customerPersona ?? `${clipLine(thread.community, 313)} member`;
       const key = persona.toLowerCase().replace(/\s+/gu, " ");
       const existing = groups.get(key) ?? {
         persona,
@@ -358,7 +362,7 @@ module impl {
         totalEngagement: 0,
         wtpSignals: 0,
         texts: [],
-        samplePainQuote: thread.painSummary.slice(0, 220),
+        samplePainQuote: clipLine(thread.painSummary.replace(/(?<=[\p{L}\p{N}])[^\S\n]*\n\s*(?=\p{Lu})/gu, " / "), 220) || clipLine(thread.title, 220),
       };
       existing.communities.add(thread.community);
       existing.platforms.add(thread.platform);
@@ -398,6 +402,7 @@ module impl {
     const rawThreads = input.painThreads ?? [];
     const competitors = input.competitors ?? [];
     const waitlist = input.waitlist ?? null;
+    requireThat(!waitlist || waitlist.signups <= waitlist.visitors, "Waitlist signups cannot exceed visitors");
 
     const storedThreads: Array<typeof storedPainThreadSchema.Type> = rawThreads.map((thread, idx) => {
       const inferredWtp = thread.willingnessToPay ?? WTP_PATTERN.test(`${thread.title} ${thread.painSummary}`);
@@ -459,6 +464,9 @@ module impl {
     const videoViews = waitlist?.videoViews ?? 0;
     const videoHold3sPct = waitlist?.videoHold3sPct ?? null;
     const paidPreorders = waitlist?.paidPreorders ?? 0;
+
+    const waitlistCleared = paidPreorders >= 1 || (waitlistSignups >= 15 && waitlistSignups * 20 >= waitlistVisitors);
+    const waitlistMissed = waitlistVisitors >= 300 && !waitlistCleared;
 
     let waitlistVideoScore = 0;
     if (waitlist) {
@@ -534,8 +542,8 @@ module impl {
       offXThreads.length >= 2 &&
       (paidCompetitors.length >= 1 || paidPreorders >= 1) &&
       (
-        (waitlist !== null && (waitlistSignups >= 15 || paidPreorders >= 1)) ||
-        (offXThreads.length >= 4 && wtpSignals >= 2 && paidCompetitors.length >= 2)
+        waitlistCleared ||
+        (!waitlistMissed && offXThreads.length >= 4 && wtpSignals >= 2 && paidCompetitors.length >= 2)
       )
     ) {
       verdict = "GO";
@@ -543,20 +551,27 @@ module impl {
       if (paidCompetitors.length > 0) {
         verdictReasons.push(`${paidCompetitors.length} paid competitor(s) validate existing budget (up to $${(maxCompetitorPriceCents / 100).toFixed(0)}/mo).`);
       }
-      if (waitlist && (waitlistSignups >= 15 || paidPreorders >= 1)) {
+      if (waitlistCleared) {
         const pct = waitlistConversionBps !== null ? `${(waitlistConversionBps / 100).toFixed(1)}%` : "n/a";
         verdictReasons.push(`Waitlist & video signal cleared bar (${waitlistSignups} signups, ${pct} conv, ${paidPreorders} paid preorders).`);
       }
     } else {
       verdict = "WAITLIST_TEST";
-      verdictReasons.push(`Early demand signal detected (${demandScore}/100), but live waitlist/video pull is not yet proven for scale.`);
+      verdictReasons.push(waitlistCleared
+        ? `Waitlist cleared its gate (${waitlistSignups} signups from ${waitlistVisitors} visitors, ${paidPreorders} paid preorders), but the other evidence is short of GO (${demandScore}/100).`
+        : `Early demand signal detected (${demandScore}/100), but live waitlist/video pull is not yet proven for scale.`);
       if (!waitlist) {
         verdictReasons.push("No waitlist + marketing video test recorded yet.");
-      } else if (waitlistSignups < 15 && paidPreorders === 0) {
+      } else if (waitlistMissed) {
+        verdictReasons.push(`Waitlist missed its gate of >=15 signups and >=5% conversion (${waitlistSignups} signups from ${waitlistVisitors} visitors).`);
+      } else if (!waitlistCleared) {
         verdictReasons.push(`Waitlist sample still small (${waitlistSignups} signups across ${waitlistVisitors} visitors).`);
       }
       if (offXThreads.length < 2) {
         verdictReasons.push("Need at least 2 independent off-X community pain threads before GO.");
+      }
+      if (waitlistCleared && paidCompetitors.length === 0 && paidPreorders === 0) {
+        verdictReasons.push("Need at least 1 paid competitor or paid preorder before GO.");
       }
     }
 
@@ -564,6 +579,8 @@ module impl {
       ? failedWaitlistTest || deadVideoHold
         ? `Stop building features. Kill or pivot this positioning: interview 5 bounced visitors from ${topCommunity} about why they left, or mine 5 urgent off-X Reddit/HN threads where buyers already pay for a broken alternative.`
         : `Do not build or launch outbound yet. Mine at least 5 off-X pain threads (Reddit/HN/Discord/TikTok) with real willingness-to-pay complaints and verify at least 1 paid competitor before running a waitlist test.`
+      : verdict === "WAITLIST_TEST" && waitlistCleared
+        ? `The waitlist result already clears its gate, so do not repeat that test. Record more off-X pain threads (Reddit/HN/Discord/TikTok) with willingness-to-pay complaints from ${topPersona} and at least 1 paid competitor, then evaluate again.`
       : verdict === "WAITLIST_TEST"
         ? `Ship a 1-page waitlist + 15-30s raw marketing video targeting ${topPersona} (${topCommunity}). Gate further build on >=5% waitlist conversion (>=15 signups on 300 visitors) and >=35% 3s video hold.`
         : `Demand validated (${demandScore}/100). Execute Shaw 5-step outbound for ${topPersona}: pick 25 companies, run free-first website/MX discovery, send non-pitch LinkedIn adds, and launch crisp 3-line segment cold emails (minSample=10 per copy variant).`;
@@ -725,6 +742,7 @@ module impl {
     domain: string,
     input: typeof aeoAuditInputSchema.Type,
     now: number,
+    existingId?: string,
   ): AeoSiteAuditRecord {
     const crawlers = normalizeCrawlerAccess(input.robotsAllowsAiCrawlers);
     const llmsTxtPresent = input.llmsTxtPresent;
@@ -797,7 +815,7 @@ module impl {
         category: "aco",
         priority: "medium",
         impactPoints: 10,
-        action: `Add a second agent-callable endpoint or machine-readable manifest (/openapi.json or /mcp) alongside ${agentCallableEndpoints[0]}.`,
+        action: "Add a second agent-callable endpoint or machine-readable manifest (/openapi.json or /mcp) alongside the existing endpoint.",
       });
     }
     if (!hasSchemaOrg) {
@@ -845,7 +863,7 @@ module impl {
     const slug = domain.replace(/[^a-z0-9-]+/gu, "-").slice(0, 64) || "site";
     const base = {
       kind: "site_audit" as const,
-      id: `audit-${slug}`,
+      id: existingId ?? `audit-${slug}-${fingerprint([domain]).slice(0, 8)}`,
       productId,
       domain,
       signals: {
@@ -863,7 +881,7 @@ module impl {
       acoScore,
       grade,
       blockedCrawlers,
-      fixes,
+      fixes: fixes.map(fix => ({ ...fix, action: clipLine(fix.action) })),
       notes: input.notes?.trim() ?? null,
       recordedAt: now,
       armed: false as const,
@@ -886,7 +904,8 @@ module impl {
         requireThat(active(tables, productId), "Select an active project");
         const now = workspace.now();
         const domain = resolveProductDomain(workspace, productId, input.domain);
-        const audit = evaluateAeoSiteSignals(productId, domain, input, now);
+        const existing = col.list().find(row => row.kind === "site_audit" && row.productId === productId && row.domain === domain);
+        const audit = evaluateAeoSiteSignals(productId, domain, input, now, existing?.id);
         col.put(audit.id, audit, now, `aeo+aco audit ${domain} (${audit.overallScore}/100)`);
         return {
           op: "audit" as const,
@@ -942,7 +961,7 @@ module impl {
       });
     }
 
-    const domainFilter = input.domain ? normalizeDomainValue(input.domain) : null;
+    const domainFilter = input.domain ? resolveProductDomain(workspace, productId, input.domain) : null;
     const allRecords = col.list().filter(row =>
       row.productId === productId && (!domainFilter || row.domain === domainFilter),
     );
@@ -1013,13 +1032,13 @@ module impl {
     const latestAudit = siteAudits[0] ?? null;
     const rankedFixes: AeoFixItem[] = [...(latestAudit?.fixes ?? [])];
     if (totalChecks >= 3 && citedCount === 0) {
-      const rivalNames = topCompetitorsCited.slice(0, 3).map(item => item.competitor).join(", ") || "competitors";
+      const rivalNames = topCompetitorsCited.slice(0, 3).map(item => item.competitor).join(", ");
       rankedFixes.push({
         code: "close-llm-citation-gap",
         category: "citation",
         priority: "high",
         impactPoints: 15,
-        action: `Product was cited in 0/${totalChecks} tracked LLM prompts while ${rivalNames} appeared — publish benchmark comparisons, FAQ tables, and third-party community proof.`,
+        action: clipLine(`Product was cited in 0/${totalChecks} tracked LLM prompts${rivalNames ? ` while ${clipLine(rivalNames, 160)} appeared` : ""} — publish benchmark comparisons, FAQ tables, and third-party community proof.`),
       });
       rankedFixes.sort((a, b) =>
         b.impactPoints - a.impactPoints ||

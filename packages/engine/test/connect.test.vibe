@@ -2,7 +2,7 @@
 // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
 module t {
   import { execFile } from "node:child_process";
-  import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+  import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { dirname, join, resolve } from "node:path";
   import { fileURLToPath } from "node:url";
@@ -208,6 +208,147 @@ module t {
     expect(updatedCodex).toContain("[notice]");
   });
 
+  it("keeps the other settings on its own entry and replaces only the command", () => {
+    const home = makeTempHome();
+    const paths = seedExistingClients(home);
+    const connect = () => connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, platform: "darwin" });
+    const block = [
+      "[mcp_servers.autogtm] # local agent",
+      "startup_timeout_sec = 120",
+      'command = "old"',
+      "args = [",
+      '  "a]", # one',
+      '  "b",',
+      "]",
+      'note = """',
+      "[not a header]",
+      'command = "not a key"',
+      '"""',
+      "enabled_tools = [",
+      '  ["gtm_projects"],',
+      "]",
+      "",
+      "[mcp_servers.autogtm.env]",
+      'AUTOGTM_SUPPRESSION_HMAC_KEY = "kept"',
+      "",
+      "# The next server",
+      "[mcp_servers.last]",
+      'url = "https://example.com/mcp"',
+      "",
+    ].join("\n");
+    writeFileSync(paths.codexPath, 'model = "gpt-5"\n\n' + block, "utf8");
+    const env = { AUTOGTM_SUPPRESSION_HMAC_KEY: "kept" };
+    writeFileSync(paths.claudeCodePath, JSON.stringify({ mcpServers: { autogtm: { type: "stdio", command: "old", args: [], env } } }), "utf8");
+    writeFileSync(paths.antigravityPath, JSON.stringify({ mcpServers: { autogtm: { serverUrl: "https://old.example/mcp", headers: { a: "b" } } } }), "utf8");
+
+    const first = connect();
+    const { command, args } = first.mcp;
+    const line = "command = " + JSON.stringify(command) + "\nargs = [" + args.map(arg => JSON.stringify(arg)).join(", ") + "]";
+    const written = readFileSync(paths.codexPath, "utf8");
+    expect(written).toBe('model = "gpt-5"\n\n' + block.replace(/command = "old"\nargs = \[[\s\S]*?\n\]/u, () => line));
+    expect(first.clients[0]?.preservedServers).toEqual(["last"]);
+    const entry = (path: string) => (JSON.parse(readFileSync(path, "utf8")) as { mcpServers: Record<string, unknown> }).mcpServers.autogtm;
+    expect(entry(paths.claudeCodePath)).toEqual({ type: "stdio", command, args, env });
+    expect(entry(paths.antigravityPath)).toEqual({ command, args });
+    expect(connect().clients.every(item => item.action === "unchanged")).toBe(true);
+    expect(readFileSync(paths.codexPath, "utf8")).toBe(written);
+  });
+
+  it("replaces a remote Codex entry together with its header tables", () => {
+    const remote = ['url = "https://x.example/mcp"', 'bearer_token_env_var = "TOKEN"'];
+    for (const main of [remote, ['command = "pnpm"', "args = []"]]) {
+      const home = makeTempHome();
+      const { codexPath } = seedExistingClients(home);
+      const rest = ["", "[mcp_servers.autogtm.tools.gtm_projects]", 'approval_mode = "approve"', "", "# The next server", "[mcp_servers.other]",
+        'url = "https://y.example/mcp"', "", "[mcp_servers.other.http_headers]", 'B = "2"', ""];
+      writeFileSync(codexPath, ["[mcp_servers.autogtm]", ...main, "", "[mcp_servers.autogtm.http_headers]", 'A = "1"',
+        "[mcp_servers.autogtm.env_http_headers]", 'C = "3"', ...rest].join("\n"), "utf8");
+      const connect = () => connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, clients: ["codex"], platform: "darwin" });
+      expect(connect().clients[0]).toMatchObject({ action: "update", preservedServers: ["other"] });
+      const written = readFileSync(codexPath, "utf8");
+      expect(written).toMatch(/^\[mcp_servers\.autogtm\]\ncommand = "pnpm"\nargs = \["-s".*\]\n\n\n\[mcp_servers\.autogtm\.tools\.gtm_projects\]/u);
+      expect(written.endsWith(rest.join("\n"))).toBe(true);
+      expect(written).not.toMatch(/x\.example|TOKEN|A = "1"|C = "3"/u);
+      expect(connect().clients[0]?.action).toBe("unchanged");
+    }
+  });
+
+  it("reads every quoted key TOML allows and still finds its own entry", () => {
+    const home = makeTempHome();
+    const { codexPath } = seedExistingClients(home);
+    const config = ['[projects."/Users/x/\\U0001F600"]', 'trust_level = "trusted"', '["a\tb"]', '"c\\e\td" = 1', "[projects.'C:\\Users\\x']", "a = 1", ""].join("\n");
+    writeFileSync(codexPath, config + '\n[mcp_servers."\\u0061uto\\U00000067tm"]\ncommand = "old"\n', "utf8");
+    const result = connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, clients: ["codex"], platform: "darwin" });
+    expect(result.clients[0]).toMatchObject({ action: "update", existingServersCount: 1, preservedServers: [] });
+    const written = readFileSync(codexPath, "utf8");
+    expect(written.startsWith(config + '\n[mcp_servers."\\u0061uto\\U00000067tm"]\nargs = [')).toBe(true);
+    expect(written).toContain('\ncommand = "pnpm"\n');
+    expect(written.match(/mcp_servers/gu)).toHaveLength(1);
+  });
+
+  it("writes through a linked config and leaves everything outside its own entry as it was", () => {
+    const home = makeTempHome();
+    const paths = seedExistingClients(home);
+    const dotfiles = join(home, "dotfiles");
+    mkdirSync(join(dotfiles, "codex"), { recursive: true });
+    const linked = join(dotfiles, "codex", "config.toml");
+    const toml = 'model = "a"\r\n\r\n[notes]\r\ntext = """one\r\n  two"""\r\n\r\n\r\n';
+    writeFileSync(linked, toml, "utf8");
+    rmSync(paths.codexPath);
+    symlinkSync("../dotfiles/codex/config.toml", paths.codexPath);
+    const json = '{\r\n\t"big": 12345678901234567890,\r\n\t"9": 1.50,\r\n\t"mcpServers": {\r\n\t\t"b": {"command": "\\u0062"},\r\n\t\t"a": { "args": [ 1 ] }\r\n\t},\r\n\t"1": null\r\n}';
+    writeFileSync(paths.claudeCodePath, json, "utf8");
+    rmSync(paths.antigravityPath);
+    symlinkSync(join(dotfiles, "mcp.json"), paths.antigravityPath);
+    const connect = () => connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, platform: "darwin" });
+
+    expect(connect().summary.applied).toBe(4);
+    for (const path of [paths.codexPath, paths.antigravityPath]) expect(lstatSync(path).isSymbolicLink()).toBe(true);
+    const codex = readFileSync(linked, "utf8");
+    expect(codex.startsWith(toml + "[mcp_servers.autogtm]\r\ncommand = ")).toBe(true);
+    expect(codex).not.toMatch(/[^\r]\n/u);
+    expect(readFileSync(join(dotfiles, "mcp.json"), "utf8")).toMatch(/^\{\n {2}"mcpServers": \{\n {4}"autogtm": \{\n {6}"command": "pnpm",/u);
+    const claude = readFileSync(paths.claudeCodePath, "utf8");
+    const [before, after] = json.split("\r\n\t},");
+    expect(claude.startsWith(before + ',\r\n\t\t"autogtm": {\r\n\t\t\t"type": "stdio",')).toBe(true);
+    expect(claude.endsWith("\r\n\t\t}\r\n\t}," + after)).toBe(true);
+    expect(claude).not.toMatch(/[^\r]\n/u);
+    expect(connect().clients.every(item => item.action === "unchanged")).toBe(true);
+    expect([readFileSync(linked, "utf8"), readFileSync(paths.claudeCodePath, "utf8")]).toEqual([codex, claude]);
+
+    connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, dbPath: join(home, "moved.sqlite"), platform: "darwin" });
+    expect(readFileSync(paths.claudeCodePath, "utf8").startsWith(before + ",")).toBe(true);
+    expect(readFileSync(linked, "utf8")).toBe(codex.replace(/[^"]*live\.sqlite/u, () => join(home, "moved.sqlite")));
+
+    rmSync(paths.codexPath);
+    symlinkSync("config.toml", paths.codexPath);
+    expect(connect).toThrow(/config\.toml is a symbolic link that leads back to itself/u);
+    expect(lstatSync(paths.codexPath).isSymbolicLink()).toBe(true);
+  });
+
+  it("refuses an inline Codex server instead of declaring it twice", () => {
+    for (const config of [
+      '[mcp_servers]\nautogtm = { command = "old", args = [] }\n',
+      '[mcp_servers]\nautogtm.command = "old"\n',
+      'mcp_servers = { other = { command = "x" } }\n',
+      'mcp_servers.autogtm = { command = "old" }\n',
+    ]) {
+      const home = makeTempHome();
+      const { codexPath, claudeCodePath } = seedExistingClients(home);
+      const claude = readFileSync(claudeCodePath, "utf8");
+      writeFileSync(codexPath, config, "utf8");
+      expect(() => connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, platform: "darwin" })).toThrow("defines MCP servers inline");
+      expect(readFileSync(codexPath, "utf8")).toBe(config);
+      expect(readFileSync(claudeCodePath, "utf8")).toBe(claude);
+    }
+    const home = makeTempHome();
+    const { codexPath } = seedExistingClients(home);
+    writeFileSync(codexPath, '[mcp_servers]\nother = { command = "x" }\n', "utf8");
+    const result = connectCommand({ apply: true, homeDir: home, repoDir: repoRoot, clients: ["codex"], platform: "darwin" });
+    expect(result.clients[0]?.preservedServers).toEqual(["other"]);
+    expect(readFileSync(codexPath, "utf8")).toMatch(/^\[mcp_servers\]\nother = \{ command = "x" \}\n\n\[mcp_servers\.autogtm\]\ncommand = /u);
+  });
+
   it("skips undetected clients cleanly unless explicitly requested and runs via CLI", async () => {
     const emptyHome = makeTempHome();
     const cache = mkdtempSync(join(tmpdir(), "autogtm-connect-cache-"));
@@ -240,6 +381,12 @@ module t {
     expect(parsed.dryRun).toBe(true);
     expect(parsed.armed).toBe(false);
     expect(parsed.liveSends).toBe(0);
+
+    // spec/engine/index.md, "Projects are kept outside the codebase"
+    const moved = join(emptyHome, "elsewhere");
+    const movedOut = await execute(process.execPath, ["--import", vibelangRegister, cli, "connect"],
+      { cwd: repoRoot, env: { ...process.env, NODE_COMPILE_CACHE: cache, HOME: emptyHome, AUTOGTM_HOME: moved } });
+    expect(JSON.parse(movedOut.stdout)).toMatchObject({ dryRun: true, dbPath: join(moved, "live.sqlite") });
   }, 60000);
 
   export const loaded = true;

@@ -10,6 +10,7 @@ module impl {
     exportSharedState,
     requireUnshared,
     importSharedState,
+    sharedStateImportable,
     sharedStateExportSchema,
     type SharedStateSnapshot,
   } from "./project-sync.vibe";
@@ -383,6 +384,7 @@ module impl {
     secretKey: string,
     expectedSimulated: boolean,
     expectedProjectId?: string,
+    workspace?: Workspace,
   ) {
     const { envelope, snapshot, authTokenHash } = decryptAndValidateEnvelope(rawEnvelope, secretKey, expectedProjectId);
     requireThat(
@@ -394,6 +396,7 @@ module impl {
       ok: true as const,
       dryRun: true as const,
       imported: false as const,
+      importable: !workspace || sharedStateImportable(workspace, snapshot),
       format: envelope.format,
       projectId: envelope.projectId,
       schemaVersion: snapshot.schemaVersion,
@@ -468,7 +471,7 @@ module impl {
     }
     const expectedId = resolveExpectedProjectId(input.projectId, input.expectedProjectId);
     if (input.dryRun === true) {
-      return dryRunOpenCloudSyncEnvelope(input.envelope, input.secretKey, workspace.simulated, expectedId);
+      return dryRunOpenCloudSyncEnvelope(input.envelope, input.secretKey, workspace.simulated, expectedId, workspace);
     }
     const { envelope, snapshot, authTokenHash } = decryptAndValidateEnvelope(
       input.envelope,

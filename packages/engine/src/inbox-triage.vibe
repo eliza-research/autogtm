@@ -4,19 +4,24 @@ module impl {
   import { Schema as S } from "effect";
   import { listAccountRoster } from "./account-roster.vibe";
   import { requireOwnWork } from "./authority.vibe";
-  import { companyWaveSchema, recordWaveEvent } from "./company-waves.vibe";
-  import { block, employerDomain, linkedKeys } from "./contacts.vibe";
+  import { companyWaveSchema, recordWaveEvent, type CompanyWave, type CompanyWaveStatus } from "./company-waves.vibe";
+  import { address, block, employerDomain, excludesEmployer, forgottenRecipient, isSuppressed, linkedinSlug, linkedKeys, matchingStops, personalMail, senderKeys, stopsFrom } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { normalizeDomainValue } from "./gojiberry-signals.vibe";
-  import { fingerprint, parse, requireThat, type Ledger } from "./ledger.vibe";
-  import { amount, id, label, product as productRecord, text, type Tables } from "./records.vibe";
+  import { classifyReply, mailSystem } from "./inbound.vibe";
+  import { decode, fingerprint, parse, requireThat, type Ledger } from "./ledger.vibe";
+  import { headerAddress } from "./network-bridge-crypto.vibe";
+  import { amount, collections, id, label, product as productRecord, readRepliesWith, text, type Tables } from "./records.vibe";
   import {
     OUTBOUND_REPLY_BUCKETS,
     classifyOutboundReplyBucket,
+    declinesOnlyAsWrongPerson,
     type OutboundReplyBucket,
     type OutboundReplyClassification,
   } from "./reply-method.vibe";
-  import { enrichedLeadSchema } from "./waterfall-enrich.vibe";
+  import { enrichedLeadSchema, profilesOf } from "./waterfall-enrich.vibe";
+
+  type Reader = Pick<Workspace, "store" | "tables">;
 
   const opt = S.optionalKey;
 
@@ -244,76 +249,60 @@ module impl {
     return raw.trim().toLowerCase().replace(/^@+/u, "");
   }
 
-  function isOwnerOrInternalSender(workspace: Workspace, senderHandle: string): boolean {
-    const raw = senderHandle.trim().toLowerCase();
+  const routeKeys = (platform: string, handle: string) => senderKeys(platform, handle).filter(key => key !== "phone:");
+
+  function isOwnerOrInternalSender(workspace: Reader, platform: string, senderHandle: string): boolean {
+    const raw = headerAddress(senderHandle.trim().toLowerCase());
     if (!raw) return true;
     if (raw === "autogtm.local" || raw.endsWith("@autogtm.local") || raw.endsWith(".autogtm.local")) {
       return true;
     }
     const bare = normalizeHandleToken(raw);
-    const roster = listAccountRoster(workspace);
-    for (const entry of roster) {
-      const candidate = entry.handleOrEmail.trim().toLowerCase();
-      if (candidate === raw || (bare.length > 0 && normalizeHandleToken(candidate) === bare)) {
-        return true;
-      }
-    }
-    const products = workspace.store.collection("workspace", "product", productRecord).list();
-    for (const prod of products) {
-      for (const account of workspace.tables(prod.brief.id).accounts.list()) {
-        const sender = account.sender.trim().toLowerCase();
-        if (sender === raw || (bare.length > 0 && normalizeHandleToken(sender) === bare)) {
-          return true;
-        }
-      }
-    }
-    return false;
+    const keys = new Set(routeKeys(platform, raw));
+    const isSender = (channel: string, handle: string) => {
+      const named = channel.trim().toLowerCase();
+      if (!address.test(raw) && ![platform, "freefall"].includes(named === "twitter" ? "x" : named)) return false;
+      const value = handle.trim().toLowerCase();
+      return value === raw || (bare.length > 0 && normalizeHandleToken(value) === bare) || routeKeys(platform, value).some(key => keys.has(key));
+    };
+    if (listAccountRoster(workspace).some(entry => isSender(entry.platform, entry.handleOrEmail))) return true;
+    return workspace.store.collection("workspace", "product", productRecord).list()
+      .some(prod => workspace.tables(prod.brief.id).accounts.list().some(account => isSender(account.channel, account.sender)));
   }
 
-  function enforceClosedStopSuppression(
-    workspace: Workspace,
-    projectId: string,
-    platform: TriagePlatform,
-    senderHandle: string,
-    now: number,
-  ): { suppressed: boolean; fencedDomain: string | null } {
-    if (isOwnerOrInternalSender(workspace, senderHandle)) {
-      return { suppressed: false, fencedDomain: null };
-    }
-    const raw = senderHandle.trim().toLowerCase();
-    const tables = workspace.tables(projectId);
-    const hint = buildStopFenceHint("closed_stop", senderHandle, projectId);
-    let suppressed = false;
-    let fencedDomain: string | null = null;
+  const systemSender = ({ senderName, senderHandle }: { senderName?: string; senderHandle: string }) =>
+    [mailSystem, /\b(?:microsoft ?(?:outlook|exchange)|mail delivery (?:system|service|agent)|mail administrator)/iu]
+      .some(pattern => pattern.test(`${senderName ?? ""} ${senderHandle}`));
 
-    if (hint?.kind === "email") {
-      block(tables, { email: hint.target }, now, "inbox triage STOP");
-      suppressed = true;
-    } else if (hint?.kind === "domain") {
-      block(tables, { website: `https://${hint.domain}` }, now, "inbox triage STOP");
-      suppressed = true;
-    } else if (raw && !/\s/u.test(raw)) {
-      block(tables, { [platform]: senderHandle.trim() }, now, "inbox triage STOP");
-      suppressed = true;
-    }
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function isOurs(workspace: Reader, projectId: string, platform: string, sender: { senderName?: string; senderHandle: string }): boolean {
+    const { senderHandle } = sender;
+    if (isOwnerOrInternalSender(workspace, platform, senderHandle)) return true;
+    if (systemSender(sender)) return false;
+    const domain = emailDomain(senderHandle);
+    const { url } = workspace.tables(projectId).products.get(projectId).brief;
+    const home = URL.parse(url)?.pathname === "/" ? normalizeDomainValue(url) : null;
+    return domain !== null && home !== null && !personalMail.test(home) && excludesEmployer(domain, home) && !isTracked(workspace, projectId, platform, senderHandle);
+  }
 
-    if (hint?.domain) {
-      const wavesCol = workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema);
-      const wave = wavesCol.find(hint.domain);
-      if (wave) {
-        if (wave.status !== "fenced_stopped" && wave.slots.length > 0) {
-          recordWaveEvent(workspace, projectId, {
-            op: "record-event",
-            companyDomain: hint.domain,
-            event: "stop",
-            reason: `Inbox triage closed_stop (${hint.target})`,
-          });
-        }
-        fencedDomain = hint.domain;
-      }
-    }
+  function isTracked(workspace: Reader, projectId: string, platform: string, handle: string) {
+    const { people, companies } = matchSender(workspace, projectId, platform, handle, "");
+    return people.length > 0 || companies.some(({ slotId }) => slotId !== null);
+  }
 
-    return { suppressed, fencedDomain };
+  export type OutreachRefusal = "stop" | "minor" | "decline";
+  type ReplyText = Parameters<typeof classifyOutboundReplyBucket>[0];
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function refusalOf(reply: OutboundReplyClassification, input: ReplyText): OutreachRefusal | null {
+    if (reply.inboundKind === "minor") return "minor";
+    if (reply.inboundKind === "stop" || reply.inboundKind === "report") return "stop";
+    if (reply.inboundKind !== "decline") return null;
+    return reply.bucket === "referral_handover" && declinesOnlyAsWrongPerson(input) ? null : "decline";
+  }
+
+  export function replyRefusal(input: ReplyText): OutreachRefusal | null {
+    return refusalOf(classifyOutboundReplyBucket(input), input);
   }
 
   const ACTIVE_REPLY_PAUSE_STATUSES: ReadonlySet<TriageStatus> = new Set([
@@ -323,128 +312,353 @@ module impl {
     "waiting_on_them",
   ]);
 
-  function normalizeLinkedInSlug(raw: string): string {
-    const lower = raw.trim().toLowerCase().replace(/\/+$/u, "");
-    const match = /linkedin\.com\/in\/([^/?#]+)/u.exec(lower);
-    return match?.[1] ?? lower.replace(/^@+/u, "");
-  }
+  const plainName = (raw: string) => raw.trim().toLowerCase().replace(/\s+/gu, " ");
+  const emailDomain = (raw: string) => {
+    const value = headerAddress(raw.trim().toLowerCase());
+    return address.test(value) ? value.split("@")[1] ?? null : null;
+  };
 
-  function resolveCompanyDomainForTriage(
-    workspace: Workspace,
-    projectId: string,
-    platform: TriagePlatform,
-    senderHandle: string,
-    senderName: string,
-  ): string | null {
-    const raw = senderHandle.trim().toLowerCase();
-    const bare = normalizeHandleToken(raw);
-    const normalizedLinkedIn = normalizeLinkedInSlug(raw);
-    const normalizedName = senderName.trim().toLowerCase().replace(/\s+/gu, " ");
+  interface SenderCompany { wave: CompanyWave; slotId: string | null; clear: boolean }
 
-    if (raw.includes("@") && !raw.startsWith("@")) {
-      const domainPart = raw.split("@")[1]?.trim() ?? "";
-      if (domainPart && domainPart !== "autogtm.local" && !domainPart.endsWith(".local") && employerDomain.test(domainPart)) {
-        return domainPart;
-      }
-    }
-
+  function matchSender(workspace: Reader, projectId: string, platform: string, senderHandle: string, senderName: string) {
+    const raw = headerAddress(senderHandle.trim().toLowerCase());
+    const own = new Set(routeKeys(platform, raw));
+    const isOwn = (profiles: Record<string, string>) => Object.entries(profiles).some(([channel, value]) =>
+      senderKeys(channel, value).some(key => own.has(key)));
     const leads = workspace.store.collection(projectId, "gojiberry-enrichment", enrichedLeadSchema).list();
-    for (const lead of leads) {
-      if (lead.email && lead.email.trim().toLowerCase() === raw) return lead.companyDomain;
-      if (lead.xHandle && bare.length > 0 && normalizeHandleToken(lead.xHandle) === bare) return lead.companyDomain;
-      if (lead.linkedin && normalizedLinkedIn.length > 0 && normalizeLinkedInSlug(lead.linkedin) === normalizedLinkedIn) {
-        return lead.companyDomain;
-      }
-    }
-
     const waves = workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema).list();
-    for (const wave of waves) {
-      for (const slot of wave.slots) {
-        if (slot.email && slot.email.trim().toLowerCase() === raw) return wave.companyDomain;
-        if (slot.xHandle && bare.length > 0 && normalizeHandleToken(slot.xHandle) === bare) return wave.companyDomain;
-        if (slot.linkedin && normalizedLinkedIn.length > 0 && normalizeLinkedInSlug(slot.linkedin) === normalizedLinkedIn) {
-          return wave.companyDomain;
-        }
-      }
-    }
+    const ownLeads = leads.filter(lead => isOwn(profilesOf(lead)));
+    const ownContacts = workspace.tables(projectId).contacts.list().filter(contact => isOwn(contact.profiles));
+    const people = [...ownLeads.map(lead => profilesOf(lead)), ...ownContacts.map(contact => contact.profiles)];
+    const companies: SenderCompany[] = waves.flatMap(wave => {
+      const slot = wave.slots.find(item => ownLeads.some(lead => lead.id === item.leadId) || isOwn(profilesOf(item)));
+      return slot ? [{ wave, slotId: slot.id, clear: true }] : [];
+    });
+    if (companies.length > 0) return { people, companies };
 
-    const contacts = workspace.tables(projectId).contacts.list();
-    for (const contact of contacts) {
-      const profileVal = contact.profiles[platform];
-      const matchedProfile = profileVal !== undefined && (
-        profileVal.trim().toLowerCase() === raw
-        || (bare.length > 0 && normalizeHandleToken(profileVal) === bare)
-        || (platform === "linkedin" && normalizedLinkedIn.length > 0 && normalizeLinkedInSlug(profileVal) === normalizedLinkedIn)
-      );
-      if (matchedProfile) {
-        const emailDomain = contact.profiles.email?.split("@")[1]?.toLowerCase();
-        if (emailDomain && employerDomain.test(emailDomain)) return emailDomain;
-        const siteDomain = normalizeDomainValue(contact.profiles.website);
-        if (siteDomain && employerDomain.test(siteDomain)) return siteDomain;
-      }
+    const bare = normalizeHandleToken(raw);
+    const sameHandle = (row: { xHandle: string | null; linkedin: string | null }) => bare.length > 0 &&
+      ((row.xHandle !== null && normalizeHandleToken(row.xHandle) === bare) || (row.linkedin !== null && linkedinSlug(row.linkedin) === bare));
+    const name = plainName(senderName);
+    const onlyCompany = (rows: ReadonlyArray<{ name: string; companyDomain: string }>) => {
+      const domains = new Set(name.length < 3 ? [] : rows.filter(row => plainName(row.name) === name).map(row => row.companyDomain));
+      return domains.size === 1 ? [...domains] : [];
+    };
+    const slots = waves.flatMap(wave => wave.slots.map(slot => ({ ...slot, companyDomain: wave.companyDomain })));
+    const workDomain = (value: string | undefined) => value && employerDomain.test(value) && !personalMail.test(value) ? [value] : [];
+    const sender = workDomain(address.test(raw) ? raw.split("@")[1] : raw);
+    const clear = [
+      ...ownLeads.map(lead => lead.companyDomain),
+      ...ownContacts.flatMap(contact => [
+        ...workDomain(contact.profiles.email?.split("@")[1]?.toLowerCase()),
+        ...workDomain(normalizeDomainValue(contact.profiles.website) ?? undefined),
+      ]),
+      ...sender,
+    ];
+    const alike = sender.length > 0 ? [] : [
+      ...[...leads, ...slots].filter(sameHandle).map(row => row.companyDomain),
+      ...onlyCompany(slots),
+      ...onlyCompany(leads),
+    ];
+    for (const domain of [...clear, ...alike]) {
+      const [wave] = waves.filter(item => excludesEmployer(domain, item.companyDomain))
+        .sort((a, b) => b.companyDomain.length - a.companyDomain.length);
+      if (wave) return { people, companies: [{ wave, slotId: null, clear: clear.includes(domain) }] };
     }
-
-    if (normalizedName.length >= 3) {
-      const matchingWaveDomains = new Set<string>();
-      for (const wave of waves) {
-        if (wave.slots.some(slot => slot.name.trim().toLowerCase().replace(/\s+/gu, " ") === normalizedName)) {
-          matchingWaveDomains.add(wave.companyDomain);
-        }
-      }
-      if (matchingWaveDomains.size === 1) {
-        return [...matchingWaveDomains][0] ?? null;
-      }
-      const matchingLeadDomains = new Set<string>();
-      for (const lead of leads) {
-        if (lead.name.trim().toLowerCase().replace(/\s+/gu, " ") === normalizedName) {
-          matchingLeadDomains.add(lead.companyDomain);
-        }
-      }
-      if (matchingLeadDomains.size === 1) {
-        return [...matchingLeadDomains][0] ?? null;
-      }
-    }
-
-    return null;
+    return { people, companies };
   }
 
-  function enforceCrossChannelReplyPause(
-    workspace: Workspace,
-    projectId: string,
-    platform: TriagePlatform,
-    senderHandle: string,
-    senderName: string,
-    status: TriageStatus,
-    classification: OutboundReplyClassification | null,
-  ): string | null {
-    if (!classification) return null;
-    if (isOwnerOrInternalSender(workspace, senderHandle)) return null;
-    if (status === "closed_stop" || !ACTIVE_REPLY_PAUSE_STATUSES.has(status)) return null;
-    if (classification.bucket === "ooo_away" || !classification.shouldPauseWave) return null;
+  interface Halt {
+    projectId: string;
+    platform: string;
+    senderHandle: string;
+    senderName?: string;
+    event: "reply" | "pause" | "bounce" | OutreachRefusal;
+    reason: string;
+    stored?: true;
+  }
 
-    const domain = resolveCompanyDomainForTriage(workspace, projectId, platform, senderHandle, senderName);
-    if (!domain) return null;
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function haltTargets(workspace: Reader, input: Halt) {
+    const { projectId, platform, event } = input;
+    if (isOwnerOrInternalSender(workspace, platform, input.senderHandle)) return { blocked: [], companies: [] };
+    const handle = headerAddress(input.senderHandle.trim());
+    const { people, companies } = matchSender(workspace, projectId, platform, handle, input.senderName ?? "");
+    const route: Record<string, string> = address.test(handle) ? { email: handle } : platform === "email" ? {} : { [platform]: handle };
+    const ends = event !== "reply" && event !== "pause";
+    const known = people.length > 0 || Object.keys(route).length > 0;
+    const site = ends && event !== "bounce" ? handleDomain(platform, handle) : null;
+    return {
+      blocked: [
+        ...(ends && known ? (people.length > 0 ? people : [{}]).map((profiles): Record<string, string> => ({ ...profiles, ...route })) : []),
+        ...(site ? [{ website: `https://${site}` }] : []),
+      ],
+      companies: companies.filter(({ slotId }) => slotId !== null || !(input.stored && event === "bounce")).map(({ wave, slotId, clear }) => {
+        const act = ends && !clear ? "pause" : event;
+        const slot = wave.slots.find(item => item.id === slotId);
+        const pauses = act === "reply" || act === "pause";
+        const settled = pauses
+          ? wave.status !== "active" || wave.slots.length === 0
+          : act === "bounce"
+            ? wave.status === "fenced_stopped" || (wave.status === "fenced_bounced" && (!slot || slot.status === "bounced"))
+            : wave.status === "fenced_stopped" && (!slot || slot.status === "stopped");
+        return { wave, slotId: act === "pause" ? null : slotId, event: act === "pause" ? "reply" as const : act, pauses, settled };
+      }).filter(({ pauses, settled }) => !pauses || !settled),
+    };
+  }
 
-    const wavesCol = workspace.store.collection(projectId, "gojiberry-company-wave", companyWaveSchema);
-    const wave = wavesCol.find(domain);
-    if (!wave || wave.status !== "active" || wave.slots.length === 0) return null;
+  const stopReason = (event: Halt["event"]) => event === "minor" || event === "bounce" ? event : "inbox triage STOP";
 
-    recordWaveEvent(workspace, projectId, {
-      op: "record-event",
-      companyDomain: domain,
-      event: "reply",
-      reason: `Cross-channel human reply on ${platform} (${senderHandle}) [${classification.bucket}]`,
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  export function haltOutreach(workspace: Workspace, input: Halt): { suppressed: boolean; domain: string | null; waveStatus: CompanyWaveStatus | null } {
+    const { projectId, event } = input;
+    const { blocked, companies } = haltTargets(workspace, input);
+    const elsewhere = workspace.tables(projectId).sendsElsewhere();
+    for (const profiles of blocked) block(workspace.tables(projectId), profiles, workspace.now(), stopReason(event));
+    let first: { domain: string; waveStatus: CompanyWaveStatus } | undefined;
+    for (const { wave, slotId, event: act, settled } of companies) {
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      if (elsewhere && (act === "reply" || act === "bounce")) continue;
+      const waveStatus = settled ? wave.status : recordWaveEvent(workspace, projectId, {
+        op: "record-event",
+        companyDomain: wave.companyDomain,
+        slotId,
+        event: act,
+        reason: input.reason.slice(0, 320),
+      }).status;
+      first ??= { domain: wave.companyDomain, waveStatus };
+    }
+    return { domain: null, waveStatus: null, ...first, suppressed: blocked.length > 0 };
+  }
+
+  const mailbox = String.raw`[^\s@,;:<>()[\]"']+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}`;
+  const returnedMail = /-{2,}[^\n-]*\b(?:original|forwarded|returned|copy of the) message\b|\boriginal message headers:|(?:^|\s)from:\s[^\n]{1,200}?\s(?:to|sent|date|subject):\s|(?:^|\n)[^\S\n]*(?:>|(?:from|to|cc|sent|date|subject):\s)|\bon [^\n]{1,320}\bwrote:/iu;
+  const reportedMailbox = new RegExp(String.raw`(?:final-recipient|original-recipient|x-failed-recipients):[^\S\n]*(?:rfc822[^\S\n]*;)?[^\S\n]*((?:<?${mailbox}>?[\s,]*)+)`, "giu");
+  const arrivedMail = new RegExp(
+    String.raw`(?:(?:original|final)-recipient:\s*(?:rfc822\s*;)?\s*<?${mailbox}>?\s+){1,2}action:\s*(?:delivered|relayed|expanded|delayed)\b` +
+    String.raw`|(?<!(?:n't|\b(?:not|never|unable|cannot|fail\w*|problems?|errors?|undeliver\w*|bounc\w*))\b[^@.!?\n]{0,60})\b(?:delivered|sent)\s+(?:(?:your|the|this|my)\s+)?(?:(?:mail|e-?mail|message)\s+)?to\s+<?${mailbox}(?![\w-]|\.\w)` +
+    String.raw`(?![>)"'\],:.]*\s+5\d\d\b)(?![>)"'\],:]*\s(?:(?!\bbut\b|\n\s*\n)[^@.!?;]){0,80}?(?:undeliver|fail|bounc|reject|unknown|return|5\d\d\b|\bnot\b|n't|unable))`, "giu");
+  const patterns = (...sources: string[]) => sources.map(source => new RegExp(source, "giu"));
+  const statedFailures = patterns(
+    String.raw`\b(?:deliver(?:ed|y)?|undeliver(?:able|ed)|fail(?:ed|ure)?|bounced|returned|sent)\s+(?:(?:your|the|this|my)\s+)?(?:(?:mail|e-?mail|message)\s+)?to\s+<?(${mailbox})`,
+    String.raw`(?:\b5\d\d[ -]+5\.\d+\.\d+|\bunknown(?: user)?|\bno such (?:user|recipient)|\bnot found)[\s:,<("'[]{1,12}(${mailbox})`,
+    String.raw`(?<!\bfrom\s{1,3}<?)(?<![^\s<(,;:"'[])(${mailbox})[>)"'\]]*\s+(?=(?:has|have|was|is|could|can|does|did|do|no longer|bounc|fail|reject|undeliver))(?:[^@.!?,;\n]|[.!?](?=\S)){0,80}?(?:undeliver|fail|bounc|reject|unknown|disabled|invalid|5\d\d[ -]+5\.\d|(?:not|n't|unable|no longer)\b[^@.!?,;\n]{0,30}(?:deliver|found|exist|reach|accept|valid))`,
+  );
+  const listedFailures = patterns(
+    String.raw`\b(?:undeliver\w*|deliver\w*|fail\w*|bounc\w*|reject\w*|errors?|(?:not|n't|unable)\b[^@.!?\n]{0,30}\b(?:sen[dt]|reach))(?:[^@.!?\n]|[.!?](?=\S)|\n(?![^\S\n]*\n)|(?<=:)[^\S\n]*\n\s*){0,160}?(?::|\b(?:to|for|address(?:es)?|recipients?|user|mailbox|account))[\s<("'[]{1,12}((?:${mailbox}[\s>,;)\]"']*(?:and\s+)?<?)+)`,
+    String.raw`(?:^|\s)<(${mailbox})>:\s`,
+    String.raw`(?:^|\n)[^\S\n]*<?(${mailbox})>?[^\S\n]*(?=\n|$|[:;,(\u2013\u2014-])`,
+  );
+  const mailboxes = (words: string) => (words.match(new RegExp(mailbox, "giu")) ?? []).map(item => item.toLowerCase());
+  const named = (words: string, sources: readonly RegExp[]) =>
+    sources.flatMap(source => [...words.matchAll(source)].flatMap(([, list]) => mailboxes(list)));
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function failedRecipients(workspace: Reader, item: ReplyMessage): Array<{ handle: string; sure: boolean }> {
+    const { projectId, senderHandle } = item;
+    const snippet = item.snippet.replace(arrivedMail, " ");
+    const words = `${item.subject}\n${snippet}`;
+    const home = normalizeDomainValue(workspace.tables(projectId).products.get(projectId).brief.url);
+    const tracked = (value: string) => isTracked(workspace, projectId, "email", value);
+    const outside = (values: string[]) => [...new Set(values)].filter(value => !mailSystem.test(value) &&
+      !isOwnerOrInternalSender(workspace, "email", value) && (!home || !excludesEmployer(value.split("@")[1] ?? "", home) || tracked(value)));
+    const reported = outside(named(words, [reportedMailbox]));
+    const sure = (values: string[]) => values.map(handle => ({ handle, sure: true }));
+    if (!systemSender(item)) {
+      return sure(outside([...reported, ...named(words, statedFailures)]).filter(value => tracked(value) && !samePerson(workspace, projectId, "email", senderHandle, value)));
+    }
+    if (reported.length > 0) return sure(reported);
+    const notice = `${item.subject}\n${snippet.slice(0, returnedMail.exec(snippet)?.index)}`;
+    const failed = outside(named(notice, [...statedFailures, ...listedFailures]));
+    if (failed.length > 0) return sure(failed);
+    const mentioned = outside(mailboxes(notice));
+    return (mentioned.length > 0 ? mentioned : outside(mailboxes(words))).filter(tracked).map(handle => ({ handle, sure: false }));
+  }
+
+  function samePerson(workspace: Reader, projectId: string, platform: string, one: string, other: string) {
+    const routes = (handle: string) => [
+      ...routeKeys(platform, handle),
+      ...matchSender(workspace, projectId, platform, handle, "").people.flatMap(profiles => Object.entries(profiles).flatMap(([channel, value]) => routeKeys(channel, value))),
+    ];
+    const known = new Set(routes(one));
+    return routes(other).some(key => known.has(key));
+  }
+
+  type ReplyMessage = Pick<TriageItem, "projectId" | "platform" | "senderHandle" | "senderName" | "subject" | "snippet">;
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function replyHalts(workspace: Reader, item: ReplyMessage & Pick<TriageItem, "status">, reply: ReturnType<typeof readReply>): Halt[] {
+    const { projectId, platform, senderHandle, senderName } = item;
+    const shown = (handle: string) => forgottenRecipient(workspace.tables(projectId), platform, handle) ? "withheld" : handle;
+    const failures = reply.failed.map(({ handle, sure }): Halt => ({ projectId, platform, senderHandle: handle, event: sure ? "bounce" : "pause",
+      reason: sure ? `Delivery failed for ${shown(handle)}` : `Unclear delivery failure (${shown(handle)})` }));
+    const { classification } = reply;
+    if (!classification) return failures;
+    const sender = { projectId, platform, senderHandle, senderName };
+    const closes = item.status === "closed_stop" && !systemSender(item);
+    if (reply.refusal || closes) {
+      return [...failures, { ...sender, event: reply.refusal ?? "stop", reason: `Inbox triage ${reply.refusal ?? "closed_stop"} (${shown(senderHandle)})` }];
+    }
+    const pauses = classification.shouldPauseWave && classification.inboundKind !== "delay" && ACTIVE_REPLY_PAUSE_STATUSES.has(item.status);
+    return pauses ? [...failures, { ...sender, event: "reply", reason: `Cross-channel human reply on ${platform} (${shown(senderHandle)}) [${classification.bucket}]` }] : failures;
+  }
+
+  function applyHalts(workspace: Workspace, halts: readonly Halt[]): { suppressed: boolean; fencedDomain: string | null; pausedDomain: string | null } {
+    let suppressed = false;
+    let fencedDomain: string | null = null;
+    let pausedDomain: string | null = null;
+    for (const halt of halts) {
+      const effect = haltOutreach(workspace, halt);
+      suppressed ||= effect.suppressed;
+      if (effect.waveStatus === "paused_replied") pausedDomain ??= effect.domain;
+      else fencedDomain ??= effect.domain;
+    }
+    return { suppressed, fencedDomain, pausedDomain };
+  }
+
+  const appliedReply = "reply applied";
+  const storedRows = S.Array(S.Struct({ key: S.String, versions: S.Int, seq: S.Int, reason: S.String }));
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function storedReplies(workspace: Reader, projectId: string, exceptId?: string) {
+    const history = new Map(decode(storedRows, workspace.store.db.prepare(
+      "SELECT key,count(*) AS versions,max(seq) AS seq,reason FROM events WHERE scope=? AND collection='gojiberry-inbox-triage' GROUP BY key",
+    ).all(projectId)).map(row => [row.key, row]));
+    const settled = (reason = "") => reason.endsWith(appliedReply) || reason.endsWith("seeded");
+    const rows = [...history.values()].every(row => settled(row.reason)) ? [] : triageCollection(workspace, projectId).list();
+    const elsewhere = workspace.tables(projectId).sendsElsewhere();
+    return rows.filter(row => row.id !== exceptId && !settled(history.get(row.id)?.reason)).map(row => {
+      // spec/engine/sync.md, "The records of a project are shared and private machine state is not"
+      if (elsewhere && row.replyBucket === null) return { row, item: row, halts: [] };
+      const closed = row.status === "closed_stop";
+      const kind = classifyReply({ channel: row.platform, text: row.snippet, subject: row.subject, from: row.senderHandle });
+      if (!closed && !["bounce", "stop_optout", "hard_decline"].includes(row.replyBucket ?? "") && !["bounce", "stop", "report", "minor", "decline"].includes(kind)) {
+        return { row, item: row, halts: [] };
+      }
+      const reply = readReply(workspace, row);
+      const unclear = closed && history.get(row.id)?.versions !== 1 && reply.classification !== null && !reply.refusal &&
+        !isSuppressed(workspace.tables(projectId), { [row.platform]: row.senderHandle });
+      const item = { ...row, replyBucket: reply.classification?.bucket ?? row.replyBucket ?? null,
+        ...(unclear ? { status: "needs_reply" as const, stopFenceHint: null } : {}) };
+      const halts = replyHalts(workspace, item, reply)
+        .filter(halt => halt.event !== "reply" || unclear || row.replyBucket === "bounce").map((halt): Halt => ({ ...halt, stored: true }));
+      return { row, item, halts };
     });
-    return domain;
+  }
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  export function applyStoredReplies(workspace: Workspace, exceptId?: string) {
+    for (const { brief: { id: project } } of workspace.store.collection("workspace", "product", productRecord).list()) {
+      const rows = storedReplies(workspace, project, exceptId);
+      for (const { halts } of rows) applyHalts(workspace, halts);
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      const elsewhere = workspace.tables(project).sendsElsewhere();
+      for (const { row, item } of rows) triageCollection(workspace, project).put(row.id, elsewhere ? row : item, workspace.now(), `inbox triage stored ${appliedReply}`);
+    }
+  }
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  readRepliesWith(store => {
+    const reader: Reader = { store, tables: productId => collections(store, productId) };
+    const stops = new Map<string, ReturnType<typeof stopsFrom>[number][1]>();
+    for (const { brief } of store.collection("workspace", "product", productRecord).list()) {
+      const tables = reader.tables(brief.id);
+      for (const { item, halts } of storedReplies(reader, brief.id)) {
+        for (const halt of halts) {
+          const { blocked, companies } = haltTargets(reader, halt);
+          const sites = companies.filter(({ event }) => event !== "reply" && event !== "bounce").map(({ wave }) => ({ website: `https://${wave.companyDomain}` }));
+          for (const [key, stop] of [...blocked, ...sites].flatMap(profiles => stopsFrom(tables, profiles, item.updatedAt, stopReason(halt.event)))) {
+            const held = stops.get(key);
+            if (!held || (held.personalOnly && !stop.personalOnly)) stops.set(key, stop);
+          }
+        }
+      }
+    }
+    return stops;
+  });
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  export function storedReplyHolds(workspace: Reader, projectId: string): (wave: CompanyWave) => CompanyWaveStatus | null {
+    const companies = new Map<string, CompanyWaveStatus>();
+    const rank: readonly CompanyWaveStatus[] = ["active", "paused_replied", "fenced_bounced", "fenced_stopped"];
+    for (const { brief } of workspace.store.collection("workspace", "product", productRecord).list()) {
+      for (const halt of storedReplies(workspace, brief.id).flatMap(({ halts }) => halts)) {
+        for (const { wave, event } of haltTargets(workspace, halt).companies) {
+          const status = event === "reply" ? "paused_replied" : event === "bounce" ? "fenced_bounced" : "fenced_stopped";
+          if ((brief.id === projectId || status === "fenced_stopped") && rank.indexOf(status) > rank.indexOf(companies.get(wave.companyDomain) ?? "active")) {
+            companies.set(wave.companyDomain, status);
+          }
+        }
+      }
+    }
+    return wave => companies.get(wave.companyDomain) ?? null;
+  }
+
+  function readReply(workspace: Reader, item: ReplyMessage): {
+    classification: OutboundReplyClassification | null;
+    refusal: OutreachRefusal | null;
+    failed: Array<{ handle: string; sure: boolean }>;
+  } {
+    if (isOurs(workspace, item.projectId, item.platform, item)) return { classification: null, refusal: null, failed: [] };
+    const { brief } = workspace.store.collection("workspace", "product", productRecord).get(item.projectId);
+    const sent = matchSender(workspace, item.projectId, item.platform, item.senderHandle, "").companies
+      .flatMap(({ wave, slotId }) => wave.slots.find(slot => slot.id === slotId)?.threadSubject ?? [])[0];
+    const input = {
+      text: item.snippet,
+      channel: item.platform,
+      subject: item.subject,
+      ...(sent ? { sentSubject: sent } : {}),
+      from: item.senderHandle,
+      productName: brief.name,
+      senderName: item.senderName,
+      claimsGuardrails: brief.exclusions ?? [],
+    };
+    const first = classifyOutboundReplyBucket(input);
+    const failed = first.bucket === "bounce" ? failedRecipients(workspace, item) : [];
+    const own = first.bucket === "bounce" && !systemSender(item) ? withoutNotice(input) : input;
+    const classification = own === input ? first : classifyOutboundReplyBucket(own);
+    return { classification, refusal: refusalOf(classification, own), failed };
+  }
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  export function withoutNotice<T extends ReplyText>(input: T): T {
+    const notice = (text: string) => ["bounce", "delay"].includes(classifyReply({ text, channel: input.channel, from: input.from }));
+    const subject = notice(input.subject ?? "") ? "" : input.subject;
+    const text = input.text.split("\n").map(line => line.split(/(?<=[.!?])\s+/u).filter(part => !notice(part)).join(" ")).join("\n");
+    const rest = { ...input, subject, text };
+    return notice(`${subject ?? ""}\n${text}`) ? { ...rest, subject: "", text: "" } : rest;
+  }
+
+  function draftFor(
+    workspace: Workspace,
+    existing: TriageItem | undefined,
+    supplied: string | null | undefined,
+    status: TriageStatus,
+    { classification, refusal }: ReturnType<typeof readReply>,
+  ): string | null {
+    if (refusal === "stop" || refusal === "minor") return null;
+    if (supplied !== undefined) return supplied;
+    const prior = existing?.suggestedReply ?? null;
+    if (existing && prior !== null && prior !== readReply(workspace, existing).classification?.suggestedReply) return prior;
+    return refusal || status === "closed_stop" ? null : classification?.suggestedReply ?? null;
+  }
+
+  const DOTLESS_HANDLE_PLATFORMS: ReadonlySet<string> = new Set(["email", "x", "imessage", "linkedin", "reddit", "github"]);
+
+  function handleDomain(platform: string | undefined, senderHandle: string): string | null {
+    const domain = senderHandle.trim().toLowerCase().replace(/\.+$/u, "");
+    if (platform && !DOTLESS_HANDLE_PLATFORMS.has(platform)) return null;
+    return employerDomain.test(domain) && domain !== "autogtm.local" && !domain.endsWith(".local") ? domain : null;
   }
 
   export function buildStopFenceHint(
     status: TriageStatus,
     senderHandle: string,
     projectId: string,
+    platform?: TriagePlatform,
   ): StopFenceHint | null {
     if (status !== "closed_stop") return null;
-    const raw = senderHandle.trim().toLowerCase();
+    const raw = headerAddress(senderHandle.trim().toLowerCase());
     if (!raw || /\s/u.test(raw)) return null;
 
     const emailMatch = raw.includes("@") && !raw.startsWith("@") ? raw.split("@") : null;
@@ -458,21 +672,20 @@ module impl {
           target,
           domain: domainPart,
           action: "suppress_and_fence",
-          note: `Sender ${target} marked closed_stop for ${projectId}; external contact suppressed and matching company wave (${domainPart}) fenced.`,
+          note: `Sender ${target} marked closed_stop for ${projectId}; external contact suppressed and any matching company wave fenced.`,
         };
       }
       return null;
     }
 
-    const cleanDomain = raw.replace(/\.+$/u, "");
-    if (cleanDomain === "autogtm.local" || cleanDomain.endsWith(".local")) return null;
-    if (!cleanDomain.includes("@") && employerDomain.test(cleanDomain)) {
+    const cleanDomain = handleDomain(platform, raw);
+    if (cleanDomain) {
       return {
         kind: "domain",
         target: cleanDomain,
         domain: cleanDomain,
         action: "suppress_and_fence",
-        note: `Domain ${cleanDomain} marked closed_stop for ${projectId}; domain suppressed and matching company wave (${cleanDomain}) fenced.`,
+        note: `Domain ${cleanDomain} marked closed_stop for ${projectId}; domain suppressed and any matching company wave fenced.`,
       };
     }
 
@@ -480,14 +693,14 @@ module impl {
   }
 
   function normalizeTriageItem(item: TriageItem): TriageItem {
-    const hint = buildStopFenceHint(item.status, item.senderHandle, item.projectId);
+    const hint = buildStopFenceHint(item.status, item.senderHandle, item.projectId, item.platform);
     return {
       ...item,
       stopFenceHint: hint,
     };
   }
 
-  function triageCollection(workspace: Workspace, projectId: string) {
+  function triageCollection(workspace: Reader, projectId: string) {
     return workspace.store.collection(projectId, "gojiberry-inbox-triage", triageItemSchema);
   }
 
@@ -736,6 +949,39 @@ module impl {
     },
   ];
 
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function withholdForgotten(
+    workspace: Workspace,
+    message: Pick<TriageItem, "id" | "projectId" | "platform" | "senderHandle" | "senderName" | "subject" | "snippet" | "lastMessageAt">,
+    closed: boolean,
+    now: number,
+    skipOutreach: boolean,
+  ) {
+    const reply = readReply(workspace, message);
+    const replyBucket = reply.classification?.bucket ?? null;
+    const status = closed || replyBucket === "stop_optout" ? "closed_stop" as const : "resolved" as const;
+    const { suppressed, fencedDomain } = skipOutreach ? { suppressed: false, fencedDomain: null } : applyHalts(workspace, replyHalts(workspace, { ...message, status }, reply));
+    const item: TriageItem = {
+      id: message.id,
+      projectId: message.projectId,
+      platform: message.platform,
+      threadKey: "withheld",
+      senderName: "withheld",
+      senderHandle: "withheld",
+      subject: "withheld",
+      snippet: "withheld",
+      status,
+      priority: "low",
+      lastMessageAt: message.lastMessageAt,
+      suggestedReply: null,
+      notes: null,
+      stopFenceHint: null,
+      replyBucket,
+      updatedAt: now,
+    };
+    return { item, withheld: true, created: false, deduped: false, replyBucket, oooResumeHint: null, crossChannelPausedDomain: null, suppressed, fencedDomain };
+  }
+
   function upsertInTx(
     workspace: Workspace,
     input: {
@@ -758,14 +1004,16 @@ module impl {
     options?: { skipWaveAutoPause?: boolean },
   ): {
     item: TriageItem;
+    withheld: boolean;
     created: boolean;
     deduped: boolean;
     replyBucket: OutboundReplyBucket | null;
     oooResumeHint: string | null;
     crossChannelPausedDomain: string | null;
+    suppressed: boolean;
+    fencedDomain: string | null;
   } {
-    const products = workspace.store.collection("workspace", "product", productRecord);
-    const prod = products.get(input.projectId);
+    workspace.store.collection("workspace", "product", productRecord).get(input.projectId);
     const col = triageCollection(workspace, input.projectId);
     const threadKey = cleanRequiredLabel(input.threadKey, "threadKey");
     const senderName = cleanRequiredLabel(input.senderName, "senderName");
@@ -773,6 +1021,12 @@ module impl {
     const subject = cleanRequiredLabel(input.subject, "subject");
     const snippet = cleanRequiredText(input.snippet, "snippet");
     const normalizedKey = threadKey.toLowerCase();
+    const newId = input.id ?? `trg-${input.platform}-${fingerprint([input.projectId, input.platform, normalizedKey]).slice(0, 12)}`;
+    if (!options?.skipWaveAutoPause) applyStoredReplies(workspace);
+    if (forgottenRecipient(workspace.tables(input.projectId), input.platform, senderHandle)) {
+      return withholdForgotten(workspace, { id: newId, projectId: input.projectId, platform: input.platform, senderHandle, senderName, subject, snippet,
+        lastMessageAt: input.lastMessageAt ?? now }, input.status === "closed_stop", now, options?.skipWaveAutoPause ?? false);
+    }
 
     const existingList = col.list();
     const matchedByThread = existingList.find(
@@ -781,24 +1035,30 @@ module impl {
     const matchedById = !matchedByThread && input.id ? col.find(input.id) : undefined;
     const existing = matchedByThread ?? matchedById;
 
-    const itemId = existing?.id
-      ?? input.id
-      ?? `trg-${input.platform}-${fingerprint([input.projectId, input.platform, normalizedKey]).slice(0, 12)}`;
+    const itemId = existing?.id ?? newId;
     const hasNewerActivity =
       existing !== undefined &&
       input.lastMessageAt !== undefined &&
       input.lastMessageAt > existing.lastMessageAt;
-    const preserveClosedStop = existing?.status === "closed_stop";
+    const sameSender = existing !== undefined && samePerson(workspace, input.projectId, input.platform, existing.senderHandle, senderHandle);
+    const automatic = systemSender({ senderName, senderHandle }) || isOurs(workspace, input.projectId, input.platform, { senderName, senderHandle });
+    const wasClosed = existing?.status === "closed_stop";
+    const preserveClosedStop = (wasClosed && (sameSender || automatic)) || (existing !== undefined && !sameSender && !automatic &&
+      matchingStops(workspace.tables(input.projectId), { [address.test(headerAddress(senderHandle)) ? "email" : input.platform]: senderHandle }).some(stop => stop.reason !== "bounce"));
     const preserveManualTriage =
       existing !== undefined &&
       MANUAL_PRESERVED_STATUSES.has(existing.status) &&
       !hasNewerActivity;
 
+    const reply = readReply(workspace, { projectId: input.projectId, platform: input.platform, senderHandle, senderName, subject, snippet });
+    const { classification } = reply;
     const status: TriageStatus = preserveClosedStop
       ? "closed_stop"
       : preserveManualTriage
         ? existing.status
-        : (input.status ?? existing?.status ?? "needs_reply");
+        : classification?.bucket === "stop_optout"
+          ? "closed_stop"
+          : (input.status ?? (wasClosed ? undefined : existing?.status) ?? "needs_reply");
     const priority: TriagePriority =
       preserveClosedStop || preserveManualTriage
         ? existing.priority
@@ -807,42 +1067,19 @@ module impl {
       ? Math.max(existing.lastMessageAt, input.lastMessageAt ?? existing.lastMessageAt)
       : (input.lastMessageAt ?? now);
 
-    if (status !== "closed_stop") requireOwnWork(workspace.tables(input.projectId), "records its replies");
-    const isExternal = !isOwnerOrInternalSender(workspace, senderHandle);
-    const classification = isExternal
-      ? classifyOutboundReplyBucket({
-          text: snippet,
-          channel: input.platform,
-          subject,
-          from: senderHandle,
-          productName: prod.brief.name,
-          senderName,
-          claimsGuardrails: prod.brief.exclusions ?? [],
-        })
-      : null;
-
+    if (status !== "closed_stop" && !reply.refusal) requireOwnWork(workspace.tables(input.projectId), "records its replies");
     const cleanedReply = cleanOptionalText(input.suggestedReply);
     const cleanedNotes = cleanOptionalText(input.notes);
-    const suggestedReply =
-      cleanedReply !== undefined && cleanedReply !== null
-        ? cleanedReply
-        : (existing?.suggestedReply ?? classification?.suggestedReply ?? null);
+    const suggestedReply = draftFor(workspace, existing, cleanedReply ?? undefined, status, reply);
     const notes =
       cleanedNotes !== undefined && cleanedNotes !== null
         ? cleanedNotes
         : (existing?.notes ?? null);
-    const stopFenceHint = buildStopFenceHint(status, senderHandle, input.projectId);
-    const crossChannelPausedDomain = options?.skipWaveAutoPause
-      ? (existing?.crossChannelPausedDomain ?? null)
-      : (enforceCrossChannelReplyPause(
-          workspace,
-          input.projectId,
-          input.platform,
-          senderHandle,
-          senderName,
-          status,
-          classification,
-        ) ?? existing?.crossChannelPausedDomain ?? null);
+    const stopFenceHint = buildStopFenceHint(status, senderHandle, input.projectId, input.platform);
+    const effect = options?.skipWaveAutoPause
+      ? { suppressed: false, fencedDomain: null, pausedDomain: null }
+      : applyHalts(workspace, replyHalts(workspace, { projectId: input.projectId, platform: input.platform, senderHandle, senderName, subject, snippet, status }, reply));
+    const crossChannelPausedDomain = effect.pausedDomain ?? existing?.crossChannelPausedDomain ?? null;
     const replyBucket = classification?.bucket ?? existing?.replyBucket ?? null;
     const oooResumeHint = classification?.oooResumeHint ?? null;
     const referralHint = classification?.referralHint ?? existing?.referralHint ?? null;
@@ -871,16 +1108,16 @@ module impl {
 
     assertNoTriageSecrets(record);
     const saved = col.put(record.id, record, now, reason);
-    if (status === "closed_stop" && !options?.skipWaveAutoPause) {
-      enforceClosedStopSuppression(workspace, input.projectId, input.platform, senderHandle, now);
-    }
     return {
       item: normalizeTriageItem(saved),
+      withheld: false,
       created: !existing,
       deduped: Boolean(matchedByThread),
       replyBucket,
       oooResumeHint,
       crossChannelPausedDomain,
+      suppressed: effect.suppressed,
+      fencedDomain: effect.fencedDomain,
     };
   }
 
@@ -920,52 +1157,36 @@ module impl {
 
     const now = workspace.now();
     const updated = workspace.store.transaction(() => {
-      const existing = findTriageItem(workspace, input.id, input.projectId);
+      const { projectId } = findTriageItem(workspace, input.id, input.projectId);
+      applyStoredReplies(workspace, input.status === undefined && input.senderHandle === undefined ? undefined : input.id);
+      const existing = findTriageItem(workspace, input.id, projectId);
       const senderName = input.senderName !== undefined
         ? cleanRequiredLabel(input.senderName, "senderName")
         : existing.senderName;
       const senderHandle = input.senderHandle !== undefined
         ? cleanRequiredLabel(input.senderHandle, "senderHandle")
         : existing.senderHandle;
+      requireThat(senderHandle === existing.senderHandle || !forgottenRecipient(workspace.tables(existing.projectId), existing.platform, senderHandle),
+        "This person's data was erased and cannot be saved again");
       const subject = input.subject !== undefined
         ? cleanRequiredLabel(input.subject, "subject")
         : existing.subject;
       const snippet = input.snippet !== undefined
         ? cleanRequiredText(input.snippet, "snippet")
         : existing.snippet;
-      const nextStatus = input.status ?? existing.status;
-      if (nextStatus !== "closed_stop") requireOwnWork(workspace.tables(existing.projectId), "records its replies");
+      const read = { projectId: existing.projectId, platform: existing.platform, senderHandle, senderName, subject, snippet };
+      const reply = readReply(workspace, read);
+      const { classification } = reply;
+      const nextStatus = input.status ??
+        (input.snippet !== undefined && classification?.bucket === "stop_optout" ? "closed_stop" : existing.status);
+      if (nextStatus !== "closed_stop" && !reply.refusal) requireOwnWork(workspace.tables(existing.projectId), "records its replies");
       const nextPriority = input.priority ?? existing.priority;
       const cleanedReply = cleanOptionalText(input.suggestedReply);
       const cleanedNotes = cleanOptionalText(input.notes);
-      const stopFenceHint = buildStopFenceHint(nextStatus, senderHandle, existing.projectId);
-      const prod = workspace.store.collection("workspace", "product", productRecord).get(existing.projectId);
-      const isExternal = !isOwnerOrInternalSender(workspace, senderHandle);
-      const classification = isExternal
-        ? classifyOutboundReplyBucket({
-            text: snippet,
-            channel: existing.platform,
-            subject,
-            from: senderHandle,
-            productName: prod.brief.name,
-            senderName,
-            claimsGuardrails: prod.brief.exclusions ?? [],
-          })
-        : null;
-      const resolvedSuggestedReply = cleanedReply !== undefined
-        ? cleanedReply
-        : (existing.suggestedReply ?? classification?.suggestedReply ?? null);
-      const crossChannelPausedDomain = nextStatus === "closed_stop"
-        ? existing.crossChannelPausedDomain ?? null
-        : (enforceCrossChannelReplyPause(
-            workspace,
-            existing.projectId,
-            existing.platform,
-            senderHandle,
-            senderName,
-            nextStatus,
-            classification,
-          ) ?? existing.crossChannelPausedDomain ?? null);
+      const stopFenceHint = buildStopFenceHint(nextStatus, senderHandle, existing.projectId, existing.platform);
+      const resolvedSuggestedReply = draftFor(workspace, existing, cleanedReply, nextStatus, reply);
+      const effect = applyHalts(workspace, replyHalts(workspace, { ...read, status: nextStatus }, reply));
+      const crossChannelPausedDomain = effect.pausedDomain ?? existing.crossChannelPausedDomain ?? null;
 
       const nextRecord: TriageItem = {
         ...existing,
@@ -990,15 +1211,12 @@ module impl {
         existing.id,
         nextRecord,
         now,
-        `inbox triage updated (${nextStatus})`,
+        `inbox triage updated (${nextStatus}), ${appliedReply}`,
       );
-      const stopEffect = nextStatus === "closed_stop"
-        ? enforceClosedStopSuppression(workspace, existing.projectId, existing.platform, senderHandle, now)
-        : { suppressed: false, fencedDomain: null };
       return {
         previousStatus: existing.status,
-        suppressed: stopEffect.suppressed,
-        fencedDomain: stopEffect.fencedDomain,
+        suppressed: effect.suppressed,
+        fencedDomain: effect.fencedDomain,
         replyBucket: nextRecord.replyBucket ?? null,
         oooResumeHint: nextRecord.oooResumeHint ?? null,
         crossChannelPausedDomain,
@@ -1048,7 +1266,7 @@ module impl {
             row => row.platform === seed.platform && row.threadKey.trim().toLowerCase() === seed.threadKey.toLowerCase(),
           );
           if (already) continue;
-          upsertInTx(workspace, {
+          const seeded = upsertInTx(workspace, {
             projectId: seed.projectId,
             platform: seed.platform,
             threadKey: seed.threadKey,
@@ -1062,7 +1280,7 @@ module impl {
             suggestedReply: seed.suggestedReply,
             notes: seed.notes,
           }, now, "inbox triage demo seeded", { skipWaveAutoPause: true });
-          seededCount += 1;
+          if (!seeded.withheld) seededCount += 1;
         }
 
         for (const prod of existingProducts) {
@@ -1122,7 +1340,7 @@ module impl {
           lastMessageAt: input.lastMessageAt,
           suggestedReply: input.suggestedReply,
           notes: input.notes,
-        }, now, "inbox triage upserted"),
+        }, now, `inbox triage upserted, ${appliedReply}`),
       );
       return {
         op: "upsert" as const,
@@ -1130,10 +1348,16 @@ module impl {
         projectId: result.item.projectId,
         created: result.created,
         deduped: result.deduped,
+        withheld: result.withheld,
         stopFenceHint: result.item.stopFenceHint ?? null,
         replyBucket: result.replyBucket,
         oooResumeHint: result.oooResumeHint,
         crossChannelPausedDomain: result.crossChannelPausedDomain,
+        suppressed: result.suppressed,
+        fencedDomain: result.fencedDomain,
+        ...(result.item.status === "closed_stop" && result.suppressed && !result.fencedDomain && !result.withheld &&
+          !isTracked(workspace, result.item.projectId, result.item.platform, result.item.senderHandle)
+          ? { note: "No known person matches this sender, so only this address or handle was suppressed." } : {}),
         armed: false as const,
         autoSend: false as const,
         liveSends: 0 as const,
@@ -1200,13 +1424,18 @@ export {
   TRIAGE_STATUSES,
   assertNoTriageSecrets,
   buildStopFenceHint,
+  applyStoredReplies,
   computeTriageSummary,
+  haltOutreach,
   forgetInboxTriage,
   listTriageItems,
+  replyRefusal,
   stopFenceHintSchema,
+  storedReplyHolds,
   triageCommand,
   triageCommandSchema,
   triageItemSchema,
+  withoutNotice,
   type StopFenceHint,
   type TriageItem,
   type TriagePlatform,

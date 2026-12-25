@@ -8,6 +8,7 @@ module impl {
     mkdirSync,
     readFileSync,
     readlinkSync,
+    realpathSync,
     renameSync,
     rmSync,
     symlinkSync,
@@ -18,6 +19,7 @@ module impl {
   import { fileURLToPath } from "node:url";
   import { Schema as S } from "effect";
   import { parse, requireThat } from "./ledger.vibe";
+  import { dataHome } from "./project.vibe";
   import { id } from "./records.vibe";
 
   const opt = S.optionalKey;
@@ -141,9 +143,19 @@ module impl {
     ];
   }
 
-  function atomicWriteFile(targetPath: string, content: string): void {
+  function linkedFile(configPath: string): string {
+    let path = configPath;
+    for (let hops = 0; hops < 40; hops += 1) {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return path;
+      path = resolve(realpathSync(dirname(path)), readlinkSync(path));
+    }
+    throw new Error(`${configPath} is a symbolic link that leads back to itself`);
+  }
+
+  function atomicWriteFile(configPath: string, content: string): void {
+    const targetPath = linkedFile(configPath);
     const dir = dirname(targetPath);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
     const existing = lstatSync(targetPath, { throwIfNoEntry: false });
     const mode = existing && existing.isFile() ? existing.mode & 0o777 : 0o600;
     const tempPath = join(dir, `.autogtm-connect-${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
@@ -165,14 +177,69 @@ module impl {
     return left.every((item, idx) => item === right[idx]);
   }
 
+  function isRemoteEntry(existing: Record<string, unknown>): boolean {
+    return Object.keys(existing).some((key) => /url$/iu.test(key)) || (existing.type !== undefined && existing.type !== "stdio");
+  }
+
   function sameMcpEntry(existing: unknown, desired: McpStdioEntry): boolean {
     if (!isPlainRecord(existing)) return false;
     if (existing.command !== desired.command) return false;
     if (!sameStringArray(existing.args, desired.args)) return false;
     if (desired.type !== undefined && existing.type !== desired.type) return false;
-    if (desired.type === undefined && existing.type !== undefined) return false;
-    const allowedKeys = desired.type === undefined ? 2 : 3;
-    return Object.keys(existing).length === allowedKeys;
+    return !isRemoteEntry(existing);
+  }
+
+  function lineEnding(source: string): string {
+    return /\r?\n/u.exec(source)?.[0] ?? "\n";
+  }
+
+  function jsonMembers(source: string, open: number) {
+    const members: { key: string; start: number; value: number; end: number }[] = [];
+    const token = /"[^"\\]*(?:\\.[^"\\]*)*"|[[\]{},:]|[^\s"[\]{},:]+/gu;
+    token.lastIndex = open + 1;
+    let depth = 0;
+    let named = false;
+    for (let found = token.exec(source); found; found = token.exec(source)) {
+      const [part] = found;
+      const last = members.at(-1);
+      if (part === "]" || part === "}") depth -= 1;
+      if (depth < 0) return { members, close: found.index };
+      if (depth === 0 && part === ",") named = false;
+      else if (depth === 0 && !named) {
+        members.push({ key: String(JSON.parse(part)), start: found.index, value: -1, end: token.lastIndex });
+        named = true;
+      } else if (last && (depth > 0 || part !== ":")) {
+        if (last.value < 0) last.value = found.index;
+        last.end = token.lastIndex;
+      }
+      if (part === "[" || part === "{") depth += 1;
+    }
+    return { members, close: source.length };
+  }
+
+  function setJson(source: string, path: readonly string[], value: unknown): string {
+    const eol = lineEnding(source);
+    let open = source.indexOf("{");
+    const [top] = jsonMembers(source, open).members;
+    const unit = /\n([ \t]+)$/u.exec(source.slice(open + 1, top?.start))?.[1] ?? "  ";
+    const multiline = !top || source.trim().includes("\n");
+    for (const [depth, key] of path.entries()) {
+      const { members, close } = jsonMembers(source, open);
+      const found = members.findLast((member) => member.key === key);
+      if (found && depth < path.length - 1) {
+        open = found.value;
+        continue;
+      }
+      const lead = members.length ? source.slice(open + 1, members[0].start).replace(/^\s*?(?=\r?\n[ \t]*$)/u, "") : multiline ? eol + unit.repeat(depth + 1) : "";
+      const inner = path.slice(depth + 1).reduceRight<unknown>((nested, name) => ({ [name]: nested }), value);
+      const written = lead.includes("\n") ? JSON.stringify(inner, null, unit).replaceAll("\n", lead) : JSON.stringify(inner);
+      if (found) return source.slice(0, found.value) + written + source.slice(found.end);
+      const member = lead + JSON.stringify(key) + (lead ? ": " : ":") + written;
+      const last = members.at(-1);
+      return last ? source.slice(0, last.end) + "," + member + source.slice(last.end)
+        : source.slice(0, open + 1) + member + (multiline ? eol + unit.repeat(depth) : "") + source.slice(close);
+    }
+    return source;
   }
 
   function planJsonUpdate(
@@ -186,22 +253,17 @@ module impl {
     preservedServers: string[];
   } {
     const exists = existsSync(configPath);
-    let rootDoc: Record<string, unknown> = {};
-    if (exists) {
-      const raw = readFileSync(configPath, "utf8");
-      if (raw.trim().length > 0) {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          throw new Error(`Invalid JSON in ${configPath}`);
-        }
-        requireThat(isPlainRecord(parsed), `Expected a JSON object in ${configPath}`);
-        rootDoc = parsed;
-      }
+    const raw = exists ? readFileSync(configPath, "utf8") : "";
+    const source = raw.trim() ? raw : "{}\n";
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(source);
+    } catch {
+      throw new Error(`Invalid JSON in ${configPath}`);
     }
+    requireThat(isPlainRecord(parsed), `Expected a JSON object in ${configPath}`);
 
-    const existingServersRaw = rootDoc.mcpServers;
+    const existingServersRaw = parsed.mcpServers;
     let existingServers: Record<string, unknown> = {};
     if (existingServersRaw !== undefined) {
       requireThat(isPlainRecord(existingServersRaw), `Expected mcpServers object in ${configPath}`);
@@ -211,14 +273,11 @@ module impl {
     const allServerNames = Object.keys(existingServers).sort();
     const preservedServers = allServerNames.filter((name) => name !== serverName);
     const unchanged = exists && sameMcpEntry(existingServers[serverName], desired);
-    const nextDoc: Record<string, unknown> = {
-      ...rootDoc,
-      mcpServers: {
-        ...existingServers,
-        [serverName]: desired,
-      },
-    };
-    const nextContent = JSON.stringify(nextDoc, null, 2) + "\n";
+    const prior = existingServers[serverName];
+    const entry = ["mcpServers", serverName];
+    const nextContent = isPlainRecord(prior) && !isRemoteEntry(prior)
+      ? Object.entries(desired).reduce((text, [field, value]) => setJson(text, [...entry, field], value), source)
+      : setJson(source, entry, desired);
 
     return {
       action: !exists ? "create" : unchanged ? "unchanged" : "update",
@@ -226,10 +285,6 @@ module impl {
       existingServersCount: allServerNames.length,
       preservedServers,
     };
-  }
-
-  function escapeRegex(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   }
 
   function formatTomlBlock(serverName: string, entry: McpStdioEntry): string[] {
@@ -241,16 +296,53 @@ module impl {
     ];
   }
 
-  function extractTomlMcpServers(lines: readonly string[]): string[] {
-    const names = new Set<string>();
-    const pattern = /^\s*\[mcp_servers\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]\s*(?:#.*)?$/u;
-    for (const line of lines) {
-      const match = pattern.exec(line);
-      const found = match?.[1] ?? match?.[2];
-      if (found) names.add(found);
-    }
-    return [...names].sort();
+  interface TomlStatement {
+    text: string;
+    table: readonly string[];
+    header: boolean;
+    path: readonly string[] | null;
   }
+
+  const tomlEscapes: Record<string, string> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", e: "\u001b", '"': '"', "\\": "\\" };
+
+  function tomlText(quoted: string): string {
+    return quoted.slice(1, -1).replace(/\\(?:x([\dA-Fa-f]{2})|u([\dA-Fa-f]{4})|U(00(?:0[\dA-Fa-f]|10)[\dA-Fa-f]{4})|(.))/gu,
+      (whole: string, byte?: string, short?: string, long?: string, mark = "") => {
+        const code = byte ?? short ?? long;
+        return code === undefined ? tomlEscapes[mark] ?? whole : String.fromCodePoint(parseInt(code, 16));
+      });
+  }
+
+  function tomlPath(raw: string): string[] {
+    return (raw.match(/"(?:\\.|[^"\\])*"|'[^']*'|[^\s."']+/gu) ?? [])
+      .map((part) => part.startsWith('"') ? tomlText(part) : part.replace(/^'|'$/gu, ""));
+  }
+
+  function tomlStatements(source: string, configPath: string): TomlStatement[] {
+    const statements: TomlStatement[] = [];
+    let table: string[] = [];
+    let start = 0;
+    let depth = 0;
+    const add = (end: number) => {
+      const text = source.slice(start, end + 1);
+      start = end + 1;
+      const header = /^\s*(\[\[?)((?:"(?:\\.|[^"\\])*"|'[^']*'|[^\]"'])+)\]/u.exec(text);
+      if (header) table = tomlPath(header[2]);
+      const key = header ? null : /^\s*((?:"(?:\\.|[^"\\])*"|'[^']*'|[\w.\-\s])+?)\s*=/u.exec(text);
+      statements.push({ text, table, header: !!header, path: header ? table : key ? [...table, ...tomlPath(key[1])] : null });
+    };
+    const token = /"""(?:\\[\s\S]|[^\\])*?"{3,5}|'''[\s\S]*?'{3,5}|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*|[[\]{}\n]/gu;
+    for (const match of source.matchAll(token)) {
+      if (match[0] === "[" || match[0] === "{") depth += 1;
+      else if (match[0] === "]" || match[0] === "}") depth -= 1;
+      else if (match[0] === "\n" && depth === 0) add(match.index);
+    }
+    requireThat(depth === 0, `Invalid TOML in ${configPath}`);
+    if (start < source.length) add(source.length);
+    return statements;
+  }
+
+  const remoteTables = new Set(["http_headers", "env_http_headers", "oauth"]);
 
   function planTomlUpdate(
     configPath: string,
@@ -263,62 +355,48 @@ module impl {
     preservedServers: string[];
   } {
     const exists = existsSync(configPath);
-    const blockLines = formatTomlBlock(serverName, desired);
-    if (!exists) {
-      return {
-        action: "create",
-        nextContent: blockLines.join("\n") + "\n",
-        existingServersCount: 0,
-        preservedServers: [],
-      };
-    }
+    const [header, command, args] = formatTomlBlock(serverName, desired);
+    const source = exists ? readFileSync(configPath, "utf8") : "";
+    const eol = lineEnding(source);
+    const statements = tomlStatements(source, configPath)
+      .filter(({ path }) => path?.[0] !== "mcp_servers" || path[1] !== serverName || !remoteTables.has(path[2] ?? ""));
+    const inServers = statements.filter((item) => item.path?.[0] === "mcp_servers");
+    const allServerNames = [...new Set(inServers.flatMap((item) => item.path?.[1] ?? []))].sort();
+    requireThat(!inServers.some((item) => !item.header && item.table.length < 2 && (item.path?.[1] ?? serverName) === serverName),
+      `${configPath} defines MCP servers inline. Move ${serverName} to its own [mcp_servers.${serverName}] table, then connect again`);
 
-    const raw = readFileSync(configPath, "utf8");
-    const normalized = raw.replace(/\r\n/gu, "\n");
-    const lines = normalized.endsWith("\n") ? normalized.slice(0, -1).split("\n") : normalized.length > 0 ? normalized.split("\n") : [];
-    const allServerNames = extractTomlMcpServers(lines);
-    const preservedServers = allServerNames.filter((name) => name !== serverName);
-
-    const escaped = escapeRegex(serverName);
-    const headerRegex = new RegExp(`^\\s*\\[mcp_servers\\.(?:${escaped}|"${escaped}")\\]\\s*(?:#.*)?$`, "u");
-    const startIdx = lines.findIndex((line) => headerRegex.test(line));
-
-    let nextLines: string[];
+    const isServer = (item: TomlStatement) => item.table.length === 2 && item.table[0] === "mcp_servers" && item.table[1] === serverName;
+    const startIdx = statements.findIndex((item) => item.header && isServer(item));
+    const lines = statements.map((item) => item.text);
+    const endLine = (text: string | undefined) => text === undefined || text.endsWith("\n") ? "" : eol;
     if (startIdx >= 0) {
-      let endIdx = lines.length;
-      for (let i = startIdx + 1; i < lines.length; i += 1) {
-        if (/^\s*\[/u.test(lines[i])) {
-          endIdx = i;
-          break;
-        }
+      const size = statements.slice(startIdx).findIndex((item) => !isServer(item));
+      const block = statements.slice(startIdx + 1, size < 0 ? undefined : startIdx + size);
+      const field = (name: string) => block.findIndex((item) => item.path?.[2] === name && item.path.length === 3);
+      let kept = block.map((item) => item.text);
+      if (field("url") >= 0) {
+        kept = [command + eol, args + eol, ...block.filter((item) => item.path === null).map((item) => item.text)];
+      } else {
+        const missing = [["command", command], ["args", args]].filter(([name, line]) => {
+          const at = field(name);
+          if (at >= 0) kept[at] = line + (/\r?\n$/u.exec(kept[at])?.[0] ?? "");
+          return at < 0;
+        }).map(([, line]) => line + eol);
+        kept.unshift(...missing);
       }
-      let trailingBlanks = 0;
-      while (endIdx - trailingBlanks > startIdx + 1 && lines[endIdx - 1 - trailingBlanks].trim() === "") {
-        trailingBlanks += 1;
-      }
-      const preserveBlank = endIdx < lines.length && trailingBlanks > 0 ? [""] : [];
-      nextLines = [
-        ...lines.slice(0, startIdx),
-        ...blockLines,
-        ...preserveBlank,
-        ...lines.slice(endIdx),
-      ];
+      lines.splice(startIdx, block.length + 1, lines[startIdx] + endLine(lines[startIdx]), ...kept);
     } else {
-      const trimmedEnd = [...lines];
-      while (trimmedEnd.length > 0 && trimmedEnd[trimmedEnd.length - 1].trim() === "") {
-        trimmedEnd.pop();
-      }
-      nextLines = trimmedEnd.length > 0 ? [...trimmedEnd, "", ...blockLines] : [...blockLines];
+      lines.push(endLine(lines.at(-1)), !lines.length || lines.at(-1)?.trim() === "" ? "" : eol, header + eol, command + eol, args + eol);
     }
 
-    const nextContent = nextLines.join("\n") + "\n";
-    const unchanged = nextContent === normalized || (nextContent === normalized + "\n" && startIdx >= 0);
+    const nextContent = lines.join("");
+    const unchanged = nextContent === source;
 
     return {
-      action: unchanged ? "unchanged" : "update",
+      action: !exists ? "create" : unchanged ? "unchanged" : "update",
       nextContent,
       existingServersCount: allServerNames.length,
-      preservedServers,
+      preservedServers: allServerNames.filter((name) => name !== serverName),
     };
   }
 
@@ -365,7 +443,7 @@ module impl {
     const platform = resolvePlatform(input.platform);
     const home = resolvePathInput(input.homeDir, homedir(), "homeDir");
     const repoDir = resolvePathInput(input.repoDir, defaultRepoRoot, "repoDir");
-    const defaultDb = join(home, ".autogtm", "live.sqlite");
+    const defaultDb = join(input.homeDir === undefined ? dataHome() : join(home, ".autogtm"), "live.sqlite");
     const dbPath = resolvePathInput(input.dbPath ?? cliOptions.dbPath, defaultDb, "dbPath");
 
     const command = "pnpm";

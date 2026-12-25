@@ -16,7 +16,7 @@ module impl {
   import { fingerprint, requireThat } from "./ledger.vibe";
   import { employersForm, linkedInEnds, linkedInHome, linkedInPage, linkedInRisk, type LinkedInPage } from "./linkedin.vibe";
   import {
-    agencyHosts, agencySources, boardScoped, boardSlug as slug, canonicalUrl, employerKey, linkOf, machineState, openingSource as source, openingStore,
+    agencyOf, agencySources, boardScoped, boardSlug as slug, canonicalUrl, employerKey, linkOf, machineState, openingSource as source, openingStore,
     readsLinkedIn, roleKey, type AgencySource, type LinkedInReading, type OpeningRow, type OpeningSource as Source,
   } from "./opening-store.vibe";
   import { amount, label } from "./records.vibe";
@@ -459,9 +459,7 @@ module impl {
     const shown = job ? postingFields(job) : undefined;
     const place = page.location.toLowerCase();
     const employer = shown?.employer || page.employer;
-    const host = URL.parse(form ?? "")?.hostname ?? "";
-    const agency = Object.entries(agencyHosts).find(([site, name]) =>
-      employerKey(name) === employerKey(employer) || hostIs(host, site.split(".").slice(-2).join(".")))?.[1];
+    const agency = agencyOf(employer, form);
     return posting({
       id, url: leads === "form" && form ? form : linkedInHome + "/jobs/view/" + id + "/", employer, role: shown?.role || page.title,
       location: shown?.location || page.location,

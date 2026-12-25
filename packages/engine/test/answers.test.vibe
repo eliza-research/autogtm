@@ -279,6 +279,18 @@ module t {
           expect(Object.values(plan(page(field(label, "checkbox", false))).values)).not.toContain(true);
         }
         expect(Object.values(plan(page(field("I certify that I am a registered nurse and that this information is true", "checkbox", true))).values)).toEqual([true]);
+        for (const label of ["I have experience managing creative accounts", "I am open to managing client accounts", "I have done creative work for key accounts",
+          "I have managed client accounts and am open to relocation"]) {
+          run({ op: "answer", question: label, answer: "Yes" });
+          for (const required of [true, false]) {
+            const own = plan(page(field(label, "checkbox", required)));
+            expect([own.ownerOnly, own.missing, Object.values(own.values)]).toEqual([undefined, [], [true]]);
+          }
+        }
+        for (const label of ["Open an account for me", "I am open to creating an account", "My profile may be created from this form", "Keep my account open to hear about jobs",
+          "My account will be opened to track this application"]) {
+          expect(plan(page(field(label, "checkbox", true)))).toMatchObject({ ownerOnly: "account creation" });
+        }
         expect(plan(page(field("Yes, send me marketing email", "checkbox", true))).ownerOnly).toBe("a required marketing consent");
       });
 

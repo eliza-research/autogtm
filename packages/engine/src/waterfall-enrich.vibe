@@ -11,7 +11,9 @@ module impl {
     excluded,
     excludesEmployer,
     isSuppressed,
+    linkAliases,
     matchingContact,
+    matchingStops,
     personalMail,
     privateEmployerHost,
   } from "./contacts.vibe";
@@ -79,6 +81,7 @@ module impl {
     provenance: S.Record(S.String, label),
     contactId: S.NullOr(id),
     suppressed: S.Boolean,
+    minor: opt(S.Boolean),
     excluded: S.Boolean,
     enrichedAt: amount,
   });
@@ -203,10 +206,29 @@ module impl {
     provenance: Record<string, string>;
   }
 
-  function mergeKey(candidate: { email?: string; linkedin?: string; name: string }, domain: string): string {
-    if (candidate.email) return canonical("email", candidate.email);
-    if (candidate.linkedin) return canonical("linkedin", candidate.linkedin);
-    return `${domain}:${candidate.name.trim().toLowerCase().replace(/\s+/gu, " ")}`;
+  const personName = (name: string) => name.trim().toLowerCase().replace(/\s+/gu, " ");
+
+  const sameRoute = (channel: string, a?: string | null, b?: string | null) =>
+    a && b ? canonical(channel, a) === canonical(channel, b) : undefined;
+
+  function differentPeople(a: { email?: string | null; linkedin?: string | null }, b: { email?: string | null; linkedin?: string | null }) {
+    const linkedin = sameRoute("linkedin", a.linkedin, b.linkedin);
+    return linkedin === false || (linkedin === undefined && sameRoute("email", a.email, b.email) === false);
+  }
+
+  // spec/engine/index.md, "Story: Qualify contacts"
+  function storedPerson(leads: readonly EnrichedLead[], domain: string, candidate: CandidateDraft, all: readonly CandidateDraft[], overwrite: boolean) {
+    const namesakes = leads.filter(lead => lead.companyDomain === domain && personName(lead.name) === personName(candidate.name)
+      && (lead.suppressed || !all.some(other => other !== candidate && (other.id === lead.id || sameRoute("email", other.email, lead.email)))));
+    const { email, linkedin } = candidate.provenance;
+    return namesakes.find(lead => lead.suppressed)
+      ?? namesakes.find(lead => overwrite || ![email, linkedin].includes("public-bundle")
+        || !differentPeople(lead.provenance.email?.startsWith("pattern-") ? { linkedin: lead.linkedin } : lead, candidate));
+  }
+
+  function linkOnHost(link: string, hosts: readonly string[]): boolean {
+    const url = URL.parse(/^[a-z][a-z\d+.-]*:/iu.test(link) ? link : "https://" + link);
+    return !!url?.hostname && !url.username && hosts.some(host => excludesEmployer(url.hostname, host));
   }
 
   type LeadRoutes = Partial<Pick<EnrichedLead, "email" | "phone" | "linkedin" | "xHandle" | "instagram" | "tiktok">>;
@@ -230,20 +252,18 @@ module impl {
     domain: string,
     segment: string,
     options?: { resolver?: DnsResolver },
-  ): Promise<{ byKey: Map<string, CandidateDraft>; stagesAttempted: EnrichStage[] }> {
-    const byKey = new Map<string, CandidateDraft>();
+  ): Promise<{ candidates: CandidateDraft[]; stagesAttempted: EnrichStage[] }> {
+    const candidates: CandidateDraft[] = [];
     const addStageCandidate = (stage: EnrichStage, item: Omit<CandidateDraft, "stages" | "provenance">, sourceLabel: string) => {
-      const key = mergeKey(item, domain);
-      let existing = byKey.get(key);
-      if (!existing) {
-        const lowerName = item.name.trim().toLowerCase().replace(/\s+/gu, " ");
-        for (const candidate of byKey.values()) {
-          if (candidate.name.trim().toLowerCase().replace(/\s+/gu, " ") === lowerName) {
-            existing = candidate;
-            break;
-          }
-        }
-      }
+      const otherId = (candidate: CandidateDraft) => Boolean(candidate.id && item.id && candidate.id !== item.id);
+      const sameMailbox = candidates.find(candidate => sameRoute("email", candidate.email, item.email));
+      requireThat(!sameMailbox || !otherId(sameMailbox) || sameMailbox.minor || item.minor, "Review the existing lead for this recipient");
+      const namesakes = candidates.filter(candidate => personName(candidate.name) === personName(item.name));
+      const existing = sameMailbox
+        ?? candidates.find(candidate => !candidate.email && !item.email && !otherId(candidate)
+          && sameRoute("linkedin", candidate.linkedin, item.linkedin))
+        ?? namesakes.find(candidate => !otherId(candidate) && !differentPeople(candidate, item))
+        ?? namesakes.find(candidate => !candidate.stages.has(stage));
       if (!existing) {
         const provenance: Record<string, string> = {};
         if (item.email) provenance.email = sourceLabel;
@@ -252,7 +272,7 @@ module impl {
         if (item.xHandle) provenance.x = sourceLabel;
         if (item.instagram) provenance.instagram = sourceLabel;
         if (item.tiktok) provenance.tiktok = sourceLabel;
-        byKey.set(key, { ...item, stages: new Set([stage]), provenance });
+        candidates.push({ ...item, stages: new Set([stage]), provenance });
         return;
       }
       existing.stages.add(stage);
@@ -273,7 +293,7 @@ module impl {
       .map(row => decode(targetListReadSchema, row))
       .filter(row => {
         const needle = request.company.toLowerCase();
-        return row.name.toLowerCase().includes(needle) || row.link.toLowerCase().includes(domain);
+        return row.name.toLowerCase().includes(needle) || linkOnHost(row.link, [domain]);
       });
     if (targetRows.length > 0) {
       stagesAttempted.push("target-list");
@@ -283,8 +303,8 @@ module impl {
           title: row.type || "Target Lead",
           role: "buyer",
           segment,
-          linkedin: row.link.includes("linkedin.com") ? row.link : undefined,
-          xHandle: row.link.includes("x.com") ? row.link : undefined,
+          linkedin: linkOnHost(row.link, ["linkedin.com"]) ? row.link : undefined,
+          xHandle: linkOnHost(row.link, ["x.com", "twitter.com"]) ? row.link : undefined,
           timeZone: "America/Los_Angeles",
           sourceUrl: row.link.startsWith("https://") ? row.link : "https://" + domain,
         }, "target-list-csv");
@@ -315,19 +335,26 @@ module impl {
     }
 
     if (request.inferPattern) {
-      const existingDomainLeads = enrichCollection(workspace, productId).list()
-        .filter(lead => lead.companyDomain === domain && lead.email);
+      const stored = enrichCollection(workspace, productId).list();
+      const owners = recipientOwners(stored);
       const knownEmails = new Set<string>();
-      for (const lead of existingDomainLeads) {
-        if (lead.email) knownEmails.add(`${lead.name} <${lead.email}>`);
+      for (const lead of stored) {
+        if (lead.companyDomain === domain && lead.email) knownEmails.add(`${lead.name} <${lead.email}>`);
       }
-      for (const candidate of byKey.values()) {
+      for (const candidate of candidates) {
         if (candidate.email) knownEmails.add(`${candidate.name} <${candidate.email}>`);
       }
-      const missingEmailCandidates = [...byKey.values()].filter(candidate => !candidate.email);
+      const storedAs = (candidate: CandidateDraft) => candidate.id
+        ? stored.find(lead => lead.id === candidate.id)
+        : storedPerson(stored, domain, candidate, candidates, Boolean(request.overwriteExisting));
+      const missingEmailCandidates = candidates.filter(candidate => {
+        const lead = storedAs(candidate);
+        return !candidate.email && (!lead?.email || lead.provenance.email === "pattern-inferred");
+      });
       if (knownEmails.size > 0 && missingEmailCandidates.length > 0) {
         stagesAttempted.push("pattern-mx");
         const checkMx = request.checkMx ?? true;
+        const guesses: { candidate: CandidateDraft; email: string }[] = [];
         for (const candidate of missingEmailCandidates) {
           const nameParts = candidate.name.trim().split(/\s+/u).filter(Boolean);
           const targetFirstName = nameParts[0] ?? "";
@@ -342,18 +369,22 @@ module impl {
           }, { resolver: options?.resolver });
           const top = inferred.candidates[0];
           const usable = top && top.syntaxValid && !top.roleAddress && !inferred.disposable && (!checkMx || top.safeToSend);
-          if (usable) {
-            candidate.email = top.email;
-            candidate.stages.add("pattern-mx");
-            candidate.provenance.email = checkMx ? "pattern-mx-verified" : "pattern-inferred";
-          }
+          if (!usable || candidates.some(other => sameRoute("email", other.email, top.email))) continue;
+          const owner = owners.get(canonical("email", top.email));
+          if (owner === undefined || owner === storedAs(candidate)?.id) guesses.push({ candidate, email: top.email });
+        }
+        for (const { candidate, email } of guesses) {
+          if (guesses.some(other => other.candidate !== candidate && other.email === email)) continue;
+          candidate.email = email;
+          candidate.stages.add("pattern-mx");
+          candidate.provenance.email = checkMx ? "pattern-mx-verified" : "pattern-inferred";
         }
       }
     }
 
     const needsApolloGapFill = Boolean(request.forceApollo)
-      || byKey.size === 0
-      || [...byKey.values()].some(candidate => !candidate.email || !candidate.linkedin);
+      || candidates.length === 0
+      || candidates.some(candidate => !candidate.email || !candidate.linkedin);
 
     if (needsApolloGapFill) {
       if (request.useApolloEmulator && workspace.simulated) {
@@ -396,7 +427,7 @@ module impl {
       }
     }
 
-    return { byKey, stagesAttempted };
+    return { candidates, stagesAttempted };
   }
 
   export async function enrichCompany(
@@ -411,7 +442,7 @@ module impl {
     requireThat(active(tables, productId), "Select an active project");
     const segment = request.segment ?? tables.products.get(productId).brief.audiences?.[0]?.id ?? "enterprise";
     const overwriteExisting = Boolean(request.overwriteExisting);
-    const { byKey, stagesAttempted } = await collectFreeFirstWaterfallCandidates(
+    const { candidates, stagesAttempted } = await collectFreeFirstWaterfallCandidates(
       workspace,
       productId,
       request,
@@ -429,24 +460,20 @@ module impl {
       const col = enrichCollection(workspace, productId);
       const existingLeads = col.list();
       const owners = recipientOwners(existingLeads);
-      const existingByDomainName = new Map<string, EnrichedLead>();
-      for (const lead of existingLeads) {
-        if (lead.companyDomain !== domain) continue;
-        const nameKey = lead.name.trim().toLowerCase().replace(/\s+/gu, " ");
-        if (!existingByDomainName.has(nameKey)) existingByDomainName.set(nameKey, lead);
-      }
       const now = workspace.now();
       const leads: EnrichedLead[] = [];
 
-      for (const candidate of byKey.values()) {
-        if (candidate.minor) block(txTables, profilesOf(candidate), now, "minor");
+      const minorNames = new Set(candidates.filter(candidate => candidate.minor).map(candidate => personName(candidate.name)));
+      for (const candidate of candidates.filter(row => minorNames.has(personName(row.name)))) {
+        candidate.minor = true;
+        block(txTables, profilesOf(candidate), now, "minor");
       }
-      for (const candidate of byKey.values()) {
+      for (const candidate of candidates) {
         const owner = candidate.email ? owners.get(canonical("email", candidate.email)) : undefined;
         const nameMatch = !candidate.id && owner === undefined
-          ? existingByDomainName.get(candidate.name.trim().toLowerCase().replace(/\s+/gu, " "))
+          ? storedPerson(existingLeads.filter(lead => lead.suppressed || !leads.some(done => done.id === lead.id)), domain, candidate, candidates, overwriteExisting)
           : undefined;
-        const leadId = candidate.id ?? owner ?? nameMatch?.id ?? ("lead-" + fingerprint([productId, domain, candidate.email ?? candidate.name.toLowerCase()]).slice(0, 14));
+        const leadId = candidate.id ?? owner ?? nameMatch?.id ?? ("lead-" + fingerprint([productId, domain, candidate.email ?? candidate.linkedin ?? candidate.name.toLowerCase()]).slice(0, 14));
         requireThat(owner === undefined || owner === leadId, "Review the existing lead for this recipient");
 
         const prior = col.find(leadId);
@@ -463,6 +490,9 @@ module impl {
           return !t || t === "decision maker" || t === "target lead";
         };
 
+        const stopsOn = (lead: EnrichedLead) => matchingStops(txTables, profilesOf(lead));
+        const priorStopped = Boolean(prior && (prior.suppressed || stopsOn(prior).length > 0));
+        const confirmsGuess = prior?.provenance.email === "pattern-inferred" && sameRoute("email", prior.email, candidate.email);
         const finalEmail = prior
           ? (overwriteExisting ? (candidate.email ?? prior.email) : (prior.email ?? candidate.email ?? null))
           : (candidate.email ?? null);
@@ -490,7 +520,7 @@ module impl {
         const mergedProvenance: Record<string, string> = prior
           ? (overwriteExisting
               ? { ...prior.provenance, ...candidate.provenance }
-              : { ...candidate.provenance, ...prior.provenance })
+              : { ...candidate.provenance, ...prior.provenance, ...(confirmsGuess ? { email: candidate.provenance.email } : {}) })
           : { ...candidate.provenance };
 
         const mergedStages: EnrichStage[] = [];
@@ -507,7 +537,17 @@ module impl {
           tiktok: finalTiktok,
         };
         const profiles = profilesOf(mergedCandidateRoutes, domain);
-        const leadSuppressed = companyFenced || Boolean(candidate.minor) || isSuppressed(txTables, profiles);
+        // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+        const knownMinor = (lead: EnrichedLead) => Boolean(lead.minor) || stopsOn(lead).some(stop => stop.reason === "minor");
+        const held = priorStopped ? prior : existingLeads.find(lead => lead.companyDomain === domain &&
+          personName(lead.name) === personName(candidate.name) &&
+          (knownMinor(lead) || (lead.suppressed && Object.keys(profilesOf(lead)).length === 0)));
+        const minor = Boolean(candidate.minor || (held && knownMinor(held)));
+        const routes = profilesOf(mergedCandidateRoutes);
+        const routeStopped = isSuppressed(txTables, routes);
+        if (minor) block(txTables, routes, now, "minor");
+        else if (held && (routeStopped || !companyFenced || stopsOn(held).length > 0)) linkAliases(txTables, routes, now, routeStopped ? undefined : "restricted");
+        const leadSuppressed = companyFenced || minor || Boolean(held) || isSuppressed(txTables, profiles);
         const leadExcluded = companyExcluded || excluded(txTables, productId, {
           company: request.company,
           name: candidate.name,
@@ -575,6 +615,7 @@ module impl {
           provenance: mergedProvenance,
           contactId,
           suppressed: leadSuppressed,
+          ...(minor ? { minor } : {}),
           excluded: leadExcluded,
           enrichedAt: now,
         };

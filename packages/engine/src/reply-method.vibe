@@ -113,22 +113,175 @@ module impl {
   export function cleanCopyWords(raw: string): string[] {
     return raw
       .replace(/[_/-]+/gu, " ")
-      .replace(/[^a-zA-Z0-9&\s]+/gu, " ")
+      .replace(/[^\p{L}\p{M}\p{N}&\s'’.]+|(?<![\p{L}\p{M}\p{N}])['’.]|['’.](?![\p{L}\p{N}])/gu, " ")
       .split(/\s+/u)
       .map(word => word.trim())
       .filter(Boolean);
   }
 
+  const ROLE_NOUNS = /(?<![\p{L}/-])(?:(?:teams?|leaders?|buyers?|managers?|owners?|companies|orgs?|organizations?|decision[- ]makers?)(?![\p{L}/-])|(?:directors?|heads?|leads?|chiefs?|[se]?vps?)\s*$)/giu;
+  const wordSet = (list: string) => new RegExp(`^(?:${list})$`, "iu");
+  const LINK_WORD = wordSet("at|of|in|for|from|on|to|by|with|without|across|within|near|under|over|like|who|whose|which|that");
+  const LOOSE_END = wordSet("and|or|&|the|an?|at|of|in|for|from|on|to|by|with|who|whose|which|that");
+  const JOINING = wordSet("and|or|&");
+  const ANY_PERSON = wordSet("people|persons|folks|anyone|anybody|everyone|everybody|someone|those|individuals|humans");
+  const IRREGULAR_PLURAL = wordSet("folks|anyone|anybody|everyone|everybody|someone|those|(?!(?:speci|regi|acu|abdo|ye)men$)\\p{L}*(?:men|people)|children|alumni|staff|personnel|police|co-?ops|taxis|gurus");
+  const MODIFIER = wordSet("small|large|big|medium|mid-?sized?|independent|local|busy|solo|new|modern|remote|early|late|growing|fast|young|tiny|indie|regional|national|global|rural|urban|private|public|commercial|residential|professional|general|technical|first-time|non-?technical|self-employed|small-?town|family-owned|licensed|certified|freelance");
+  const FUNCTION = wordSet([
+    "sales|marketing|engineering|data|(?:dev|rev|fin|ml|sec|biz|ai|data|it|people|field)?-?ops|operations|finance|legal|product|design|support|success|procurement|purchasing|security",
+    "logistics|recruiting|hiring|accounting|accounts|claims|payments|returns|compliance|risk|research|communications|relations|affairs|partnerships|benefits|facilities|services|resources",
+    "analytics|insights|systems|events|sports|esports|arts|news|goods|foods|products|supplies|materials|parts|repairs|semiconductors|pharmaceuticals|ads|videos|photos|games|savings|works|series|[sip]aas|gas|texas|vegas|windows|kubernetes|postgres",
+    "(?!(?:clin|mechan|crit|med|paramed|com|academ|skept)ics)\\p{L}*ics",
+  ].join("|"));
+  const ONE_OF_MANY = wordSet([
+    "(?:co-?)?founder|(?:co-?)?owner|manager|leader|lead|buyer|director|head|[se]?vp|chief|officer|president|operator|engineer|developer|dev|designer|marketer|creator|freelancer|consultant|contractor|person",
+    "executive|exec|administrator|admin|analyst|specialist|recruiter|supervisor|coordinator|planner|architect|producer|editor|publisher|author|writer|blogger|podcaster|streamer|influencer|artist|musician|photographer",
+    "teacher|student|parent|mom|dad|nurse|doctor|dentist|lawyer|attorney|accountant|bookkeeper|therapist|coach|trainer|realtor|agent|broker|landlord|farmer|driver|technician|plumber|electrician|customer|seller|merchant|retailer",
+    "vendor|supplier|distributor|reseller|investor|company|startup|business|agency|shop|store|studio|clinic|practice|firm|restaurant|gym|salon|hotel|bakery|caf[eé]|bar|spa|university|college|hospital|school|church|nonprofit|brand|organization|team|department|crew|c[a-z]{1,2}o",
+  ].join("|"));
+  const EVERYDAY = wordSet([
+    "elevator|coffee|oil|home|food|fitness|field|service|customer|warehouse|property|fleet|retail|healthcare|health|insurance|software|hardware|tech|web|mobile|open|high|supply|event|angel|talent|long|older|travel|pet|auto|truck|hotel|gym|beauty",
+    "hair|nail|yoga|music|art|video|game|law|tax|bank|mortgage|energy|solar|farm|garden|craft|family|college|university|real|dental|medical|financial|industrial|legal|creative|automotive|enterprise|consumer|corporate|digital|social|human|crypto",
+    "(?!sterling)\\p{L}{4,}(?:ing|ment|tion)|dating|gaming|fire|city|job|content|climate|seed|pre-seed|graduate|boutique|biotech|cybersecurity|e-?commerce|decision-maker|homeowner|dog|cat|used|bike|car|kitchen|media|freight|youth|interior|everyday|founder-led|bootstrapped|repeat",
+    "payroll|growth|hospitality|aerospace|wholesale|edtech|fintech|healthtech|agriculture|mining|quality|assurance|facility|lab|single|credit|machine|personal|physical|funeral|utility|dairy|account|trade|clinical|self-published|in-house|remote-first",
+  ].join("|"));
+  const PEOPLES = wordSet([
+    "\\p{L}*(?:americ|canadi|mexic|germ|itali|europe|asi|afric|australi|indi|russi|ukraini|brazili|tex|californi|christi|parisi)ans",
+    "(?:kore|nigeri|keny|ghanai|ethiopi|egypti|morocc|tunisi|algeri|colombi|cub|haiti|venezuel|chile|peruvi|bolivi|ecuadori|argentini|hondur|guatemal|salvador|ric|jamaic|belgi|austri|norwegi|hungari|romani|bulgari|serbi|croati|bosni|albani|lithuani|latvi|estoni|slovaki|sloveni|armeni|georgi|irani|syri|jordani|palestini|indonesi|malaysi|singapore|cambodi|mongoli|persi|rom|venet|bostoni|chicago|republic|anglic|lutheri)ans",
+    "(?:pakistan|israel|iraq|bangladesh|nepal|somal|punjab|bengal|saud|emirat|kiw)is|muslims|hindus|jews|sikhs|buddhists|catholics|protestants|mormons|democrats|hispanics|arabs|latin[oa]s|filipin[oa]s|swedes|danes|finns|poles|turks|czechs|croats|serbs|greeks|spaniards|brits|scots|aussies|londoners|berliners|new-yorkers|yorkers|googlers",
+  ].join("|"));
+  const PROPER = wordSet("texas|vegas|windows|kubernetes|postgres|series|beijing|nanjing|chongqing|kunming|wyoming|flushing");
+  const RUNS = wordSet("runs?|manages?|operates?|leads?");
+  const SET_PHRASES = /\b(?:mom and pop|brick and mortar|stay at home|work from home|direct to consumer|business to business|peer to peer|point of sale|farm to table|made to order|software as a service|internet of things|decision makers?|department of \p{L}+)\b/giu;
+
+  function isPlural(word: string): boolean {
+    if (IRREGULAR_PLURAL.test(word) || PEOPLES.test(word)) return true;
+    const last = word.split(/[-/]/u).at(-1) ?? "";
+    return !FUNCTION.test(word) && !FUNCTION.test(last) && (/[\p{L}\p{N}]{2}s$/u.test(last) || /^\p{Lu}{4,}S$/u.test(last)) && !/(?:ss|us|is)$/iu.test(last);
+  }
+
+  function pluralOf(word: string, phrase: readonly string[]): string {
+    if (/^person$/iu.test(word)) return "people";
+    if (phrase.length > 1 && !/\p{Ll}/u.test(phrase.join(" "))) return `${word}S`;
+    return /[^aeiou]y$/iu.test(word) ? `${word.slice(0, -1)}ies` : /(?:s|x|ch|sh)$/iu.test(word) ? `${word}es` : `${word}s`;
+  }
+
+  function singularOf(word: string): string {
+    if (!isPlural(word) || IRREGULAR_PLURAL.test(word)) return word;
+    return /[^aeiou]ies$/u.test(word) ? `${word.slice(0, -3)}y` : /(?:ss|x|ch|sh)es$/u.test(word) ? word.slice(0, -2) : word.slice(0, -1);
+  }
+
+  function midSentence(words: readonly string[], inHead: boolean): string[] {
+    const titled = (word: string) => /^\p{Lu}(?:\p{Ll}|-\p{Ll})[\p{Ll}'’/-]*$/u.test(word);
+    const plain = (word: string, at: number) => (!PROPER.test(word) && !PEOPLES.test(word) && !(!inHead && /^people$/iu.test(word)) && !(/^new$/iu.test(word) && titled(words[at + 1] ?? "")) &&
+      [IRREGULAR_PLURAL, ANY_PERSON, MODIFIER, FUNCTION, ONE_OF_MANY, EVERYDAY].some(known => known.test(word) || known.test(word.replace(/['’]?s$/u, "")))) || (inHead && at === words.length - 1 && isPlural(word) && !PEOPLES.test(word));
+    const named = (word: string, at: number) => titled(words[at + 1] ?? "") && (!MODIFIER.test(word) || /^(?:big|general|national)$/iu.test(word));
+    const every = words.every((word, at) => !titled(word) || plain(word, at));
+    const sentence = inHead && words.slice(1).some(word => /^\p{Ll}/u.test(word));
+    return words.map((word, at) => titled(word) && (every || (sentence && at === 0 && plain(word, at) && !named(word, at))) ? word.toLowerCase() : word);
+  }
+
+  function segmentClause(segment?: string | null): string[] {
+    const raw = (segment ?? "").replace(/_+/gu, " ").trim();
+    const text = /\s/u.test(raw) || /^(?:\p{L}|co|ex|non|mid|self|pre|multi)-[^-]+$/iu.test(raw) ? raw : raw.replace(/-+/gu, " ");
+    const parts = text.replace(/^[^:\n]{1,24}:\s+/u, "")
+      .replace(/^(?:we|i)\s+(?:(?:help|serve|target|support)|(?:\p{L}+\s+){1,3}?(?:to|for|with))\s+/iu, "")
+      .replace(/\bseries ([a-h])\b/iu, (_, round: string) => `Series ${round.toUpperCase()}`).split(/,(?!\d{3})|[;(|—\n]|\s[-–]\s|(?<=\p{L}{2}|\d)[.!?](?=\s|$)/u).map(part =>
+      part.replace(/[^\p{L}\p{M}\p{N}&\s'’.+#%$€£/–-]+(?!(?<=\d,)\d)|(?<![\p{L}\p{M}\p{N}])['’–-]|['’–-](?![\p{L}\p{N}])/gu, " ")
+        .replace(SET_PHRASES, phrase => (/\p{Lu}/u.test(phrase.slice(1)) ? phrase : phrase.toLowerCase()).replace(/\s+/gu, "-")).split(/\s+/u).filter(Boolean)).filter(part => part.length > 0);
+    const words = parts[0] ?? [];
+    if (parts.length > 1 && words.every(word => MODIFIER.test(word))) words.push(...parts[1]);
+    while (/^(?:the|an?|our|all|any|every|each|some|my)$/iu.test(words[0] ?? "")) words.shift();
+    while (LOOSE_END.test(words.at(-1) ?? "") && !/^\p{Lu}$/u.test(words.at(-1) ?? "")) words.pop();
+    if (/^(?:[se]?vps?|directors?)$/iu.test(words[0] ?? "") && words.length > 1 && !words.some(word => LINK_WORD.test(word)) && !words.slice(1).some(word => ONE_OF_MANY.test(word)) && !isPlural(words.at(-1) ?? "")) words.splice(1, 0, "of");
+    return words;
+  }
+
+  function shortPhrase(words: readonly string[]): string[] {
+    const joined = words.findIndex(word => JOINING.test(word));
+    if (joined > 0 && !MODIFIER.test(words[joined - 1])) return shortPhrase(words.slice(0, joined));
+    const phrase = joined > 0 ? words.slice(-1) : [...words];
+    if (phrase.length <= 2 || /^(?:\p{Lu}|\p{N}+)$/u.test(phrase[1]) || /^series$/iu.test(phrase[0])) return phrase.slice(0, 2);
+    if (isPlural(phrase.at(-1) ?? "")) return phrase.slice(-1);
+    return (MODIFIER.test(phrase[0]) ? phrase.slice(1) : phrase).slice(0, 2);
+  }
+
+  interface SegmentReading {
+    label: string;
+    adjunct: string;
+    audience: string;
+    topic: string | null;
+    subjectGroup: string[];
+    anyone: boolean;
+  }
+
+  function readSegment(segment?: string | null): SegmentReading {
+    const found = segmentClause(segment);
+    const clause = found.length > 0 ? found : ["ops"];
+    const cut = clause.findIndex((word, at) => at > 0 && (LINK_WORD.test(word) || (/^(?:open|\p{Ll}{2,}ing)$/u.test(word) && isPlural(clause[at - 1]))));
+    const head = cut < 0 ? clause : clause.slice(0, cut);
+    const rest = cut < 0 ? [] : clause.slice(cut);
+    const last = head.at(-1) ?? "";
+    const link = rest[0]?.toLowerCase() ?? "";
+    const anyone = head.length === 1 && ANY_PERSON.test(last);
+    const singular = !isPlural(last) && ONE_OF_MANY.test(last);
+    const group = singular ? [...head.slice(0, -1), pluralOf(last, head)] : head;
+    const grouped = singular || isPlural(last);
+    const spokenHead = grouped ? group : [...head, "teams"];
+
+    const untilLink = (words: readonly string[]) => {
+      const end = words.findIndex(word => LINK_WORD.test(word));
+      return end < 0 ? [...words] : words.slice(0, end);
+    };
+    const objectAt = /^(?:who|that)$/u.test(link) && RUNS.test(rest[1] ?? "") ? 2 : (anyone ? /^at$/u : /^(?:at|of|in|for)$/u).test(link) ? 1 : 0;
+    const object = objectAt && !/^\p{N}/u.test(rest[objectAt] ?? "") ? untilLink(rest.slice(objectAt)) : [];
+    const one = /^an?$/iu.test(object[0] ?? "");
+    while (/^(?:the|an?|their|own|my|our|your)$/iu.test(object[0] ?? "")) object.shift();
+    if (one && object.length > 0 && !isPlural(object.at(-1) ?? "")) object.push(pluralOf(object.pop() ?? "", clause));
+    if (anyone && !isPlural(object.at(-1) ?? "")) object.length = 0;
+    if (/^people$/iu.test(object.join(" "))) object.push("ops");
+    const bare = head.join(" ").replace(ROLE_NOUNS, " ").split(/\s+/u).filter(Boolean);
+    while (LOOSE_END.test(bare.at(-1) ?? "") && !/^\p{Lu}$/u.test(bare.at(-1) ?? "")) bare.pop();
+    const named = anyone ? (object.length > 0 ? object : ["people"])
+      : bare.length === 0 && object.length > 0 ? object
+        : bare.length === 0 || MODIFIER.test(bare.at(-1) ?? "") || ANY_PERSON.test(bare.at(-1) ?? "") ? spokenHead : bare;
+    const label = shortPhrase(named);
+    const plural = isPlural(label.at(-1) ?? "");
+    const adjunct = plural && named.length === 3 && !named.some(word => JOINING.test(word)) ? named : label;
+
+    const whole = [...midSentence(group, true), ...(singular && /^(?:who|whose|which|that)$/u.test(link) ? [] : midSentence(rest, false))];
+    const spoken = grouped || (rest.length > 0 && !FUNCTION.test(last) && isPlural(clause.at(-1) ?? ""))
+      ? whole
+      : [...midSentence(head, true), "teams", ...midSentence(rest, false)];
+    const ends = spoken.flatMap((word, at) => at > 0 && at <= 9 && /^(?:who|whose|which|that|at|across|within|near)$/iu.test(word) ? [at] : []);
+    const headEnd = spoken.findIndex((word, at) => at > 0 && LINK_WORD.test(word));
+    const audience = spoken.length <= 9 ? spoken : spoken.slice(0, ends.at(-1) ?? (headEnd > 0 ? headEnd : 9));
+
+    const joined = head.some(word => JOINING.test(word));
+    const designated = /^(?:\p{Lu}|\p{N}+)$/u.test(label.at(-1) ?? "");
+    const several = ONE_OF_MANY.test(label.at(-1) ?? "") ? [...label.slice(0, -1), pluralOf(label.at(-1) ?? "", label)] : label;
+    const subjectGroup = plural || designated || !grouped || bare.length === 0 || (joined && /^(?:teams|leaders|companies|orgs|organizations)$/iu.test(last)) ? several
+      : group.length <= 2 ? group : joined && several === label ? group.slice(-1) : several;
+    return {
+      label: label.join(" "),
+      adjunct: adjunct.map((word, at) => at === adjunct.length - 1 ? singularOf(word) : word).join(" "),
+      audience: audience.join(" "),
+      topic: plural ? null : midSentence(label, true).join(" "),
+      subjectGroup: midSentence(subjectGroup, true),
+      anyone: anyone && object.length === 0,
+    };
+  }
+
   export function deriveSegmentPhrase(segment?: string | null): string {
-    const raw = (segment ?? "").trim();
-    if (!raw) return "ops";
-    const firstClause = raw.split(/[,;(|—]/u)[0] ?? raw;
-    const stripped = firstClause
-      .replace(/\b(?:teams?|leaders?|buyers?|managers?|owners?|companies|orgs?|organizations?|decision[- ]makers?)\b/giu, " ")
-      .trim();
-    const words = cleanCopyWords(stripped || firstClause);
-    if (words.length === 0) return "ops";
-    return words.slice(0, 2).join(" ");
+    return readSegment(segment).adjunct;
+  }
+
+  function subjectAbout(reading: SegmentReading, ...topic: string[]): string {
+    if (reading.topic !== null) return clampSubjectWords([...reading.label.split(" ").filter(word => word.toLowerCase() !== topic[0]), ...topic]);
+    const noun = topic.join(" ");
+    if (reading.anyone) return `Your ${noun}`;
+    const group = topic.length + 1 + reading.subjectGroup.length <= 4 ? reading.subjectGroup : reading.subjectGroup.slice(-1);
+    return `${noun.charAt(0).toUpperCase()}${noun.slice(1)} for ${group.join(" ")}`;
   }
 
   function sanitizeClaimsText(raw: string, claimsGuardrails?: readonly string[]): string {
@@ -145,23 +298,17 @@ module impl {
     return out;
   }
 
-  function clampWords(raw: string, maxWords: number): string {
-    const tokens = raw.replace(/\s+/gu, " ").trim().split(" ").filter(Boolean);
-    if (tokens.length <= maxWords) return tokens.join(" ");
-    return tokens.slice(0, maxWords).join(" ").replace(/[,:;—–-]+$/u, "");
+  const SENTENCE_END = /(?<!\b(?:e\.g|i\.e|vs|approx|Dr|Mr|Mrs|Ms|St)\.)(?<=[.!?])\s+(?=\P{Ll})|\n\s*\n/u;
+  const words = (raw: string) => raw.split(/\s+/u).filter(Boolean).length;
+
+  function completeClause(raw: string, maxWords: number): string | null {
+    const clause = (raw.trim().split(SENTENCE_END)[0] ?? "").replace(/[.!?]+$/u, "").replace(/\s+/gu, " ").trim();
+    return clause && words(clause) <= maxWords ? clause : null;
   }
 
-  function deriveValueProp(projectName: string, rawValueProp?: string | null): string {
+  function deriveValueProp(projectName: string, rawValueProp?: string | null, maxWords = 40): string | null {
     const trimmed = (rawValueProp ?? "").trim();
-    if (!trimmed) {
-      return `${projectName} replaces manual workflows with a fast local-first setup`;
-    }
-    const firstSentence = trimmed.split(/(?<=[.!?])\s+/u)[0] ?? trimmed;
-    const compact = firstSentence.replace(/[.!?]+$/u, "").replace(/\s+/gu, " ").trim();
-    if (compact.length <= 135) return compact;
-    const sliced = compact.slice(0, 132);
-    const space = sliced.lastIndexOf(" ");
-    return (space > 60 ? sliced.slice(0, space) : sliced).replace(/[,:;\-\s]+$/u, "");
+    return trimmed ? completeClause(trimmed, maxWords) : `${projectName} replaces manual workflows with a fast local-first setup`;
   }
 
   function clampSubjectWords(words: readonly string[], maxWords = 4): string {
@@ -176,28 +323,30 @@ module impl {
     subjectWordCount: number;
   } {
     const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
-    const segmentLabel = deriveSegmentPhrase(params.segment);
-    const segWords = cleanCopyWords(segmentLabel).slice(0, 2);
-    const projWords = cleanCopyWords(params.projectName).slice(0, 2);
+    const reading = readSegment(params.segment);
+    const projWords = cleanCopyWords(params.projectName).filter((word, at, all) => at > 0 || all.length === 1 || !/^(?:the|an?)$/iu.test(word)).slice(0, 2);
+    if (projWords.length > 1 && JOINING.test(projWords[1])) projWords.pop();
     const variant = params.copyVariant.trim().toUpperCase();
 
     let subject: string;
     if (variant === "B") {
-      subject = clampSubjectWords([...segWords, "workflow"]);
+      subject = subjectAbout(reading, "workflow");
     } else if (variant === "C") {
-      subject = clampSubjectWords([...segWords, "pilot"]);
-    } else if (projWords.length + segWords.length + 1 <= 4) {
-      subject = clampSubjectWords([...projWords, "for", ...segWords]);
+      subject = subjectAbout(reading, "pilot");
+    } else if (reading.anyone) {
+      subject = clampSubjectWords(["Introducing", ...projWords]);
+    } else if (projWords.length + reading.subjectGroup.length + 1 <= 4) {
+      subject = clampSubjectWords([...projWords, "for", ...reading.subjectGroup]);
     } else {
-      subject = clampSubjectWords([projWords[0] ?? params.projectName, "for", ...segWords.slice(0, 2)]);
+      subject = clampSubjectWords([projWords[0] ?? params.projectName, "for", ...reading.subjectGroup]);
     }
 
     const valueProp = deriveValueProp(params.projectName, params.valueProp);
     const valueLine = variant === "B"
-      ? `${params.projectName} (${params.projectUrl}) is built for ${segmentLabel} teams: ${valueProp}.`
+      ? `${params.projectName} (${params.projectUrl}) is built for ${reading.audience}${valueProp ? `: ${valueProp}` : ""}.`
       : variant === "C"
-        ? `Built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`
-        : `We built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`;
+        ? `Built ${params.projectName} (${params.projectUrl}) for ${reading.audience}${valueProp ? ` — ${valueProp}` : ""}.`
+        : `We built ${params.projectName} (${params.projectUrl}) for ${reading.audience}${valueProp ? ` — ${valueProp}` : ""}.`;
 
     const ctaLine = variant === "B"
       ? `Interested in seeing how it fits ${params.companyName}?`
@@ -215,7 +364,7 @@ module impl {
     ].join("\n");
 
     const subjectWordCount = subject.trim().split(/\s+/u).filter(Boolean).length;
-    return { subject, exactCopy, segmentLabel, subjectWordCount };
+    return { subject, exactCopy, segmentLabel: reading.label, subjectWordCount };
   }
 
   const BANNED_AI_FLATTERY_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
@@ -263,51 +412,126 @@ module impl {
 
   const SUBJECT_PITCH_RE = /!|\bfree\s+trial\b|\blimited\s+time\b|\bguaranteed\b|\bsynergy\b|\b\d+%\s*off\b|\s+x\s+/iu;
 
+  const QUOTED = String.raw`(?<![\p{L}\p{N}])["'](.{2,80}?)["'](?![\p{L}\p{N}])`;
+  const CLAIM_VERB = "(?:say|claim|use|promis|mention|stat|writ|imply|offer|advertis)(?:e|ing)?";
+  const BANNED_QUOTES = new RegExp(
+    String.raw`\b(?:never|do\s+not|don't|must\s+not|cannot|can't|avoid|not(?=\s+["']))\b(?:[^"';.,—]|(?<=\p{L})'(?=\p{L})){0,80}?${QUOTED}(?:\s*[,/&]?\s*(?:(?:or|nor)\s+(?:${CLAIM_VERB}\s+)?(?:an?\s+|the\s+)?|and\s+(?:(?!say|use|writ)${CLAIM_VERB}\s+)?)?${QUOTED})*`, "giu");
+  const APPROVED = /^\s*(?:instead(?!\s+of)|(?:is|are)\s+(?:correct|right|fine|ok|okay|allowed|approved|preferred|better)\b)/iu;
+  const BAN_CUE = new RegExp(
+    String.raw`^(?:(?:please\s+)?(?:avoid\s+(?:${CLAIM_VERB}\s+)?|(?:never|do\s+not|don't|must\s+not|cannot|can't)\s+(?:ever\s+)?${CLAIM_VERB}\s+))+(?:to\s+be\s+)?(?:(?:an?|the|any|our)\s+)?`, "iu");
+
+  function straightQuotes(raw: string): string {
+    return raw.replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"');
+  }
+
   function extractGuardrailBannedPhrases(claimsGuardrails?: readonly string[]): string[] {
     const banned = new Set<string>();
     for (const rawRule of claimsGuardrails ?? []) {
-      const rule = rawRule.trim();
+      const rule = straightQuotes(rawRule).trim();
       if (!rule) continue;
       if (/\boffline\s+agent\b/iu.test(rule)) {
         banned.add("offline agent");
       }
-      const quotedNever = /\bnever\s+(?:say\s+|use\s+|claim\s+)?['"]([^'"]{3,80})['"]/giu;
-      for (const m of rule.matchAll(quotedNever)) {
-        if (m[1]?.trim()) banned.add(m[1].trim().toLowerCase());
-      }
-      const avoidMatch = /\bavoid\s+([^.;]{3,60})/iu.exec(rule);
-      if (avoidMatch?.[1]) {
-        const phrase = avoidMatch[1].trim().replace(/^['"]|['"]$/gu, "").toLowerCase();
-        if (phrase.length >= 3 && !/^(?:generic|vague|hype)/u.test(phrase)) {
-          banned.add(phrase);
-        }
-      }
-      if (rule.length <= 40 && !rule.includes(":") && !/\b(?:always|honor|zero|adults|keep|prefer)\b/iu.test(rule)) {
-        banned.add(rule.toLowerCase());
+      const quoted = [...rule.matchAll(BANNED_QUOTES)].flatMap(run => [...run[0].matchAll(new RegExp(QUOTED, "giu"))]
+        .filter((m, at) => at === 0 || !APPROVED.test(rule.slice(run.index + m.index + m[0].length))).map(m => m[1].trim()));
+      for (const phrase of quoted) if (phrase) banned.add(phrase);
+      if (quoted.length > 0) continue;
+      const cued = /\bavoid\s.+/iu.exec(rule)?.[0] ?? rule;
+      if (BAN_CUE.test(cued)) {
+        const phrase = (cued.replace(BAN_CUE, "").split(/[.;!](?:\s|$)|\s—\s/u)[0] ?? "").trim();
+        if (phrase.length >= 2 && !/^(?:generic|vague|hype)/iu.test(phrase)) banned.add(phrase);
+      } else if (rule.length <= 40 && !rule.includes(":") && !/\b(?:always|honor|zero|adults|keep|prefer)\b/iu.test(rule)) {
+        banned.add(rule.replace(/^["']|["']$/gu, ""));
       }
     }
     return [...banned];
   }
 
-  function stripOptOutFooter(body: string): { prose: string; hasStopFooter: boolean } {
-    const hasStopFooter = /\breply\s+stop\b|\bunsubscribe\b|\bopt[- ]?out\b/iu.test(body);
-    const lines = body.split(/\r?\n/u);
-    const kept: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (/^(?:reply\s+stop\b|unsubscribe\b|to\s+opt[- ]?out\b)/iu.test(line)) {
-        break;
-      }
-      if (/^\d{1,6}\s+[a-z0-9.\s]+,\s*[a-z\s]+,\s*[a-z]{2}\b/iu.test(line) && i >= lines.length - 3) {
-        continue;
-      }
-      kept.push(lines[i]);
+  function statesPhrase(text: string, phrase: string): boolean {
+    const fold = (raw: string) => {
+      const flat = raw.replace(/[\s-]+/gu, " ").trim();
+      return /^(?:US|IT)$/u.test(phrase) ? flat : flat.toLowerCase();
+    };
+    const [stated, banned] = [fold(text), fold(phrase)];
+    if (/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u.test(banned)) return stated.includes(banned);
+    const ending = banned.length < 5 ? /^(?:'?s)?(?![\p{L}\p{N}])/u : /^(?:'?s|e?d|ing)?(?![\p{L}\p{N}])/u;
+    for (let at = banned ? stated.indexOf(banned) : -1; at >= 0; at = stated.indexOf(banned, at + 1)) {
+      const end = at + banned.length;
+      if (!/[\p{L}\p{N}]$/u.test(stated.slice(Math.max(0, at - 2), at)) && ending.test(stated.slice(end, end + 5))) return true;
     }
-    return { prose: kept.join("\n").trim(), hasStopFooter };
+    return false;
   }
 
-  function gradeFromLintScore(score: number, hasCritical: boolean): "A" | "B" | "C" | "D" | "F" {
-    if (hasCritical) return score >= 60 ? "D" : "F";
+  const OPT_OUT = "(?:unsubscribe|opt[- ]?out)";
+  const LINK = String.raw`(?:https?:|www\.|[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}(?:/|\b))`;
+  const OPT_OUT_VERB = String.raw`${OPT_OUT}\b(?=\s*(?:$|[^\p{L}\s]|${LINK}|(?:here|below|now|instantly|any ?time|at|by|via|in\s+(?:one|a|1)|using|through|please|just|simply|reply|click|link|or|and|with|if|me)\b|(?:from|of)\s+(?:\p{L}+\s+){0,4}(?:e-?mails?|messages?|notes?|lists?|mailings?|outreach|newsletters?|updates?|communications?|correspondence|contact)\b|to\s+(?:stop|be|end|no\s+longer)\b))`;
+  const POLITE = String.raw`(?:(?:please|just|simply|kindly|feel\s+free\s+to|you\s+(?:can|may)|click(?:\s+here)?\s+to)\s+)`;
+  const OPT_OUT_END = String.raw`(?=\s*(?:(?:here|below|now|any ?time)\b[^\p{L}]*$|(?:at|via|with|using|by|here|below)\b|[^\p{L}\s]*${LINK}|[:<[({]|[^\p{L},;]*$))`;
+  const OPT_OUT_LINE = new RegExp(String.raw`(?:^|[|•·])[^\p{L}]*(?:(?:to|just|please|or|click)\s+)?${OPT_OUT_VERB}`, "iu");
+  const OPT_OUT_CLAUSE = new RegExp([
+    String.raw`[,;:–—/-]\s*(?:so\s+)?${POLITE}*${OPT_OUT}\b(?=\s*(?:(?:here|below|any ?time)\b|[^\p{L}\s]*${LINK}))`,
+    String.raw`[,;:–—\s]${POLITE}${OPT_OUT}\b${OPT_OUT_END}`,
+    String.raw`^(?:if|to|not|no|don['’]?t|do\s+not|want|prefer|should|would|wish|in\s+case)\b[^\n]*(?:,\s*${OPT_OUT}\b${OPT_OUT_END}|\s${OPT_OUT}\s+here[^\p{L}]*$|(?:,|\sor|\sjust)\s+(?:hit|click|press|tap)\s+(?:on\s+)?${OPT_OUT}\b${OPT_OUT_END})`,
+  ].join("|"), "iu");
+  const OPT_OUT_LABEL = /(?:^|\s)(?:Unsubscribe|UNSUBSCRIBE|Opt[- ][Oo]ut)(?:[^\p{L}]*$|\s*[|•·])/u;
+  const REPLY_STOP = /(?<!\p{L}s\s|\b(?:who|people)\s)\b(?:reply(?:ing)?|respond(?:ing)?)\s+(?:back\s+)?(?:with\s+)?(?:the\s+word\s+)?["'“‘]?(?:stop|unsubscribe|opt[- ]?out)\b/iu;
+  const STOP_WORD = /(?:^[^\p{L}]*|(?<!\p{L}s\s|\b(?:who|people)\s)\b(?:[Ss]ay|[Tt]ext|[Ss]end|[Tt]ype|[Ww]rite|[Aa]nswer|[Ee]-?mail)(?:\s+(?:me|us|back|with|the\s+word))*\s+["'“‘]?)STOP\b(?=["'”’]?\s*(?:$|[^\p{L}\s]|(?:to|and|if|any ?time|at|or)\b))/u;
+  const OPT_OUT_OFFER = new RegExp(String.raw`\b(?:you|click|tap|reply|replying|text|write|e-?mail|link|let\s+(?:me|us)\s+know|preferences)\b[^\n]{0,80}\b(?:to|can|may|or|just)\s+${OPT_OUT_VERB}`, "iu");
+  const optsOut = (sentence: string) => [OPT_OUT_LINE, OPT_OUT_CLAUSE, OPT_OUT_LABEL, REPLY_STOP, STOP_WORD, OPT_OUT_OFFER].some(pattern => pattern.test(sentence.replace(/<\/?[a-z]+(?:\s[^<>]*)?>|_+/giu, " ")));
+
+  const US_ADDRESS = /^\p{N}[^.;:]*\s[a-z]{2}\s+\d{5}(?:-\d{4})?$/iu;
+  const STREET = new RegExp([
+    String.raw`\p{N}\p{L}?,?\s+(?:[\p{Lu}\p{N}][\p{L}\p{M}\p{N}.'’-]*\s+){0,4}(?:St|Street|ST|STREET|Ave|Avenue|AVE|Rd|Road|RD|Blvd|Boulevard|BLVD|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Hwy|Highway|Sq|Square|Terrace|Circle|Crescent|Close|Quay|Row|Walk|Mews|Plaza|Broadway|Loop|Alley)\b`,
+    String.raw`^\p{N}\S*,?\s+(?:[Rr]ue|[Aa]venue|[Bb]oulevard|[Pp]lace|[Aa]llée|[Cc]hemin|[Qq]uai|[Vv]ia)\s`,
+    String.raw`^(?:Rue|Via|Viale|Piazza|Calle|Carrer|Avenida|Av\.?|Rua|Paseo|Plaza|Ulica|ul\.)\s.*\p{N}`,
+    String.raw`\p{L}(?:stra(?:ß|ss)e|str\.|straat|gatan|gade|gasse|platz|allee|laan|plein|weg)\s+\p{N}`,
+    String.raw`\bP\.?\s?O\.?\s+(?:Box|BOX)\s+\p{N}`,
+    String.raw`(?:^|[\s,])(?:[A-Z]{2}\s+\d{5}(?:-\d{4})?|[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}|[A-Z]\d[A-Z]\s?\d[A-Z]\d)(?:$|,)`,
+    String.raw`(?:^|,\s*)(?:[A-Z]{1,2}-)?\d{5}\s+\p{Lu}[\p{L}\p{M}'’.-]+(?:\s+\p{Lu}[\p{L}\p{M}'’.-]+){0,2}(?:$|,)`,
+    String.raw`^\p{N}.*,.*\s[\d-]{5,8}$`,
+    String.raw`^\p{Lu}[^,]*\s\p{N}+\p{L}?,\s*\d{4}\s+(?:[A-Z]{2}\s+)?\p{Lu}`,
+  ].join("|"), "u");
+
+  function looksLikeAddress(line: string): boolean {
+    if (/[?!%$€£@]|:\/\/|\bwww\.|\p{L}\.(?:com|io|ai|co|dev|app|me)\b/iu.test(line)) return false;
+    if (US_ADDRESS.test(line)) return true;
+    const parts = line.split(/\s+/u);
+    return parts.length <= 25 && parts.filter(part => /^\p{Ll}{4,}/u.test(part)).length <= 1 && STREET.test(line);
+  }
+
+  function besideAddress(line: string): boolean {
+    const parts = line.replace(/,$/u, "").split(/\s+/u);
+    return looksLikeAddress(line) || (parts.length <= 4 && parts.every(part => /^[\p{Lu}\p{N}]/u.test(part)) && !/[?!%$€£@.:]/u.test(line));
+  }
+
+  function readFooter(body: string, postalAddress = ""): { prose: string; authored: string; hasStopFooter: boolean } {
+    const lines = body.split(/\r?\n/u).map(line => line.trim());
+    const known = new Set(postalAddress.split(/\r?\n/u).map(line => line.trim()).filter(Boolean));
+    const isStop = (line: string) => line.split(/(?<=[.!?])\s+/u).some(optsOut);
+    const stop = lines.findLastIndex(isStop);
+    const address = new Set(lines.flatMap((line, at) => known.has(line) ? [at] : []));
+    for (const step of [-1, 1]) {
+      const run: number[] = [];
+      for (let at = (stop < 0 ? lines.length : stop) + step; at >= 0 && at < lines.length; at += step) {
+        if (!lines[at] || known.has(lines[at])) continue;
+        if (run.length === 5 || isStop(lines[at]) || !besideAddress(lines[at])) break;
+        run.push(at);
+      }
+      while (run.length > 0 && !/\p{N}/u.test(lines[run.at(-1) ?? 0])) run.pop();
+      if (run.some(at => looksLikeAddress(lines[at]))) for (const at of run) address.add(at);
+    }
+    const proseWithout = (skipped: (line: string, at: number) => boolean) => lines.filter((line, at) => !skipped(line, at))
+      .map(line => line.split(/(?<=[.!?])\s+/u).filter(part => words(part) > 25 || !optsOut(part)).join(" ")).join("\n").trim();
+    const certain = (line: string, at: number) => address.has(at) && (known.has(line) || US_ADDRESS.test(line));
+    return {
+      prose: proseWithout((_, at) => address.has(at)) || proseWithout(certain),
+      authored: lines.filter((line, at) => !address.has(at) || !(known.has(line) || looksLikeAddress(line))).join("\n"),
+      hasStopFooter: stop >= 0 || REPLY_STOP.test(body.replace(/\s+/gu, " ")),
+    };
+  }
+
+  function gradeFromLintScore(score: number, blocked: boolean): "A" | "B" | "C" | "D" | "F" {
+    if (blocked) return score >= 60 ? "D" : "F";
     if (score >= 90) return "A";
     if (score >= 80) return "B";
     if (score >= 70) return "C";
@@ -320,6 +544,7 @@ module impl {
     body: string;
     claimsGuardrails?: readonly string[];
     touchKind?: KissTouchKind;
+    postalAddress?: string;
   }): CopyLintResult {
     const issues: CopyLintIssue[] = [];
     const touchKind = input.touchKind ?? "initial";
@@ -333,7 +558,7 @@ module impl {
     if (subjectWordCount === 0 || subjectWordCount > 4) {
       issues.push({
         code: "subject_word_count",
-        severity: "high",
+        severity: touchKind === "initial" || subjectWordCount === 0 ? "high" : "medium",
         penalty: 15,
         message: `Subject must be 1-4 words for mobile preview (got ${subjectWordCount}: "${effectiveSubject}").`,
       });
@@ -347,8 +572,8 @@ module impl {
       });
     }
 
-    const { prose, hasStopFooter } = stripOptOutFooter(input.body);
-    const wordCount = prose ? prose.split(/\s+/u).filter(Boolean).length : 0;
+    const { prose, authored, hasStopFooter } = readFooter(input.body, input.postalAddress);
+    const wordCount = words(prose);
 
     if (wordCount === 0) {
       issues.push({
@@ -375,7 +600,7 @@ module impl {
     }
 
     for (const { pattern, label } of BANNED_AI_FLATTERY_PATTERNS) {
-      if (pattern.test(prose)) {
+      if (pattern.test(input.body)) {
         issues.push({
           code: "banned_flattery_opener",
           severity: "high",
@@ -386,10 +611,10 @@ module impl {
     }
 
     for (const { pattern, label } of BUZZWORD_PATTERNS) {
-      if (pattern.test(prose) || pattern.test(effectiveSubject)) {
+      if (pattern.test(authored) || pattern.test(effectiveSubject)) {
         issues.push({
           code: "corporate_buzzword",
-          severity: "medium",
+          severity: "high",
           penalty: 12,
           message: `Replace corporate buzzword "${label}" with plain buyer language.`,
         });
@@ -398,7 +623,7 @@ module impl {
 
     if (touchKind === "initial") {
       for (const { pattern, label } of TOUCH1_CALENDAR_PATTERNS) {
-        if (pattern.test(prose)) {
+        if (pattern.test(input.body)) {
           issues.push({
             code: "touch1_calendar_link",
             severity: "high",
@@ -418,24 +643,24 @@ module impl {
       });
     }
 
-    const fullLower = `${rawSubject}\n${input.body}`.toLowerCase();
+    const stated = straightQuotes(`${rawSubject}\n${input.body}`);
     const bannedPhrases = extractGuardrailBannedPhrases(input.claimsGuardrails);
     for (const phrase of bannedPhrases) {
-      if (fullLower.includes(phrase)) {
+      if (statesPhrase(stated, phrase)) {
         issues.push({
           code: "claims_guardrail_violation",
           severity: "critical",
           penalty: 35,
-          message: `Claims guardrail violation: forbidden phrase "${phrase}" detected.`,
+          message: `Claims guardrail violation: forbidden phrase "${phrase.toLowerCase()}" detected.`,
         });
       }
     }
 
     const totalPenalty = issues.reduce((sum, item) => sum + item.penalty, 0);
     const score = Math.max(0, Math.min(100, 100 - totalPenalty));
-    const hasCritical = issues.some(item => item.severity === "critical");
-    const grade = gradeFromLintScore(score, hasCritical);
-    const passed = score >= 75 && !hasCritical;
+    const blocked = issues.some(item => item.severity === "critical" || item.severity === "high");
+    const grade = gradeFromLintScore(score, blocked);
+    const passed = score >= 75 && !blocked;
 
     const summary = passed
       ? `Pass (${grade}, ${score}/100): ${wordCount}w body, ${subjectWordCount}w subject, STOP footer verified.`
@@ -457,25 +682,24 @@ module impl {
     };
   }
 
-  function cleanTriggerClause(raw: string): string {
-    const cleaned = raw
-      .replace(/^(?:noticed|saw|heard|observed)\s+(?:that\s+)?/iu, "")
-      .replace(/[.!?]+$/u, "")
-      .replace(/\s+/gu, " ")
-      .trim();
-    return clampWords(cleaned, 12);
+  const FIRST_PERSON = /(?<![\p{L}'’])(?:[Ii]|[Mm]e|[Mm]y|[Mm]ine|[Ww]e|us|[Oo]urs?)(?!\p{L})/u;
+
+  const SOMEONE_ELSE = /[!?"“”\n]|^(?:he|she|they|it|this|that|any(?:one|body)|every(?:one|body)|some(?:one|body)|no(?:body| one)|does|do|did|is|are|can|why|how|what|tired|sick|fed|please|help|just|so|ugh|yes|no|and|but|\p{L}+ing)(?!\p{L})|\p{L}n['’]t\b|\b(?:lol|lmao|wtf|omg|tbh|imo|idk|btw|said|says|told|awful|hate)\b/iu;
+
+  function cleanTriggerClause(raw: string): string | null {
+    const clause = completeClause(raw.trim().replace(/^(?:noticed|saw|heard|observed)\s+(?:that\s+)?/iu, ""), 24);
+    return clause && clause.replace(/^\p{Ll}(?=[\p{Ll}'’-]*(?:\s|$))/u, letter => letter.toUpperCase());
   }
 
-  function subjectFromTrigger(triggerKind: string | null | undefined, segmentLabel: string, variant: string): string {
-    const segWords = cleanCopyWords(segmentLabel).slice(0, 2);
+  function subjectFromTrigger(triggerKind: string | null | undefined, reading: SegmentReading, variant: string): string {
     const kind = (triggerKind ?? "").trim().toLowerCase();
-    if (kind === "hiring_spike") return clampSubjectWords([...segWords, "hiring", "ramp"]);
-    if (kind === "funding_event") return clampSubjectWords([...segWords, "rollout"]);
-    if (kind === "job_change") return clampSubjectWords([...segWords, "roadmap"]);
-    if (kind === "competitor_engagement") return clampSubjectWords([...segWords, "alternative"]);
-    if (kind === "pixel_repeat") return clampSubjectWords([...segWords, "walkthrough"]);
-    if (variant === "B") return clampSubjectWords([...segWords, "workflow"]);
-    return clampSubjectWords([...segWords, "setup"]);
+    if (kind === "hiring_spike") return subjectAbout(reading, "hiring", "ramp");
+    if (kind === "funding_event") return subjectAbout(reading, "rollout");
+    if (kind === "job_change") return subjectAbout(reading, "roadmap");
+    if (kind === "competitor_engagement") return subjectAbout(reading, "alternative");
+    if (kind === "pixel_repeat") return subjectAbout(reading, "walkthrough");
+    if (variant === "B") return subjectAbout(reading, "workflow");
+    return subjectAbout(reading, "setup");
   }
 
   export function buildReplyMethodEmailCopy(params: ReplyMethodEmailInput): {
@@ -487,10 +711,10 @@ module impl {
     subjectWordCount: number;
     lint: CopyLintResult;
   } {
-    const triggerRaw = (params.triggerSummary ?? "").trim();
-    const segmentLabel = deriveSegmentPhrase(params.segment);
+    const triggerClause = cleanTriggerClause(sanitizeClaimsText(params.triggerSummary ?? "", params.claimsGuardrails));
+    const reading = readSegment(params.segment);
 
-    if (!triggerRaw) {
+    if (!triggerClause) {
       const fallback = buildSegmentFirstColdEmailCopy({
         ...params,
         valueProp: params.valueProp ? sanitizeClaimsText(params.valueProp, params.claimsGuardrails) : params.valueProp,
@@ -500,6 +724,7 @@ module impl {
         body: fallback.exactCopy,
         claimsGuardrails: params.claimsGuardrails,
         touchKind: "initial",
+        postalAddress: params.postalAddress,
       });
       return {
         subject: fallback.subject,
@@ -514,25 +739,29 @@ module impl {
 
     const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
     const variant = params.copyVariant.trim().toUpperCase();
-    const subject = subjectFromTrigger(params.triggerKind, segmentLabel, variant);
-    const triggerClause = sanitizeClaimsText(cleanTriggerClause(triggerRaw), params.claimsGuardrails);
+    const subject = subjectFromTrigger(params.triggerKind, reading, variant);
 
+    const topic = reading.topic ? `${reading.topic} ` : "";
     const defaultProblem = params.lineLevel === "btl"
-      ? `keeping ${segmentLabel} workflows reliable without manual overhead gets hard fast`
-      : `scaling ${segmentLabel} operations without adding manual overhead usually stalls execution`;
-    const problemClause = clampWords(
-      sanitizeClaimsText((params.painProblem ?? "").trim() || defaultProblem, params.claimsGuardrails).replace(/[.!?]+$/u, ""),
-      16,
-    );
+      ? `keeping ${topic}workflows reliable without manual overhead gets hard fast`
+      : `scaling ${topic.replace(/(?:^|\s)(?:operations|ops) $/iu, " ").trimStart()}operations without adding manual overhead usually stalls execution`;
+    const pain = sanitizeClaimsText((params.painProblem ?? "").trim(), params.claimsGuardrails);
+    const painClause = SOMEONE_ELSE.test(pain) ? null : completeClause(pain, 24);
+    const problemClause = painClause && !FIRST_PERSON.test(painClause) ? painClause : defaultProblem;
 
-    const rawProof = (params.peerProof ?? "").trim() || deriveValueProp(params.projectName, params.valueProp);
-    const proofClause = clampWords(
-      sanitizeClaimsText(rawProof, params.claimsGuardrails).replace(/[.!?]+$/u, ""),
-      18,
+    const proofClause = deriveValueProp(
+      params.projectName,
+      sanitizeClaimsText((params.peerProof ?? "").trim() || (params.valueProp ?? ""), params.claimsGuardrails),
+      24,
     );
+    const product = `${params.projectName} (${params.projectUrl})`;
 
-    const triggerLine = `With ${triggerClause}, ${problemClause}.`;
-    const proofLine = `${params.projectName} (${params.projectUrl}) helps ${segmentLabel} teams with ${proofClause}.`;
+    const triggerLine = `${triggerClause} — ${problemClause}.`;
+    const proofLine = !proofClause
+      ? `${product} is built for ${reading.audience}.`
+      : proofClause.toLowerCase().startsWith(`${params.projectName.toLowerCase()} `)
+        ? `${product}${proofClause.slice(params.projectName.length)}.`
+        : `${product}: ${proofClause}.`;
     const ctaLine = variant === "B"
       ? `Open to a 2-minute test-drive for ${params.companyName}?`
       : `Worth a quick look to see if this fits ${params.companyName}?`;
@@ -552,6 +781,7 @@ module impl {
       body: exactCopy,
       claimsGuardrails: params.claimsGuardrails,
       touchKind: "initial",
+      postalAddress: params.postalAddress,
     });
 
     return {
@@ -559,7 +789,7 @@ module impl {
       exactCopy,
       copyStyle: "reply_method_4step",
       usedFallback: false,
-      segmentLabel,
+      segmentLabel: reading.label,
       subjectWordCount: subject.trim().split(/\s+/u).filter(Boolean).length,
       lint,
     };
@@ -572,23 +802,20 @@ module impl {
     lint: CopyLintResult;
   } {
     const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
-    const cleanSubject = params.threadSubject.trim().replace(/^(?:re:\s*)+/iu, "").trim() || `${deriveSegmentPhrase(params.segment)} workflow`;
+    const reading = readSegment(params.segment);
+    const cleanSubject = params.threadSubject.trim().replace(/^(?:re:\s*)+/iu, "").trim() || subjectAbout(reading, "workflow");
     const subject = `Re: ${cleanSubject}`;
-    const topic = deriveSegmentPhrase(params.segment);
-    const proof = clampWords(
-      sanitizeClaimsText(
-        (params.peerProof ?? "").trim() || `${params.projectName} trims manual ${topic} bottlenecks with a quick local pilot`,
-        params.claimsGuardrails,
-      ).replace(/[.!?]+$/u, ""),
-      18,
-    );
+    const peerProof = sanitizeClaimsText((params.peerProof ?? "").trim(), params.claimsGuardrails);
+    const proof = !peerProof
+      ? `${params.projectName} trims manual work for ${reading.audience} with a quick local pilot`
+      : completeClause(peerProof, 24) ?? `${params.projectName} is built for ${reading.audience}`;
     const urlPart = params.projectUrl ? ` (${params.projectUrl})` : "";
 
     let lines: string[];
     if (params.touchKind === "nudge_bump") {
       lines = [
         `Hi ${firstName},`,
-        `Any thoughts on testing ${params.projectName} for ${params.companyName}, or is ${topic} off the list right now?`,
+        `Any thoughts on testing ${params.projectName} for ${params.companyName}, or is this off the list right now?`,
       ];
     } else if (params.touchKind === "proof_value_bump") {
       lines = [
@@ -599,7 +826,7 @@ module impl {
     } else {
       lines = [
         `Hi ${firstName},`,
-        `Closing the loop on ${params.projectName} for ${params.companyName} so I do not crowd your inbox — reply anytime if ${topic} priorities shift.`,
+        `Closing the loop on ${params.projectName} for ${params.companyName} so I do not crowd your inbox — reply anytime if ${reading.topic ? `${reading.topic} ` : ""}priorities shift.`,
       ];
     }
 
@@ -615,6 +842,7 @@ module impl {
       body: exactCopy,
       claimsGuardrails: params.claimsGuardrails,
       touchKind: params.touchKind,
+      postalAddress: params.postalAddress,
     });
 
     return {
@@ -625,7 +853,55 @@ module impl {
     };
   }
 
-  const REFERRAL_RE = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|email|ping|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is|person\s+(?:to\s+talk\s+to|who\s+(?:handles|owns|manages|runs))\s+is)\b|\b[A-Z][a-z]+\s+(?:handles|owns|manages|leads|runs)\s+(?:this|that|our|field|ops|procurement|it|security)\b/u;
+  const WEEKDAY_OR_MONTH = /\b(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|July|September|October|November|December)s?\b|(?<=\b(?:try|in|until|by|this|next|early|late|mid)\s)(?:April|May|June|August|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\b|\b(?:April|May|June|August)(?=\s+\d)/gu;
+  const OWN_CONTACT = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|email|ping|connect\s+with)\s+(?:me|us|you)\b|\b(?:[Ll]et['’]?s|[Ll]et\s+us|[Ww]e|I)(?:['’]ll|\s+(?:can|could|will|should))?\s+(?:try|ask|talk\s+to|speak\s+with)\b/gu;
+  const REFUSED_CONTACT = /\b(?:don['’]?t|do\s+not|never|stop|without)\s+(?:(?:ever|please|bother|try|trying|to)\s+){0,2}(?:talk(?:ing)?\s+to|reach(?:ing)?\s+out\s+to|contact(?:ing)?|speak(?:ing)?\s+with|email(?:ing)?|ping(?:ing)?|ask(?:ing)?|try|connect(?:ing)?\s+with|loop(?:ing)?\s+in|cc|forward(?:ing)?)\b/giu;
+  const WRONG_PERSON = /\b(?:wrong|not\s+the\s+right)\s+(?:person|contact)\b/iu;
+
+  function ownReplyText(raw: string): string {
+    return raw
+      .replace(/\bon (?:(?!\bon |\n\s*\n)[^]){1,320}?\bwrote:[^\S\n]*\n(?=\s*>)/giu, "\n")
+      .replace(/^[^\S\n]*>[^\n]*/gmu, "")
+      .replace(/\bon (?:(?!\bon |\n\s*\n)[^]){1,320}?\bwrote:[^]*/iu, "")
+      .replace(/^[^\S\n]*(?:begin forwarded message:|-{2,}\s*(?:original|forwarded) message|_{8,}\s*\n\s*from:|from:[^\n]+\n\s*(?:sent|date):|--[^\S\n]*\n)[^]*/imu, "")
+      .trim();
+  }
+
+  const NOT_A_PERSON = [
+    "I|He|She|They|We|You|It|This|That|These|Those|There|Here|Who|Whoever|What|Which|When|Where|Why|How|Nobody|None|No|Someone|Somebody",
+    "Anyone|Everyone|Everybody|Our|The|My|Her|His|Their|Your|Its|An?|Another|Each|One|Us|Me|Him|Them|Please|Thanks?|Hi|Hello|Hey|Dear|Sorry",
+    "Regards|Best|Cheers|Sent|Wrong|Right|Person|Not|If|But|And|So|Also|Then|Now|Maybe|Perhaps|Yes|Yeah|Ok|Okay|Oh|Well|Actually|However",
+    "Currently|Instead|Unfortunately|Because|Since|As|For|In|At|On|From|To|With|While|Is|Are|Can|Could|Would|Should|Let|Just|Only|Try|Ask",
+    "Talk|Speak|Contact|Email|Ping|Call|Message|Reach|Loop|Looping|Forwarding|Passing|Sending|Copying|Adding|Team|Department|Dept|Group",
+    "Head|Director|Manager|Chief|Officer|President|Vice|Lead|Operations|Ops|Fleet|Field|Sales|Marketing|Finance|Procurement|Purchasing",
+    "Security|Engineering|Product|Support|Legal|Compliance|Facilities|Logistics|Accounting|Vendor|Human|Resources|Info|Information|Details",
+    "Center|Form|Services?|Customer|Corporate|Management",
+  ].join("|");
+  const NAME = String.raw`(?!(?:${NOT_A_PERSON})(?!\p{L}))\p{Lu}(?=\p{L}*\p{Ll}|['’]\p{Lu})(?:\p{L}|['’-](?=\p{Lu}))*(?!\p{L})`;
+  const PERSON = String.raw`(?<!\p{L})${NAME}(?:[^\S\n]+(?:\p{Lu}\.[^\S\n]+)?${NAME}){0,2}`;
+  const MAILBOX = String.raw`[\w.%+-]+@[\w-]+(?:\.[\w-]+)*\.[a-zA-Z]{2,63}`;
+  const COLLEAGUE = String.raw`(?:(?i:my|our|the|your)[^\S\n]+(?:(?!(?:in|at|about|from|for|and|or|to|on|with|if|before|after|that)\b)[\p{L}&/-]+,?[^\S\n]+){1,6}?)?(?:(?<person>${PERSON})|${MAILBOX})`;
+  const ROLE = "(?:manager|director|head|lead|owner|chief|officer|president|vp|c[a-z]o|buyer|coordinator|supervisor|contact|person|guy)";
+  const OPENING_CUE = new RegExp(
+    String.raw`(?<=^|[.!?:;,\n–—-][^\S\n]*)(?:Talk\s+to|Reach\s+out\s+to|Contact|Speak\s+with|Email|Ping|Ask|Try|Connect\s+with|Loop(?:ing)?\s+in|C[Cc](?:'?ing|'?d)?|Forward(?:ed|ing)?\s+(?:this\s+)?to|Hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|Point\s+of\s+contact\s+is)(?=\s+(?:${PERSON}|${MAILBOX}))`,
+    "gu",
+  );
+  const COLLEAGUE_RES = [
+    String.raw`\b(?i:(?:talk|speak|chat)(?:ing)?\s+(?:to|with)|reach(?:ing)?(?:\s+out)?(?:\s+to)?|contact(?:ing)?|e-?mail(?:ing)?|ping(?:ing)?|call(?:ing)?|messag(?:e|ing)|ask(?:ing)?|try|check(?:ing)?\s+with|connect(?:ing)?\s+(?:you\s+)?with|get\s+in\s+touch\s+with|get\s+(?:a\s+)?hold\s+of|loop(?:ed|ing)?(?:\s+in)?|cc(?:['’]?ing|['’]?d)?|copy(?:ing)?|copied|add(?:ed|ing)?|(?:forward|pass|send|sent|hand|rout|redirect|direct|refer|escalat|mov)(?:e|r?ed|r?ing)?\s+(?:(?:this|it|that|you|your\s+\w+|the\s+\w+)\s+)?(?:(?:on|off|over|along|through)\s+)?to|shar(?:e|ed|ing)\s+(?:(?:this|it)\s+)?with|go\s+to|(?:handled|managed|run|owned|led|covered)\s+by|you(?:['’]ll|\s+should|\s+probably)*\s+(?:want|need)|looking\s+for|(?:right|best|correct|better|proper)\s+(?:person|contact|one)(?:\s+(?:here|for\s+\w+(?:\s+\w+)?))?\s+(?:is|would\s+be|should\s+be)|point\s+of\s+contact\s+is|that(?:['’]s|\s+is|['’]d\s+be|\s+would\s+be|\s+should\s+be)|it\s+(?:would|should)\s+be|person\s+(?:to\s+\w+\s+(?:to|with)|who\s+\w+(?:\s+\w+){0,3})\s+is)\s+${COLLEAGUE}`,
+    String.raw`(?:(?<person>${PERSON})|${MAILBOX})(?:,[^\S\n][^,.!?\n]{1,60},|[^\S\n]*\([^)\n]{1,80}\)|,)?(?:\s+(?:(?:now|also|currently|usually|really|probably)\s+)?(?:(?:handle|own|manage|run|oversee|cover|lead)s?\b|(?:heads|directs|buys|decides)\b|takes?\s+care\s+of|took\s+(?:\w+\s+)?over|looks?\s+after|deals?\s+with|does(?=\s*(?:[.,;!?\n]|$)))|(?:\s+(?:is|would\s+be|should\s+be|will\s+be|might\s+be)|['’]s|['’]d\s+be)\s+(?:(?:probably|likely|actually|now|really)\s+)?(?:(?:(?:the|your|a)\s+)?(?:(?:right|best|correct|better|proper)\s+(?:one|person|contact|guy|bet)|one|person|guy|contact|owner)\b|responsible\b|in\s+charge\b|our\s+(?:\p{L}+\s+){0,3}${ROLE}\b))`,
+  ].map(source => new RegExp(source, "u"));
+  const NEGATED = /\b(?:(?:do|does|did|is|are|was|were|ca|wo|could|would|should|have|has|had)n['’]?t|can(?:not|['’]t)|not|never|stop|without|no\s+longer)\b[^]*?(?=[.,;:!?\n–—]|\s-\s|\s(?:but|and|so|try|please)\b|$)/giu;
+  const FIRM_REFUSAL = new RegExp([
+    String.raw`(?:^|[.!?\n]\s*)(?:no+|nope|nah)\s*[.!]`,
+    String.raw`\b(?:told|tell|said|says)\b[^.!?\n]{0,40}\bno\b(?!\s+(?:one|longer))`,
+    String.raw`\b(?:declined|refused|passed\s+on|turned\s+(?:you|this|it)\s+down)\b`,
+    String.raw`\b(?:do|does|did|is|are|wo|would)(?:n['’]?t|\s+not)\s+(?:be\s+)?(?:want|need|care|interested|buy|buying)\b`,
+    String.raw`\bnot\s+(?:buying|interested|in\s+the\s+market)\b|\ball\s+set\b|\bleave\s+(?:me|us|him|her|them)\s+alone\b`,
+    String.raw`\b(?:go\s+away|get\s+lost|fuck|waste\s+of|spam\w*|scam\w*|abuse|harass\w*|lawyers?|attorneys?|police)\b`,
+    String.raw`\bto\s+(?:our\s+|the\s+|my\s+)?(?:legal|compliance|counsel)\b`,
+  ].join("|"), "iu");
+  const POINTS_TO_RE = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|email|ping|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is|person\s+(?:to\s+talk\s+to|who\s+(?:handles|owns|manages|runs))\s+is)\b/u;
+  const OWNER_RE = /(?<!\p{L})\p{Lu}\p{Ll}+\s+(?:handles|owns|manages|leads|runs)\s+(?:this|that|our|field|ops|procurement|it|security)\b/u;
   const TIMING_DEFERRAL_RE = /\b(?:next\s+quarter|q[1-4](?:\s+20\d\d)?|next\s+month|next\s+year|check\s+back\s+in|circle\s+back|reach\s+back\s+out|revisit\s+(?:in|next|after)|not\s+right\s+now|bad\s+timing|busy\s+right\s+now|few\s+months|later\s+this\s+year|after\s+(?:the\s+)?(?:launch|freeze|budget|holiday|new\s+year)|swamped\s+(?:right\s+now|this\s+(?:week|month|quarter)))\b/iu;
   const INCUMBENT_TOOL_RE = /\b(?:already\s+us(?:e|ing)|currently\s+us(?:e|ing)|we\s+use|locked\s+into|under\s+contract\s+with|happy\s+with\s+our\s+(?:current|existing)|built\s+(?:it\s+|this\s+)?in[- ]house|sticking\s+with)\b/iu;
   const SEND_MORE_INFO_RE = /\b(?:send\s+(?:me\s+|over\s+|us\s+)?(?:more\s+)?(?:info|information|details|a\s+deck|deck|one[- ]?pager|overview|docs|documentation|case\s+study|breakdown|summary)|share\s+(?:more\s+)?(?:details|info|docs|a\s+deck|a\s+link|the\s+link)|how\s+does\s+(?:it|this)\s+work|what\s+does\s+(?:it|this)\s+do)\b/iu;
@@ -640,15 +916,35 @@ module impl {
     return "OOO auto-reply detected — do not pause company wave; resume after sender returns.";
   }
 
-  function extractReferralHint(text: string): { name: string | null; email: string | null } {
-    const emailMatch = /\b([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63})\b/iu.exec(text);
-    const email = emailMatch?.[1]?.toLowerCase() ?? null;
-    const nameMatch = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/u.exec(text)
-      ?? /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:handles|owns|manages|leads|runs)\b/u.exec(text);
+  function extractReferralHint(text: string, from = ""): { name: string | null; email: string | null } {
+    const email = [...text.matchAll(/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63}\b/giu)]
+      .map(match => match[0].toLowerCase()).find(address => !from.toLowerCase().includes(address)) ?? null;
+    const nameMatch = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is)\s+(\p{Lu}\p{Ll}+(?:[^\S\n]+\p{Lu}\p{Ll}+)?)(?!\p{L})/u.exec(text)
+      ?? /(?<!\p{L})(\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)?)\s+(?:handles|owns|manages|leads|runs)\b/u.exec(text);
     const rawName = nameMatch?.[1]?.trim() ?? null;
     const stopWords = new Set(["Our", "The", "My", "Her", "His", "Their", "Someone", "Anyone"]);
     const name = rawName && !stopWords.has(rawName) ? rawName : null;
     return { name, email };
+  }
+
+  type ReplyMessage = Parameters<typeof classifyReply>[0];
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  export function declinesOnlyAsWrongPerson({ text, channel, subject, sentSubject, from, headers }: ReplyMessage): boolean {
+    const own = ownReplyText(text);
+    if (!WRONG_PERSON.test(own) || FIRM_REFUSAL.test(own)) return false;
+    const rest = classifyReply({ text: text.replace(/\bwrong\s+(?:person|contact)\b/giu, ","), channel, subject, sentSubject, from, headers });
+    return !["decline", "stop", "report", "minor", "bounce"].includes(rest);
+  }
+
+  function namedColleague(own: string, from?: string): { name: string | null; email: string | null } | null {
+    const text = own.replace(new RegExp(WRONG_PERSON.source, "giu"), ",").replace(NEGATED, ",").replace(WEEKDAY_OR_MONTH, ",");
+    const [match] = COLLEAGUE_RES.map(pattern => pattern.exec(text)).filter(found => found !== null).sort((a, b) => a.index - b.index);
+    if (!match) return null;
+    const sentence = /^(?:[^.!?\n]|\.(?=\S))*/u.exec(text.slice(match.index))?.[0] ?? "";
+    const name = match.groups?.person?.replace(/\s+/gu, " ") ?? null;
+    const { email } = extractReferralHint(sentence, from);
+    return name || email ? { name, email } : null;
   }
 
   function buildSuggestedPlaybookReply(params: {
@@ -863,26 +1159,39 @@ module impl {
     let bucket: OutboundReplyBucket;
     let referralHint: { name: string | null; email: string | null } | null = null;
 
-    const extractedReferral = extractReferralHint(input.text);
-    const hasReferralSignal = REFERRAL_RE.test(input.text) && (extractedReferral.name !== null || extractedReferral.email !== null || /\b(?:wrong\s+(?:person|contact)|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?|point\s+of\s+contact)\b/iu.test(input.text));
+    const own = ownReplyText(input.text);
+    const refused = inboundKind === "decline";
+    const misdirected = declinesOnlyAsWrongPerson(input);
+    const colleague = misdirected ? namedColleague(own, input.from) : null;
+    const addressed = (refused && !misdirected) || FIRM_REFUSAL.test(own) ? own : own.replace(OPENING_CUE, cue => cue.toLowerCase());
+    const others = addressed.replace(REFUSED_CONTACT, ",").replace(OWN_CONTACT, ",").replace(WEEKDAY_OR_MONTH, ",");
+    const pointed = inboundKind === "positive" ? others.replace(/\b(?:try|ask)\b/gu, ",") : others;
+    const sentenceWith = (cue: RegExp) => /^(?:[^.!?\n]|\.(?=\S))*/u.exec(pointed.slice(cue.exec(pointed)?.index ?? pointed.length))?.[0] ?? "";
+    const refusedPointer = !WRONG_PERSON.test(own) ? sentenceWith(POINTS_TO_RE)
+      : misdirected ? [sentenceWith(POINTS_TO_RE), sentenceWith(OWNER_RE)].join("\n") : "";
+    const pointer = refused ? refusedPointer : pointed;
+    const extractedReferral = colleague ?? extractReferralHint(pointer, input.from);
+    const hasReferralSignal = colleague !== null || (POINTS_TO_RE.test(pointer) || OWNER_RE.test(pointer))
+      && (extractedReferral.name !== null || extractedReferral.email !== null
+        || (!refused && /\b(?:wrong\s+(?:person|contact)|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?|point\s+of\s+contact)\b/iu.test(pointer)));
 
     if (hasReferralSignal) {
       bucket = "referral_handover";
       referralHint = extractedReferral;
-    } else if (TIMING_DEFERRAL_RE.test(input.text) || inboundKind === "delay") {
+    } else if (refused) {
+      bucket = "hard_decline";
+    } else if (TIMING_DEFERRAL_RE.test(own) || inboundKind === "delay") {
       bucket = "timing_deferral";
-    } else if (INCUMBENT_TOOL_RE.test(input.text)) {
+    } else if (INCUMBENT_TOOL_RE.test(own)) {
       bucket = "incumbent_tool";
-    } else if (SEND_MORE_INFO_RE.test(input.text)) {
+    } else if (SEND_MORE_INFO_RE.test(own)) {
       bucket = "send_more_info";
-    } else if (PRICE_OBJECTION_RE.test(input.text)) {
+    } else if (PRICE_OBJECTION_RE.test(own)) {
       bucket = "price_objection";
-    } else if (TRUST_OBJECTION_RE.test(input.text)) {
+    } else if (TRUST_OBJECTION_RE.test(own)) {
       bucket = "trust_objection";
     } else if (inboundKind === "positive") {
       bucket = "positive_interest";
-    } else if (inboundKind === "decline") {
-      bucket = "hard_decline";
     } else {
       bucket = "neutral_other";
     }
@@ -922,6 +1231,7 @@ export {
   buildSegmentFirstColdEmailCopy,
   classifyOutboundReplyBucket,
   cleanCopyWords,
+  declinesOnlyAsWrongPerson,
   deriveSegmentPhrase,
   lintColdEmailCopy,
   type CopyLintIssue,

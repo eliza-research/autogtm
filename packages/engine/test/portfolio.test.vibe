@@ -17,8 +17,10 @@ module t {
   import { promisify } from "node:util";
   import { chromium } from "playwright";
   import { expect, onTestFinished, test, vi } from "vitest";
+  import { applications, openingEvent } from "../src/applications.vibe";
   import { reserve } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
+  import { gigs } from "../src/gigs.vibe";
   import { portfolio, renderPortfolio } from "../src/portfolio.vibe";
   import * as sample from "../src/demo-workspace.vibe";
   import { appFile, demoPages, prototypeFile } from "../src/demo-pages.vibe";
@@ -135,6 +137,37 @@ module t {
         } finally { await browser.close(); }
       } finally { replay.close(); }
     }, 60_000);
+
+    // spec/engine/index.md, "See which products need attention in a workspace"
+    // spec/engine/index.md, "The queue shows every application, gig and brand item waiting on the owner"
+    test("counts a product with an application or a gig that waits on the owner as needing the operator", async () => {
+      const w = new Workspace(":memory:");
+      onTestFinished(() => w.close());
+      for (const id of ["alpha", "beta", "zeta"]) w.create({ brief: { ...brief, id, name: names[id] } });
+      w.run("beta", "advance", { milliseconds: 0 });
+      const headline = () => /<h1[^>]*>([^<]*)/u.exec(renderPortfolio(portfolio(w)))?.[1];
+      const needs = () => {
+        const html = renderPortfolio(portfolio(w));
+        return [...(html.split('id="queue"').at(1) ?? "").split("</section>")[0].matchAll(/<b><a[^>]*>([^<]*)/gu)].map(([, name]) => name);
+      };
+      const add = (id: string, employer: string) => applications(w, "beta", { op: "add", id, kind: "job", url: "https://boards.example/" + id, employer, role: "Writer",
+        source: "greenhouse", titleBps: 9000, descriptionBps: 8000, resumeBps: 7000 });
+      await add("queued", "Acme");
+      expect([headline(), needs()]).toEqual(["Nothing urgent now", []]);
+      await add("mine", "Globex");
+      openingEvent(w, "beta", "mine", { type: "claim" });
+      openingEvent(w, "beta", "mine", { type: "reserveForOwner", needsOwnerNow: true, noForm: false });
+      expect([headline(), needs()]).toEqual(["1 of 3 products needs you", [names.beta]]);
+      expect(portfolio(w).rows.find(row => row.product === "beta")?.priority).toBeGreaterThan(2);
+      const added = gigs(w, "zeta", { op: "add", url: "https://upwork.com/jobs/~01aa000000000001", title: "Harbor walk",
+        text: "Record a three-minute audio walk for a market, with field sound and a short script.", budget: 300 });
+      expect(needs().sort()).toEqual([names.beta, names.zeta]);
+      await applications(w, "beta", { op: "finish", id: "mine" });
+      expect(needs()).toEqual([names.zeta]);
+      if (!("gig" in added)) throw new Error("Expected a gig");
+      gigs(w, "zeta", { op: "update", id: added.gig.id, status: "skipped" });
+      expect([headline(), needs()]).toEqual(["Nothing urgent now", []]);
+    });
 
     // spec/engine/index.md, "Projects are kept outside the codebase"
     // spec/engine/index.md, "A project is added whole or not at all"

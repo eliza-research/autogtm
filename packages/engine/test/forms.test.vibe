@@ -145,6 +145,27 @@ module t {
         expect((await site.read(origin + "/signin.html")).ownerOnly).toBe("a sign-in or account wall");
         expect((await site.read(origin + "/emailed.html")).ownerOnly).toBe("an emailed code");
       });
+
+      // spec/engine/applications.md, "Only an application form is filled and clicked"
+      it("reads the application form below a site's own search, newsletter and referral forms", async () => {
+        const form = await site.read(origin + "/below.html");
+        expect(form.ownerOnly).toBeUndefined();
+        expect(form.fields.map(field => field.label)).toEqual(["Full name", "Email", "Resume"]);
+        const { plan } = await planFor(origin + "/below.html");
+        expect(plan.missing).toEqual([]);
+        expect(await filled(origin + "/below.html", plan.values)).toMatchObject({ readBack: true, problem: undefined, ownerOnly: undefined });
+        const unnamed = await site.read(origin + "/below.html?unnamed");
+        expect(unnamed.fields.map(field => field.label)).toEqual(["Full name", "Email", "Resume"]);
+        expect((await site.read(origin + "/below.html?referral")).fields.map(field => field.label)).toEqual(["Full name", "Email", "Resume"]);
+        const formless = await site.read(origin + "/below.html?formless");
+        expect(formless.fields.map(field => field.label)).toEqual(["Full name", "Email", "Resume"]);
+        const loose = await site.read(origin + "/below.html?loose");
+        expect(loose.fields.map(field => field.label)).toEqual(["Full name", "Email", "Resume"]);
+        const answers = (await planFor(origin + "/below.html?loose")).plan;
+        expect(await filled(origin + "/below.html?loose", answers.values)).toMatchObject({ readBack: true, problem: undefined, ownerOnly: undefined });
+        expect((await site.read(origin + "/below.html?upload")).fields.map(field => field.label)).toEqual(["Full name", "Email"]);
+        expect((await site.read(origin + "/below.html?none")).fields.map(field => field.label)).toEqual(["Email for our newsletter", "Job alerts"]);
+      });
     });
 
     // spec/engine/applications.md, "A kind of account site is the owner's until the owner hands that kind to the agents, and LinkedIn always is"

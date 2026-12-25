@@ -59,7 +59,7 @@ function addedSubject(subject: string, sent: string): string {
 const age = /(?:[1-9]|1[0-7]|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)/;
 const measurement = / *(?:%|[:/]\d|(?:mins?|minutes?|blocks?|miles?|ft|feet|km|hours?|hrs?|days?|weeks?|months?|pm|am|dollars?|bucks?|percent|years? (?:away|into|in(?! age))|people|employees|staff|leads|customers|clients|of (?:the|our|my|us|these|those|many|\d+)|to \d+)\b)/;
 const statedAge = new RegExp(
-  String.raw`\b(?:i(?:'m|m| am)|aged? *[:=]?) *(?:(?:just|still|only|currently) )?${age.source}\b(?!${measurement.source})`,
+  String.raw`\b(?:i(?:'m|m| am)|aged?(?: *[:=])?) *(?:(?:just|still|only|currently) )?${age.source}\b(?!${measurement.source})`,
 );
 const ageWithUnit = new RegExp(String.raw`\b${age.source}[ -]?(?:y[./]?o|(?:years?|yrs?)[ -]?old)\b`);
 const countedNoun = String.raw` (?:(?:new|active|paying|full[ -]time|part[ -]time|team|different|local|other) )?(?!(?:thanks|yes|does|lets|thats|always|sometimes|(?:years?|yrs?)[ -](?:old|of age|in age))\b)(?:[a-z]*[^aius\W]s|o'clock|hundred|thousand|million|billion|an? (?:day|week|month|year)|per)\b`;
@@ -69,7 +69,7 @@ const birthday = new RegExp(
   String.raw`\b(?:i(?: [a-z]+)? turn (?:${age.source}|18|eighteen)\b(?!${measurement.source}|${countedNoun})|` +
   String.raw`(?:i(?:'m|m| am| are|'ll| will)|we(?:'re| are|'ll| will)) (?:going to be |(?!(?:${notOwn}) )[a-z]+ ){0,4}(?:${nearAge}|turn (?:${age.source}|18|eighteen)\b(?!${measurement.source}|${countedNoun})))`,
 );
-const clauseStart = String.raw`(?:^|[^\p{L}\p{N}\s'] *|\b(?:and|but|so|because|cause|cuz|yes|yeah|yep|no|ok|okay|oh|hi|hey|hello|well|lol|haha|omg|sorry) )(?:(?:just|only|still|soon|now|also|will be|gonna be|going to be|[a-z]+ly) )*`;
+const clauseStart = String.raw`(?:^|[^\p{L}\p{N}\s'] *|\b(?:and|but|so|because|cause|cuz|yes|yeah|yep|no|ok|okay|oh|hi|hey|hello|well|lol|haha|omg|sorry) )(?:(?:just|still|soon|now|also|will be|gonna be|going to be|[a-z]+ly) )*`;
 const ageAlone = new RegExp(clauseStart + nearAge, "u");
 const people = "(?:i|i'm|im|he|she|they|who|me|you|someone|somebody|anyone|everyone|one|name|age|answer|person|people|child|children|kids?|sons?|daughters?|brothers?|sisters?|siblings?|twins?|cousins?|niece|nephew|friends?|girls?|boys?|guys?|teens?|teenagers?|minors?|students?|pupils?|members?|athletes?|players?|artists?|singers?|musicians?|dancers?|creators?|developers?|users?|owners?|holders?|founders?|applicants?|candidates?|customers?|clients?|duo|pair|couple)";
 const birthYear = new RegExp(
@@ -87,7 +87,7 @@ const ventureAge = new RegExp(
 const nearly = "(?:almost|nearly|turning|about to (?:be|turn)|going on)";
 const nextAge = String.raw`(?:1[0-8]|${age.source}|eighteen)\b(?!${measurement.source}|${countedNoun}|[.,]\d)`;
 const youthSignals = [
-  new RegExp(String.raw`(?:^(?:(?:hi|hey|hello)(?: [\p{L}.'-]+){0,3}[,.!]* )?|\bi(?:'m|m| am) )(?:(?:like|only|just|still|[fm]) )?${age.source}(?: years? old)?,? (?:and )?${nearly} ${nextAge}`, "u"),
+  new RegExp(String.raw`(?:^(?:(?:hi|hey|hello)(?:(?: [\p{L}.'-]+){1,3}(?:[,!][,.!]*)?|[,.!]*) )?|\bi(?:'m|m| am) )(?:(?:like|only|just|still|[fm]) )?${age.source}(?: years? old)?,? (?:and )?${nearly} ${nextAge}`, "u"),
   new RegExp(String.raw`\b(?:me and (?:my )?[a-z]+(?: are)?|my age is|both of us(?: are)?|we(?: are|'re)? both|(?:owner|user) of this (?:phone|number) is) (?:almost|nearly|turning|about to (?:be|turn)) ${nextAge}`),
   new RegExp(String.raw`\bwe(?:'re| are) (?:(?:all|both) )?aged (?:from )?${age.source} ?(?:to|-|and) ?1\d\b`),
   /\b(?:i'll be|ill be|i will be|i'll turn|i will turn|i turn) (?:18|eighteen) in (?:under |less than |about )?(?:\d\d?|a few|a|one|two|three|four|five|six) (?:days?|weeks?|months?)\b/,
@@ -135,7 +135,8 @@ function disclosesMinor(text: string, lines: string[] = []): boolean {
   return !!graduation && 2000 + Number(graduation[1]) > year && !/\b(?:college|university|undergrad|mba|phd|grad)\b/.test(own);
 }
 
-const noticeStart = String.raw`(?<![^\n]{40}[\p{L}\p{N},']\n *)^[ *#]*(?:(?:(?:re|fwd?|error|reason):|<?[^\s:<>]+@[^\s:<>]+>?:?) *)*[\d. \-]*(?:(?:your|the|this) )?(?:(?:mail|message|e-?mail) (?:(?:to|for|from) <?[^\s@]+@\S+ )?)?(?:(?:was|is|has been) )?`;
+const noticeAddress = String.raw`<?(?<![*#])[^\s:<>][^\s:<>@]*@[^\s:<>]+`;
+const noticeStart = String.raw`^(?<![^\n]{40}[\p{L}\p{N},']\n *)[ *#]*(?:(?:re|fwd?|error|reason): *|${noticeAddress}(?:>:? *|: *| +|(?=<)))*(?:${noticeAddress}|[\d.\-][\d. \-]*)?(?:(?:your|the|this) )?(?:(?:mail|message|e-?mail) (?:(?:to|for|from) <?[^\s@]+@\S+ )?)?(?:(?:was|is|has been) )?`;
 const noticeEnd = String.raw`(?: (?:mail|message|e-?mail))?(?= *(?:$|[:.;*()\u2013\u2014-])| (?:to|for) (?:<?[^\s@]+@|(?:the |these |this |following |intended )+(?:recipient|address))| (?:permanently|because|due to|after|returned|here|in (?:virtual|local|relay))\b| \d)`;
 
 function delivery(text: string, daemon: boolean, headers: ReadonlyMap<string, string>): "bounce" | "delay" | undefined {
@@ -313,7 +314,7 @@ const positive = [
 
 export const mailSystem = /\b(?:mailer-daemon|postmaster|mail delivery subsystem)\b/i;
 const salutation = /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b[ ,.!]*(?:(?!(?:do|don'?t|does|did|never|not|non|no|can|can'?t|cannot|could|won'?t|will|we|i|you|to|it|a|the|this|let'?s|if|how|what|when|why|until|please|pls|plz|kindly|just|stop|unsubscribe|cancel|end|quit|remove|opt)\b)[\p{L}.'-]+[ ,.!]+)?/u;
-const greeting = /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))(?: [\p{L}.'-]+){0,3}[ ,.!]*$/u;
+const greeting = /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))(?:(?: [\p{L}.'-]+){1,3}(?:[ ,!][ ,.!]*)?|[ ,.!]*)$/u;
 
 const emailChannel = /^(?:email|work_email|gmail_local|gmail|mail|outlook)$/i;
 const noticeStarts = /^[\s*_=-]*(?:(?:this|the|any) (?:e-?mail|message|communication|transmission)\b.*\b(?:confidential|privileged|intended)\b|(?:confidential(?:ity)?|privileged|disclaimer|legal notice)\b|if you (?:are|were) not (?:the|an) (?:intended|named)\b|if you (?:have )?receive[d]? this\b|please delete this (?:e-?mail|message) if you are not\b)/iu;

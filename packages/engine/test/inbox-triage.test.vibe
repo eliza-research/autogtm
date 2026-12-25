@@ -10,8 +10,10 @@ module t {
   import { Schema as S } from "effect";
   import { expect, onTestFinished, test } from "vitest";
   import { accountsCommand } from "../src/account-roster.vibe";
+  import { syncBeforeSending } from "../src/cloud-sync.vibe";
   import { wavesCommand } from "../src/company-waves.vibe";
-  import { isSuppressed } from "../src/contacts.vibe";
+  import { day, isSuppressed } from "../src/contacts.vibe";
+  import { nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
   import {
     EMAIL_PATTERNS,
     inferEmailPattern,
@@ -19,15 +21,21 @@ module t {
     type DnsMxRecord,
     type DnsResolver,
   } from "../src/deliverability.vibe";
+  import { recheckSend, reserve } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
+  import { signalsCommand } from "../src/gojiberry-signals.vibe";
   import {
     TRIAGE_PLATFORMS,
     TRIAGE_STATUSES,
     triageCommand,
+    triageItemSchema,
   } from "../src/inbox-triage.vibe";
   import { executeCli } from "../src/main.vibe";
-  import { projectsCommand } from "../src/project-sync.vibe";
+  import { fingerprint, parse } from "../src/ledger.vibe";
+  import { contentItemSchema, projectsCommand } from "../src/project-sync.vibe";
+  import { suppressionExport } from "../src/suppression-export.vibe";
+  import { enrichCommand } from "../src/waterfall-enrich.vibe";
 
   export function register() {
     function makeWorkspace(simulated = true) {
@@ -541,6 +549,697 @@ module t {
       expect(stoppedLocal.fencedDomain).toBeNull();
       expect(stoppedLocal.stopFenceHint).toBeNull();
       expect(w.tables("alpha-phone").suppressed.list().length).toBe(suppressionsBeforeInternal);
+    });
+
+    const project = "alpha-phone";
+
+    async function planCompany(w: Workspace, companyDomain: string, contacts: Array<Record<string, unknown>>, cadenceMode = "single_touch") {
+      await enrichCommand(w, project, { op: "company", company: companyDomain.split(".")[0], companyDomain, contacts });
+      wavesCommand(w, project, { op: "plan", companyDomain, requireWarmTouch: false, cadenceMode });
+    }
+
+    async function outreachWorkspace(description = "Open-source Android agent launcher", cadenceMode = "single_touch") {
+      const { w } = makeWorkspace();
+      w.create({ brief: { id: project, name: "Alpha Phone", url: "https://alphaphone.dev/", description, audience: "field service",
+        markets: ["US"], goals: ["Pilot"], channels: ["email", "x"] } });
+      await planCompany(w, "acme.example", [
+        { id: "jane", name: "Jane Doe", title: "VP Operations", email: "jane@acme.example", linkedin: "https://www.linkedin.com/in/jane-doe-ops", xHandle: "@jane_ops" },
+        { id: "bob", name: "Bob Roe", title: "CTO", email: "bob@acme.example" },
+      ], cadenceMode);
+      return w;
+    }
+
+    function wave(w: Workspace, companyDomain = "acme.example") {
+      const status = wavesCommand(w, project, { op: "status", companyDomain });
+      if (status.op !== "status") throw new Error("Expected status");
+      const found = status.waves[0];
+      return { status: found?.status, slots: Object.fromEntries((found?.slots ?? []).map(slot => [slot.name, slot.status])) };
+    }
+
+    function reply(w: Workspace, snippet: string, extra: Record<string, unknown> = {}) {
+      const result = triageCommand(w, { op: "upsert", projectId: project, platform: "email", threadKey: "gmail:acme-1",
+        senderName: "Jane Doe", senderHandle: "jane@acme.example", subject: "Re: Alpha for field", snippet, ...extra });
+      if (result.op !== "upsert") throw new Error("Expected upsert");
+      return result;
+    }
+
+    const stopped = (w: Workspace, profiles: Record<string, string>) => isSuppressed(w.tables(project), profiles);
+    const nextEmail = (w: Workspace, extra: Record<string, unknown> = {}) =>
+      nextActionCommand(w, { projectId: project, actionType: "cold_email_draft", ...extra }).packet;
+
+    function addContent(w: Workspace, id: string, channel: string, recipient: string) {
+      w.store.transaction(() => w.store.collection(project, "gojiberry-content", contentItemSchema).put(id, {
+        productId: project, id, persona: "official", channel, title: "Press note", subject: "Press note", recipient, body: "Sharing the release notes.",
+        aiDisclosed: true, complianceChecked: true, status: "approved", contentFingerprint: fingerprint({ id }), reviewer: "ops",
+        reviewedAt: w.now(), createdAt: w.now(),
+      }, w.now(), "seed test content"));
+    }
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("suppresses the sender and fences the company on every refusal logged in triage", async () => {
+      const refusals = [
+        "Please unsubscribe me and remove me from your list. STOP",
+        "No thanks, not interested.",
+        "Not interested. We already use HubSpot.",
+        "Reported as spam.",
+        "I'm 15 years old.",
+        "I'm the wrong person and not interested. Dave Miller handles vendors.",
+      ];
+      for (const snippet of refusals) {
+        const w = await outreachWorkspace(undefined, "kiss_3touch");
+        recordOutcomeCommand(w, { actionId: nextEmail(w)?.actionId, status: "completed_by_human" });
+        const result = reply(w, snippet);
+        expect(result, snippet).toMatchObject({ suppressed: true, fencedDomain: "acme.example", crossChannelPausedDomain: null });
+        expect(result.item.suggestedReply, snippet).toBeNull();
+        expect(stopped(w, { email: "jane@acme.example" }), snippet).toBe(true);
+        expect(stopped(w, { x: "@jane_ops" }), snippet).toBe(true);
+        expect(stopped(w, { email: "bob@acme.example" }), snippet).toBe(false);
+        expect(wave(w), snippet).toEqual({ status: "fenced_stopped", slots: { "Jane Doe": "stopped", "Bob Roe": "queued" } });
+        w.run(project, "advance", { milliseconds: 30 * day });
+        expect(nextEmail(w), snippet).toBeNull();
+      }
+
+      const minor = await outreachWorkspace();
+      reply(minor, "I'm 15 years old.");
+      expect(minor.tables(project).suppressed.list().some(row => row.reason === "minor")).toBe(true);
+      expect(reply(minor, "STOP").item.status).toBe("closed_stop");
+      expect(minor.tables(project).suppressed.list().some(row => row.reason === "minor")).toBe(true);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("applies a stop from a resolved thread, an update, a display-name address and another channel", async () => {
+      const w = await outreachWorkspace();
+      const first = reply(w, "Sounds good, tell me more.", { status: "resolved" });
+      expect(first.item.status).toBe("resolved");
+      expect(wave(w).status).toBe("active");
+      expect(reply(w, "STOP").item.status).toBe("resolved");
+      expect(wave(w).status).toBe("fenced_stopped");
+      expect(stopped(w, { email: "jane@acme.example" })).toBe(true);
+
+      const updated = await outreachWorkspace();
+      const open = reply(updated, "Who is this?");
+      expect(wave(updated).status).toBe("paused_replied");
+      expect(triageCommand(updated, { op: "update", id: open.item.id, snippet: "Unsubscribe me" }))
+        .toMatchObject({ status: "closed_stop", suppressed: true, fencedDomain: "acme.example", transitionedToStop: true });
+      expect(wave(updated).status).toBe("fenced_stopped");
+
+      const named = await outreachWorkspace();
+      expect(reply(named, "STOP", { senderHandle: "Jane Doe <Jane@Acme.example>" })).toMatchObject({ suppressed: true, fencedDomain: "acme.example" });
+      expect(stopped(named, { email: "jane@acme.example" })).toBe(true);
+
+      const linked = await outreachWorkspace();
+      expect(reply(linked, "STOP", { platform: "linkedin", senderHandle: "https://www.linkedin.com/in/jane-doe-ops" }))
+        .toMatchObject({ suppressed: true, fencedDomain: "acme.example" });
+      expect(stopped(linked, { email: "jane@acme.example" })).toBe(true);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("credits the sender's own slot and pauses for a wrong-person referral or a personal mailbox", async () => {
+      const w = await outreachWorkspace();
+      const referral = reply(w, "Wrong person for this. Please talk to Dave Miller (dave@acme.example) who handles fleet rollouts.",
+        { senderName: "Bob Roe", senderHandle: "bob@acme.example" });
+      expect(referral).toMatchObject({ suppressed: false, fencedDomain: null, crossChannelPausedDomain: "acme.example" });
+      expect(referral.item.suggestedReply).toContain("Dave Miller");
+      expect(stopped(w, { email: "bob@acme.example" })).toBe(false);
+      expect(wave(w)).toEqual({ status: "paused_replied", slots: { "Jane Doe": "queued", "Bob Roe": "replied" } });
+      expect(reply(w, "STOP", { senderName: "Bob Roe", senderHandle: "bob@acme.example" }).suppressed).toBe(true);
+      expect(stopped(w, { email: "jane@acme.example" })).toBe(false);
+      expect(wave(w)).toEqual({ status: "fenced_stopped", slots: { "Jane Doe": "queued", "Bob Roe": "stopped" } });
+
+      const bare = await outreachWorkspace();
+      expect(reply(bare, "Wrong person.")).toMatchObject({ suppressed: true, fencedDomain: "acme.example" });
+
+      for (const [text, status] of [["Thanks, sounds interesting, tell me more", "paused_replied"], ["STOP", "fenced_stopped"]] as const) {
+        const personal = await outreachWorkspace();
+        await planCompany(personal, "northwind.example", [{ id: "sam", name: "Sam Lee", title: "VP Operations", email: "sam.lee@gmail.com" }]);
+        const result = reply(personal, text, { senderName: "S", senderHandle: "sam.lee@gmail.com" });
+        expect(result.crossChannelPausedDomain ?? result.fencedDomain).toBe("northwind.example");
+        expect(wave(personal, "northwind.example").status).toBe(status);
+        expect(wave(personal).status).toBe("active");
+      }
+
+      const subdomain = await outreachWorkspace();
+      expect(reply(subdomain, "Tell me more", { senderName: "J", senderHandle: "jane@mail.acme.example" }).crossChannelPausedDomain).toBe("acme.example");
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("pauses the company on a wrong-person reply that names a colleague and stops it when the reply also refuses", async () => {
+      for (const text of ["Wrong person, Dave Miller handles fleet.", "Wrong person. Try Dave Miller.", "wrong person, forwarding this to our CTO Dave Miller",
+        "I'm the wrong contact, Dave Miller is the right person."]) {
+        const w = await outreachWorkspace();
+        const result = reply(w, text);
+        expect(result, text).toMatchObject({ replyBucket: "referral_handover", suppressed: false, fencedDomain: null, crossChannelPausedDomain: "acme.example" });
+        expect(result.item.referralHint, text).toEqual({ name: "Dave Miller", email: null });
+        expect(stopped(w, { email: "jane@acme.example" }), text).toBe(false);
+        expect(wave(w).status, text).toBe("paused_replied");
+      }
+      for (const text of ["Not interested. Dave Miller already told you no.", "Wrong person, stop emailing me, ask Dave"]) {
+        const w = await outreachWorkspace();
+        const result = reply(w, text);
+        expect(result, text).toMatchObject({ suppressed: true, fencedDomain: "acme.example", crossChannelPausedDomain: null });
+        expect(result.item.referralHint ?? null, text).toBeNull();
+        expect(stopped(w, { email: "jane@acme.example" }), text).toBe(true);
+        expect(wave(w).status, text).toBe("fenced_stopped");
+      }
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("does not save a forgotten person's thread again, still honors what they write and keeps everyone else", async () => {
+      const w = await outreachWorkspace();
+      const text = "Please keep my knee surgery private";
+      const first = reply(w, text);
+      reply(w, "Who is this?", { threadKey: "gmail:acme-2", senderName: "Bob Roe", senderHandle: "bob@acme.example" });
+      w.run(project, "contact", { id: "vp-ops", name: "Jane Doe", company: "Acme", role: "buyer", segment: "pilot", timeZone: "UTC",
+        basis: "consent", permission: "Reviewed consent", sources: ["https://example.org/evidence"], minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true },
+        profiles: { email: "jane@acme.example", linkedin: "https://www.linkedin.com/in/jane-doe-ops", x: "@jane_ops" } });
+      w.run(project, "forget", { id: "vp-ops" });
+      const saved = () => JSON.stringify(w.store.db.prepare("SELECT scope,key,data FROM documents").all()).toLowerCase();
+      const clean = () => {
+        for (const erased of ["jane@acme.example", "jane doe", "jane_ops", "jane-doe-ops", "knee surgery"]) expect(saved(), erased).not.toContain(erased);
+      };
+      clean();
+
+      expect(reply(w, text)).toMatchObject({ withheld: true, created: false, deduped: false, crossChannelPausedDomain: null,
+        item: { id: first.item.id, senderHandle: "withheld", senderName: "withheld", subject: "withheld", snippet: "withheld", status: "resolved", suggestedReply: null } });
+      reply(w, text + " again", { threadKey: "gmail:acme-new", senderHandle: "Jane Doe <JANE@acme.example>" });
+      reply(w, text, { platform: "linkedin", threadKey: "li:jane", senderHandle: "https://www.linkedin.com/in/jane-doe-ops" });
+      reply(w, text, { platform: "x", threadKey: "x:jane", senderHandle: "@jane_ops" });
+      clean();
+      const other = reply(w, "Any update?", { threadKey: "gmail:acme-2", senderName: "Bob Roe", senderHandle: "bob@acme.example" });
+      expect(other).toMatchObject({ withheld: false, deduped: true, item: { senderHandle: "bob@acme.example", snippet: "Any update?" } });
+      expect(() => triageCommand(w, { op: "update", id: other.item.id, senderHandle: "jane@acme.example" })).toThrow(/erased/u);
+      expect(reply(w, text, { threadKey: "gmail:acme-2" }).withheld).toBe(true);
+      const list = triageCommand(w, { op: "list", projectId: project });
+      expect(list.op === "list" && list.items.map(item => item.snippet)).toEqual(["Any update?"]);
+
+      expect(reply(w, "STOP")).toMatchObject({ withheld: true, suppressed: true, fencedDomain: "acme.example", item: { status: "closed_stop" } });
+      expect(wave(w).status).toBe("fenced_stopped");
+      reply(w, "I'm 15 years old.");
+      expect(w.tables(project).suppressed.get(fingerprint("email:jane@acme.example")).reason).toBe("minor");
+      expect(reply(w, text).withheld).toBe(true);
+      clean();
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("suppresses the failed recipient on a bounce and leaves automatic replies and internal senders alone", async () => {
+      const w = await outreachWorkspace();
+      const failed = reply(w, "Your message wasn't delivered to jane@acme.example because the address couldn't be found. 550 5.1.1 user unknown", {
+        senderName: "Mail Delivery Subsystem", senderHandle: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)",
+      });
+      expect(failed).toMatchObject({ replyBucket: "bounce", suppressed: true, fencedDomain: "acme.example" });
+      expect(stopped(w, { email: "jane@acme.example" })).toBe(true);
+      expect(stopped(w, { email: "mailer-daemon@googlemail.com" })).toBe(false);
+      expect(wave(w)).toEqual({ status: "fenced_bounced", slots: { "Jane Doe": "bounced", "Bob Roe": "queued" } });
+      expect(reply(w, "STOP").fencedDomain).toBe("acme.example");
+      expect(wave(w).status).toBe("fenced_stopped");
+
+      const calm = await outreachWorkspace();
+      accountsCommand(calm, { op: "upsert", projectId: project, platform: "gmail", label: "Sender", handleOrEmail: "ops@alphaphone.dev",
+        chromeProfile: "Ops", owner: "nubs", loginStatus: "ready", vaultRef: "vault" });
+      const before = calm.tables(project).suppressed.list().length;
+      expect(reply(calm, "Automatic reply: I am out of the office until Monday.").suppressed).toBe(false);
+      for (const senderHandle of ["ops@alphaphone.dev", "Ops <ops@alphaphone.dev>"]) {
+        expect(reply(calm, "STOP", { threadKey: senderHandle, senderHandle, status: "closed_stop" })).toMatchObject({ suppressed: false, fencedDomain: null });
+      }
+      expect(calm.tables(project).suppressed.list()).toHaveLength(before);
+      expect(wave(calm).status).toBe("active");
+      accountsCommand(calm, { op: "upsert", projectId: project, platform: "x", label: "X", handleOrEmail: "@alphaphone",
+        chromeProfile: "Ops", owner: "nubs", loginStatus: "ready", vaultRef: "vault" });
+      for (const senderHandle of ["@AlphaPhone", "https://x.com/alphaphone"]) {
+        expect(reply(calm, "STOP", { platform: "x", threadKey: senderHandle, senderName: "Alpha", senderHandle }).suppressed).toBe(false);
+      }
+      expect(stopped(calm, { x: "@alphaphone" })).toBe(false);
+      expect(reply(calm, "STOP", { platform: "discord", threadKey: "discord:other", senderName: "Al", senderHandle: "alphaphone" }).suppressed).toBe(true);
+      expect(stopped(calm, { discord: "alphaphone" })).toBe(true);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("performs a closed_stop upsert and blocks a dotted handle on its own platform", async () => {
+      const w = await outreachWorkspace();
+      const closed = reply(w, "Closing this thread.", { status: "closed_stop" });
+      expect(closed).toMatchObject({ suppressed: true, fencedDomain: "acme.example" });
+      expect(closed.stopFenceHint).toMatchObject({ kind: "email", target: "jane@acme.example" });
+      expect(stopped(w, { email: "jane@acme.example" })).toBe(true);
+      expect(wave(w).status).toBe("fenced_stopped");
+
+      for (const platform of ["discord", "telegram"]) {
+        const dotted = reply(w, "Who is this?", { platform, threadKey: platform, senderName: "John", senderHandle: "john.smith" });
+        const update = triageCommand(w, { op: "update", id: dotted.item.id, status: "closed_stop" });
+        expect(update).toMatchObject({ suppressed: true, fencedDomain: null, stopFenceHint: null });
+        expect(stopped(w, { [platform]: "john.smith" })).toBe(true);
+      }
+      expect(stopped(w, { website: "https://john.smith" })).toBe(false);
+
+      reply(w, "Please stop outreach to our company.", { platform: "linkedin", threadKey: "li:site", senderName: "Legal", senderHandle: "other-corp.example", status: "closed_stop" });
+      expect(stopped(w, { website: "https://other-corp.example" })).toBe(true);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("suppresses only the address a delivery notice reports as failed", async () => {
+      const notice = { senderName: "Mail Delivery Subsystem", senderHandle: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)" };
+      const quoted = "Hi Jane, Gil Fox (gil@globex.example) said you run field ops";
+      const failed = "Your message wasn't delivered to jane@acme.example because the address couldn't be found. 550 5.1.1 user unknown";
+      const plan = async () => {
+        const w = await outreachWorkspace();
+        await planCompany(w, "globex.example", [{ id: "gil", name: "Gil Fox", title: "VP Operations", email: "gil@globex.example" }]);
+        return w;
+      };
+      for (const snippet of [
+        `${failed}\n\n---------- Forwarded message ----------\nFrom: Sam <sam@alphaphone.dev>\nTo: jane@acme.example\nCc: bob@acme.example\nSubject: Alpha\n\n${quoted}`,
+        `${failed} ---------- Forwarded message ---------- From: Sam <sam@alphaphone.dev> To: jane@acme.example Cc: bob@acme.example Subject: Alpha ${quoted}`,
+        `${failed}\n\n${quoted}`,
+        `Delivery has failed to these recipients or groups:\n\njane@acme.example\n550 5.1.1 user unknown\n\n${quoted}`,
+        `<jane@acme.example>: host mx.acme.example said: 550 5.1.1 User unknown\n\n${quoted}`,
+        `The message could not be delivered.\nFinal-Recipient: rfc822; jane@acme.example\nAction: failed\nStatus: 5.1.1\n\nTo: jane@acme.example\nCc: bob@acme.example\n\n${quoted}`,
+        "The message could not be delivered.\n\nFinal-Recipient: rfc822; gil@globex.example\nAction: delivered\nStatus: 2.0.0\n\nFinal-Recipient: rfc822; jane@acme.example\nAction: failed\nStatus: 5.1.1",
+        "Your message was delivered to gil@globex.example but could not be delivered to jane@acme.example. 550 5.1.1 user unknown",
+        "The message you sent to jane@acme.example could not be delivered. 550 5.1.1 user unknown. The message was sent to gil@globex.example.",
+      ]) {
+        const w = await plan();
+        expect(reply(w, snippet, notice), snippet).toMatchObject({ replyBucket: "bounce", suppressed: true, fencedDomain: "acme.example" });
+        expect(["jane@acme.example", "bob@acme.example", "gil@globex.example"].map(email => stopped(w, { email })), snippet).toEqual([true, false, false]);
+        expect(wave(w), snippet).toEqual({ status: "fenced_bounced", slots: { "Jane Doe": "bounced", "Bob Roe": "queued" } });
+        expect(nextEmail(w)?.target, snippet).toBe("gil@globex.example");
+      }
+      const exchange = await plan();
+      expect(reply(exchange, "Your message to jane@acme.example couldn't be delivered.\n\njane wasn't found at acme.example. 550 5.1.10 recipient not found", { senderName: "Microsoft Outlook",
+        senderHandle: "MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@alphaphone.dev", subject: "Undeliverable: Alpha" })).toMatchObject({ replyBucket: "bounce", fencedDomain: "acme.example" });
+      expect(stopped(exchange, { email: "jane@acme.example" })).toBe(true);
+
+      const both = await plan();
+      reply(both, "Delivery has failed to these recipients or groups:\n\njane@acme.example\nbob@acme.example\n\n550 5.1.1 user unknown", notice);
+      expect(["jane@acme.example", "bob@acme.example"].map(email => stopped(both, { email }))).toEqual([true, true]);
+
+      const unclear = await plan();
+      expect(reply(unclear, `550 5.1.1 user unknown.\n\n${quoted}`, notice)).toMatchObject({ suppressed: false, fencedDomain: null, crossChannelPausedDomain: "globex.example" });
+      expect(stopped(unclear, { email: "gil@globex.example" })).toBe(false);
+      expect(wave(unclear, "globex.example")).toEqual({ status: "paused_replied", slots: { "Gil Fox": "queued" } });
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("treats a person who writes about a bounced email as a human reply", async () => {
+      const bob = { senderName: "Bob Roe", senderHandle: "Bob Roe <bob@acme.example>" };
+      for (const [subject, text] of [
+        ["Fwd: Undeliverable: Re: Alpha", "Got this back when I replied to you, is this the right address? I'd like a demo."],
+        ["Re: Alpha", "My reply to you bounced: 550 5.1.1 user unknown. Trying again, yes let's talk Tuesday."],
+        ["Re: Alpha", "Undeliverable: she has left. I have taken over, call me."],
+        ["Re: Alpha", "My reply bounced: 550 5.1.1 user unknown. You can write to me at bob@acme.example or gil@globex.example."],
+        ["Re: Alpha", "Undeliverable: my note to you came back. I have since sent my message to gil@globex.example."],
+      ]) {
+        const w = await outreachWorkspace();
+        await planCompany(w, "globex.example", [{ id: "gil", name: "Gil Fox", title: "VP Operations", email: "gil@globex.example" }]);
+        expect(reply(w, text, { ...bob, subject }), text).toMatchObject({ suppressed: false, fencedDomain: null, crossChannelPausedDomain: "acme.example" });
+        expect(["bob@acme.example", "jane@acme.example", "gil@globex.example"].map(email => stopped(w, { email })), text).toEqual([false, false, false]);
+        expect(wave(w), text).toEqual({ status: "paused_replied", slots: { "Jane Doe": "queued", "Bob Roe": "replied" } });
+      }
+      const refused = await outreachWorkspace();
+      expect(reply(refused, "My reply to you bounced: 550 5.1.1 user unknown. Stop emailing me.", bob)).toMatchObject({ suppressed: true, fencedDomain: "acme.example" });
+      expect(wave(refused).status).toBe("fenced_stopped");
+
+      const relayed = await outreachWorkspace();
+      reply(relayed, "Your email to jane@acme.example bounced.\n550 5.1.1 user unknown. She left, talk to me.", bob);
+      expect(["jane@acme.example", "bob@acme.example"].map(email => stopped(relayed, { email }))).toEqual([true, false]);
+
+      const packet = await outreachWorkspace();
+      const actionId = nextEmail(packet)?.actionId;
+      expect(recordOutcomeCommand(packet, { actionId, status: "replied", replyText: "My reply to you bounced: 550 5.1.1 user unknown. Trying again, sounds great, let's talk Tuesday." }))
+        .toMatchObject({ status: "replied", fenceTriggered: "paused_replied" });
+      expect(stopped(packet, { email: "jane@acme.example" })).toBe(false);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("fences a company on a route or work domain and never on a shared name", async () => {
+      const namesake = { senderName: "Jane Doe", senderHandle: "jane.doe@other.example" };
+      for (const text of ["STOP", "Sounds interesting, tell me more"]) {
+        const w = await outreachWorkspace();
+        expect(reply(w, text, namesake), text).toMatchObject({ fencedDomain: null, crossChannelPausedDomain: null });
+        expect(stopped(w, { email: "jane.doe@other.example" }), text).toBe(text === "STOP");
+        expect(wave(w).status, text).toBe("active");
+      }
+      for (const extra of [{ platform: "discord", senderHandle: "jdoe99" }, { senderHandle: "jane.doe.home@gmail.com" }]) {
+        const w = await outreachWorkspace();
+        expect(reply(w, "STOP", { senderName: "Jane Doe", ...extra })).toMatchObject({ suppressed: true, fencedDomain: null, crossChannelPausedDomain: "acme.example" });
+        expect(stopped(w, { email: "jane@acme.example" })).toBe(false);
+        expect(wave(w)).toEqual({ status: "paused_replied", slots: { "Jane Doe": "queued", "Bob Roe": "queued" } });
+      }
+      const colleague = await outreachWorkspace();
+      expect(reply(colleague, "STOP", { senderName: "Legal", senderHandle: "legal@acme.example" })).toMatchObject({ suppressed: true, fencedDomain: "acme.example" });
+
+      const teammate = await outreachWorkspace();
+      expect(reply(teammate, "Please stop emailing Acme until legal signs off", { senderName: "Sam", senderHandle: "Sam <sam@alphaphone.dev>" }))
+        .toMatchObject({ suppressed: false, fencedDomain: null, item: { status: "needs_reply" } });
+      expect(stopped(teammate, { email: "sam@alphaphone.dev" })).toBe(false);
+      expect(wave(teammate).status).toBe("active");
+      await planCompany(teammate, "alphaphone.dev", [{ id: "ada", name: "Ada Lin", title: "VP Operations", email: "ada@alphaphone.dev" }]);
+      expect(reply(teammate, "STOP", { threadKey: "ada", senderName: "Ada Lin", senderHandle: "ada@alphaphone.dev" })).toMatchObject({ suppressed: true, fencedDomain: "alphaphone.dev" });
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("keeps a closed thread closed only for the person who stopped it", async () => {
+      const w = await outreachWorkspace();
+      await planCompany(w, "globex.example", [{ id: "gil", name: "Gil Fox", title: "VP Operations", email: "gil@globex.example" }]);
+      expect(reply(w, "STOP").item.status).toBe("closed_stop");
+      expect(reply(w, "Hi, Jane is out but I'd love a demo", { senderName: "Bob Roe", senderHandle: "bob@acme.example" }))
+        .toMatchObject({ suppressed: false, item: { status: "needs_reply", stopFenceHint: null } });
+      expect(reply(w, "Happy to talk, send me pricing", { senderName: "Gil Fox", senderHandle: "gil@globex.example" }))
+        .toMatchObject({ suppressed: false, fencedDomain: null, crossChannelPausedDomain: "globex.example" });
+      expect(["bob@acme.example", "gil@globex.example"].map(email => stopped(w, { email }))).toEqual([false, false]);
+      expect(reply(w, "Thanks for confirming.").item).toMatchObject({ status: "closed_stop", suggestedReply: null });
+      expect(reply(w, "Any news?", { senderHandle: "Jane Doe <jane@acme.example>" }).item.status).toBe("closed_stop");
+      expect(reply(w, "Noted, closing this.", { senderName: "Ops", senderHandle: "ops@autogtm.local" }).item.status).toBe("closed_stop");
+      expect(reply(w, "STOP", { senderName: "Gil Fox", senderHandle: "gil@globex.example" })).toMatchObject({ suppressed: true, fencedDomain: "globex.example" });
+
+      const chat = await outreachWorkspace();
+      const group = { platform: "discord", threadKey: "discord:maintainers" };
+      expect(reply(chat, "STOP", { ...group, senderName: "Al", senderHandle: "al" }).suppressed).toBe(true);
+      expect(reply(chat, "I'm interested, tell me more", { ...group, senderName: "Bo", senderHandle: "bo" })).toMatchObject({ suppressed: false, item: { status: "needs_reply" } });
+      expect([stopped(chat, { discord: "al" }), stopped(chat, { discord: "bo" })]).toEqual([true, false]);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("matches a texted STOP with or without the US country code", async () => {
+      for (const [phone, senderHandle, known] of [["(415) 555-0100", "+14155550100", true], ["+1 415-555-0100", "415 555 0100", true],
+        ["+45 55 55 01 00", "+1 455 555 0199", false], ["+4155550100", "4155550100", true], ["(415) 555-0100", "+14155550101", false]] as const) {
+        const w = await outreachWorkspace();
+        await planCompany(w, "globex.example", [{ id: "ann", name: "Ann Li", title: "VP Operations", email: "ann@globex.example", phone }]);
+        const result = reply(w, "STOP", { platform: "imessage", senderName: senderHandle, senderHandle });
+        expect(result, phone).toMatchObject({ suppressed: true, fencedDomain: known ? "globex.example" : null });
+        expect(result.note !== undefined, phone).toBe(!known);
+        expect(stopped(w, { email: "ann@globex.example" }), phone).toBe(known);
+      }
+      const later = await outreachWorkspace();
+      reply(later, "STOP", { platform: "imessage", senderName: "Ann", senderHandle: "4155550100" });
+      expect([stopped(later, { sms: "+1 (415) 555-0100" }), stopped(later, { sms: "+1 415 555 0101" })]).toEqual([true, false]);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("offers no content email to a company that said STOP", async () => {
+      const w = await outreachWorkspace();
+      addContent(w, "note-zed", "email", "Zed <zed@mail.acme.example>");
+      wavesCommand(w, project, { op: "record-event", companyDomain: "acme.example", event: "stop" });
+      addContent(w, "note-both", "email", "gil@globex.example, Jane Doe <jane@acme.example>");
+      expect(nextActionCommand(w, { projectId: project }).packet).toBeNull();
+      addContent(w, "note-press", "email", "press@paper.example");
+      expect(nextActionCommand(w, { projectId: project }).packet?.target).toBe("press@paper.example");
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("pauses and suppresses nobody when a STOP follows a message to several people", async () => {
+      const w = await outreachWorkspace();
+      addContent(w, "note-both", "email", "press@paper.example, jane@acme.example");
+      expect(nextEmail(w)?.target).toBe("jane@acme.example");
+      const { packet } = nextActionCommand(w, { projectId: project });
+      expect(packet?.target).toBe("press@paper.example, jane@acme.example");
+      expect(recordOutcomeCommand(w, { actionId: packet?.actionId, status: "stopped" }))
+        .toMatchObject({ waveUpdated: true, fenceTriggered: "paused_replied", note: expect.stringContaining("gtm_triage") });
+      expect(["press@paper.example", "jane@acme.example"].map(email => stopped(w, { email }))).toEqual([false, false]);
+      expect(wave(w)).toEqual({ status: "paused_replied", slots: { "Jane Doe": "queued", "Bob Roe": "queued" } });
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("applies replies saved by an earlier version before offering anyone", async () => {
+      const w = await outreachWorkspace();
+      const people = { gil: "globex", ian: "inito", max: "mike", nia: "nova", oz: "oscar", pat: "papa", old: "quebec" };
+      const names = { gil: "Gil Fox", ian: "Ian Roe", max: "Max Orr", nia: "Nia Poe", oz: "Oz Ray", pat: "Pat Quin", old: "Olga Day" };
+      for (const [id, company] of Object.entries(people)) {
+        await planCompany(w, `${company}.example`, [{ id, name: names[id as keyof typeof names], title: "VP Operations", email: `${id === "old" ? "olga" : id}@${company}.example` }]);
+      }
+      const save = (id: string, senderHandle: string, snippet: string, status: string, replyBucket: string, reason = "inbox triage upserted", extra: Record<string, unknown> = {}) =>
+        w.store.transaction(() => w.store.collection(project, "gojiberry-inbox-triage", triageItemSchema).put(id, parse(triageItemSchema, {
+          id, projectId: project, platform: "email", threadKey: `gmail:${id}`, senderName: senderHandle, senderHandle, subject: "Re: Alpha", snippet, status, priority: "normal",
+          lastMessageAt: 1, suggestedReply: null, notes: null, stopFenceHint: null, replyBucket, oooResumeHint: null, referralHint: null, crossChannelPausedDomain: null, updatedAt: 1, ...extra,
+        }), w.now(), reason));
+      const daemon = "mailer-daemon@googlemail.com";
+      save("t1", "jane@acme.example", "Please unsubscribe me. STOP", "needs_reply", "stop_optout");
+      save("t2", "gil@globex.example", "ok", "closed_stop", "neutral_other");
+      save("t3", daemon, "Your message wasn't delivered to ian@inito.example. 550 5.1.1 user unknown.\n\nHi Ian, Pat Quin (pat@papa.example) sent me", "needs_reply", "bounce");
+      save("t4", "max@mike.example", "My reply to you bounced: 550 5.1.1 user unknown. Trying again, let's talk Tuesday.", "needs_reply", "bounce");
+      save("t5", "zed@zulu.example", "ok", "closed_stop", "neutral_other");
+      save("t5", "nia@nova.example", "Hi, I'd love a demo", "closed_stop", "positive_interest");
+      save("t6", "oz@oscar.example", "ok", "closed_stop", "neutral_other");
+      save("t6", "oz@oscar.example", "ok", "open", "neutral_other", "inbox triage updated (open)");
+      save("t7", daemon, "Your message wasn't delivered to olga.old@quebec.example. 550 5.1.1 user unknown.", "resolved", "bounce");
+
+      const events = () => w.store.verify().count;
+      const before = events();
+      const next = wavesCommand(w, project, { op: "next" });
+      if (next.op !== "next") throw new Error("Expected next");
+      expect(next.eligibleEmails.map(row => row.email)).toEqual(["oz@oscar.example", "pat@papa.example", "olga@quebec.example"]);
+      const held = { "acme.example": "fenced_stopped", "globex.example": "fenced_stopped", "inito.example": "fenced_bounced", "mike.example": "paused_replied", "nova.example": "paused_replied" };
+      const statuses = () => Object.fromEntries(Object.keys(held).map(domain => [domain, wave(w, domain).status]));
+      expect(statuses()).toEqual(held);
+      triageCommand(w, { op: "list" });
+      expect(events()).toBe(before);
+
+      const offered = [nextEmail(w), nextEmail(w), nextEmail(w), nextEmail(w)].map(packet => packet?.target);
+      expect(offered).toEqual(["oz@oscar.example", "pat@papa.example", "olga@quebec.example", undefined]);
+      expect(statuses()).toEqual(held);
+      expect(["jane@acme.example", "gil@globex.example", "ian@inito.example", "olga.old@quebec.example"].map(email => stopped(w, { email }))).toEqual([true, true, true, true]);
+      expect(["bob@acme.example", "max@mike.example", "nia@nova.example", "oz@oscar.example", "pat@papa.example", "olga@quebec.example", daemon].some(email => stopped(w, { email }))).toBe(false);
+      const list = triageCommand(w, { op: "list" });
+      expect(list.op === "list" && Object.fromEntries(list.items.map(item => [item.id, item.status])))
+        .toEqual({ t1: "needs_reply", t2: "closed_stop", t3: "needs_reply", t4: "needs_reply", t5: "needs_reply", t6: "open", t7: "resolved" });
+      const applied = events();
+      expect(nextEmail(w)).toBeNull();
+      expect(events()).toBe(applied);
+
+      save("t8", "pat@papa.example", "STOP", "needs_reply", "stop_optout");
+      expect(reply(w, "Tell me more", { threadKey: "gmail:t8", senderName: "Oz Ray", senderHandle: "oz@oscar.example" }).suppressed).toBe(false);
+      expect([stopped(w, { email: "pat@papa.example" }), wave(w, "papa.example").status, wave(w, "oscar.example").status]).toEqual([true, "fenced_stopped", "paused_replied"]);
+      save("t9", "olga@quebec.example", "ok", "closed_stop", "neutral_other");
+      expect(triageCommand(w, { op: "update", id: "t9", status: "open" })).toMatchObject({ suppressed: false, fencedDomain: null });
+      nextEmail(w);
+      expect(stopped(w, { email: "olga@quebec.example" })).toBe(false);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("holds the project's own email for replies an earlier version saved, before anything is reserved and without a read writing", async () => {
+      const w = await outreachWorkspace();
+      w.create({ brief: { id: "other-lab", name: "Other Lab", url: "https://other-lab.example/", description: "Another product", audience: "studios",
+        markets: ["US"], goals: ["Pilot"], channels: ["email"] } });
+      w.run(project, "account", { id: "desk", channel: "email", sender: "team@alphaphone.dev", dailyCap: 20, warmupDay: 30, risk: 0,
+        suspended: false, linkFree: true, postalAddress: "1 Example Street" });
+      const message = (contactId: string) => {
+        const id = "to-" + contactId;
+        const { fingerprint: exact } = w.run(project, "draft", { id, accountId: "desk", channel: "email", kind: "message", campaign: "demo", contactId, subject: "Requested demo",
+          source: "https://alphaphone.dev/", body: "The demo you asked for.\n1 Example Street\nReply STOP to opt out." }) as { fingerprint: string };
+        return { id, fingerprint: exact, reviewer: "sam" };
+      };
+      const approved = Object.fromEntries(["jane", "gil", "pat"].map(contactId => {
+        w.run(project, "contact", { id: contactId, name: "Contact " + contactId, role: "buyer", company: "Example Employer", segment: "studios",
+          profiles: { email: `${contactId}@people.example`, linkedin: `https://www.linkedin.com/in/${contactId}-of-people` }, sources: ["https://people.example/about"], timeZone: "UTC",
+          basis: "consent", permission: "Requested a demo", minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true } });
+        const decision = message(contactId);
+        w.run(project, "approve", decision);
+        return [contactId, decision];
+      }));
+      const save = (projectId: string, id: string, platform: "email" | "linkedin", senderHandle: string, snippet: string) =>
+        w.store.collection(projectId, "gojiberry-inbox-triage", triageItemSchema).put(id, { id, projectId, platform, threadKey: `old:${id}`, senderName: "Contact",
+          senderHandle, subject: "Re: demo", snippet, status: "needs_reply", priority: "normal", lastMessageAt: 1, suggestedReply: null, notes: null, updatedAt: 1 }, w.now(), "inbox triage upserted");
+      const claim = (contactId: string) => w.store.transaction(() => reserve(w.tables(project), project, approved[contactId].id, w.now(), approved[contactId].fingerprint));
+      expect(() => w.store.transaction(() => {
+        save("other-lab", "undone", "email", "pat@people.example", "STOP");
+        expect(stopped(w, { email: "pat@people.example" })).toBe(true);
+        throw new Error("undo");
+      })).toThrow("undo");
+      expect(stopped(w, { email: "pat@people.example" })).toBe(false);
+
+      w.store.transaction(() => {
+        save("other-lab", "stop", "linkedin", "https://www.linkedin.com/in/jane-of-people", "Please unsubscribe me. STOP");
+        save(project, "bounce", "email", "mailer-daemon@googlemail.com", "Your message wasn't delivered to gil@people.example. 550 5.1.1 user unknown.");
+        save(project, "reply", "email", "pat@people.example", "Can we talk next week?");
+      });
+      const events = () => w.store.verify().count;
+      const before = events();
+      expect(w.run(project, "contacts")).toMatchObject(["jane", "gil", "pat"].map(id => ({ id, suppressed: id !== "pat" })));
+      for (const contactId of ["jane", "gil"]) expect(() => claim(contactId), contactId).toThrow("is suppressed");
+      expect(events()).toBe(before);
+      expect(w.tables(project).suppressed.list()).toEqual([]);
+
+      const row = claim("pat");
+      expect(row.state.phase).toBe("Reserved");
+      w.store.transaction(() => { save(project, "late", "email", "pat@people.example", "STOP"); });
+      expect(() => { recheckSend(w.tables(project), project, row, w.now()); }).toThrow("is suppressed");
+
+      await syncBeforeSending(w, project);
+      const applied = events();
+      expect(applied).toBeGreaterThan(before);
+      expect(w.tables(project).suppressed.list().length).toBeGreaterThan(0);
+      for (const contactId of ["jane", "gil", "pat"]) expect(stopped(w, { email: `${contactId}@people.example` }), contactId).toBe(true);
+      await syncBeforeSending(w, project);
+      expect(events()).toBe(applied);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("keeps a stop an earlier version saved when its thread is forgotten, its project is exported or stops are pushed", async () => {
+      const w = await outreachWorkspace();
+      const old = (each: Workspace, id: string, senderHandle: string) => each.store.transaction(() =>
+        each.store.collection(project, "gojiberry-inbox-triage", triageItemSchema).put(id, { id, projectId: project, platform: "email", threadKey: `gmail:${senderHandle}`,
+          senderName: "Contact", senderHandle, subject: "Re: demo", snippet: "STOP", status: "needs_reply", priority: "normal", lastMessageAt: 1, suggestedReply: null,
+          notes: null, updatedAt: 1 }, each.now(), "inbox triage upserted"));
+      old(w, "stop", "jane@acme.example");
+      const events = w.store.verify().count;
+      const snapshot = await projectsCommand(w, { op: "export", productIds: [project] });
+      expect(w.store.verify().count).toBe(events);
+      const { w: next } = makeWorkspace();
+      await projectsCommand(next, { op: "import", snapshot });
+      expect([stopped(next, { email: "jane@acme.example" }), stopped(next, { email: "bob@acme.example" })]).toEqual([true, false]);
+      expect(wave(next).status).toBe("fenced_stopped");
+
+      expect(suppressionExport(w, project).items.map(item => item.channel)).toEqual(["email"]);
+      expect(suppressionExport(w, project).total).toBe(1);
+
+      const forgets = await outreachWorkspace();
+      const other = { id: "other-lab", name: "Other Lab", url: "https://other-lab.example/", description: "Another product", audience: "studios",
+        markets: ["US"], goals: ["Pilot"], channels: ["email"] };
+      forgets.create({ brief: other });
+      await enrichCommand(forgets, other.id, { op: "company", company: "Acme", companyDomain: "acme.example",
+        contacts: [{ id: "zed", name: "Zed Poe", title: "CTO", email: "zed@acme.example" }] });
+      wavesCommand(forgets, other.id, { op: "plan", companyDomain: "acme.example", requireWarmTouch: false });
+      forgets.run(project, "contact", { id: "vp-ops", name: "Jane Doe", company: "Acme", role: "buyer", segment: "pilot", timeZone: "UTC", basis: "consent",
+        permission: "Reviewed consent", sources: ["https://example.org/evidence"], minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true },
+        profiles: { email: "jane@acme.example" } });
+      const offered = () => nextActionCommand(forgets, { projectId: other.id, actionType: "cold_email_draft" }).packet;
+      old(forgets, "stop", "jane@acme.example");
+      forgets.run(project, "forget", { id: "vp-ops" });
+      expect(offered()).toBeNull();
+      expect(JSON.stringify(forgets.store.db.prepare("SELECT data FROM documents").all())).not.toContain("jane@acme.example");
+    });
+
+    test("replaces a generated draft with each new message and keeps a person's draft until a stop", async () => {
+      const w = await outreachWorkspace();
+      const interested = reply(w, "Sounds great, I'm interested, let's talk", { lastMessageAt: 1 });
+      expect(interested.item.suggestedReply).toContain("Jane");
+      expect(reply(w, "How much does it cost?", { lastMessageAt: 2 }).item.suggestedReply).not.toBe(interested.item.suggestedReply);
+      expect(reply(w, "STOP. Unsubscribe me.", { lastMessageAt: 3 }).item.suggestedReply).toBeNull();
+
+      const manual = await outreachWorkspace();
+      const item = reply(manual, "Sounds great, let's talk", { suggestedReply: "Tuesday at 10 works." }).item;
+      expect(reply(manual, "Any update?").item.suggestedReply).toBe("Tuesday at 10 works.");
+      expect(triageCommand(manual, { op: "update", id: item.id, snippet: "No thanks, not interested." })).toMatchObject({ suppressed: true });
+      const stop = triageCommand(manual, { op: "update", id: item.id, snippet: "STOP" });
+      expect(stop.op === "update" && stop.item.suggestedReply).toBeNull();
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("applies replies to content and wave outcomes without weakening a stop", async () => {
+      const w = await outreachWorkspace();
+      addContent(w, "press-1", "email", "press@paper.example");
+      addContent(w, "press-2", "email", "press@paper.example");
+      addContent(w, "disc-1", "discord", "jo.lee");
+      const press = nextActionCommand(w, { projectId: project, actionType: "social_post_draft" }).packet;
+      expect(press?.target).toBe("jo.lee");
+      recordOutcomeCommand(w, { actionId: press?.actionId, status: "stopped" });
+      expect(stopped(w, { discord: "jo.lee" })).toBe(true);
+      addContent(w, "insta-1", "instagram", "jo.lee");
+      const insta = nextActionCommand(w, { projectId: project, actionType: "social_post_draft" }).packet;
+      recordOutcomeCommand(w, { actionId: insta?.actionId, status: "stopped" });
+      expect(stopped(w, { instagram: "jo.lee" })).toBe(true);
+      expect(stopped(w, { website: "https://jo.lee" })).toBe(false);
+      recordOutcomeCommand(w, { actionId: nextEmail(w)?.actionId, status: "staged_ready_for_click" });
+      const mail = nextEmail(w);
+      expect(mail?.target).toBe("press@paper.example");
+      recordOutcomeCommand(w, { actionId: mail?.actionId, status: "completed_by_human" });
+      expect(recordOutcomeCommand(w, { actionId: mail?.actionId, status: "replied", replyText: "STOP. Do not email me again." }))
+        .toMatchObject({ status: "stopped", fenceTriggered: null });
+      expect(stopped(w, { email: "press@paper.example" })).toBe(true);
+      expect(nextEmail(w)).toBeNull();
+      expect(wave(w).status).toBe("active");
+
+      const company = await outreachWorkspace();
+      addContent(company, "acme-note", "email", "bob@acme.example");
+      recordOutcomeCommand(company, { actionId: nextEmail(company)?.actionId, status: "paused_login" });
+      expect(recordOutcomeCommand(company, { actionId: nextEmail(company)?.actionId, status: "stopped" }))
+        .toMatchObject({ waveUpdated: true, fenceTriggered: "fenced_stopped" });
+      expect(wave(company).slots).toEqual({ "Jane Doe": "queued", "Bob Roe": "stopped" });
+
+      const cases = [
+        ["I'm 15 years old.", "stopped", "fenced_stopped", true],
+        ["No thanks.", "stopped", "fenced_stopped", true],
+        ["Address not found. 550 5.1.1 user unknown", "bounced", "fenced_bounced", true],
+        ["Wrong person, please talk to Dave Miller who handles fleet rollouts.", "replied", "paused_replied", false],
+        ["Tell me more", "replied", "paused_replied", false],
+      ] as const;
+      for (const [replyText, status, fence, suppressed] of cases) {
+        const each = await outreachWorkspace();
+        const actionId = nextEmail(each)?.actionId;
+        recordOutcomeCommand(each, { actionId, status: "completed_by_human" });
+        expect(recordOutcomeCommand(each, { actionId, status: "replied", replyText }), replyText).toMatchObject({ status, fenceTriggered: fence });
+        expect(wave(each).status, replyText).toBe(fence);
+        expect(stopped(each, { email: "jane@acme.example" }), replyText).toBe(suppressed);
+      }
+
+      for (const status of ["completed_by_human", "skipped", "staged_ready_for_click", "paused_dialog"]) {
+        const early = await outreachWorkspace();
+        const actionId = nextEmail(early)?.actionId;
+        expect(recordOutcomeCommand(early, { actionId, status, replyText: "STOP" }), status)
+          .toMatchObject({ status: "stopped", fenceTriggered: "fenced_stopped" });
+        expect(stopped(early, { email: "jane@acme.example" }), status).toBe(true);
+        expect(recordOutcomeCommand(early, { actionId, status: "replied", replyText: "I'm 15 years old." }).status, status).toBe("stopped");
+        expect(early.tables(project).suppressed.list().some(row => row.reason === "minor"), status).toBe(true);
+        expect(() => recordOutcomeCommand(early, { actionId, status: "replied", replyText: "Stop writing to me." })).toThrow(/Conflicting evidence/u);
+      }
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("keeps an automatic reply out of human replies and still accepts the later stop", async () => {
+      const w = await outreachWorkspace();
+      const actionId = nextEmail(w)?.actionId;
+      recordOutcomeCommand(w, { actionId, status: "completed_by_human" });
+      const away = { actionId, status: "replied", replyText: "Automatic reply: I am currently out of the office until Monday with limited access to email.", notes: "Back Monday" };
+      const noted = recordOutcomeCommand(w, away);
+      expect(noted).toMatchObject({ status: "completed_by_human", waveUpdated: false, fenceTriggered: null });
+      expect(noted.outcome.replyText).toBe(away.replyText);
+      expect(noted.outcome.notes).toBe(away.notes);
+      expect(recordOutcomeCommand(w, away).outcome).toEqual(noted.outcome);
+      expect(wave(w)).toEqual({ status: "active", slots: { "Jane Doe": "sent", "Bob Roe": "queued" } });
+      expect(recordOutcomeCommand(w, { actionId, status: "replied", replyText: "STOP" })).toMatchObject({ status: "stopped", fenceTriggered: "fenced_stopped" });
+      expect(recordOutcomeCommand(w, away).outcome.replyText).toBe("STOP");
+    });
+
+    // spec/engine/index.md, "Each product's Gmail runs in its own signed-in browser profile"
+    test("records a finished send after a mailbox changes and refuses to stage the changed packet", async () => {
+      const w = await outreachWorkspace();
+      const account = (id: string, loginStatus: string) => accountsCommand(w, { op: "upsert", projectId: project, id, platform: "gmail", label: id,
+        handleOrEmail: `${id}@alphaphone.dev`, chromeProfile: `Prof-${id}`, owner: "nubs", loginStatus, vaultRef: "vault" });
+      account("a1", "ready");
+      account("a2", "ready");
+      const packet = nextEmail(w);
+      expect(packet?.browserProfileId).toBe("Prof-a1");
+      account("a1", "warm");
+      expect(() => recordOutcomeCommand(w, { actionId: packet?.actionId, status: "staged_ready_for_click" })).toThrow(/changed or is on hold/u);
+      expect(recordOutcomeCommand(w, { actionId: packet?.actionId, status: "completed_by_human" }).waveUpdated).toBe(true);
+      expect(wave(w).slots["Jane Doe"]).toBe("sent");
+    });
+
+    // spec/engine/index.md, "Story: Prepare campaign drafts"
+    test("keeps one copy through fallback, staging and resume, and a skip moves on to the next person", async () => {
+      const w = await outreachWorkspace("An offline agent for field crews");
+      const packet = nextEmail(w, { copyStyle: "reply_method_4step" });
+      expect(packet?.copyStyle).toBe("segment_3line");
+      expect(packet?.exactCopy).toContain("on-device agent");
+      expect(recordOutcomeCommand(w, { actionId: packet?.actionId, status: "staged_ready_for_click" }).status).toBe("staged_ready_for_click");
+      expect(recordOutcomeCommand(w, { actionId: packet?.actionId, status: "skipped" }).waveUpdated).toBe(true);
+      expect(wave(w)).toEqual({ status: "active", slots: { "Jane Doe": "skipped", "Bob Roe": "queued" } });
+      expect(nextEmail(w)?.target).toBe("bob@acme.example");
+
+      const styled = await outreachWorkspace();
+      signalsCommand(styled, project, { op: "ingest", items: [{ id: "sig", kind: "hiring_spike", company: "Acme", companyDomain: "acme.example",
+        summary: "Hiring 8 regional field service leads", activelyHiring: true, relevanceHint: 95 }] });
+      const issued = nextEmail(styled, { copyStyle: "reply_method_4step" });
+      expect(issued?.copyStyle).toBe("reply_method_4step");
+      recordOutcomeCommand(styled, { actionId: issued?.actionId, status: "paused_login" });
+      expect(nextActionCommand(styled, { projectId: project, actionId: issued?.actionId }).packet).toEqual(issued);
+
+      const follow = await outreachWorkspace(undefined, "kiss_3touch");
+      recordOutcomeCommand(follow, { actionId: nextEmail(follow)?.actionId, status: "completed_by_human" });
+      follow.run(project, "advance", { milliseconds: 3 * day });
+      const nudge = nextEmail(follow);
+      expect(nudge?.touchNumber).toBe(2);
+      recordOutcomeCommand(follow, { actionId: nudge?.actionId, status: "skipped" });
+      expect(wave(follow).slots["Jane Doe"]).toBe("sent");
+      follow.run(project, "advance", { milliseconds: 5 * day });
+      expect(nextEmail(follow)?.target).toBe("bob@acme.example");
     });
 
     test("exposes 20 MCP tools (including gtm_triage, gtm_activity, gtm_crm_summary, demand/aeo/gepa, gtm_cloud_sync, gtm_outbound_scorecard, and gtm_verify_email infer-pattern) and CLI triage command", async () => {

@@ -367,6 +367,7 @@ module impl {
   }
   const sendsNothing = S.is(S.Union([S.Struct({ op: S.Literals(["record", "scan", "metrics"]) }), S.Struct({ previewOnly: S.Literal(true) }),
     S.Struct({ intent: S.Literal("recover") })]));
+  const checksOnly = (input?: string) => input !== undefined && input !== "-" && S.is(S.Struct({ intent: S.Literal("check") }))(json(input));
   const sending = (command: string, input?: string) =>
     sendingCommands.has(command) && (input === undefined || input === "-" || !sendsNothing(json(input)));
 
@@ -1062,7 +1063,7 @@ module impl {
       if (project) return addProject(w, file, project);
       const key = productOf(command, first);
       // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
-      if (sending(command, second)) await (await import("./cloud-sync.vibe")).syncBeforeSending(w, key);
+      if (sending(command, second)) await (await import("./cloud-sync.vibe")).syncBeforeSending(w, key, 0, checksOnly(second));
       if (command === "tools") return await assistantCommand(w, key, second, out);
       // spec/engine/index.md, "Story: Find openings"
       if (command === "role-review") {

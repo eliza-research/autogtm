@@ -3,13 +3,14 @@
 // spec/engine/index.md, "Story: Review an action before release"
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 module t {
+  import { Resolver } from "node:dns/promises";
   import { mkdtempSync, readFileSync, rmSync } from "node:fs";
   import { tmpdir } from "node:os";
   import { join, resolve } from "node:path";
   import { createInterface } from "node:readline";
   import { PassThrough } from "node:stream";
   import { Schema as S } from "effect";
-  import { expect, onTestFinished, test } from "vitest";
+  import { expect, onTestFinished, test, vi } from "vitest";
   import { accountsCommand } from "../src/account-roster.vibe";
   import { researchAccountCommand } from "../src/account-research.vibe";
   import { wavesCommand } from "../src/company-waves.vibe";
@@ -27,8 +28,10 @@ module t {
     type DnsMxRecord,
     type DnsResolver,
   } from "../src/deliverability.vibe";
+  import { outboundScorecardCommand } from "../src/deliverability-watch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
+  import { signalsCommand } from "../src/gojiberry-signals.vibe";
   import { fingerprint } from "../src/ledger.vibe";
   import { approvalQueueCommand, exportSharedState, importSharedState, projectsCommand } from "../src/project-sync.vibe";
 
@@ -176,6 +179,67 @@ module t {
       expect(weak.fixes.some(fix => fix.recordType === "DKIM" && /revoked/i.test(fix.issue))).toBe(true);
     });
 
+    test("keeps an unfinished DNS lookup apart from a missing record", async () => {
+      let code = "ETIMEOUT";
+      const fail = async () => { throw Object.assign(new Error(`query ${code}`), { code }); };
+      const lookups = [vi.spyOn(Resolver.prototype, "resolveMx").mockImplementation(fail),
+        vi.spyOn(Resolver.prototype, "resolveTxt").mockImplementation(fail)];
+      onTestFinished(() => { for (const lookup of lookups) lookup.mockRestore(); });
+
+      const unknown = { verdict: "mx_unchecked", safeToSend: false, checks: { mxChecked: false, mxValid: false } };
+      expect(await verifyEmail("alex@acme.example")).toMatchObject(unknown);
+      expect(await verifyEmail("info@acme.example")).toMatchObject({ ...unknown, verdict: "risky_role" });
+      expect(await verifyEmailsCommand({ op: "infer-pattern", domain: "acme.example", targetFirstName: "Alex", targetLastName: "Reed" }))
+        .toMatchObject({ mx: { checked: false, valid: false }, candidates: expect.arrayContaining([expect.objectContaining({ safeToSend: false })]) });
+      await expect(checkDomainDeliverability("acme.example")).rejects.toThrow("did not complete");
+
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const record = { op: "record-domain-check", domain: "acme.example" };
+      await outboundScorecardCommand(w, "alpha-phone", { ...record, score: 100 });
+      await expect(outboundScorecardCommand(w, "alpha-phone", record)).rejects.toThrow("ETIMEOUT");
+      expect(await outboundScorecardCommand(w, "alpha-phone", { op: "watch-list" }))
+        .toMatchObject({ regressedCount: 0, domains: [{ watchState: "green", latest: { score: 100 } }] });
+
+      const dkim = (found: string, lost: string) => checkDomainDeliverability("acme.example", { dkimSelectors: [found, lost], resolver: {
+        resolveMx: async () => [],
+        resolveTxt: async (host: string) => {
+          if (host.startsWith(lost)) throw new Error("lookup did not complete");
+          return host.startsWith(found) ? [["v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A"]] : [];
+        },
+      } });
+      expect((await dkim("google", "resend")).dkim).toMatchObject({ valid: true, checkedSelectors: ["google"], verifiedSelectors: ["google"] });
+      await expect(dkim("cf2024-1", "resend")).rejects.toThrow("did not complete");
+
+      code = "ENODATA";
+      expect(await verifyEmail("alex@acme.example")).toMatchObject({ verdict: "no_mx", checks: { mxChecked: true } });
+      code = "EBADNAME";
+      expect(await verifyEmail("alex@acme.example")).toMatchObject({ verdict: "no_mx" });
+      code = "ENOTFOUND";
+      expect(await checkDomainDeliverability("acme.example")).toMatchObject({ score: 0, mx: { valid: false } });
+    });
+
+    test("follows an SPF redirect to the record that decides the result", async () => {
+      const spf = async (records: Record<string, string>) => {
+        const { spf: result, fixes } = await checkDomainDeliverability("acme.example", {
+          resolver: makeMockResolver({ txt: Object.fromEntries(Object.entries(records).map(([host, row]) => [host, [[row]]])) }),
+        });
+        return { ...result, fix: fixes.find(item => item.recordType === "SPF")?.suggestedRecord };
+      };
+      const redirect = { "acme.example": "v=spf1 redirect=_spf.google.com" };
+      expect(await spf({ ...redirect, "_spf.google.com": "v=spf1 include:_netblocks.google.com ~all" }))
+        .toMatchObject({ valid: true, qualifier: "~all", lookupCount: 2, record: redirect["acme.example"], fix: undefined });
+      expect(await spf({ ...redirect, "_spf.google.com": "v=spf1 include:_netblocks.google.com ?all" }))
+        .toMatchObject({ valid: false, qualifier: "?all", fix: expect.stringContaining('"v=spf1 include:_spf.google.com ~all"') });
+      expect(await spf(redirect)).toMatchObject({ valid: false, qualifier: "missing", fix: expect.not.stringContaining("redirect=") });
+      expect(await spf({ ...redirect, "_spf.google.com": "v=spf1 redirect=acme.example" }))
+        .toMatchObject({ valid: false, exceedsLookupLimit: true });
+      expect(await spf({ "acme.example": "v=spf1 redirect=_spf.google.com -all" }))
+        .toMatchObject({ valid: true, qualifier: "-all", lookupCount: 0 });
+      expect(await spf({ "acme.example": "v=spf1 include:mail.all-net.example ?all" }))
+        .toMatchObject({ valid: false, fix: expect.stringContaining('"v=spf1 include:mail.all-net.example ~all"') });
+    });
+
     test("detects Cloudflare Email Routing + Resend DNS and generates zero-secret providerBlueprints", async () => {
       const resolver = makeMockResolver({
         mx: {
@@ -307,6 +371,31 @@ module t {
       if (listed.op === "list") {
         expect(listed.count).toBe(3);
       }
+    });
+
+    // spec/engine/index.md, "Story: Research markets"
+    test("saves a dossier from multi-line or long notes and greets an unnamed company in full", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const research = (company: string, input: Record<string, unknown>) => {
+        const result = researchAccountCommand(w, "alpha-phone", { op: "research", company, companyDomain: "hartwell.example", ...input });
+        if (result.op !== "research") throw new Error("Expected research result");
+        return result.dossier;
+      };
+      const cut = "a".repeat(179) + " " + "b".repeat(319) + " tail";
+      expect(research("Hartwell Group", { notes: "Met at expo.\nWants a pilot." })).toMatchObject({
+        personalizationHooks: ["Operator note: Met at expo. Wants a pilot."],
+        buyingSignals: [{ summary: "Met at expo.\nWants a pilot." }],
+        suggestedCopyVariant: { variant: "A", opener: expect.stringMatching(/^Hi Hartwell Group team,\n/u) },
+      });
+      expect(research("Hartwell Group", { notes: cut }).personalizationHooks).toEqual([`Operator note: ${"a".repeat(179)}`]);
+      expect(research("Hartwell Group", {}).suggestedCopyVariant)
+        .toMatchObject({ variant: "B", opener: expect.stringMatching(/^Hi Hartwell Group team,\n/u) });
+      signalsCommand(w, "alpha-phone", { op: "ingest", items: [{ kind: "funding_event", company: "Hartwell Group",
+        companyDomain: "hartwell.example", personName: "Dana Ross", personTitle: "Director", relevanceHint: 100, summary: cut }] });
+      const signalled = research("Hartwell Group", {});
+      expect(signalled.personalizationHooks[0]).toBe(`funding_event: ${"a".repeat(179)}`);
+      expect(signalled.suggestedCopyVariant?.opener).toMatch(/^Hi Dana,\n/u);
     });
 
     // spec/engine/index.md, "Story: Freeze and isolate products"

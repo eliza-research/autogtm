@@ -20,6 +20,14 @@ module t {
     verifyCloudSyncEnvelope,
     type CloudSyncEnvelope,
   } from "../src/cf-e2e-sync.vibe";
+  import { approvalQueueCommand, importSharedState, type SharedStateSnapshot } from "../src/project-sync.vibe";
+  import { block, employerSiteStopped, isSuppressed, pulledStopsReadable } from "../src/contacts.vibe";
+  import { nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
+  import { computeOutboundScorecard } from "../src/deliverability-watch.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { activityCommand, liveActivityItemSchema } from "../src/live-activity.vibe";
+  import { bridgeContactDigest } from "../src/network-bridge-crypto.vibe";
+  import { networkSync } from "../src/network-sync.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
   import { fingerprint } from "../src/ledger.vibe";
@@ -192,6 +200,227 @@ module t {
           envelope: sealed1.envelope,
         }),
       ).toThrow(/mode mismatch/iu);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("forgetting a contact removes copy addressed to them from the queue, the threads and the sealed snapshot", async () => {
+      const { w } = makeWorkspace(true);
+      await projectsCommand(w, { op: "seed-v2" });
+      const pid = "alpha-phone";
+      const email = "elena.vance@otis.com";
+      const contact = w.tables(pid).contacts.list().find(row => row.profiles.email === email);
+      if (!contact) throw new Error("Expected the seeded contact");
+      const queue = (id: string, recipient: string | null, channel = "email") => projectsCommand(w, { op: "content-queue", productId: pid, add: {
+        id, persona: "official", channel, title: "Pilot for " + (recipient ?? "everyone"), body: "Could we talk about a pilot?", recipient,
+        aiDisclosed: true, complianceChecked: true } });
+      await queue("mail-her", "Elena Vance <" + email.toUpperCase() + ">");
+      await queue("mail-both", "someone.else@otis.com, " + email);
+      await queue("note-her", "linkedin.com/in/elena-vance-otis", "LinkedIn");
+      await queue("mail-other", "someone.else@otis.com");
+      await queue("post-open", null, "x");
+      const approvals = approvalQueueCommand(w, pid, { kind: "content_item" });
+      if (approvals.op !== "list") throw new Error("Expected the approval list");
+      const mine = approvals.items.find(item => item.id === "mail-her");
+      approvalQueueCommand(w, pid, { op: "approve", kind: "content_item", id: "mail-her", fingerprint: mine?.fingerprint, reviewer: "operator" });
+      nextActionCommand(w, { projectId: pid, preferredPlatform: "gmail" });
+      expect(w.store.db.prepare("SELECT count(*) issued FROM documents WHERE collection='gojiberry-cua-action' AND json_extract(data,'$.contentItemId')='mail-her'").get())
+        .toMatchObject({ issued: 1 });
+      const thread = (threadKey: string, senderHandle: string) => triageCommand(w, { op: "upsert", projectId: pid, platform: "email", threadKey,
+        senderName: "Sender", senderHandle, subject: "Pilot", snippet: "A private comment from " + senderHandle });
+      thread("t-her", email);
+      thread("t-other", "someone.else@otis.com");
+      const activity = (externalKey: string, toAddr: string) => activityCommand(w, { op: "upsert", projectId: pid, channel: "email",
+        accountLabel: "Work mailbox", accountType: "google_workspace", direction: "outbound", status: "sent", externalKey, fromAddr: "team@alphaphone.dev",
+        toAddr, subject: "Pilot", bodyPreview: "Hello " + toAddr });
+      activity("m-her", "Someone <someone.else@otis.com>, Elena Vance <" + email + ">");
+      activity("m-other", "someone.else@otis.com");
+      const saved = () => JSON.stringify(w.store.db.prepare("SELECT collection,data FROM documents WHERE scope=?").all(pid)).toLowerCase();
+      expect(saved().split(email).length).toBeGreaterThan(4);
+
+      w.run(pid, "forget", { id: contact.id });
+
+      expect(saved()).not.toContain(email);
+      expect(saved()).not.toContain("mail-her");
+      expect(saved()).not.toContain("mail-both");
+      expect(saved()).not.toContain("note-her");
+      const snapshot = exportSharedState(w, [pid]);
+      expect(JSON.stringify(snapshot).toLowerCase()).not.toContain(email);
+      expect(snapshot.projects[0]?.contentQueue.map(item => item.id)).toEqual(expect.arrayContaining(["mail-other", "post-open"]));
+      expect(saved().split("someone.else@otis.com").length).toBeGreaterThan(3);
+      expect(saved()).toContain("hello someone.else@otis.com");
+      expect(w.store.db.prepare("SELECT count(*) sent FROM documents WHERE scope=? AND collection='gojiberry-live-activity' AND json_extract(data,'$.fromAddr')='team@alphaphone.dev'").get(pid))
+        .toMatchObject({ sent: 2 });
+
+      thread("t-her", email);
+      activity("m-her", "Someone <someone.else@otis.com>, Elena Vance <" + email + ">");
+      thread("t-other", "someone.else@otis.com");
+      expect(saved()).not.toContain(email);
+      expect(saved()).not.toContain("m-her");
+      expect(JSON.stringify(exportSharedState(w, [pid])).toLowerCase()).not.toContain(email);
+      expect(w.store.db.prepare("SELECT count(*) rows FROM documents WHERE scope=? AND collection='gojiberry-live-activity'").get(pid)).toMatchObject({ rows: 2 });
+      expect(saved()).toContain("a private comment from someone.else@otis.com");
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("forgetting a contact keeps their completed sends in the mailbox count and the bounce rate without their details", async () => {
+      const { w } = makeWorkspace(true);
+      await projectsCommand(w, { op: "seed-v2" });
+      const pid = "alpha-phone";
+      const email = "elena.vance@otis.com";
+      const contact = w.tables(pid).contacts.list().find(row => row.profiles.email === email);
+      if (!contact) throw new Error("Expected the seeded contact");
+      accountsCommand(w, { op: "upsert", projectId: pid, platform: "email", label: "Pilot mailbox", handleOrEmail: "pilot@alphaphone.dev",
+        chromeProfile: "Alpha Phone · Enterprise Mail", owner: "nubs", loginStatus: "warm", vaultRef: "vault" });
+      for (const [id, recipient] of [["also-elena", "Elena <" + email + ">"], ["for-elena", email], ["for-sam", "sam@other.example"]] as const) {
+        await projectsCommand(w, { op: "content-queue", productId: pid, add: { id, persona: "official", channel: "email", title: "Pilot for " + recipient,
+          body: "Could we talk about a pilot?", recipient, aiDisclosed: true, complianceChecked: true } });
+        const approvals = approvalQueueCommand(w, pid, { kind: "content_item" });
+        const item = approvals.op === "list" && approvals.items.find(row => row.id === id);
+        approvalQueueCommand(w, pid, { op: "approve", kind: "content_item", id, fingerprint: item ? item.fingerprint : "", reviewer: "operator" });
+      }
+      const sent: string[] = [];
+      for (;;) {
+        const { packet } = nextActionCommand(w, { projectId: pid, preferredPlatform: "gmail" });
+        if (!packet) break;
+        const { actionId, target } = packet;
+        const outcome = { projectId: pid, actionId, reviewer: "operator", notes: "Sent to " + target, screenshotPath: "shots/" + target + ".png" };
+        if (target.startsWith("Elena <")) { recordOutcomeCommand(w, { ...outcome, status: "staged_ready_for_click" }); continue; }
+        recordOutcomeCommand(w, { ...outcome, status: "completed_by_human" });
+        sent.push(target);
+        if (target === email) recordOutcomeCommand(w, { projectId: pid, actionId, status: "bounced", bounced60sReason: "Elena left Otis" });
+      }
+      expect(sent).toEqual(expect.arrayContaining([email, "sam@other.example"]));
+      const counts = () => {
+        const { deliverabilityWatch, funnel, pauseReasons, status } = computeOutboundScorecard(w, pid);
+        return { sent: funnel.sent, bounced: funnel.bounced, stopped: funnel.stopped, pauseReasons, status,
+          mailboxes: deliverabilityWatch.mailboxes.map(row => [row.id, row.sentLast24h]) };
+      };
+      const rows = () => w.store.db.prepare("SELECT data FROM documents WHERE scope=? AND collection='gojiberry-cua-action'").all(pid)
+        .flatMap(row => row.data === null ? [] : [String(row.data).toLowerCase()]);
+      const before = counts();
+      const issued = rows().length;
+      expect(before).toMatchObject({ sent: sent.length, status: "pause_recommended" });
+      expect(before.bounced).toBeGreaterThan(0);
+
+      w.run(pid, "forget", { id: contact.id });
+
+      expect(counts()).toEqual(before);
+      expect(rows()).toHaveLength(issued - 1);
+      expect(rows().join()).not.toMatch(/elena|otis/u);
+      expect(rows().join()).toContain("sent to sam@other.example");
+      const [kept] = rows().filter(row => row.includes('"target":"withheld"'));
+      expect(JSON.parse(kept ?? "{}")).toMatchObject({ status: "bounced", exactcopy: "withheld", subject: null, notes: null, screenshotpath: null });
+      expect(() => recordOutcomeCommand(w, { projectId: pid, actionId: "cua-cnt-" + fingerprint([pid, "for-elena", "gmail"]).slice(0, 14),
+        status: "stopped", replyText: "Elena here, stop" })).toThrow();
+      expect(nextActionCommand(w, { projectId: pid, preferredPlatform: "gmail" }).packet).toBeNull();
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("a message between two forgotten contacts stays one withheld row when it is synced again", async () => {
+      const { w } = makeWorkspace(true);
+      await projectsCommand(w, { op: "seed-v2" });
+      const pid = "alpha-phone";
+      const [first, second] = w.tables(pid).contacts.list().filter(row => row.profiles.email);
+      const message = { op: "upsert", projectId: pid, channel: "email", accountLabel: "Work", accountType: "domain_email", direction: "inbound",
+        status: "received", externalKey: "thread-1", fromAddr: first.profiles.email, toAddr: second.profiles.email, bodyPreview: "Private words",
+        source: "chrome-live-sync" };
+      const total = () => w.store.collection(pid, "gojiberry-live-activity", liveActivityItemSchema).list().length;
+      activityCommand(w, { ...message, id: "first-sync" });
+      const before = total();
+      w.run(pid, "forget", { id: first.id });
+      w.run(pid, "forget", { id: second.id });
+      expect(activityCommand(w, message)).toMatchObject({ created: false, item: { id: "first-sync", fromAddr: "withheld", toAddr: "withheld", bodyPreview: "withheld" } });
+      expect(total()).toBe(before);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    // spec/engine/index.md, "Honor employer-site suppression on Apollo outreach"
+    test("a synced ledger keeps the kind of every stop, holds outreach for unreadable ones and still opens older snapshots", async () => {
+      const before = process.env.AUTOGTM_SUPPRESSION_HMAC_KEY;
+      onTestFinished(() => {
+        if (before === undefined) delete process.env.AUTOGTM_SUPPRESSION_HMAC_KEY;
+        else process.env.AUTOGTM_SUPPRESSION_HMAC_KEY = before;
+      });
+      const hmacKey = "k".repeat(40);
+      process.env.AUTOGTM_SUPPRESSION_HMAC_KEY = hmacKey;
+      const pid = "alpha-phone";
+      const site = "https://acme-robots.example";
+      const { w: from } = makeWorkspace(true);
+      await projectsCommand(from, { op: "seed-v2" });
+      const digest = bridgeContactDigest("email", "opted.out@example.org", hmacKey)!.digest;
+      await networkSync(from, pid, { op: "suppressions-pull", payload: { ok: true, digestScheme: "hmac-sha256", nextCursor: null, hasMore: false,
+        items: [{ digest, channel: "email", reason: "stop", permanent: true, source: "network", at: new Date(from.now()).toISOString() }] } });
+      from.store.transaction(() => {
+        const tables = from.tables(pid);
+        block(tables, { email: "pat@acme-robots.example", website: site }, from.now(), "stop");
+        block(tables, { email: "young@example.org" }, from.now(), "minor");
+        block(tables, { email: "gone@example.org" }, from.now(), "erased");
+        block(tables, { email: "noted@example.org" }, from.now(), "Asked Sam by phone about nubs-personal");
+        block(tables, { website: "https://closed-shop.example" }, from.now(), "stop");
+      });
+      const { secretKey } = initCloudSync(pid);
+      const sealed = cloudSyncCommand(from, { op: "seal", projectId: pid, secretKey });
+      if (sealed.op !== "seal") throw new Error("Expected seal");
+      const { w: to } = makeWorkspace(true);
+      cloudSyncCommand(to, { op: "open", secretKey, envelope: sealed.envelope });
+      const stops = (w: Workspace) => w.store.db.prepare("SELECT key,data FROM documents WHERE collection='suppression' ORDER BY key").all()
+        .map(row => [row.key, JSON.parse(String(row.data)) as { reason: string }] as const);
+      expect(stops(to)).toEqual(stops(from).map(([key, stop]) => [key, stop.reason.startsWith("Asked") ? { ...stop, reason: "shared-state-import" } : stop]));
+      expect(JSON.stringify(exportSharedState(from, [pid]))).not.toContain("Asked Sam");
+      for (const w of [from, to]) {
+        const tables = w.tables(pid);
+        expect([pulledStopsReadable(tables), isSuppressed(tables, { email: "opted.out@example.org" })]).toEqual([true, true]);
+        expect([employerSiteStopped(tables, site), employerSiteStopped(tables, "https://closed-shop.example")]).toEqual([false, true]);
+        expect(["pat@acme-robots.example", "young@example.org", "gone@example.org", "noted@example.org"]
+          .every(email => isSuppressed(tables, { email }))).toBe(true);
+      }
+      delete process.env.AUTOGTM_SUPPRESSION_HMAC_KEY;
+      expect([from, to].map(w => pulledStopsReadable(w.tables(pid)))).toEqual([false, false]);
+      const head = to.store.verify();
+      expect(cloudSyncCommand(to, { op: "open", secretKey, envelope: sealed.envelope })).toMatchObject({ importResult: { projectsCreated: 0 } });
+      expect(to.store.verify()).toEqual(head);
+
+      const { snapshotDigest: _digest, suppressionStops: marked, ...older } = exportSharedState(from, [pid]);
+      expect(marked?.length).toBeGreaterThan(4);
+      const old: SharedStateSnapshot = { ...older, snapshotDigest: fingerprint(older) };
+      const { w: later } = makeWorkspace(true);
+      const oldEnvelope = sealCloudSyncSnapshot(old, { projectId: pid, secretKey }).envelope;
+      expect(cloudSyncCommand(later, { op: "open", secretKey, envelope: oldEnvelope })).toMatchObject({ importResult: { projectsCreated: 1 } });
+      expect(cloudSyncCommand(later, { op: "open", secretKey, envelope: oldEnvelope })).toMatchObject({ importResult: { projectsCreated: 0 } });
+      expect(stops(later).map(([key]) => key)).toEqual(older.suppressionDigests);
+      expect(stops(later).every(([, stop]) => stop.reason === "shared-state-import")).toBe(true);
+
+      const broken = { ...older, suppressionStops: [{ at: 0, reason: "stop" as const, digests: [older.suppressionDigests.length] }] };
+      const { w: refused } = makeWorkspace(true);
+      expect(() => importSharedState(refused, { ...broken, snapshotDigest: fingerprint(broken) })).toThrow("Unknown suppression digest");
+      expect(listProjectsSummary(refused).count).toBe(0);
+    });
+
+    test("a dry run says whether this ledger can import the envelope", async () => {
+      const { w: from } = makeWorkspace(true);
+      await projectsCommand(from, { op: "seed-v2" });
+      const seal = (projectId: string, secretKey: string, version = 1) => {
+        const sealed = cloudSyncCommand(from, { op: "seal", projectId, secretKey, version });
+        if (sealed.op !== "seal") throw new Error("Expected seal");
+        return sealed.envelope;
+      };
+      const { secretKey } = initCloudSync("alpha-phone");
+      const { secretKey: otherKey } = initCloudSync("slop-cash");
+      const first = seal("alpha-phone", secretKey);
+      const { w: to } = makeWorkspace(true);
+      const check = (envelope: CloudSyncEnvelope, key = secretKey) => cloudSyncCommand(to, { op: "open", secretKey: key, envelope, dryRun: true });
+      const open = (envelope: CloudSyncEnvelope, key = secretKey) => cloudSyncCommand(to, { op: "open", secretKey: key, envelope });
+      expect(check(first)).toMatchObject({ importable: true });
+      open(first);
+      expect(check(first)).toMatchObject({ importable: true });
+      const contact = from.tables("alpha-phone").contacts.list()[0];
+      from.run("alpha-phone", "stop", { contactId: contact.id, reason: "stop" });
+      const head = to.store.verify();
+      for (const [envelope, key] of [[seal("alpha-phone", secretKey, 2), secretKey], [seal("slop-cash", otherKey), otherKey]] as const) {
+        expect(check(envelope, key)).toMatchObject({ ok: true, importable: false });
+        expect(() => open(envelope, key)).toThrow("This ledger differs from the snapshot");
+      }
+      expect(to.store.verify()).toEqual(head);
     });
 
     test("rejects wrong secretKey, tampered AAD fields, tampered ciphertext, and bad digests", async () => {

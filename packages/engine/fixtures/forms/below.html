@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Product Designer at Example Studio</title></head>
+<body>
+<header>
+  <form id="search" role="search" action="/search"><input type="search" name="q" aria-label="Search the site"><button>Search</button></form>
+  <form id="newsletter" action="/newsletter"><label>Email for our newsletter <input type="email" name="newsletter"></label><label><input type="checkbox" name="alerts"> Job alerts</label><button>Subscribe</button></form>
+</header>
+<form id="application-form">
+  <label for="name">Full name *</label><input id="name" required>
+  <label for="email">Email *</label><input id="email" type="email" required>
+  <label for="resume">Resume *</label><input id="resume" type="file" required>
+  <button type="submit">Submit application</button>
+</form>
+<footer>
+  <form id="refer" action="/refer"><label>Friend's email <input type="email" name="friend"></label><button>Refer a friend</button></form>
+</footer>
+<script>
+  const own = document.getElementById("application-form");
+  if (location.search === "?unnamed") own.removeAttribute("id");
+  if (location.search === "?none") own.remove();
+  if (location.search === "?loose") own.replaceWith(...own.childNodes);
+  if (location.search === "?upload") {
+    own.removeAttribute("id");
+    document.getElementById("newsletter").remove();
+    own.before(Object.assign(document.createElement("label"), { textContent: "Fill this in from a resume" }), document.getElementById("resume"));
+    document.querySelector('label[for="resume"]').remove();
+    document.querySelector("header").prepend(Object.assign(document.createElement("button"), { textContent: "Apply now" }));
+  }
+  if (location.search === "?referral") {
+    own.removeAttribute("id");
+    document.getElementById("refer").innerHTML = '<label>Your name <input></label><label>Your email <input type="email"></label><label>Friend\'s name <input></label><label>Friend\'s resume <input type="file"></label><button>Submit referral</button>';
+  }
+  if (location.search === "?formless") {
+    for (const id of ["newsletter", "refer"]) document.getElementById(id).remove();
+    own.replaceWith(...own.childNodes);
+  }
+</script>
+</body>
+</html>

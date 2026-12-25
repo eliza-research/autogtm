@@ -14,7 +14,7 @@ module t {
   import { expect, onTestFinished, test } from "vitest";
   import { accountsCommand } from "../src/account-roster.vibe";
   import { wavesCommand } from "../src/company-waves.vibe";
-  import { block, day } from "../src/contacts.vibe";
+  import { block, day, employerSiteStopped, isSuppressed } from "../src/contacts.vibe";
   import { crmSummaryCommand } from "../src/crm-summary.vibe";
   import { nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
   import { ALL_CUA_PLATFORMS, EXTENDED_CUA_PLATFORMS, loadAllExtendedCuaSkills, loadCuaSkill } from "../src/cua-runner.vibe";
@@ -297,6 +297,152 @@ module t {
         expect(afterStop.eligibleEmails).toHaveLength(0);
         expect(afterStop.fencedCompanies[0]?.status).toBe("fenced_stopped");
       }
+    });
+
+    const hall = { op: "company", company: "West Hall", companyDomain: "west.example" };
+    const ann = { id: "west-contact-1", name: "Ann Two", title: "VP Operations", email: "ann@west.example" };
+    const bea = { id: "west-contact-2", name: "Bea One", title: "VP Operations", email: "bea@west.example",
+      linkedin: "https://www.linkedin.com/in/bea-one" };
+    async function hallWave(contacts: unknown[]) {
+      const { w } = makeWorkspace();
+      w.create({ brief: { id: "trial", name: "Field Guide", url: "https://field.example/", description: "Plan group visits.",
+        audience: "Guides", goals: ["Arrange a trial"], markets: ["East"], channels: ["email"] } });
+      await enrichCommand(w, "trial", { ...hall, contacts });
+      const plan = (input: Record<string, unknown> = {}) => {
+        const result = wavesCommand(w, "trial", { op: "plan", requireWarmTouch: false, ...input });
+        if (result.op !== "plan") throw new Error("Expected plan");
+        return result.waves[0];
+      };
+      const event = (input: Record<string, unknown>) => {
+        const result = wavesCommand(w, "trial", { op: "record-event", companyDomain: hall.companyDomain, ...input });
+        if (result.op !== "record-event") throw new Error("Expected event");
+        return result;
+      };
+      const send = () => {
+        const packet = nextActionCommand(w, { projectId: "trial", actionType: "cold_email_draft" }).packet;
+        if (!packet) throw new Error("Expected packet");
+        recordOutcomeCommand(w, { projectId: "trial", actionId: packet.actionId, status: "completed_by_human" });
+        return packet;
+      };
+      const slots = () => {
+        const result = wavesCommand(w, "trial", { op: "status" });
+        if (result.op !== "status") throw new Error("Expected status");
+        return Object.fromEntries(result.waves[0].slots.map(slot => [slot.name, slot]));
+      };
+      const stopped = (profiles: Record<string, string>) => isSuppressed(w.tables("trial"), profiles);
+      return { w, plan, event, send, slots, stopped };
+    }
+
+    test("marks only the emailed person when lead ids share a long prefix", async () => {
+      const { w, plan, send, slots } = await hallWave([bea]);
+      const [first] = plan().slots;
+      await enrichCommand(w, "trial", { ...hall, contacts: [ann] });
+      const planned = plan().slots;
+      expect(planned.find(slot => slot.name === "Bea One")?.id).toBe(first.id);
+      expect(new Set(planned.map(slot => slot.id)).size).toBe(2);
+      const { target } = send();
+      expect(Object.values(slots()).map(slot => [slot.email === target, slot.status]).sort())
+        .toEqual([[false, "queued"], [true, "sent"]]);
+    });
+
+    test("emails the most senior person first within one wave tier", async () => {
+      const titles = ["Analyst", "Manager", "Founder", "VP Operations"];
+      const { w, plan, send } = await hallWave(titles.map((title, idx) => ({ id: `west-contact-${idx}`, name: `Person ${idx}`, title,
+        email: `person${idx}@west.example`, waveTier: 1 })));
+      plan();
+      const order = titles.map(() => {
+        const { target } = send();
+        w.run("trial", "advance", { milliseconds: 7 * day });
+        return target;
+      });
+      expect(order).toEqual([3, 2, 1, 0].map(idx => `person${idx}@west.example`));
+    });
+
+    test("schedules follow-ups when a planned company switches to kiss_3touch and keeps a chosen touch count", async () => {
+      const { w, plan, send } = await hallWave([bea]);
+      expect(plan().slots[0].maxTouches).toBe(1);
+      const first = send();
+      expect(plan({ cadenceMode: "kiss_3touch" })).toMatchObject({ cadenceMode: "kiss_3touch", slots: [{ maxTouches: 3 }] });
+      expect(wavesCommand(w, "trial", { op: "next" })).toMatchObject({ eligibleEmails: [], heldWaveWindow: [{ name: "Bea One" }] });
+      w.run("trial", "advance", { milliseconds: 3 * day });
+      expect(wavesCommand(w, "trial", { op: "next" })).toMatchObject({ eligibleEmails: [{ email: first.target, touchNumber: 2, maxTouches: 3 }] });
+      expect(plan({ maxTouches: 2 }).slots[0].maxTouches).toBe(2);
+      expect(plan({ cadenceMode: "kiss_3touch" }).slots[0].maxTouches).toBe(2);
+      expect(plan({ cadenceMode: "single_touch" }).slots[0].maxTouches).toBe(1);
+      expect(wavesCommand(w, "trial", { op: "next" })).toMatchObject({ eligibleEmails: [] });
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test.each(["event", "outcome"])("suppresses a hard-bounced recipient on every route without stopping the employer: %s", async route => {
+      const { w, plan, send, event, stopped } = await hallWave([bea, { ...ann, title: "Director", waveTier: 2 }]);
+      const planned = plan().slots.find(slot => slot.name === bea.name);
+      const { target, actionId } = send();
+      expect(target).toBe(bea.email);
+      if (route === "event") event({ event: "bounce", slotId: planned?.id });
+      else recordOutcomeCommand(w, { projectId: "trial", actionId, status: "bounced" });
+      expect(stopped({ email: bea.email })).toBe(true);
+      expect(stopped({ linkedin: bea.linkedin })).toBe(true);
+      expect(stopped({ email: ann.email })).toBe(false);
+      expect(employerSiteStopped(w.tables("trial"), "https://west.example")).toBe(false);
+      expect(wavesCommand(w, "trial", { op: "status" })).toMatchObject({ waves: [{ status: "fenced_bounced" }] });
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("asks who bounced when several people at a company were emailed", async () => {
+      const { w, plan, send, event, slots, stopped } = await hallWave([bea, { ...ann, title: "Director", waveTier: 2 }]);
+      plan();
+      send();
+      w.run("trial", "advance", { milliseconds: 7 * day });
+      send();
+      expect(() => event({ event: "bounce" })).toThrow(new RegExp(`Add slotId .*${slots()["Ann Two"].id} \\(Ann Two\\)`, "u"));
+      expect(Object.values(slots()).map(slot => slot.status)).toEqual(["sent", "sent"]);
+      event({ event: "bounce", slotId: slots()["Ann Two"].id });
+      expect([bea, ann].map(({ email }) => stopped({ email }))).toEqual([false, true]);
+
+      const single = await hallWave([bea, { ...ann, title: "Director", waveTier: 2 }]);
+      single.plan();
+      single.send();
+      single.event({ event: "bounce" });
+      expect(single.slots()).toMatchObject({ "Bea One": { status: "bounced" }, "Ann Two": { status: "queued" } });
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("credits an event to the named person and leaves people alone when the sender is unknown", async () => {
+      const contacts = [bea, { ...ann, title: "Director", waveTier: 2 }];
+      const named = await hallWave(contacts);
+      const annSlot = named.plan().slots.find(slot => slot.name === ann.name);
+      named.send();
+      named.event({ event: "reply", slotId: annSlot?.id });
+      expect(named.slots()).toMatchObject({ "Bea One": { status: "sent" }, "Ann Two": { status: "replied", lastContactedAt: null } });
+      named.event({ event: "stop", slotId: annSlot?.id });
+      expect(named.stopped({ email: ann.email })).toBe(true);
+      expect(named.stopped({ email: bea.email })).toBe(false);
+      expect(() => named.event({ event: "stop", slotId: "missing" })).toThrow("Unknown wave slot");
+
+      const outsider = await hallWave(contacts);
+      outsider.plan();
+      outsider.send();
+      expect(outsider.event({ event: "reply", slotId: null }).status).toBe("paused_replied");
+      expect(outsider.slots()).toMatchObject({ "Bea One": { status: "sent", nextTouchAt: null }, "Ann Two": { status: "queued" } });
+      expect(outsider.event({ event: "stop", slotId: null }).status).toBe("fenced_stopped");
+      expect(employerSiteStopped(outsider.w.tables("trial"), "https://west.example")).toBe(true);
+      expect(outsider.stopped({ email: bea.email })).toBe(false);
+
+      const unnamed = await hallWave(contacts);
+      unnamed.plan();
+      expect(unnamed.event({ event: "reply" }).status).toBe("paused_replied");
+      expect(unnamed.slots()).toMatchObject({ "Bea One": { status: "queued" }, "Ann Two": { status: "queued" } });
+      expect(unnamed.event({ event: "stop" }).status).toBe("fenced_stopped");
+      expect([bea, ann].map(({ email }) => unnamed.stopped({ email }))).toEqual([true, true]);
+
+      const emailed = await hallWave(contacts);
+      emailed.plan();
+      emailed.send();
+      emailed.event({ event: "reply" });
+      expect(emailed.slots()).toMatchObject({ "Bea One": { status: "replied" }, "Ann Two": { status: "queued" } });
+      emailed.event({ event: "stop" });
+      expect(emailed.slots()).toMatchObject({ "Bea One": { status: "stopped" } });
+      expect([bea, ann].map(({ email }) => emailed.stopped({ email }))).toEqual([true, false]);
     });
 
     test("filters <3s scanner hits and Proofpoint bots while alerting on >=3 genuine clicks", async () => {

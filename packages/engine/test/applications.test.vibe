@@ -1048,6 +1048,127 @@ module t {
     expect(await job("m73", "Aquent", "Animator", { agency: "Aquent", url: link(73) })).toMatchObject({ added: true, possibleDuplicate: true });
   });
 
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+  it("puts each linked application at an agency on record by its own link when only the employer's name shows the agency", async () => {
+    const { call, store, row, job, goLive, submits } = setup();
+    await goLive();
+    await call({ op: "switch", agencies: ["Aquent", "Robert Half"], limit: 200 });
+    const link = (n: number) => "https://jobs.example/aquent/" + n;
+    for (const [employer, first] of [["Aquent LLC", 1], ["robert half", 4]] as const) {
+      for (const n of [first, first + 1]) {
+        expect(await call({ op: "report", employer, role: "Designer", url: link(n) })).toMatchObject({ recorded: true, created: true });
+        expect(await job("sent-" + n, employer, "Designer", { url: link(n) })).toMatchObject({ added: false });
+      }
+      expect(await job("open-" + first, employer, "Designer", { url: link(first + 2) })).toMatchObject({ added: true, possibleDuplicate: false });
+    }
+    await call({ op: "run" });
+    expect(submits.map(item => item.url).sort()).toEqual([link(3), link(6)]);
+
+    const told = { op: "report", employer: "Aquent", role: "Editor" };
+    expect(await call(told)).toMatchObject({ recorded: true, created: true });
+    expect(await call(told)).toMatchObject({ recorded: false });
+    expect(await call({ ...told, url: link(7) })).toMatchObject({ recorded: true, created: true });
+    expect(await call({ ...told, role: "Writer", url: link(8) })).toMatchObject({ created: true });
+    await job("other-site", "Aquent", "Writer", { url: "https://boards.example/writer" });
+    expect(row("other-site").state).toMatchObject({ stage: "Queued", possibleDuplicate: true });
+    await call({ op: "report", employer: "Artisan", role: "Designer", url: link(10) });
+    expect(await call({ op: "report", employer: "Artisan", role: "Designer", url: link(11) })).toMatchObject({ recorded: false });
+    expect(store.rows.list().filter(item => item.canonical.startsWith("elsewhere:"))).toHaveLength(1);
+  });
+
+  // spec/engine/applications.md, "A staffing agency's opening is the owner's until the owner hands that agency to the agents"
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+  it("keeps an agency's posting from an ordinary job board for the owner, each by its own link", async () => {
+    const { call, store, row, job, goLive, reads, submits } = setup(Date.UTC(2026, 11, 16, 10));
+    await goLive();
+    const server = await localFeed();
+    const control = createEmulatorControlClient(server.origin);
+    const listing = (id: number, company_name: string) => ({ id, url: "https://remotive.example/jobs/" + id, title: "Designer", company_name, description: "" });
+    await control.armFault({ path: "/remotive/api/remote-jobs", status: 200, body: { jobs: [listing(1, "Aquent"), listing(2, "Aquent"), listing(3, "Acme"), listing(4, "Acme")] } });
+    await call({ op: "schedule", days: [0, 1, 2, 3, 4, 5, 6], everyMinutes: 1, sources: [{ source: "remotive" }] });
+    expect(await call({ op: "tick" })).toMatchObject({ known: 1, failed: [], read: [{ postings: 4, complete: true }] });
+    const theirs = store.rows.list().filter(item => item.employer === "Aquent");
+    expect(theirs.map(item => [item.url, item.agency, item.state.stage, item.state.ownerOnly])).toEqual([1, 2].map(n =>
+      ["https://remotive.example/jobs/" + n, "Aquent", "ForOwner", true]));
+    expect(submits.map(item => item.url)).toEqual(["https://remotive.example/jobs/3"]);
+    expect(reads.some(url => /jobs\/[12]$/u.test(url))).toBe(false);
+    const owners = "the staffing agency Aquent applies through the owner until the owner hands it to the agents";
+    expect(await job("direct", "Client One", "Editor", { url: "https://aquent.com/find-work/77" })).toMatchObject({ added: true, ownerOnly: owners });
+    await call({ op: "switch", agencies: ["Aquent"] });
+    expect(await job("handed", "Aquent", "Animator")).toMatchObject({ added: true, ownerOnly: null });
+    expect(row("handed").agency).toBe("Aquent");
+  });
+
+  // spec/engine/applications.md, "A staffing agency's opening is the owner's until the owner hands that agency to the agents"
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+  it("treats a posting an earlier release stored without its agency as that agency's", async () => {
+    const { w, call, store, row, job, goLive, reads, submits } = setup();
+    await goLive();
+    await call({ op: "switch", limit: 200 });
+    const earlier = async (id: string, employer: string, role: string, url: string) => {
+      await job(id, "Earlier " + id, role, { url });
+      w.store.transaction(() => store.rows.put(id, { ...row(id), employer }, w.now(), "stored by an earlier release"));
+    };
+    const agency = (n: number) => "https://aquent.com/find-work/" + n;
+    await earlier("board", "Aquent LLC", "Designer", "https://remotive.example/jobs/1");
+    await earlier("client", "Client", "Editor", "https://placeholder.example/77");
+    w.store.transaction(() => store.rows.put("client", { ...row("client"), url: agency(77), canonical: agency(77) }, w.now(), "stored by an earlier release"));
+    await earlier("half", "Robert Half", "Clerk", "https://boards.example/half");
+    await earlier("sent", "Aquent", "Writer", "https://a.example/1");
+    await call({ op: "report", id: "sent" });
+    expect(["board", "client", "half", "sent"].map(id => [row(id).agency, row(id).state.ownerOnly])).toEqual(Array(4).fill([undefined, false]));
+
+    expect(await job("next", "Client", "Editor", { url: agency(78) })).toMatchObject({ added: true, possibleDuplicate: false });
+    expect(await call({ op: "report", employer: "Aquent", role: "Writer", url: "https://b.example/2" })).toMatchObject({ recorded: true, created: true });
+    expect(await call({ op: "report", employer: "Aquent", role: "Writer", url: "https://a.example/1" })).toMatchObject({ id: "sent", recorded: false });
+
+    reads.length = 0;
+    const owners = "Only the owner can send this: the staffing agency Aquent applies through the owner until the owner hands it to the agents";
+    expect(await call({ op: "run" })).toMatchObject({ skipped: ["board", "client"].map(id => ({ id, reason: owners })) });
+    expect(["board", "client", "next"].map(id => row(id).state.stage)).toEqual(["ForOwner", "ForOwner", "ForOwner"]);
+    expect([reads, submits.map(item => item.url)]).toEqual([["https://boards.example/half"], ["https://boards.example/half"]]);
+
+    await earlier("later", "Aquent", "Animator", "https://remotive.example/jobs/2");
+    await call({ op: "switch", agencies: ["Aquent"] });
+    await call({ op: "run" });
+    expect(["board", "later"].map(id => row(id).state.stage)).toEqual(["ForOwner", "Submitted"]);
+  });
+
+  // spec/engine/applications.md, "The exported tracker lists every opening and imports back as exactly the applications on record"
+  it("imports every exported application at an agency back by its own link", async () => {
+    const { call, own, job } = setup();
+    const view = (n: number) => "https://www.linkedin.com/jobs/view/" + (4000000000 + n) + "/";
+    const posts = [["Aquent", "Aquent", 1], ["Aquent", "Aquent", 2], ["Acme", "Robert Half", 3], ["Acme", "Robert Half", 4]] as const;
+    for (const [employer, agency, n] of posts) await job("p" + n, employer, "Designer", { agency, ownerOnly: "it is an Easy Apply posting on LinkedIn", url: view(n) });
+    await call({ op: "run" });
+    for (const [, , n] of posts) await own({ op: "finish", id: "p" + n });
+    await call({ op: "report", employer: "Acme", role: "Designer" });
+    const exported = await call({ op: "export" });
+    const csv = exported.op === "export" ? exported.csv ?? "" : "";
+    const fresh = setup();
+    expect(await fresh.call({ op: "history", csv })).toMatchObject({ imported: 5, matched: 0, rejected: 0 });
+    expect(fresh.store.rows.list().map(item => item.url).sort()).toEqual(["elsewhere:acme/designer", ...posts.map(([, , n]) => view(n))]);
+    expect(await fresh.call({ op: "history", csv: csv + csv.split("\r\n").slice(1).join("\r\n") })).toMatchObject({ imported: 0, matched: 10 });
+    expect(await fresh.call({ op: "history", csv: "employer,role,url\nHooli,Editor,https://a.example/1\nHooli,Editor,https://b.example/1" }))
+      .toMatchObject({ imported: 1, matched: 1 });
+  });
+
+  // spec/engine/applications.md, "The same listing from another source is the same opening"
+  it("knows a LinkedIn posting by its job number whichever form its link takes", async () => {
+    const { w, call, store, row, job } = setup();
+    const easy = { agency: "Aquent", ownerOnly: "it is an Easy Apply posting on LinkedIn" };
+    await job("a", "Aquent", "Designer", { ...easy, url: "https://www.linkedin.com/jobs/view/4000000001/" });
+    await job("b", "Aquent", "Designer", { ...easy, url: "https://www.linkedin.com/jobs/view/4000000002/?trk=public_jobs" });
+    w.store.transaction(() => store.rows.put("b", { ...row("b"), canonical: "https://uk.linkedin.com/jobs/view/designer-at-aquent-4000000002" }, w.now(), "stored by an earlier release"));
+    expect(await call({ op: "report", employer: "Aquent", role: "Designer", url: "https://uk.linkedin.com/jobs/view/designer-at-aquent-4000000001?refId=x" }))
+      .toMatchObject({ id: "a", recorded: true, created: false });
+    expect(row("b").state).toMatchObject({ stage: "Queued", possibleDuplicate: false });
+    expect(await call({ op: "report", employer: "Aquent", role: "Designer", url: "https://www.linkedin.com/jobs/view/4000000002" })).toMatchObject({ id: "b", recorded: true });
+    expect(await call({ op: "report", employer: "Aquent", role: "Designer", url: "https://www.linkedin.com/jobs/view/designer-2026-at-aquent-4000000003" })).toMatchObject({ created: true });
+    expect(await call({ op: "report", employer: "Aquent", role: "Designer", url: "https://notlinkedin.com/jobs/view/designer-4000000001" })).toMatchObject({ created: true });
+    expect(store.rows.list()).toHaveLength(4);
+  });
+
   // spec/engine/applications.md, "The owner signs in in the workspace's own browser, and no agent types a password or creates an account"
   it("takes the owner's word for a sign-in while an opening is still queued, and opens a sign-in window for the owner's own finish", async () => {
     const { own, call, row, job, goLive, pages, site } = setup();

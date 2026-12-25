@@ -623,9 +623,9 @@ module impl {
   }
 
   const MARKETING = /\b(marketing|newsletter|promotion\w*|future (job )?(opportunit\w*|openings|roles|positions)|talent (community|network|pool|pipeline)|keep (me )?(informed|in touch)|job alerts)\b/u;
-  const OPENS = "creat\\w*|open(ed|ing)?|set(ting)? up|register\\w*|registration|sign(ing)? up";
+  const OPENS = "creat(?:e|es|ed|ing|ion)|open(?! to\\b)(ed|ing)?|set(ting)? up|register\\w*|registration|sign(ing)? up";
   const LOGIN = "accounts?|profile|login";
-  const ACCOUNT = new RegExp("\\b(" + OPENS + ")( \\w+){0,5} (" + LOGIN + ")\\b|\\b(" + LOGIN + ")( \\w+){0,4} (" + OPENS + ")\\b|\\bsign me up\\b|\\bsave my (profile|information|details)\\b", "u");
+  const ACCOUNT = new RegExp("\\b(" + OPENS + ")( \\w+){0,5} (" + LOGIN + ")\\b|\\b(" + LOGIN + ")( \\w+){0,4} (" + OPENS + ")\\b|\\b(account|profile|login) open to\\b|\\bsign me up\\b|\\bsave my (profile|information|details)\\b", "u");
   const SMS = /\bsms\b|\btext messag/u;
   const ACKNOWLEDGE = /\b(certif\w*|attest|acknowledg\w*|agree|accept|consent|confirm|understand|have read)\b/u;
   const PASSWORD = /password|passcode|pass code/u;

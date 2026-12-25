@@ -144,15 +144,16 @@ module impl {
     const job = agencyJobs.exec(hostAndPath)?.[0];
     return job && "https://" + job.toLowerCase();
   };
-  export const agencyHosts: Readonly<Record<string, string>> = { "aquent.com": "Aquent", "artisantalent.com": "Artisan Talent",
+  const agencyHosts: Readonly<Record<string, string>> = { "aquent.com": "Aquent", "artisantalent.com": "Artisan Talent",
     "24seventalent.com": "24 Seven", "jobs.onwardsearch.com": "Onward Search" };
-  export const agencyOf = (canonical: string) => agencyLink(canonical.replace("https://", "")) ? agencyHosts[canonical.split("/")[2]] : undefined;
   export const linkOf = (row: { canonical: string }) => agencyLink(row.canonical.replace("https://", "")) ?? row.canonical;
 
   function keptQuery(params: URLSearchParams) {
     const kept = [...params.entries()].filter(([key]) => !tracking.test(key)).sort(([a], [b]) => a.localeCompare(b));
     return kept.length ? "?" + new URLSearchParams(kept).toString() : "";
   }
+
+  const linkedInJob = /^(?:[^/]+\.)?linkedin\.com\/jobs\/view\/(?:[^/]*-)?(\d{6,})\/*$/u;
 
   // spec/engine/applications.md, "The same listing from another source is the same opening"
   export function canonicalUrl(input: string): string {
@@ -165,6 +166,8 @@ module impl {
     if (upwork) return "https://" + upworkHost + "/jobs/" + upwork;
     const agencyJob = agencyLink(host + url.pathname);
     if (agencyJob) return agencyJob;
+    const posting = linkedInJob.exec(host + url.pathname)?.[1];
+    if (posting) return "https://linkedin.com/jobs/view/" + posting;
     const path = url.pathname.replace(/\/+$/u, "");
     const [, page = "", search] = /^#!?\/([^?]*?)\/*(?:\?(.*))?$/u.exec(url.hash) ?? [];
     const route = page + keptQuery(new URLSearchParams(search));
@@ -228,10 +231,19 @@ module impl {
     return employer.normalize("NFKC").toLowerCase()
       .replace(/\b(inc|llc|ltd|corp|corporation|co|company|gmbh|plc)\b\.?/gu, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   }
+
+  // spec/engine/applications.md, "Each posting at a staffing agency is its own opening, whatever its title"
+  // spec/engine/applications.md, "A staffing agency's opening is the owner's until the owner hands that agency to the agents"
+  export function agencyOf(employer: string, link = "", handedOver: readonly string[] = []): string | undefined {
+    const host = "." + (URL.parse(link)?.hostname.toLowerCase() ?? "");
+    const named = (name: string) => employerKey(name) === employerKey(employer);
+    return Object.entries(agencyHosts).find(([site]) => host.endsWith("." + site.split(".").slice(-2).join(".")))?.[1] ??
+      [...Object.values(agencyHosts), ...handedOver].find(named);
+  }
 }
 
 export {
-  accountKind, accountOpen, agencyHosts, agencyOf, agencySources, boardScoped, boardSlug, canonicalUrl, defaultSwitches, employerKey, kindHandedOver, linkOf,
+  accountKind, accountOpen, agencyOf, agencySources, boardScoped, boardSlug, canonicalUrl, defaultSwitches, employerKey, kindHandedOver, linkOf,
   machineState, opening, openingSource, openingSources, openingState, openingStore, OpeningRefusal, ownerDay, ownState, postingLink, readsLinkedIn, roleBase, roleDetail,
   roleKey, sameLink, sameRole, sentToday, step, switches, titleWords, type AgencySource, type LinkedInReading, type OpeningRow, type OpeningSource, type Schedule,
   type Switches,

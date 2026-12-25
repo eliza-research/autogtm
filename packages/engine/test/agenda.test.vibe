@@ -200,6 +200,7 @@ module t {
     expect(next({ group: "safety" }).items).toMatchObject([
       { reason: "mail-review", blocked: true, next: { command: "prospecting", pointer: "/nativeMail/gmail/0" } },
     ]);
+    expect(portfolio(w).rows[0].next).toMatchObject({ reason: "mail-review", subject: id });
   });
 
   function confirmed(w: Workspace, id: string, overrides: object = {}, delay = 0) {

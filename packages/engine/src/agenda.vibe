@@ -441,9 +441,7 @@ module impl {
   export const waits = new Set(["reply", "opening-ForOwner", "opening-NeedsAnswers", "opening-Uncertain", "opening-Blocked", "answer-review", "linkedin-stopped",
     "gig-approval", "proposal-draft", "gig-low-profit", "gig-review", "brand-post-review", "brand-resource-review"]);
 
-  function snapshot(w: Workspace, productId: string, query: ReturnType<typeof input>) {
-    requireThat(query._tag === "Some", "Use a group, non-negative offset and a limit of 1 to 100");
-    const { group: filter, offset = 0, limit = 25 } = query.value;
+  function snapshot(w: Workspace, productId: string, { group: filter, offset = 0, limit = 25 }: { group?: Group; offset?: number; limit?: number }) {
     const tables = w.tables(productId);
     const product = tables.products.get(productId);
     const { brief, limits } = product;
@@ -692,13 +690,20 @@ module impl {
   }
 
   export function agenda(w: Workspace, productId: string, value: unknown = {}) {
-    const read = () => snapshot(w, productId, input(value));
+    const query = input(value);
+    const read = () => {
+      requireThat(query._tag === "Some", "Use a group, non-negative offset and a limit of 1 to 100");
+      return snapshot(w, productId, query.value);
+    };
     return w.store.db.isTransaction ? read() : w.store.transaction(read);
   }
+
+  // spec/engine/index.md, "Put safety and receipts first in a read-only operator queue"
+  export const wholeAgenda = (w: Workspace, productId: string) => snapshot(w, productId, { limit: Infinity });
 
 }
 import { initCatalog } from impl;
 
 initCatalog(import.meta.url);
 
-export { type Group, agenda, waits } from impl;
+export { type Group, agenda, waits, wholeAgenda } from impl;

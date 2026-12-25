@@ -3,6 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { listAccountRoster } from "./account-roster.vibe";
+  import { forgottenRecipient } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { amount, id, label, product as productRecord, text } from "./records.vibe";
@@ -457,6 +458,8 @@ module impl {
     return sortActivityItems(items);
   }
 
+  const withheldKey = (externalKey: string) => "withheld-" + fingerprint(externalKey.trim().toLowerCase());
+
   interface UpsertInput {
     id?: string;
     projectId: string;
@@ -475,6 +478,24 @@ module impl {
     occurredAt?: number;
     syncedAt?: number;
     source?: ActivitySource;
+  }
+
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  function withoutForgotten(workspace: Workspace, record: LiveActivityItem, erased: LiveActivityItem | undefined): LiveActivityItem {
+    const tables = workspace.tables(record.projectId);
+    const from = erased?.fromAddr === "withheld" || forgottenRecipient(tables, record.channel, record.fromAddr);
+    const to = erased?.toAddr === "withheld" || (record.toAddr !== null && forgottenRecipient(tables, record.channel, record.toAddr));
+    if (!erased && !from && !to) return record;
+    return {
+      ...record,
+      status: record.status === "needs_reply" ? erased?.status ?? "received" : record.status,
+      externalKey: erased?.externalKey ?? withheldKey(record.externalKey),
+      subject: null,
+      bodyPreview: "withheld",
+      permalink: null,
+      ...(from ? { fromAddr: "withheld" } : {}),
+      ...(to ? { toAddr: "withheld" } : {}),
+    };
   }
 
   function upsertInTx(
@@ -497,10 +518,10 @@ module impl {
     const metricsCleaned = cleanMetrics(input.metrics);
     const normalizedKey = externalKey.toLowerCase();
 
-    const existingList = col.list();
-    const matchedByExternal = existingList.find(
-      row => row.channel === input.channel && row.externalKey.trim().toLowerCase() === normalizedKey,
-    );
+    const existingList = col.list().filter(row => row.channel === input.channel);
+    const erased = existingList.find(row => row.bodyPreview === "withheld" && [withheldKey(externalKey), normalizedKey].includes(row.externalKey)
+      && row.externalKey.startsWith("withheld-"));
+    const matchedByExternal = erased ?? existingList.find(row => row.externalKey.trim().toLowerCase() === normalizedKey);
     const matchedById = !matchedByExternal && input.id ? col.find(input.id) : undefined;
     const existing = matchedByExternal ?? matchedById;
 
@@ -508,7 +529,7 @@ module impl {
       ?? input.id
       ?? `act-${input.channel}-${fingerprint([input.projectId, input.channel, normalizedKey]).slice(0, 12)}`;
 
-    const record: LiveActivityItem = {
+    const record = withoutForgotten(workspace, {
       id: itemId,
       projectId: input.projectId,
       channel: input.channel,
@@ -527,7 +548,7 @@ module impl {
       syncedAt: input.syncedAt ?? now,
       source: input.source ?? existing?.source ?? "cli",
       updatedAt: now,
-    };
+    }, erased);
 
     rejectSensitive(record);
     const saved = col.put(record.id, record, now, reason);

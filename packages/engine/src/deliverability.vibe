@@ -405,22 +405,22 @@ module impl {
     return cachedBoundedDns;
   }
 
+  async function dnsRows<T>(domain: string, lookup: Promise<T[]>): Promise<T[]> {
+    try {
+      return await lookup;
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? String(error.code) : "unknown error";
+      if (["ENOTFOUND", "ENODATA", "EBADNAME"].includes(code)) return [];
+      throw new Error(`DNS lookup for ${domain} did not complete (${code}). Check the connection and run it again.`, { cause: error });
+    }
+  }
+
   export const defaultDnsResolver: DnsResolver = {
     async resolveMx(domain: string): Promise<DnsMxRecord[]> {
-      try {
-        const records = await getBoundedDns().resolveMx(domain);
-        return records.map(row => ({ exchange: row.exchange, priority: row.priority }));
-      } catch {
-        return [];
-      }
+      const records = await dnsRows(domain, getBoundedDns().resolveMx(domain));
+      return records.map(row => ({ exchange: row.exchange, priority: row.priority }));
     },
-    async resolveTxt(domain: string): Promise<string[][]> {
-      try {
-        return await getBoundedDns().resolveTxt(domain);
-      } catch {
-        return [];
-      }
-    },
+    resolveTxt: (domain: string): Promise<string[][]> => dnsRows(domain, getBoundedDns().resolveTxt(domain)),
   };
 
   function inspectReacherEnv(): {
@@ -541,12 +541,17 @@ module impl {
     return { validRecords, nullMx: nullMx && validRecords.length === 0 };
   }
 
+  async function lookupMx(resolver: DnsResolver, domain: string) {
+    const rows = await resolver.resolveMx(domain).catch(() => null);
+    return { checked: rows !== null, ...cleanMxRecords(rows ?? []) };
+  }
+
   export async function verifyEmail(
     rawEmail: string,
     options?: { checkMx?: boolean; resolver?: DnsResolver },
   ): Promise<EmailVerifyResult> {
     const resolver = options?.resolver ?? defaultDnsResolver;
-    const checkMx = options?.checkMx ?? true;
+    const mxRequested = options?.checkMx ?? true;
     const smtpUpgrade = inspectReacherEnv();
     const parsed = parseEmailAddress(rawEmail);
 
@@ -603,19 +608,15 @@ module impl {
       };
     }
 
-    let mxRecords: DnsMxRecord[] = [];
-    let mxValid = false;
-    let nullMx = false;
-    if (checkMx) {
-      const rawMx = await resolver.resolveMx(parsed.domain);
-      const cleaned = cleanMxRecords(rawMx);
-      mxRecords = cleaned.validRecords;
-      nullMx = cleaned.nullMx;
-      mxValid = mxRecords.length > 0;
-    }
+    const { checked: checkMx, validRecords: mxRecords, nullMx } = mxRequested
+      ? await lookupMx(resolver, parsed.domain)
+      : { checked: false, validRecords: [], nullMx: false };
+    const mxValid = mxRecords.length > 0;
 
     const providerHint = inferMailProvider(mxRecords);
-    const reasons: string[] = [];
+    const reasons: string[] = mxRequested && !checkMx
+      ? [`DNS lookup for ${parsed.domain} did not complete, so its MX records are unknown. Run the check again.`]
+      : [];
 
     if (checkMx && !mxValid) {
       reasons.push(nullMx
@@ -673,7 +674,7 @@ module impl {
 
     reasons.push(checkMx
       ? `Syntax valid, non-disposable, personal mailbox with ${mxRecords.length} active MX record(s)${providerHint ? ` (${providerHint})` : ""}`
-      : "Syntax valid, non-disposable, non-role mailbox (MX check skipped)");
+      : `Syntax valid, non-disposable, non-role mailbox (MX check ${mxRequested ? "did not complete" : "skipped"})`);
 
     return {
       email: rawEmail,
@@ -714,12 +715,14 @@ module impl {
         lookupCount: 0,
         exceedsLookupLimit: false,
         record: null as string | null,
+        redirect: null as string | null,
       };
     }
     const record = spfRecords[0];
     const duplicateRecords = spfRecords.length > 1;
     const tokens = record.split(/\s+/u).slice(1);
     let lookupCount = 0;
+    let redirect: string | null = null;
     let qualifier: "-all" | "~all" | "?all" | "+all" | "missing" = "missing";
     for (const token of tokens) {
       const lower = token.toLowerCase();
@@ -735,11 +738,13 @@ module impl {
         || clean === "mx" || clean.startsWith("mx:") || clean.startsWith("mx/")
         || clean === "ptr" || clean.startsWith("ptr:")
         || clean.startsWith("exists:")
-        || clean.startsWith("redirect=")
       ) {
         lookupCount += 1;
       }
+      if (lower.startsWith("redirect=")) redirect = lower.slice("redirect=".length) || null;
     }
+    if (qualifier !== "missing") redirect = null;
+    if (redirect) lookupCount += 1;
     const exceedsLookupLimit = lookupCount > 10;
     const valid = !duplicateRecords && !exceedsLookupLimit && (qualifier === "-all" || qualifier === "~all");
     return {
@@ -750,6 +755,30 @@ module impl {
       lookupCount,
       exceedsLookupLimit,
       record,
+      redirect,
+    };
+  }
+
+  async function resolveSpf(resolver: DnsResolver, txtRecords: readonly string[]) {
+    const own = analyzeSpf(txtRecords);
+    const { redirect } = own;
+    if (!redirect || own.duplicateRecords) return own;
+    let { lookupCount } = own;
+    let next: string | null = redirect;
+    let target: ReturnType<typeof analyzeSpf> | null = null;
+    while (next && lookupCount <= 10) {
+      target = analyzeSpf(joinTxtRecords(/^[a-z0-9._-]+$/u.test(next) ? await resolver.resolveTxt(next) : []));
+      lookupCount += target.lookupCount;
+      next = target.duplicateRecords ? null : target.redirect;
+    }
+    const qualifier = target && !target.duplicateRecords ? target.qualifier ?? "missing" : "missing";
+    const exceedsLookupLimit = lookupCount > 10;
+    return {
+      ...own,
+      valid: !exceedsLookupLimit && (qualifier === "-all" || qualifier === "~all"),
+      qualifier,
+      lookupCount,
+      exceedsLookupLimit,
     };
   }
 
@@ -986,12 +1015,12 @@ module impl {
     const { validRecords: sendMxRecords } = cleanMxRecords(rawSendMx);
     const mxValid = mxRecords.length > 0;
 
-    const spf = analyzeSpf(joinTxtRecords(rawRootTxt));
+    const { redirect: spfRedirect, ...spf } = await resolveSpf(resolver, joinTxtRecords(rawRootTxt));
     const sendSpf = analyzeSpf(joinTxtRecords(rawSendTxt));
     const dmarc = analyzeDmarc(domain, joinTxtRecords(rawDmarcTxt));
 
-    const dkimResults: DkimSelectorCheck[] = await Promise.all(
-      selectors.map(async selector => {
+    const dkimLookups = await Promise.allSettled(
+      selectors.map(async (selector): Promise<DkimSelectorCheck> => {
         const host = `${selector}._domainkey.${domain}`;
         const txts = joinTxtRecords(await resolver.resolveTxt(host));
         const record = txts.find(rec => /(?:^|;\s*)(?:v=dkim1|p=)/iu.test(rec)) ?? null;
@@ -1005,6 +1034,7 @@ module impl {
         return { selector, host, found: true, valid, revoked, record };
       }),
     );
+    const dkimResults = dkimLookups.flatMap(item => item.status === "fulfilled" ? [item.value] : []);
 
     const verifiedSelectors = dkimResults.filter(item => item.valid).map(item => item.selector);
     const dkimValid = verifiedSelectors.length > 0;
@@ -1018,6 +1048,8 @@ module impl {
     const providerBlueprints = buildProviderBlueprints(domain);
     const hasOutboundSpfSender = OUTBOUND_SPF_SENDER_RE.test(spf.record ?? "");
     const onlyCloudflareInboundDkim = verifiedSelectors.every(sel => CLOUDFLARE_INBOUND_DKIM_SELECTORS.has(sel));
+    const unfinished = dkimLookups.find(item => item.status === "rejected");
+    if (unfinished && onlyCloudflareInboundDkim) throw unfinished.reason;
     const inboundOnlyCloudflareRouting =
       providerHint === "Cloudflare Email Routing"
       && !hasOutboundSpfSender
@@ -1079,8 +1111,14 @@ module impl {
         recordType: "SPF",
         severity: spf.qualifier === "+all" ? "critical" : "medium",
         host: domain,
-        issue: `SPF qualifier (${spf.qualifier}) is too permissive; tighten to ~all or -all.`,
-        suggestedRecord: `${domain}. 3600 IN TXT "${(spf.record ?? "v=spf1").replace(/\s*[+?]?all\b/iu, "")} ~all"`,
+        issue: spfRedirect && spf.qualifier === "missing"
+          ? `SPF redirects to ${spfRedirect}, where no usable SPF record was found.`
+          : `SPF qualifier (${spf.qualifier}) is too permissive; tighten to ~all or -all.`,
+        suggestedRecord: spfRedirect && spf.qualifier !== "?all"
+          ? `${domain}. 3600 IN TXT "v=spf1 include:<your-mail-provider-spf> ~all"`
+          : `${domain}. 3600 IN TXT "${(spf.record ?? "v=spf1").split(/\s+/u)
+            .filter(term => !/^[+?]?all$/iu.test(term))
+            .map(term => term.replace(/^redirect=/iu, "include:")).join(" ")} ~all"`,
       });
     }
 
@@ -1140,7 +1178,7 @@ module impl {
       spf,
       dmarc,
       dkim: {
-        checkedSelectors: selectors,
+        checkedSelectors: dkimResults.map(item => item.selector),
         verifiedSelectors,
         valid: dkimValid,
         results: dkimResults,
@@ -1271,7 +1309,7 @@ module impl {
     const domain = normalizeTargetDomain(input.domain);
     requireThat(domain, `Invalid company domain: ${input.domain}`);
     const resolver = options?.resolver ?? defaultDnsResolver;
-    const checkMx = input.checkMx ?? true;
+    const mxRequested = input.checkMx ?? true;
     const disposable = isDisposableDomain(domain);
 
     const voteCounts = new Map<EmailPatternKind, number>();
@@ -1346,15 +1384,10 @@ module impl {
     const confidenceLabel: "high" | "medium" | "low" =
       confidence >= 0.85 ? "high" : confidence >= 0.6 ? "medium" : "low";
 
-    let mxRecords: DnsMxRecord[] = [];
-    let mxValid = false;
-    let nullMx = false;
-    if (checkMx && !disposable) {
-      const cleaned = cleanMxRecords(await resolver.resolveMx(domain));
-      mxRecords = cleaned.validRecords;
-      nullMx = cleaned.nullMx;
-      mxValid = mxRecords.length > 0;
-    }
+    const { checked: checkMx, validRecords: mxRecords, nullMx } = mxRequested && !disposable
+      ? await lookupMx(resolver, domain)
+      : { checked: mxRequested, validRecords: [], nullMx: false };
+    const mxValid = mxRecords.length > 0;
     const providerHint = inferMailProvider(mxRecords);
 
     const rawFirst = (input.targetFirstName ?? "").trim();

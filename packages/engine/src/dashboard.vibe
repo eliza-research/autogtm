@@ -56,6 +56,7 @@ export type Dashboard = {
     total: number; open: number; achieved: number; lost: number; incompleteHistory: number;
     stages: { stage: string; current: number; reached: number; eligible: number }[];
   };
+  stageOrder?: readonly string[];
   product: string;
   motion: string;
   simulated: boolean;
@@ -405,10 +406,10 @@ const shownCompanies = 10;
 
 // spec/engine/index.md, "Story: Advance an opportunity"
 // spec/engine/index.md, "Story: Qualify contacts"
-function pipelineList({ pipeline, progress }: Dashboard) {
+function pipelineList({ pipeline, progress, stageOrder }: Dashboard) {
   if (!pipeline.length && !progress?.total) return "";
-  const order = (progress?.stages ?? []).map(row => row.stage);
-  const place = (stage: string) => stage === "lost" ? -1 : order.indexOf(stage);
+  const order = stageOrder ?? (progress?.stages ?? []).map(row => row.stage);
+  const place = (stage: string) => stage === "lost" ? -2 : order.indexOf(stage);
   const rows = [...pipeline].sort((a, b) => place(b.stage) - place(a.stage) || b.score - a.score);
   const steps = (progress?.total ? progress.stages : []).filter(row => row.reached || row.current);
   const furthest = progress?.stages.findLast(row => row.current && row.stage !== "lost");

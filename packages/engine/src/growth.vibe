@@ -68,6 +68,7 @@ module impl {
 
   export const advice = new Map<string, string>([
     ["freeze", "Review the workspace freeze before resuming any activity."],
+    ["paused", "Review why this product is paused before resuming any activity."],
     ["safety", "Review safety holds before considering any new outreach."],
     ["receipts", "Reconcile the pending receipts before retrying any action."],
     ["overdue", "Review overdue requests and verify whether a response is permitted."],
@@ -91,7 +92,7 @@ module impl {
     const frozen = priorities.paused || priorities.locked;
     const reason = growthFocus(frozen, priorities.groups.safety ?? 0, priorities.groups.receipts ?? 0,
       leads.overdue, meetings.needsReview, totals.ambiguousReplies, totals.unmeasuredPlacements, media.unverified, leads.pending);
-    const summary = advice.get(reason);
+    const summary = advice.get(frozen && !priorities.locked ? "paused" : reason);
     requireThat(summary, "Missing growth review guidance");
     const focus = { reason, summary };
     const values: Record<GrowthKey, number | null> = {

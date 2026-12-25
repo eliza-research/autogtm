@@ -7,12 +7,13 @@ module impl {
     secretKey, serverOrigin, type Access } from "./cloud-code.vibe";
   import { cloudLink, cloudLinks, type CloudLink } from "./cloud-link.vibe";
   import { address, kindOf, mergeCopies, row, shared, type Plan, type Row } from "./cloud-records.vibe";
-  import { isSuppressed, knownRoutes } from "./contacts.vibe";
+  import { forgottenRecipient, isSuppressed, knownRoutes } from "./contacts.vibe";
   import { propose, relatedActions, reserved } from "./dispatch.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { applyStoredReplies, triageItemSchema } from "./inbox-triage.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { dispatchBinding } from "./prospect-sync-role.vibe";
-  import { amount, draft, id, product as productRecord } from "./records.vibe";
+  import { amount, draft, id, product as productRecord, type Tables } from "./records.vibe";
 
   const copyLimit = 16 * 1024 * 1024;
   const attempts = 5;
@@ -183,6 +184,27 @@ module impl {
     return { here: here.filter(keep), there: there.filter(keep), reused, lost: mine.map(item => item[2]).filter(key => lost.has(key)) };
   }
 
+  const isList = S.is(S.Array(S.Json));
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  function forgottenNames(tables: Tables, value: S.Json): string[] {
+    if (isList(value)) return value.flatMap(item => forgottenNames(tables, item));
+    if (!S.is(S.JsonObject)(value)) return [];
+    const channels = [value.platform, value.channel].filter(S.is(S.String));
+    return Object.entries(value).flatMap(([name, item]) => typeof item !== "string" ? forgottenNames(tables, item) :
+      item.length <= 320 && [name === "xHandle" ? "x" : name, ...channels].some(channel => forgottenRecipient(tables, channel, item)) ? [item] : []);
+  }
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  function restoresForgotten(w: Workspace, productId: string, [place, collection, key, value]: Row, held: readonly Row[]) {
+    const last = ["draft", "outward"].includes(kindOf(place, collection)) ? w.store.db.prepare("SELECT reason FROM events WHERE scope=? AND collection=? AND key=? ORDER BY seq DESC LIMIT 1")
+      .get(productId, collection, key)?.reason : undefined;
+    if (typeof last !== "string" || /synced(?: removal)?$/u.test(last)) return false;
+    const own = held.find(item => item[0] === place && item[1] === collection && item[2] === key);
+    const known = own ? forgottenNames(w.tables(productId), own[3]) : [];
+    return forgottenNames(w.tables(productId), value).some(name => !known.includes(name));
+  }
+
   function planFor(w: Workspace, productId: string, link: CloudLink, there: Snapshot, { choice, recover }: Turn) {
     const held = localRows(w, productId, there.rows);
     const agreed = agreement(w, productId, link, there, held);
@@ -200,6 +222,7 @@ module impl {
         !stopped.has(item[1] === "contact" ? item[2] : contactOf(item) ?? "")).map(address));
       plan = merge(agreed.rows.filter(item => !lost.has(address(item))));
     }
+    if (!sender) plan = { ...plan, writes: plan.writes.filter(item => !restoresForgotten(w, productId, item, held)) };
     plan.conflicts.push(...reused.map(key => "contact " + key));
     const waited = new Set(agreed.rows.filter(item => item[1] === "contact" && item[3] === null).map(item => item[2]));
     return { plan, trusted: agreed.trusted, stamp: agreed.stamp, total: held.length, waited, forgotten: recover ? forgotten : [] };
@@ -225,7 +248,8 @@ module impl {
       const tables = w.tables(productId);
       const working = [tables.prospectSegments, tables.prospectCompanies, tables.prospectBuyers, tables.prospectSignals, tables.prospectFollowups,
         tables.opportunities, tables.qualifications, tables.accounts, tables.replies, tables.suppressed, tables.suppressionBridges, tables.aliases,
-        tables.permissions, tables.attestations, tables.research, tables.captures];
+        tables.permissions, tables.attestations, tables.research, tables.captures,
+        w.store.collection(productId, "gojiberry-inbox-triage", triageItemSchema)];
       for (const table of working) table.list();
       for (const item of tables.contacts.list()) requireThat(tables.contacts.get(item.id).id === item.id, "Expected each contact under its own ID");
       for (const { packet } of tables.actions.list()) requireThat(tables.actions.get(packet.id).packet.id === packet.id, "Expected each action under its own ID");
@@ -254,6 +278,7 @@ module impl {
     w.store.transaction(() => {
       const at = w.now();
       apply(w, productId, { ...mergeCopies(false, [], stopRows(w), stops), drafts: [], removals: [] }, at);
+      applyStoredReplies(w);
     });
   }
 
@@ -419,6 +444,8 @@ module impl {
       "This project is already shared. Ask for its key instead");
     requireThat(!w.tables(productId).prospectObserver(), "Share the project from the computer that sends its messages");
     const cloud = newId(), mark = newId();
+    // spec/engine/sync.md, "A stop is never lifted by a merge"
+    w.store.transaction(() => { applyStoredReplies(w); });
     const rows = w.store.snapshot(() => localRows(w, productId));
     const body: Snapshot = { format: 1, project: productId, simulated: w.simulated, sequence: 1, marks: [mark], stamp: mark, refused: [], rows };
     saveAccess(cloud, access);
@@ -589,7 +616,9 @@ module impl {
   }
 
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
-  export async function syncBeforeSending(w: Workspace, productId: string, fresh = 0) {
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  export async function syncBeforeSending(w: Workspace, productId: string, fresh = 0, checking = false) {
+    if (!checking) w.store.transaction(() => { applyStoredReplies(w); });
     const link = activeLink(w, productId);
     if (link?.role !== "sender" || w.now() - link.syncedAt < fresh) return;
     try { await syncProject(w, productId, 0, false, true); }

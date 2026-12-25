@@ -174,8 +174,8 @@ const work = S.Struct({
   status: S.Literals(["leased", "ready", "blocked"]), report: opt(S.Json),
 });
 // spec/engine/index.md, "Honor employer-site suppression on Apollo outreach"
-const block = struct({ at: amount, reason: label, personalOnly: opt(S.Literal(true)), erased: opt(S.Literal(true)) });
-const suppressionBridge = struct({
+export const suppressionStop = struct({ at: amount, reason: label, personalOnly: opt(S.Literal(true)), erased: opt(S.Literal(true)) });
+export const suppressionBridge = struct({
   digest,
   digestScheme: S.Literals(["sha256", "hmac-sha256"]),
   channel: S.Literals(["phone", "email"]),
@@ -280,6 +280,33 @@ function recipientScan(store: Ledger, variant: string, scan: () => ReadonlySet<s
   const keys = scan();
   recipientScans.set(store, { seq, hash, variant, keys });
   return keys;
+}
+
+// spec/engine/index.md, "Suppression follows the recipient across products and channels"
+type Stops = ReadonlyMap<string, typeof suppressionStop.Type>;
+let scanReplies: (store: Ledger) => Stops = () => new Map();
+export function readRepliesWith(scan: typeof scanReplies) {
+  scanReplies = scan;
+}
+const replyScans = new WeakMap<Ledger, { seq: unknown; hash: unknown; stops: Stops }>();
+function replyStops(store: Ledger): Stops {
+  const { seq, hash } = store.db.prepare("SELECT seq,hash FROM events ORDER BY seq DESC LIMIT 1").get() ?? {};
+  const prior = replyScans.get(store);
+  if (prior && prior.hash === hash) return prior.stops;
+  if (prior && typeof prior.seq === "number" && store.db.prepare("SELECT hash FROM events WHERE seq=?").get(prior.seq)?.hash === prior.hash &&
+    !store.db.prepare("SELECT 1 FROM events WHERE seq>? AND collection='gojiberry-inbox-triage' LIMIT 1").get(prior.seq)) {
+    replyScans.set(store, { seq, hash, stops: prior.stops });
+    return prior.stops;
+  }
+  replyScans.set(store, { seq, hash, stops: new Map() });
+  let stops: Stops | undefined;
+  try {
+    stops = scanReplies(store);
+    return stops;
+  } finally {
+    if (stops) replyScans.set(store, { seq, hash, stops });
+    else replyScans.delete(store);
+  }
 }
 
 // spec/engine/index.md, "Import a reviewed list of professional contacts"
@@ -395,7 +422,7 @@ export function collections(store: Ledger, scope: string) {
       stage: S.Literals(["VideoTrend","VideoScript","VideoVoiceRender","VideoQa","VideoPublished","VideoMeasured","VideoKilled"]),
       safetyLintPass: flag, qaApproved: flag, qaApprovedAt: opt(amount), showsPerson: opt(flag), release: opt(id),
       lintEvidence: opt(text), qaEvidence: opt(text), evidence: opt(text), updated: amount })),
-    suppressed: store.collection("workspace", "suppression", block),
+    suppressed: store.collection("workspace", "suppression", suppressionStop),
     suppressionBridges: store.collection("workspace", "suppression-bridge", suppressionBridge),
     networkSyncState: store.collection(scope, "network-sync-state", networkSyncStateRecord),
     networkDeficits: store.collection(scope, "network-deficits", networkSnapshotRecord),
@@ -406,6 +433,7 @@ export function collections(store: Ledger, scope: string) {
     contacts: professionalContacts(store, scope),
     everyContact: () => store.collection("workspace", "product", product).list().flatMap(({ brief }) =>
       [...professionalContacts(store, brief.id).list(), ...networkPeople(store, brief.id)]),
+    replyStops: () => replyStops(store),
     linkedStops: (variant: string, scan: () => ReadonlySet<string>) => recipientScan(store, variant, scan),
     actions: placementActions(store, scope),
     // spec/engine/sync.md, "Changes made on both sides are merged"
@@ -449,7 +477,7 @@ export function collections(store: Ledger, scope: string) {
     importedBuyerHeld: (blocked: (row: Contact, productId: string, reviewed?: string) => boolean) => {
       const possible = store.db.prepare("SELECT 1 FROM documents WHERE scope='workspace' AND collection='suppression' " +
         "AND version=1 AND json_extract(data,'$.personalOnly') IS NOT 1 LIMIT 1").get();
-      if (!possible) return false;
+      if (!possible && ![...replyStops(store).values()].some(stop => !stop.personalOnly)) return false;
       const imports = store.db.prepare("SELECT scope,data FROM documents WHERE collection='contact' AND version=1 " +
         "AND (json_type(data,'$.apolloOrigin')='object' OR (json_type(data,'$.csvOrigin.employerDomain')='text' " +
         "AND json_type(data,'$.profiles.apollo')='text' AND json_type(data,'$.profiles.email')='text'))");

@@ -64,6 +64,65 @@ module t {
       });
     }
 
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("a later sync cannot restore a forgotten person's messages and still saves the rest of the batch", () => {
+      const { w } = makeWorkspace(true);
+      createLiveProduct(w);
+      createLiveProduct(w, "beta-phone");
+      const pid = "alpha-phone";
+      const contact = (product: string, id: string, email: string) => w.run(product, "contact", { id, name: id, company: "Private firm", role: "buyer", segment: "pilot",
+        timeZone: "UTC", basis: "consent", permission: "Reviewed consent", profiles: { email }, sources: ["https://example.org/evidence"],
+        minor: false, banned: false, fit: { audience: true, market: true, stage: true, size: true } });
+      contact(pid, "ann", "ann@private.example");
+      contact("beta-phone", "ann-beta", "ann@private.example");
+      const row = (externalKey: string, fromAddr: string, toAddr: string, extra: Record<string, unknown> = {}) => ({
+        channel: "email", accountLabel: "Work mailbox", accountType: "google_workspace", direction: "inbound", status: "received", externalKey,
+        fromAddr, toAddr, subject: "Knee surgery", bodyPreview: "Private words with " + fromAddr, permalink: "https://mail.example/" + externalKey, occurredAt: 1000, ...extra });
+      const team = "team@alphaphone.example";
+      const rows = [
+        row("Gmail:Ann-1", "Ann <ann@private.example>", team),
+        row("gmail:ann-2", team, "bob@other.example, ann@private.example", { direction: "outbound", status: "sent" }),
+        row("gmail:bob-1", "bob@other.example", team),
+      ];
+      const sync = (items: ReadonlyArray<Record<string, unknown>>, projectId = pid) => {
+        const result = activityCommand(w, { op: "upsert-batch", projectId, items });
+        if (result.op !== "upsert-batch") throw new Error("Expected batch");
+        return result;
+      };
+      const saved = (product: string) => JSON.stringify(w.store.db.prepare("SELECT data FROM documents WHERE scope=?").all(product)).toLowerCase();
+      const clean = () => {
+        expect(saved(pid)).not.toContain("ann@private.example");
+        expect(saved(pid)).not.toMatch(/gmail:ann|mail\.example\/gmail:ann/u);
+        expect(saved(pid).split("knee surgery")).toHaveLength(2);
+      };
+      sync(rows);
+      sync(rows.slice(0, 1), "beta-phone");
+      w.run(pid, "forget", { id: "ann" });
+      clean();
+      const before = w.store.db.prepare("SELECT key FROM documents WHERE scope=? AND collection='gojiberry-live-activity' ORDER BY key").all(pid);
+
+      expect(sync(rows)).toMatchObject({ count: 3, createdCount: 0, updatedCount: 3, dedupedCount: 3 });
+      clean();
+      expect(w.store.db.prepare("SELECT key FROM documents WHERE scope=? AND collection='gojiberry-live-activity' ORDER BY key").all(pid)).toEqual(before);
+      const [outbound] = w.store.db.prepare("SELECT data FROM documents WHERE scope=? AND json_extract(data,'$.direction')='outbound'").all(pid);
+      expect(outbound?.data).toContain(team);
+
+      const again = sync([row("gmail:ann-3", "ANN@private.example", team, { status: "needs_reply" }), row("gmail:bob-2", "bob@other.example", team, { subject: "Hello" })]);
+      expect(again).toMatchObject({ count: 2, createdCount: 2 });
+      clean();
+      expect(sync([row("gmail:ann-3", "ann@private.example", team)])).toMatchObject({ createdCount: 0, dedupedCount: 1 });
+      const single = activityCommand(w, { op: "upsert", projectId: pid, ...rows[0] });
+      expect(single).toMatchObject({ created: false, deduped: true, item: { fromAddr: "withheld", toAddr: team, subject: null, bodyPreview: "withheld", permalink: null } });
+      clean();
+      const list = activityCommand(w, { op: "list", projectId: pid });
+      if (list.op !== "list") throw new Error("Expected list");
+      expect(list.summary).toMatchObject({ total: 5, byStatus: { needs_reply: 0 } });
+      expect(list.items.filter(item => item.fromAddr === "bob@other.example")).toHaveLength(2);
+
+      sync(rows.slice(0, 1), "beta-phone");
+      expect(saved("beta-phone")).toContain("private words with ann");
+    });
+
     test("stores real cross-platform activity with dedup, batch upsert, secret rejection, and permalink validation", () => {
       const { w } = makeWorkspace(false);
       createLiveProduct(w, "alpha-phone");

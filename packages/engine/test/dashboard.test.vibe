@@ -7,7 +7,7 @@ module t {
   import { join } from "node:path";
   import { Schema as S } from "effect";
   import { chromium, type Page } from "playwright";
-  import { expect, onTestFinished, test } from "vitest";
+  import { expect, onTestFinished, test, vi } from "vitest";
   import type { agenda } from "../src/agenda.vibe";
   import { applications, openingEvent } from "../src/applications.vibe";
   import { registerAsset } from "../src/assets.vibe";
@@ -20,6 +20,7 @@ module t {
   import type { FormSite, Planner, SubmitResult } from "../src/form-site.vibe";
   import { gigs } from "../src/gigs.vibe";
   import { outcomes } from "../src/outcomes.vibe";
+  import { portfolio } from "../src/portfolio.vibe";
   import type { draft } from "../src/records.vibe";
   import { socialExamples } from "../src/social-input.vibe";
   import { bound, viewPage } from "./page-view.vibe";
@@ -327,6 +328,85 @@ module t {
         run("measure", { actionId, views, likes: 7, comments: 0, observed, evidence });
       return { post, measure, view, w, run };
     }
+
+    // spec/engine/index.md, "Story: Advance an opportunity"
+    test("ranks a custom target's companies by its own stages, with a lost one last", () => {
+      const w = new Workspace(":memory:");
+      const dir = mkdtempSync(join(tmpdir(), "campaign-dashboard-"));
+      onTestFinished(() => {
+        w.close();
+        rmSync(dir, { recursive: true, force: true });
+      });
+      const target = { id: "tour-license", name: "Tour license", outcome: "Guide launched", guidance: "Review the pilot.", roles: ["buyer"],
+        stages: ["research", "scoped", "signed", "launched"], requirements: [{ key: "pilot", requirement: "Verify the pilot." }] };
+      w.create({ brief: { id: "tour", name: "Sound Walk", url: pilotSource, description: "Private rehearsal", audience: "Venues", markets: ["North"], goals: ["Pilot"],
+        channels: ["email"] } }, target);
+      const run = (command: string, input: unknown) => w.run("tour", command, input);
+      run("advance", { milliseconds: 0 });
+      const observedOn = new Date(w.now()).toISOString().slice(0, 10), claim = "A pilot was requested.", reviewer = "Local operator", evidence = "Reviewed locally";
+      run("attest", { url: pilotSource, observedOn, claim, reviewer, note: evidence });
+      const proof = S.Struct({ url: S.String, observedOn: S.String, claim: S.String });
+      const deal = (id: string, ...stages: string[]) => {
+        run("opportunity", { id, evidence, details: { motion: "custom", target: target.id, facts: { pilot: { source: pilotSource, fact: claim, confirmed: true } } } });
+        for (const stage of stages) {
+          const input = { id, stage, evidence, source: { url: pilotSource, observedOn } };
+          const source = S.decodeUnknownSync(proof)(run("stage-source", input));
+          run("attest", { ...source, reviewer, note: evidence });
+          run("stage", { ...input, source });
+        }
+      };
+      deal("gone", "lost");
+      for (let n = 0; n < 9; n++) deal("early-" + String(n));
+      deal("scoped-deal", "scoped");
+      deal("signed-deal", "scoped", "signed");
+      deal("launched-deal", "scoped", "signed", "launched");
+      const html = readFileSync(dashboard(w, "tour", join(dir, "tour.html")).output, "utf8");
+      const names = [...html.split('id="pipeline"')[1].split("<tbody>")[1].split("</tbody>")[0].matchAll(/<b>([^<]+)<\/b>/gu)].map(([, name]) => name);
+      expect(names).toHaveLength(10);
+      expect(names.slice(0, 4)).toEqual(["launched-deal", "signed-deal", "scoped-deal", expect.stringMatching(/^early-/u)]);
+      expect(names).not.toContain("gone");
+      expect(html).toContain("And 3 more at the same or an earlier stage.");
+    });
+
+    // spec/engine/index.md, "Put safety and receipts first in a read-only operator queue"
+    test("states the whole count of a reason however many items share it", () => {
+      const { w, run, view } = rehearsal(["email"]);
+      const person = (n: number, basis: string) => run("contact", { id: "guest-" + String(n), name: "Guest", company: "Venue", segment: "Venues", role: "buyer",
+        profiles: { email: "guest-" + String(n) + "@venue.example" }, sources: [pilotSource], basis, permission: "Requested pilot", minor: false, banned: false,
+        timeZone: "UTC", fit: { audience: true, market: true, stage: true, size: true } });
+      const read = vi.spyOn(w, "apollo");
+      const reads = (name: string) => {
+        read.mockClear();
+        const { html } = view(name);
+        return { html, times: read.mock.calls.length };
+      };
+      person(0, "research");
+      const one = reads("one");
+      expect(one.times).toBeGreaterThan(0);
+      for (let n = 1; n < 130; n++) person(n, "research");
+      const { html, times } = reads("many");
+      expect(times).toBe(one.times);
+      expect(html).toContain('<span class="quiet">130 of these</span>');
+      expect(html).not.toMatch(/100 of these|More work is waiting/u);
+    });
+
+    // spec/engine/index.md, "Put safety and receipts first in a read-only operator queue"
+    // spec/engine/index.md, "See which products need attention in a workspace"
+    test("names the message a held refusal concerns on the dashboard and in the overview", () => {
+      const { w, run, claim, settle, view } = rehearsal(["email"]);
+      for (const name of ["ann", "bob"]) {
+        run("contact", { id: name, name: "Guest", company: "Venue", segment: "Venues", role: "buyer", profiles: { email: name + "@venue.example" }, sources: [pilotSource],
+          basis: "consent", permission: "Requested pilot", minor: false, banned: false, timeZone: "UTC", fit: { audience: true, market: true, stage: true, size: true } });
+        claim({ id: "hello-" + name, contactId: name, kind: "message", channel: "email", accountId: "email", campaign: "pilot", subject: "Tour", source: pilotSource,
+          body: "Here is the tour.\n\n1 Studio Lane\nReply STOP to opt out." });
+        settle("hello-" + name);
+      }
+      run("reply", { id: "ann-1", actionId: "hello-ann", from: "ann@venue.example", body: "Yes, this sounds great. Can we meet?" });
+      run("reply", { id: "stop-1", actionId: "hello-bob", from: "other@else.example", body: "STOP" });
+      expect(view("held").html).toContain("<p>Keep the refusal in force. Check hello-bob.</p>");
+      expect(portfolio(w).rows[0].next).toMatchObject({ reason: "suppression-review", subject: "hello-bob",
+        summary: "Check the sender and thread locally. Keep the refusal in force. Check hello-bob." });
+    });
 
     // spec/engine/index.md, "Story: Produce videos"
     test("highlights only dated video observations, retaining measured zero and excluding post impressions", () => {

@@ -5,17 +5,19 @@ module t {
   import { join } from "node:path";
   import { expect, onTestFinished, test, vi } from "vitest";
   import { Schema as S } from "effect";
+  import { accountsCommand } from "../src/account-roster.vibe";
   import { open, proof, seal } from "../src/cloud-code.vibe";
   import { cloudSyncCommand } from "../src/cf-e2e-sync.vibe";
   import { joinProject, syncAfterSending, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from "../src/cloud-sync.vibe";
   import { kindOf, mergeCopies, mergeValue, type Row } from "../src/cloud-records.vibe";
   import { wavesCommand } from "../src/company-waves.vibe";
   import { isSuppressed } from "../src/contacts.vibe";
+  import { cuaNextActionRecordSchema, nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
   import { reserve, settle } from "../src/dispatch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { signalsCommand } from "../src/gojiberry-signals.vibe";
-  import { listTriageItems, triageCommand } from "../src/inbox-triage.vibe";
-  import { projectsCommand } from "../src/project-sync.vibe";
+  import { listTriageItems, triageCommand, triageItemSchema, type TriageItem } from "../src/inbox-triage.vibe";
+  import { contentItemSchema, projectsCommand } from "../src/project-sync.vibe";
   import { prospecting } from "../src/prospecting.vibe";
   import { enrichCommand } from "../src/waterfall-enrich.vibe";
   import { testUrl } from "./cli-paths.vibe";
@@ -342,6 +344,205 @@ module t {
       expect(() => cloudSyncCommand(w, { op: "seal", projectId: brief.id, secretKey })).toThrow("already shared");
       await expect(projectsCommand(w, { op: "export", productIds: [brief.id] })).rejects.toThrow("already shared");
     }
+  });
+
+  const saved = (w: Workspace, productId: string, id: string, senderHandle: string, snippet: string, extra: Partial<TriageItem> = {}) =>
+    w.store.transaction(() => w.store.collection(productId, "gojiberry-inbox-triage", triageItemSchema).put(id, {
+      id, projectId: productId, platform: "email", threadKey: "gmail:" + id, senderName: "Contact", senderHandle, subject: "Re: demo", snippet, status: "needs_reply",
+      priority: "normal", lastMessageAt: 1, suggestedReply: null, notes: null, updatedAt: 1, ...extra,
+    }, w.now(), "inbox triage upserted"));
+  const addContent = (w: Workspace, id: string, recipient: string) => w.store.transaction(() =>
+    w.store.collection(brief.id, "gojiberry-content", contentItemSchema).put(id, { productId: brief.id, id, persona: "official", channel: "discord",
+      title: "Press note", subject: "Press note", recipient, body: "Sharing the release notes.", aiDisclosed: true, complianceChecked: true,
+      status: "approved", contentFingerprint: "a".repeat(64), reviewer: "ops", reviewedAt: w.now(), createdAt: w.now() }, w.now(), "test content"));
+  const stoppedIn = (w: Workspace, email: string, productId = brief.id) => isSuppressed(w.tables(productId), { email });
+  const nextEmail = (w: Workspace, projectId = brief.id) => nextActionCommand(w, { projectId, actionType: "cold_email_draft" });
+  const waveOf = (w: Workspace, companyDomain: string) => {
+    const status = wavesCommand(w, brief.id, { op: "status", companyDomain });
+    if (status.op !== "status") throw new Error("Expected status");
+    return status.waves[0];
+  };
+  const everything = (w: Workspace, productId = brief.id) => JSON.stringify(w.store.db.prepare("SELECT collection,key,data FROM documents WHERE scope=? AND collection NOT LIKE 'cloud-%' ORDER BY collection,key").all(productId));
+  async function company(w: Workspace, name: string, people: string[]) {
+    await enrichCommand(w, brief.id, { op: "company", company: name, companyDomain: name + ".example", contacts: people.map(id => (
+      { id: id + "-" + name, name: id + " " + name, title: id === people[0] ? "VP Operations" : "CTO", email: id + "@" + name + ".example" })) });
+    wavesCommand(w, brief.id, { op: "plan", companyDomain: name + ".example", requireWarmTouch: false, cadenceMode: "kiss_3touch" });
+  }
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  test("a joined copy logs a stop or a polite decline that fences the sending copy, and refuses replies, bounces and their outcomes", async () => {
+    const { office, laptop } = await sharedSetting();
+    for (const name of ["acme", "globex", "inito"]) await company(office.w, name, ["jane", "bob"]);
+    addContent(office.w, "note", "press@paper.example");
+    const issued = nextActionCommand(office.w, { projectId: brief.id, actionType: "social_post_draft" });
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    const { w } = laptop;
+    expect(triageCommand(w, { ...thread("jane@acme.example"), snippet: "Please unsubscribe me. STOP" })).toMatchObject({ suppressed: true, fencedDomain: "acme.example" });
+    expect(triageCommand(w, { ...thread("jane@globex.example"), snippet: "No thanks, we are all set." })).toMatchObject({ suppressed: true, fencedDomain: "globex.example" });
+    for (const [snippet, senderHandle] of [["Can we talk next week?", "jane@inito.example"],
+      ["Your message wasn't delivered to jane@inito.example. 550 5.1.1 user unknown.", "mailer-daemon@googlemail.com"]]) {
+      expect(() => triageCommand(w, { ...thread(senderHandle), snippet })).toThrow("records its replies");
+    }
+    expect(stoppedIn(w, "jane@inito.example")).toBe(false);
+    if (!issued.available) throw new Error("Expected an action");
+    const outcome = { actionId: issued.packet.actionId, projectId: brief.id };
+    for (const status of ["replied", "bounced", "paused_login"]) expect(() => recordOutcomeCommand(w, { ...outcome, status, replyText: "Tell me more" })).toThrow("records its outcomes");
+    expect(nextEmail(w)).toMatchObject({ available: false });
+    await laptop.on(() => syncProject(w, brief.id));
+    await office.on(() => syncProject(office.w, brief.id));
+    for (const domain of ["acme", "globex"]) {
+      expect(stoppedIn(office.w, "jane@" + domain + ".example")).toBe(true);
+      expect(waveOf(office.w, domain + ".example")).toMatchObject({ status: "fenced_stopped" });
+    }
+    expect(nextEmail(office.w)).toMatchObject({ packet: { target: "jane@inito.example" } });
+    await office.on(() => syncProject(office.w, brief.id));
+    await laptop.on(() => syncProject(w, brief.id));
+    expect(await laptop.on(() => syncProject(w, brief.id))).toMatchObject({ received: 0, removed: 0, sent: false });
+    expect(await office.on(() => syncProject(office.w, brief.id))).toMatchObject({ received: 0, removed: 0, sent: false });
+  });
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  test("opt-outs an earlier version saved in triage hold both an own and a joined project, reach the sending copy and are applied once", async () => {
+    const { office, laptop } = await sharedSetting();
+    for (const name of ["acme", "globex", "inito"]) await company(office.w, name, ["jane", "bob"]);
+    office.w.run(brief.id, "contact", person("grace", "grace@employer.example"));
+    saved(office.w, brief.id, "old-stop", "jane@acme.example", "Please unsubscribe me. STOP");
+    saved(office.w, brief.id, "old-reply", "jane@globex.example", "Can we talk next week?", { replyBucket: "positive_interest", oooResumeHint: null, referralHint: { name: "Dave", email: null } });
+    const { w } = laptop;
+    w.create({ brief: { ...brief, id: "own-lab", name: "Own Studio" } });
+    saved(w, "own-lab", "own-stop", "grace@employer.example", "STOP");
+    await office.on(() => syncProject(office.w, brief.id));
+    await laptop.on(() => syncProject(w, brief.id));
+    expect([stoppedIn(w, "grace@employer.example"), stoppedIn(w, "jane@acme.example", "own-lab")]).toEqual([true, true]);
+    expect(nextActionCommand(w, {})).toMatchObject({ available: false });
+    expect(nextEmail(w)).toMatchObject({ available: false });
+    expect(threads(w).find(row => row.id === "old-reply")).toMatchObject({ replyBucket: "positive_interest", referralHint: { name: "Dave", email: null } });
+    await office.on(() => syncProject(office.w, brief.id));
+    expect([stoppedIn(office.w, "grace@employer.example"), waveOf(office.w, "acme.example").status]).toEqual([true, "fenced_stopped"]);
+    await laptop.on(() => syncProject(w, brief.id));
+    const changes = () => [office.w, w].map(each => each.store.db.prepare("SELECT count(*) AS n FROM events WHERE collection='gojiberry-inbox-triage'").get()?.n);
+    const before = changes();
+    for (let turn = 0; turn < 2; turn++) {
+      for (const m of [office, laptop]) {
+        expect(await m.on(each => syncProject(each, brief.id))).toMatchObject({ received: 0, removed: 0, sent: false });
+        nextActionCommand(m.w, { projectId: brief.id, actionType: "warm_social_touch" });
+      }
+    }
+    expect(changes()).toEqual(before);
+  });
+
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  test("a joined copy opts out a stop its sending copy has not applied, without rewriting the shared thread on every sync", async () => {
+    const { server, office, laptop } = await setting();
+    saved(office.w, brief.id, "old-stop", "jane@acme.example", "STOP");
+    await office.on(w => syncCommand(w, brief.id, { op: "share", server: server.origin }));
+    const status = office.on(w => syncStatus(w, brief.id, true));
+    if (!status.shared) throw new Error("Expected a shared project");
+    await laptop.on(w => joinProject(w, { id: status.id, key: status.key, server: server.origin }));
+    expect(stoppedIn(laptop.w, "jane@acme.example")).toBe(true);
+    const kept = everything(laptop.w);
+    const changes = () => laptop.w.store.activity(brief.id).filter(row => row.collection === "gojiberry-inbox-triage").length;
+    const before = changes();
+    for (let turn = 0; turn < 3; turn++) {
+      nextActionCommand(laptop.w, {});
+      expect(await laptop.on(w => syncProject(w, brief.id))).toMatchObject({ received: 0, removed: 0, sent: false });
+    }
+    expect([changes(), everything(laptop.w)]).toEqual([before, kept]);
+  });
+
+  // spec/engine/sync.md, "A stop is never lifted by a merge"
+  // spec/engine/sync.md, "The records of a project are shared and private machine state is not"
+  test("a joined copy opts out what another project saved before sharing and what an older sending copy left unapplied, and never the operator's own address", async () => {
+    const { server, office, laptop } = await setting();
+    office.w.create({ brief: { ...brief, id: "own-lab", name: "Own Studio" } });
+    accountsCommand(office.w, { op: "upsert", id: "founder", projectId: brief.id, platform: "email", label: "Founder", handleOrEmail: "founder@gmail.com",
+      chromeProfile: "founder", owner: "shaw", vaultRef: "vault:founder" });
+    triageCommand(office.w, { ...thread("founder@gmail.com"), snippet: "STOP", status: "closed_stop" });
+    expect(stoppedIn(office.w, "founder@gmail.com")).toBe(false);
+    saved(office.w, "own-lab", "old-stop", "jane@acme.example", "STOP");
+    await office.on(w => syncCommand(w, brief.id, { op: "share", server: server.origin }));
+    const status = office.on(w => syncStatus(w, brief.id, true));
+    if (!status.shared) throw new Error("Expected a shared project");
+    await laptop.on(w => joinProject(w, { id: status.id, key: status.key, server: server.origin }));
+    expect([stoppedIn(laptop.w, "jane@acme.example"), stoppedIn(laptop.w, "founder@gmail.com")]).toEqual([true, false]);
+
+    const address = server.origin + "/api/sync/" + status.id;
+    const authorization = "Bearer " + proof(status.key, server.origin, status.id);
+    const current = await fetch(address, { headers: { authorization } });
+    const held = open(status.key, status.id, Buffer.from(await current.arrayBuffer())) as { rows: Row[]; marks: string[]; sequence: number };
+    const { replyBucket: _, ...older } = threads(office.w)[0];
+    const body = seal(status.key, status.id, { ...held, sequence: held.sequence + 1, marks: ["f".repeat(32), ...held.marks],
+      rows: [...held.rows, ["project", "gojiberry-inbox-triage", "older", { ...older, id: "older", threadKey: "gmail:older", senderHandle: "bob@acme.example" }]] });
+    expect((await fetch(address, { method: "PUT", headers: { authorization, "if-match": current.headers.get("etag") ?? "" }, body: new Uint8Array(body) })).status).toBe(200);
+    await laptop.on(w => syncProject(w, brief.id));
+    expect([stoppedIn(laptop.w, "bob@acme.example"), stoppedIn(laptop.w, "founder@gmail.com")]).toEqual([true, false]);
+    await laptop.on(w => syncProject(w, brief.id));
+    await office.on(w => syncProject(w, brief.id));
+    expect([stoppedIn(office.w, "bob@acme.example"), stoppedIn(office.w, "founder@gmail.com")]).toEqual([true, false]);
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  test("a joined copy that logged a stop still receives a wave naming someone forgotten in another project, and not someone it forgot itself", async () => {
+    const { office, laptop } = await sharedSetting();
+    for (const name of ["acme", "globex"]) await company(office.w, name, ["jane", "bob"]);
+    office.w.run(brief.id, "contact", person("jane-globex", "jane@globex.example"));
+    office.w.create({ brief: { ...brief, id: "own-lab", name: "Own Studio" } });
+    office.w.run("own-lab", "contact", person("jane", "jane@acme.example"));
+    office.w.run("own-lab", "forget", { id: "jane" });
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    laptop.w.run(brief.id, "forget", { id: "jane-globex" });
+    for (const name of ["acme", "globex"]) triageCommand(laptop.w, { ...thread("bob@" + name + ".example"), snippet: "STOP" });
+    await laptop.on(w => syncProject(w, brief.id));
+    expect(waveOf(laptop.w, "globex.example").slots.map(slot => slot.email)).toEqual(["bob@globex.example"]);
+    expect(everything(laptop.w)).not.toContain("jane@globex.example");
+    await office.on(w => syncProject(w, brief.id));
+    wavesCommand(office.w, brief.id, { op: "record-event", companyDomain: "acme.example", event: "stop", reason: "Confirmed by phone" });
+    await office.on(w => syncProject(w, brief.id));
+    await laptop.on(w => syncProject(w, brief.id));
+    expect(waveOf(laptop.w, "acme.example")).toEqual(waveOf(office.w, "acme.example"));
+    expect(waveOf(laptop.w, "acme.example")).toMatchObject({ status: "fenced_stopped", fenceReason: "Confirmed by phone" });
+  });
+
+  // spec/engine/sync.md, "Changes made on both sides are merged"
+  // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+  test.each(["office", "laptop"] as const)("forgetting a person on the %s after completed sends leaves neither copy their data, and optional fields survive", async forgets => {
+    const all = await sharedSetting();
+    const { office, laptop } = all;
+    await company(office.w, "acme", ["jane", "bob"]);
+    office.w.run(brief.id, "contact", { ...person("jane", "jane@acme.example"), profiles: { email: "jane@acme.example", x: "@jane_ops" } });
+    office.w.run(brief.id, "draft", message("hello", "jane"));
+    addContent(office.w, "note", "press@paper.example, jane@acme.example");
+    const sent = nextEmail(office.w);
+    if (!sent.available) throw new Error("Expected an action");
+    recordOutcomeCommand(office.w, { actionId: sent.packet.actionId, status: "completed_by_human", notes: "Sent by hand", bounced60sReason: "none" });
+    triageCommand(office.w, { ...thread("jane@acme.example"), snippet: "I am out of the office until Monday." });
+    await office.on(() => syncProject(office.w, brief.id));
+    await laptop.on(() => syncProject(laptop.w, brief.id));
+    expect(everything(laptop.w)).toContain("jane@acme.example");
+    const shared = (w: Workspace) => JSON.stringify(w.store.db.prepare("SELECT collection,key,data FROM documents WHERE scope=? AND collection LIKE 'gojiberry-%' " +
+      "AND collection NOT IN ('gojiberry-account-roster','gojiberry-live-activity') ORDER BY collection,key").all(brief.id));
+    expect(shared(laptop.w)).toBe(shared(office.w));
+    for (const field of ["touchCount", "touchKind", "copyStyle", "threadSubject", "replyBucket", "bounced60sReason"]) expect(shared(laptop.w)).toContain('\\"' + field + '\\":');
+    all[forgets].w.run(brief.id, "forget", { id: "jane" });
+    expect(everything(all[forgets].w)).not.toMatch(/jane/u);
+    expect(everything(all[forgets].w)).toContain("withheld-");
+    for (let turn = 0; turn < 2; turn++) {
+      await all[forgets].on(w => syncProject(w, brief.id));
+      expect(everything(all[forgets].w)).not.toMatch(/jane/u);
+    }
+    expect(waveOf(all[forgets].w, "acme.example").slots.map(slot => slot.email)).toEqual(["bob@acme.example"]);
+    for (const m of [office, laptop]) await m.on(w => syncProject(w, brief.id));
+    for (const m of [office, laptop]) expect(await m.on(w => syncProject(w, brief.id))).toMatchObject({ received: 0, removed: 0, sent: false });
+    for (const { w } of [office, laptop]) {
+      expect(everything(w)).not.toMatch(/jane/u);
+      expect(w.store.collection(brief.id, "gojiberry-cua-action", cuaNextActionRecordSchema).list()).toMatchObject([{ status: "completed_by_human", target: "withheld" }]);
+      expect(stoppedIn(w, "jane@acme.example")).toBe(true);
+    }
+    expect(shared(laptop.w)).toBe(shared(office.w));
   });
 
   // spec/engine/sync.md, "Only the copy that shared a project sends its messages"

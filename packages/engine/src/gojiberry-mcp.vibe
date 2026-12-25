@@ -273,7 +273,7 @@ module impl {
     },
     {
       name: "gtm_record_outcome",
-      description: "Record supervised CUA action outcome (staged_ready_for_click, paused_login, paused_captcha, paused_dialog, paused_payment, completed_by_human, replied, bounced, stopped, skipped) with screenshotPath/replyText/notes straight into SQLite, auto-updating waves, copy-variant metrics, and STOP/reply fences.",
+      description: "Record supervised CUA action outcome (staged_ready_for_click, paused_login, paused_captcha, paused_dialog, paused_payment, completed_by_human, replied, bounced, stopped, skipped) with screenshotPath/replyText/notes straight into SQLite, auto-updating waves, copy-variant metrics, and STOP/reply fences. An automatic reply is stored without changing the action status or the wave.",
       annotations: mutationAnnotations,
       inputSchema: {
         type: "object",
@@ -365,7 +365,7 @@ module impl {
     },
     {
       name: "gtm_triage",
-      description: "Track cross-platform inbox replies and updates in SQLite (email, x, discord, telegram, imessage, linkedin, reddit, github) with thread deduplication, safe sync-preserving upserts, separate Done/Archive (resolved) vs genuine STOP/Suppress (closed_stop), and un-sent suggested reply drafts. Rejects secrets and performs 0 live sends.",
+      description: "Track cross-platform inbox replies and updates in SQLite (email, x, discord, telegram, imessage, linkedin, reddit, github) with thread deduplication, safe sync-preserving upserts, separate Done/Archive (resolved) vs genuine STOP/Suppress (closed_stop), and un-sent suggested reply drafts. An outside sender's STOP, decline, abuse report, minor disclosure or bounce suppresses that person and fences the company wave; a referral or other human reply pauses it. Rejects secrets and performs 0 live sends.",
       annotations: mutationAnnotations,
       inputSchema: {
         type: "object",

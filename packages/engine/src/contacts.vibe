@@ -88,7 +88,10 @@ function profileKeys(channel: string, raw: string): string[] {
 
 function phoneKeys(channel: string, raw: string): string[] {
   const digits = raw.normalize("NFKC").replace(/\D/g, "");
-  return ["sms", "whatsapp", "imessage", "phone"].includes(channel) && digits.length >= 7 ? ["phone:" + digits, "phone:+" + digits] : [];
+  if (!["sms", "whatsapp", "imessage", "phone"].includes(channel) || digits.length < 7) return [];
+  const local = /^1?([2-9]\d{2}[2-9]\d{6})$/.exec(digits)?.[1];
+  const abroad = digits.length === 10 && /^\s*\+/.test(raw.normalize("NFKC"));
+  return [...new Set([digits, ...(local && !abroad ? [local, "1" + local] : [])])].flatMap(number => ["phone:" + number, "phone:+" + number]);
 }
 
 // spec/engine/index.md, "Story: Freeze and isolate products"
@@ -195,8 +198,10 @@ function suppressionKeys(channel: string, value: string) {
   return [...new Set([...keys, ...aliases.flatMap(alias => senderKeys(channel, alias))])];
 }
 
+// spec/engine/index.md, "Suppression follows the recipient across products and channels"
 function recordedStops(tables: Tables, keys: readonly string[]) {
-  return keys.flatMap(key => tables.suppressed.find(key) ?? []);
+  const waiting = tables.replyStops();
+  return keys.flatMap(key => tables.suppressed.find(key) ?? waiting.get(key) ?? []);
 }
 
 function digestStops(tables: Tables, digests: readonly string[]) {
@@ -250,6 +255,17 @@ export function personErased(stop: ReturnType<Tables["suppressed"]["find"]>) {
   return !!stop && (!!stop.erased || stop.reason === "erased");
 }
 
+// spec/engine/index.md, "Suppression follows the recipient across products and channels"
+export function forgottenRecipient(tables: Tables, channel: string, value: string) {
+  return [value, ...value.split(/[,;]/)].some(part => {
+    const profiles = { [channel]: part };
+    const keys = linkedKeys(tables, profiles);
+    return [...recordedStops(tables, [...keys]), ...matchingStops(tables, profiles)].some(personErased) &&
+      !sameRecipient(tables, profiles).length && !tables.actions.list().some(({ erased, packet }) => !erased &&
+        [...linkedKeys(tables, { [packet.channel]: packet.target })].some(key => keys.has(key)));
+  });
+}
+
 // spec/engine/index.md, "Story: Freeze and isolate products"
 // spec/engine/index.md, "Honor employer-site suppression on Apollo outreach"
 export function linkAliases(tables: Tables, profiles: Record<string, string>, at: number, reason?: string) {
@@ -291,6 +307,12 @@ export function linkAliases(tables: Tables, profiles: Record<string, string>, at
       }
     }
   }
+}
+
+// spec/engine/index.md, "Suppression follows the recipient across products and channels"
+export function stopsFrom(tables: Tables, profiles: Record<string, string>, at: number, reason: string) {
+  const sites = Object.keys(profiles).every(channel => siteChannels.includes(channel)) ? routes(profiles) : [];
+  return [...linkedKeys(tables, profiles)].map(key => [key, { at, reason, ...(sites.includes(key) ? {} : { personalOnly: true as const }) }] as const);
 }
 
 export function block(tables: Tables, profiles: Record<string, string>, at: number, reason: string) {

@@ -14,15 +14,15 @@ module t {
   import { researchAccountCommand } from "../src/account-research.vibe";
   import { accountsCommand } from "../src/account-roster.vibe";
   import { wavesCommand } from "../src/company-waves.vibe";
-  import { day } from "../src/contacts.vibe";
-  import { buildColdEmailCopy, nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
-  import { type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
+  import { block, day, matchingStops } from "../src/contacts.vibe";
+  import { buildColdEmailCopy, cuaNextActionRecordSchema, nextActionCommand, recordOutcomeCommand } from "../src/cua-next-action.vibe";
+  import { verifyEmailsCommand, type DnsMxRecord, type DnsResolver } from "../src/deliverability.vibe";
   import { outboundScorecardCommand } from "../src/deliverability-watch.vibe";
   import { demandCheckCommand } from "../src/demand-aeo.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { GOJIBERRY_MCP_TOOLS, serveGojiberryMcp } from "../src/gojiberry-mcp.vibe";
   import { signalsCommand } from "../src/gojiberry-signals.vibe";
-  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { replyRefusal, triageCommand } from "../src/inbox-triage.vibe";
   import { activityCommand } from "../src/live-activity.vibe";
   import { executeCli } from "../src/main.vibe";
   import { projectsCommand } from "../src/project-sync.vibe";
@@ -31,6 +31,7 @@ module t {
     buildReplyMethodEmailCopy,
     buildSegmentFirstColdEmailCopy,
     classifyOutboundReplyBucket,
+    deriveSegmentPhrase,
     lintColdEmailCopy,
   } from "../src/reply-method.vibe";
   import {
@@ -577,6 +578,336 @@ module t {
       expect(stop.suggestedReply).toBeNull();
     });
 
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("hands a wrong-person reply to the colleague it names and keeps every real refusal a refusal", () => {
+      const read = (text: string) => classifyOutboundReplyBucket({ channel: "email", text, from: "jane@acme.example", senderName: "Jane" });
+      const named = [
+        "Wrong person, Dave Miller handles fleet.",
+        "Wrong person. Try Dave Miller.",
+        "wrong person, forwarding this to our CTO Dave Miller",
+        "I'm the wrong contact, Dave Miller is the right person.",
+        "I'm not the right person, Dave Miller handles fleet.",
+        "Wrong person. Our Head of Fleet, Dave Miller, handles this.",
+        "Wrong person. I don't handle fleet, Dave Miller does.",
+        "Wrong person. The right contact is Dave Miller\nThanks",
+        "Wrong person, I'll ask Dave Miller to reply.",
+        "Hi Sam,\n\nWrong person. Contact Dave Miller.\n\nThanks,\nJane Doe\nVP Operations",
+      ];
+      for (const text of named) {
+        expect(read(text), text).toMatchObject({ bucket: "referral_handover", referralHint: { name: "Dave Miller", email: null }, shouldPauseWave: true, shouldFenceStop: false });
+        expect(replyRefusal({ channel: "email", text }), text).toBeNull();
+      }
+      expect(read("Talk to Dana about this.")).toMatchObject({ bucket: "referral_handover", referralHint: { name: "Dana", email: null } });
+      expect(read("Wrong person. Talk to Dana about this.").referralHint?.name).toBe("Dana");
+      expect(read("Wrong person. Mary-Jane O'Brien (mj@acme.example) runs fleet.").referralHint).toEqual({ name: "Mary-Jane O'Brien", email: "mj@acme.example" });
+
+      const refused = [
+        "Not interested. Dave Miller already told you no.",
+        "Not interested. Talk to Dana about this.",
+        "Hard pass. Try Dave Miller.",
+        "Wrong person. Dave Miller already told you no.",
+        "Wrong person. Dave Miller handles fleet and he's not interested.",
+        "Wrong person. Dave Miller handles fleet and doesn't want this.",
+        "Wrong person. Dave Miller is not the right person either.",
+        "Wrong person, don't ask Dave.",
+        "Wrong person and not interested, please ask Dave Miller",
+        "Wrong person, forwarding this to Legal",
+        "Wrong person, forwarding this to our lawyer Dave Miller",
+        "Wrong person, this is Dave Miller",
+        "Wrong person.\n\nDave Miller\nHead of Fleet",
+        "Wrong person. Nobody handles fleet.",
+        "Wrong person.",
+      ];
+      for (const text of refused) {
+        expect(read(text), text).toMatchObject({ bucket: "hard_decline", referralHint: null, suggestedReply: null });
+        expect(replyRefusal({ channel: "email", text }), text).toBe("decline");
+      }
+      for (const [text, refusal] of [
+        ["Wrong person, stop emailing me, ask Dave", "stop"],
+        ["STOP. Dave Miller handles fleet.", "stop"],
+        ["Wrong person. Reported as spam. Try Dave Miller.", "stop"],
+        ["I'm 15, wrong person, ask Dave Miller", "minor"],
+      ] as const) {
+        expect(read(text), text).toMatchObject({ bucket: "stop_optout", referralHint: null, shouldPauseWave: false, shouldFenceStop: true });
+        expect(replyRefusal({ channel: "email", text }), text).toBe(refusal);
+      }
+      for (const text of ["Contact Us for details", "Try Tuesday at 10", "No. Ask Dave", "Ask me anything"]) {
+        expect(read(text), text).toMatchObject({ bucket: "neutral_other", referralHint: null });
+      }
+    });
+
+    test("answers a reply by what the sender wrote, and never drafts a pitch to a refusal", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const quoted = "\n\nOn Mon, Dec 21, 2026 at 9:00 AM Sam <sam@sender.example> wrote:\n> We already use this ourselves. Privacy details inside.";
+      const read = (text: string) => classifyOutboundReplyBucket({ channel: "email", text, productName: "Alpha Phone", senderName: "Al" });
+
+      for (const text of [
+        "Not interested. We already use HubSpot.",
+        "No thanks, too expensive.",
+        "No thanks. Not right now or ever.",
+        "Not interested. We already use HubSpot. Bob runs our ops.",
+        "No thanks, don't ask again.\nal@buyer.example",
+        "No thanks, don't ask again. Bob runs ops.",
+        "No thanks." + quoted,
+      ]) {
+        expect(read(text), text).toMatchObject({ inboundKind: "decline", bucket: "hard_decline", suggestedReply: null, referralHint: null, shouldPauseWave: true });
+      }
+      for (const text of [
+        "Sounds interesting, let's try Tuesday at 10.",
+        "Interested! Can we try Thursday?",
+        "Happy to chat, contact me at al@buyer.example",
+        "Yes, sounds great!" + quoted,
+      ]) {
+        expect(read(text), text).toMatchObject({ inboundKind: "positive", bucket: "positive_interest", referralHint: null });
+      }
+      expect(read("Wrong person, talk to Dana" + quoted).referralHint).toEqual({ name: "Dana", email: null });
+      expect(read("Wrong person, talk to April").referralHint?.name).toBe("April");
+      expect(read("Not a fit, but reach out to Maria").bucket).toBe("referral_handover");
+      expect(read("Not interested, don't ask me. Please talk to Zoë").referralHint?.name).toBe("Zoë");
+      expect(read("Please talk to Dana. Unsubscribe me")).toMatchObject({ bucket: "stop_optout", shouldFenceStop: true, suggestedReply: null });
+      expect(read("I'm 15 but interested")).toMatchObject({ inboundKind: "minor", bucket: "stop_optout", suggestedReply: null });
+
+      const refused = triageCommand(w, {
+        op: "upsert",
+        projectId: "alpha-phone",
+        platform: "email",
+        threadKey: "gmail:refusal-1",
+        senderName: "Al Buyer",
+        senderHandle: "al@buyer.example",
+        subject: "Re: Field pilot",
+        snippet: "Not interested. We already use HubSpot.",
+        status: "needs_reply",
+      });
+      if (refused.op !== "upsert") throw new Error("Expected upsert");
+      expect(refused.replyBucket).toBe("hard_decline");
+      expect(refused.item.suggestedReply).toBeNull();
+    });
+
+    test("lint fails each hard limit on its own, reads the whole email and enforces plain-English guardrails", () => {
+      const footer = "\n\nReply STOP to opt out.";
+      const filler = (count: number) => Array.from({ length: count }, () => "word").join(" ");
+      const codes = (body: string, claimsGuardrails: string[] = [], subject = "Ops setup") =>
+        lintColdEmailCopy({ subject, body, claimsGuardrails }).issues.map(issue => issue.code);
+
+      for (const [subject, body, code] of [
+        ["Ops setup", filler(132), "mobile_word_limit_exceeded"],
+        ["Ops setup", "Book at https://calendly.com/me", "touch1_calendar_link"],
+        ["Ops setup", "Hope this finds you well.", "banned_flattery_opener"],
+        ["one two three four five six seven eight nine", "Hi Sam", "subject_word_count"],
+        ["Ops setup", "Our synergy helps.", "corporate_buzzword"],
+      ]) {
+        const lint = lintColdEmailCopy({ subject, body: body + footer });
+        expect(lint.issues.map(issue => issue.code)).toEqual([code]);
+        expect(lint.passed, code).toBe(false);
+        expect(["D", "F"]).toContain(lint.grade);
+      }
+      expect(lintColdEmailCopy({ subject: "Re: a thread the buyer already named at length", body: "Hi Sam" + footer, touchKind: "nudge_bump" }).passed).toBe(true);
+
+      for (const line of ["We help finance teams opt out of manual reconciliation.", "Unsubscribe rates drop 40% with us.", "Customers reply STOP and we listen.", "It is simple for customers to unsubscribe."]) {
+        expect(lintColdEmailCopy({ subject: "Ops setup", body: `Hi Sam,\n${line}\nWorth a look?` }), line).toMatchObject({ passed: false, hasStopFooter: false });
+      }
+      for (const line of ["Unsubscribe: https://alpha.example/u", "To opt out, reply STOP.", "Not interested? Reply STOP.", "If you would rather not hear from me, reply\nSTOP.", "Click here to unsubscribe", "Unsubscribe from these emails", "If you'd like to unsubscribe, click here.", "You can unsubscribe at https://alpha.example/u", "Alpha Inc | Unsubscribe"]) {
+        expect(lintColdEmailCopy({ subject: "Ops setup", body: `Hi Sam,\nWorth a look?\n\n${line}` }), line).toMatchObject({ passed: true, hasStopFooter: true });
+      }
+
+      const postscript = lintColdEmailCopy({ subject: "Ops setup", body: `Hi Sam,\nWe help ops.${footer}\nP.S. Hope this finds you well, book on https://calendly.com/me, synergy` });
+      expect(postscript.wordCount).toBe(15);
+      expect(postscript.issues.map(issue => issue.code)).toEqual(expect.arrayContaining(["banned_flattery_opener", "touch1_calendar_link", "corporate_buzzword"]));
+
+      for (const address of [
+        "548 Market St, San Francisco, CA 94104",
+        "548 Market St, Suite 300, San Francisco, CA 94104",
+        "PO Box 123, Austin, TX 78701",
+        "12 rue de la Paix, 75002 Paris, France",
+        "Flat 4\n10 Downing Street\nLondon\nSW1A 2AA",
+      ]) {
+        expect(lintColdEmailCopy({ subject: "Ops setup", body: `${filler(96)}\n\n${address}\nReply STOP to opt out.` }).wordCount, address).toBe(96);
+      }
+      expect(lintColdEmailCopy({ subject: "Ops setup", body: `${filler(90)}\nWe cut 3 tools, all local, for every single depot crew${footer}` }).wordCount).toBe(101);
+
+      for (const [rule, body] of [
+        ["Never claim HIPAA compliance", "We offer HIPAA compliance."],
+        ["Never say 'guaranteed' or 'risk-free'", "This is risk-free."],
+        ["Do not promise SOC 2 certification", "We have SOC 2 certification."],
+        ["Never say “guaranteed results”", "See guaranteed results."],
+        ["Brief exclusion guardrail: avoid Never claim HIPAA compliance.", "We offer HIPAA compliance."],
+        ["AI", "Our AI agent helps."],
+        ["never 'offline agent'", "Three offline agents."],
+        ["Never say 'guarantee'", "We guaranteed it."],
+        ["保証", "これは保証です。"],
+      ]) {
+        expect(codes(body + footer, [rule]), rule).toEqual(["claims_guardrail_violation"]);
+      }
+      for (const [rule, body] of [
+        ["Ads", "We send leads to loads of teams."],
+        ["AI", "We maintain email for you."],
+        ["US", "Tell us more."],
+        ["Never say 'guaranteed'; say 'tested'", "This is tested."],
+      ]) {
+        expect(codes(body + footer, [rule]), rule).toEqual([]);
+      }
+    });
+
+    test("writes complete sentences in the sender's voice and keeps names and segments readable", () => {
+      const base = {
+        projectName: "Alpha Phone", projectUrl: "https://alpha.example", companyName: "Otis", contactName: "Sam Lee",
+        segment: "elevator-service", copyVariant: "A",
+        valueProp: "Alpha Phone is a phone project exploring how people build, use and deploy AI on mobile devices.",
+        triggerKind: "hiring_spike", triggerSummary: "Hiring 8 regional field service leads for Midwest depots",
+      };
+      const long = Array.from({ length: 45 }, () => "word").join(" ");
+      const quoted = buildReplyMethodEmailCopy({ ...base, painProblem: "I lose my notes every single day in the basement and my boss does not believe the app is broken" });
+      expect(quoted.lint.passed).toBe(true);
+      expect(quoted.exactCopy).not.toMatch(/\bmy (?:notes|boss)\b|teams with Alpha Phone is/u);
+      expect(quoted.exactCopy).toContain("Alpha Phone (https://alpha.example) is a phone project exploring how people build, use and deploy AI on mobile devices.");
+      const pain = "Techs lose dispatch checklists in zero-signal basements every afternoon";
+      expect(buildReplyMethodEmailCopy({ ...base, painProblem: pain }).exactCopy).toContain(`Midwest depots — ${pain}.`);
+      expect(buildReplyMethodEmailCopy({ ...base, valueProp: long }).exactCopy).toContain("Alpha Phone (https://alpha.example) is built for elevator service teams.");
+      expect(buildReplyMethodEmailCopy({ ...base, triggerSummary: long })).toMatchObject({ copyStyle: "segment_3line", usedFallback: true });
+      expect(buildSegmentFirstColdEmailCopy({ ...base, valueProp: long }).exactCopy).toContain("for elevator service teams.\n");
+      const bump = (peerProof: string) => buildKissFollowUpCopy({ ...base, projectUrl: "a.example", threadSubject: "Pilot", touchKind: "proof_value_bump", peerProof }).exactCopy;
+      expect(bump("It will never send any message without your approval")).toContain("It will never send any message without your approval (a.example).");
+      expect(bump(`It sends every message for each lead — ${long} after approval`)).toContain("Alpha Phone is built for elevator service teams (a.example).");
+
+      const named = (segment: string) => buildSegmentFirstColdEmailCopy({ ...base, projectName: "Café Órbita", segment, valueProp: "Runs e.g. Slack notes offline. More." });
+      expect(named("Développeurs français").subject).toBe("Café for Développeurs français");
+      expect(named("Développeurs français").exactCopy).toContain("for Développeurs français teams — Runs e.g. Slack notes offline.");
+      for (const [audience, phrase] of [
+        ["Engineering managers at startups", "Engineering"],
+        ["Owners of small gyms", "small gyms"],
+        ["VPS hosting companies", "VPS hosting"],
+        ["HVAC and plumbing contractors", "HVAC"],
+        ["日本の開発者", "日本の開発者"],
+        ["elevator-service", "elevator service"],
+      ]) {
+        expect(named(audience).segmentLabel).toBe(phrase);
+      }
+    });
+
+    test("names plural, singular, function and people audiences in correct English", () => {
+      const base = { projectName: "Alpha Phone", projectUrl: "a.example", companyName: "Otis", contactName: "Sam Lee", valueProp: "Offline notes.", copyVariant: "A" };
+      for (const [segment, subject, pilot, audience] of [
+        ["Series A startups", "Alpha for Series A", "Series A pilot", "Series A startups"],
+        ["Series A SaaS startups", "Alpha for Series A", "Series A pilot", "Series A SaaS startups"],
+        ["series-a-saas", "Alpha for Series A", "Series A pilot", "Series A saas teams"],
+        ["Owners of small gyms", "Alpha for small gyms", "Pilot for small gyms", "owners of small gyms"],
+        ["People who run gyms", "Alpha Phone for gyms", "Pilot for gyms", "people who run gyms"],
+        ["People who hate meetings", "Introducing Alpha Phone", "Your pilot", "people who hate meetings"],
+        ["People leaders", "Alpha for people leaders", "Pilot for people leaders", "people leaders"],
+        ["Independent musicians", "Alpha for independent musicians", "Pilot for independent musicians", "independent musicians"],
+        ["Founders", "Alpha Phone for founders", "Pilot for founders", "founders"],
+        ["The Owner", "Alpha Phone for owners", "Pilot for owners", "owners"],
+        ["teams", "Alpha Phone for teams", "Pilot for teams", "teams"],
+        ["small and medium businesses", "Alpha Phone for businesses", "Pilot for businesses", "small and medium businesses"],
+        ["Small, independent gyms", "Alpha Phone for gyms", "Pilot for gyms", "small independent gyms"],
+        ["Restaurant and bar owners", "Alpha Phone for restaurants", "Restaurant pilot", "restaurant and bar owners"],
+        ["Head of Sales", "Alpha Phone for sales", "Sales pilot", "heads of sales"],
+        ["Buyers at hospitals", "Alpha Phone for hospitals", "Pilot for hospitals", "buyers at hospitals"],
+        ["Companies with 1,000+ employees", "Alpha Phone for companies", "Pilot for companies", "companies with 1,000+ employees"],
+        ["field service", "Alpha for field service", "field service pilot", "field service teams"],
+        ["HR", "Alpha Phone for HR", "HR pilot", "HR teams"],
+        ["Sales and marketing teams", "Alpha Phone for sales", "Sales pilot", "sales and marketing teams"],
+        ["Shopify merchants", "Alpha for Shopify merchants", "Pilot for Shopify merchants", "Shopify merchants"],
+        ["New York restaurants", "Alpha Phone for restaurants", "Pilot for restaurants", "New York restaurants"],
+        ["Señoras", "Alpha Phone for señoras", "Pilot for señoras", "señoras"],
+        ["Zürich startups", "Alpha for Zürich startups", "Pilot for Zürich startups", "Zürich startups"],
+        ["Koreans", "Alpha Phone for Koreans", "Pilot for Koreans", "Koreans"],
+        ["Beijing startups", "Alpha for Beijing startups", "Pilot for Beijing startups", "Beijing startups"],
+        ["Long Island dentists", "Alpha Phone for dentists", "Pilot for dentists", "Long Island dentists"],
+        ["Construction foremen", "Alpha for construction foremen", "Pilot for construction foremen", "construction foremen"],
+        ["Tradespeople", "Alpha Phone for tradespeople", "Pilot for tradespeople", "tradespeople"],
+        ["Mom and pop shops", "Alpha for mom-and-pop shops", "Pilot for mom-and-pop shops", "mom-and-pop shops"],
+        ["Teams using Slack", "Alpha Phone for teams", "Pilot for teams", "teams using Slack"],
+        ["", "Alpha Phone for ops", "ops pilot", "ops teams"],
+      ]) {
+        const first = buildSegmentFirstColdEmailCopy({ ...base, segment });
+        expect([first.subject, buildSegmentFirstColdEmailCopy({ ...base, segment, copyVariant: "C" }).subject], segment).toEqual([subject, pilot]);
+        expect(first.exactCopy, segment).toContain(`We built Alpha Phone (a.example) for ${audience} — Offline notes.`);
+        const drafts = [
+          buildReplyMethodEmailCopy({ ...base, segment, triggerKind: "hiring_spike", triggerSummary: "Hiring 8 leads" }),
+          ...(["nudge_bump", "proof_value_bump", "breakup"] as const).map(touchKind => buildKissFollowUpCopy({ ...base, segment, threadSubject: "", touchKind })),
+        ];
+        for (const draft of drafts) expect(draft.lint, `${segment}: ${draft.subject}`).toMatchObject({ passed: true, score: 100 });
+      }
+      for (const [projectName, subject] of [["The Network.VIP", "Network.VIP for small gyms"], ["Bread & Roses", "Bread for small gyms"], ["The", "The for small gyms"]]) {
+        expect(buildSegmentFirstColdEmailCopy({ ...base, projectName, segment: "Small gyms" }).subject).toBe(subject);
+      }
+      const owners = { ...base, segment: "Owners of small gyms", threadSubject: "" };
+      expect(buildReplyMethodEmailCopy({ ...owners, triggerKind: "hiring_spike", triggerSummary: "Hiring 8 leads" }).exactCopy)
+        .toContain("Hiring 8 leads — scaling operations without adding manual overhead usually stalls execution.");
+      expect(buildReplyMethodEmailCopy({ ...base, segment: "People operations", triggerSummary: "Hiring 8 leads" }).exactCopy).toContain("Hiring 8 leads — scaling people operations without adding");
+      expect(buildKissFollowUpCopy({ ...owners, touchKind: "nudge_bump" }).exactCopy).toContain("for Otis, or is this off the list right now?");
+      expect(buildKissFollowUpCopy({ ...owners, touchKind: "proof_value_bump" }).exactCopy).toContain("trims manual work for owners of small gyms with a quick local pilot (a.example).");
+      expect(buildKissFollowUpCopy({ ...owners, touchKind: "breakup" }).exactCopy).toContain("reply anytime if priorities shift.");
+      for (const [segment, phrase] of [["Owners of small gyms", "small gym"], ["B2B SaaS founders", "B2B SaaS founder"], ["Agencies", "Agency"], ["elevator-service", "elevator service"]]) {
+        expect(deriveSegmentPhrase(segment)).toBe(phrase);
+      }
+    });
+
+    test("keeps a customer's own words out of the sender's sentence", () => {
+      const draft = (painProblem: string) => buildReplyMethodEmailCopy({ projectName: "Alpha Phone", projectUrl: "a.example", companyName: "Otis", contactName: "Sam Lee",
+        segment: "elevator service", copyVariant: "A", triggerSummary: "Hiring 8 leads", painProblem }).exactCopy;
+      for (const quote of ["Anyone else losing notes in basements\nIt is awful", "Anyone else losing notes in basements It is awful", "he said it's broken", "losing notes, lol", "Tired of losing notes!!!", "can't find notes offline"]) {
+        expect(draft(quote), quote).toContain("Hiring 8 leads — scaling elevator service operations without adding manual overhead usually stalls execution.");
+      }
+      expect(draft("Notes vanish when crews go offline")).toContain("Hiring 8 leads — Notes vanish when crews go offline.");
+    });
+
+    test("lint checks every line above the footer, reads common unsubscribe lines and allows an approved replacement word", () => {
+      const footer = "\n\nReply STOP to opt out.";
+      const lint = (body: string, claimsGuardrails: string[] = [], touchKind: "initial" | "nudge_bump" = "initial") =>
+        lintColdEmailCopy({ subject: "Ops setup", body, claimsGuardrails, touchKind });
+      for (const [line, code] of [
+        ["Grab 15 min on my Calendly, Tue or Wed", "touch1_calendar_link"],
+        ["Pick a 15 min slot on Calendly, Tue/Wed", "touch1_calendar_link"],
+        ["Synergy for 3 Ops teams, now", "corporate_buzzword"],
+        ["3 crews, 1 app. Supercharge ops now.", "corporate_buzzword"],
+        ["World-class, 24/7", "corporate_buzzword"],
+      ]) {
+        const checked = lint(`Hi Sam,\nWe help crews keep notes.\n${line}${footer}`);
+        expect(checked.issues.map(issue => issue.code), line).toEqual([code]);
+        expect(checked, line).toMatchObject({ passed: false, wordCount: 7 + line.split(" ").length });
+        expect(lint(`Hi Sam,\n${line}\n\n548 Market St, San Francisco, CA 94104\nReply STOP to opt out.`).passed, line).toBe(false);
+      }
+      for (const body of ["We now have SOC2", "Pier 39"]) {
+        expect(lint(body + footer, [], "nudge_bump"), body).toMatchObject({ passed: true, wordCount: body.split(" ").length });
+      }
+      const filler = Array.from({ length: 96 }, () => "word").join(" ");
+      for (const address of ["Friedrichstraße 12, 10117 Berlin", "221B Baker Street, London NW1 6XE", "Tower 3, MG Road, Bengaluru 560001", "1 Paradigm Way, Austin, TX 78701"]) {
+        expect(lint(`${filler}\n\n${address}\nReply STOP to opt out.`), address).toMatchObject({ passed: true, wordCount: 96 });
+      }
+      const drafted = buildSegmentFirstColdEmailCopy({ projectName: "Alpha", projectUrl: "a.example", companyName: "Otis", contactName: "Sam", copyVariant: "A", postalAddress: "The old mill, near the village green" });
+      const count = (postalAddress?: string) => lintColdEmailCopy({ subject: "Ops setup", body: drafted.exactCopy, postalAddress }).wordCount;
+      expect(count() - count("The old mill, near the village green")).toBe(7);
+
+      for (const line of [
+        "If you no longer wish to receive these emails, unsubscribe here.", "Unsubscribe https://a.example/u", "If this isn't for you, unsubscribe here.",
+        "If you don't want more emails, please unsubscribe.", "To stop these, unsubscribe here", "STOP to opt out", "Say STOP to opt out", "Text STOP to end",
+        "Manage preferences  Unsubscribe", "No longer interested, unsubscribe here.", "Reply UNSUBSCRIBE to opt out", "Unsubscribe from all Alpha Phone emails",
+        "Your email settings: Unsubscribe | View in browser", "If you'd rather I didn't follow up, let me know or hit unsubscribe.", "We hate spam too, so unsubscribe any time.", "To opt out please reply to this email.",
+        "Click here to opt out of future communications.", "Click unsubscribe to stop receiving these emails.", "Reply \"opt out\" to be removed", '<a href="https://a.example/u">Unsubscribe</a>', "_Unsubscribe_",
+      ]) {
+        expect(lint(`Hi Sam,\nWe keep notes offline.\n\n${line}`), line).toMatchObject({ passed: true, hasStopFooter: true });
+      }
+      for (const line of ["When emails pile up, people unsubscribe.", "Buyers read, click, unsubscribe and leave.", "If customers opt out here, you lose revenue.", "STOP losing notes.", "Members say STOP too often to count.", "Unsubscribe from paper job cards."]) {
+        expect(lint(`Hi Sam,\n${line}\nWorth a look?`), line).toMatchObject({ passed: false, hasStopFooter: false });
+      }
+
+      for (const [rule, body, passed] of [
+        ['Do not say "platform" and say "workspace" instead', "We built a workspace.", true],
+        ['Do not say "platform" and say "workspace" instead', "We built a platform.", false],
+        ["Never say 'offline agent' and use 'on-device agent' instead", "It is an on-device agent.", true],
+        ["Never say 'offline agent', 'on-device agent' is correct", "It is an on-device agent.", true],
+        ["Never say 'offline agent', 'on-device agent' is correct", "It is an offline agent.", false],
+        ["Do not say 'platform' instead of 'workspace'", "We built a platform.", false],
+        ["Avoid 'cheap', 'free' and 'fast'", "It is fast.", false],
+        ["Never say 'best' or claim 'guaranteed'", "Results are guaranteed.", false],
+      ] as const) {
+        expect(lint(body + footer, [rule]).passed, `${rule}: ${body}`).toBe(passed);
+      }
+    });
+
     test("persists Deliverability Watch DNS regressions, scores Pre-Send List Quality with verify gate, and trips bounce/STOP/warm-cap circuit-breakers", async () => {
       const { w } = makeWorkspace();
       await projectsCommand(w, { op: "seed-v2" });
@@ -696,6 +1027,125 @@ module t {
         subject: "Test",
         body: "Here is my key sk-secret1234567890abcdef",
       })).rejects.toThrow(/secret|credential/iu);
+    });
+
+    test("holds a domain regression until the record passes again and accepts a check-domain report", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const domain = "send.alpha.example";
+      const resolver = (spf: string, policy = "reject") => makeMockResolver({
+        mx: { [domain]: [{ exchange: "aspmx.l.google.com", priority: 1 }] },
+        txt: {
+          [domain]: [[spf]],
+          [`_dmarc.${domain}`]: [[`v=DMARC1; p=${policy}`]],
+          [`google._domainkey.${domain}`]: [["v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAw1234567890"]],
+        },
+      });
+      const healthy = resolver("v=spf1 include:_spf.google.com -all");
+      const broken = resolver("no spf here");
+      const check = async (input: Record<string, unknown>, dns?: DnsResolver) => {
+        w.run("alpha-phone", "advance", { milliseconds: day });
+        const result = await outboundScorecardCommand(w, "alpha-phone", { op: "record-domain-check", ...input }, { resolver: dns });
+        if (result.op !== "record-domain-check") throw new Error("Expected record-domain-check");
+        return result.record;
+      };
+      const pause = async () => {
+        const card = await outboundScorecardCommand(w, "alpha-phone");
+        return card.op === "scorecard" && card.pauseReasons.some(reason => reason.includes(domain));
+      };
+
+      expect(await check({ report: await verifyEmailsCommand({ op: "check-domain", domain }, { resolver: healthy }) }))
+        .toMatchObject({ domain, watchState: "green", latest: { score: 100, spfQualifier: "-all", dmarcPolicy: "reject", dkimValid: true } });
+      await expect(check({ domain, repotr: {} })).rejects.toThrow("excess property");
+      await expect(check({ report: { domain } })).rejects.toThrow("score");
+
+      const first = await check({ domain }, broken);
+      expect(first.watchState).toBe("burning");
+      const again = await check({ domain }, broken);
+      expect(again).toMatchObject({ watchState: "burning", trend: "degrading", scoreDelta: 0, regressions: first.regressions });
+      expect(await pause()).toBe(true);
+      expect(await check({ domain, checkedAt: 1000, score: 100 })).toMatchObject({
+        watchState: "burning", latest: again.latest, history: [{ checkedAt: 1000 }, {}, {}, {}],
+      });
+      await expect(check({ domain, checkedAt: w.now() + 9 * day, score: 100 })).rejects.toThrow("future");
+      expect(await pause()).toBe(true);
+      expect(await check({ domain }, healthy)).toMatchObject({ watchState: "green", regressions: [] });
+      expect(await pause()).toBe(false);
+
+      const weaker = resolver("v=spf1 include:_spf.google.com -all", "none");
+      await check({ domain }, weaker);
+      expect(await check({ domain }, weaker)).toMatchObject({ watchState: "watch",
+        regressions: [{ code: "dmarc_policy_weakened" }, { code: "dns_score_dropped" }] });
+      expect(await check({ domain }, healthy)).toMatchObject({ watchState: "green", regressions: [] });
+      expect(await check({ domain, score: 100 })).toMatchObject({ watchState: "green", regressions: [] });
+    });
+
+    test("counts each follow-up once, so one bounce in fifteen sends recommends a pause", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const domains = Array.from({ length: 5 }, (_, index) => `buyer${index}.example`);
+      for (const companyDomain of domains) {
+        await enrichCommand(w, "alpha-phone", { op: "company", company: `Buyer ${companyDomain}`, companyDomain,
+          contacts: [{ name: "Dana Ross", title: "VP Ops", email: `dana@${companyDomain}` }] });
+        wavesCommand(w, "alpha-phone", { op: "plan", companyDomain, requireWarmTouch: false, cadenceMode: "kiss_3touch" });
+      }
+      const send = () => {
+        const { packet } = nextActionCommand(w, { projectId: "alpha-phone", actionType: "cold_email_draft" });
+        if (!packet) throw new Error("Expected an email packet");
+        recordOutcomeCommand(w, { projectId: "alpha-phone", actionId: packet.actionId, status: "completed_by_human" });
+        return packet;
+      };
+      const last = [0, 3, 4].flatMap(wait => {
+        w.run("alpha-phone", "advance", { milliseconds: wait * day });
+        return domains.map(send);
+      }).slice(-1);
+      const card = async () => {
+        const result = await outboundScorecardCommand(w, "alpha-phone");
+        if (result.op !== "scorecard") throw new Error("Expected scorecard");
+        return result;
+      };
+      expect((await card()).funnel).toMatchObject({ sent: 15, bounced: 0 });
+      for (const packet of last) recordOutcomeCommand(w, { projectId: "alpha-phone", actionId: packet.actionId, status: "bounced" });
+      const after = await card();
+      expect(after.funnel).toMatchObject({ sent: 15, bounced: 1, bounceRateBps: 667 });
+      expect(after.pauseReasons[0]).toMatch(/Bounce rate 6\.67%/u);
+      const earlier = w.store.collection("alpha-phone", "gojiberry-cua-action", cuaNextActionRecordSchema).list()
+        .find(action => action.companyDomain === last[0]?.companyDomain && action.actionId !== last[0]?.actionId);
+      recordOutcomeCommand(w, { projectId: "alpha-phone", actionId: earlier?.actionId, status: "bounced" });
+      expect((await card()).funnel).toMatchObject({ sent: 15, bounced: 2, bounceRateBps: 1333 });
+    });
+
+    test.each(["issued", "staged_ready_for_click"])("counts bounces recorded straight from a packet as sends: %s", async from => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      for (let index = 0; index < 20; index += 1) {
+        const companyDomain = `buyer${index}.example`;
+        await enrichCommand(w, "alpha-phone", { op: "company", company: `Buyer ${index}`, companyDomain,
+          contacts: [{ name: "Dana Ross", title: "VP Ops", email: `dana@${companyDomain}` }] });
+        wavesCommand(w, "alpha-phone", { op: "plan", companyDomain, requireWarmTouch: false });
+        const { packet } = nextActionCommand(w, { projectId: "alpha-phone", actionType: "cold_email_draft" });
+        const record = (status: string) => recordOutcomeCommand(w, { projectId: "alpha-phone", actionId: packet?.actionId, status });
+        if (from !== "issued") record(from);
+        record(index < 14 ? "completed_by_human" : "bounced");
+      }
+      const card = await outboundScorecardCommand(w, "alpha-phone");
+      expect(card).toMatchObject({ status: "pause_recommended", funnel: { sent: 20, bounced: 6 } });
+    });
+
+    // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+    test("leaves internal senders out of the human reply count", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const replies = async () => {
+        const card = await outboundScorecardCommand(w, "alpha-phone");
+        return card.op === "scorecard" ? card.funnel.humanReplies : -1;
+      };
+      const message = { op: "upsert", projectId: "alpha-phone", platform: "email", senderName: "Dana Ross",
+        subject: "Pilot", snippet: "Can we see it next week?", status: "needs_reply", priority: "high" };
+      triageCommand(w, { ...message, threadKey: "internal", senderHandle: "ops@autogtm.local" });
+      expect(await replies()).toBe(0);
+      triageCommand(w, { ...message, threadKey: "external", senderHandle: "dana@buyer.example" });
+      expect(await replies()).toBe(1);
     });
 
     test("executes free-first waterfall enrichment (with $0 pattern-mx + write-to-empty + ATL/BTL) and gates optional treg_pay_per_call adapter cleanly", async () => {
@@ -821,6 +1271,128 @@ module t {
       if (thirdPass.op !== "company") throw new Error("Expected company enrichment");
       expect(thirdPass.leads[0]?.title).toBe("SVP Global Field Operations");
       expect(thirdPass.leads[0]?.phone).toBe("+1-415-555-0200");
+    });
+
+    test("keeps people apart when an inferred address or a shared name collides", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const enrich = async (input: Record<string, unknown>, companyDomain = "acme.example", dns?: DnsResolver) => {
+        const result = await enrichCommand(w, "alpha-phone", { op: "company", company: "Acme Works", companyDomain, ...input }, { resolver: dns });
+        if (result.op !== "company") throw new Error("Expected company enrichment");
+        return result.leads.map(({ name, email }) => ({ name, email })).sort((a, b) => a.name.localeCompare(b.name) || (a.email ?? "").localeCompare(b.email ?? ""));
+      };
+      const guess = { inferPattern: true, checkMx: false };
+      const known = { name: "Alan Grant", title: "Director", email: "agrant@acme.example" };
+      const [john, jane, ellie] = ["John Smith", "Jane Smith", "Ellie Sattler"].map(name => ({ name, title: "VP Ops" }));
+      expect(await enrich({ ...guess, contacts: [known, john, jane, ellie] })).toEqual([
+        { name: "Alan Grant", email: "agrant@acme.example" }, { name: "Ellie Sattler", email: "esattler@acme.example" },
+        { name: "Jane Smith", email: null }, { name: "John Smith", email: null },
+      ]);
+      const quality = async () => {
+        const card = await outboundScorecardCommand(w, "alpha-phone");
+        if (card.op !== "scorecard") throw new Error("Expected scorecard");
+        return card.listQuality;
+      };
+      const guessed = await quality();
+      expect(guessed.verifyGateReasons).toEqual([expect.stringContaining("1 lead(s) have a guessed")]);
+      expect(["D", "F"]).toContain(guessed.grade);
+      await enrich({ inferPattern: true, contacts: [ellie] }, "acme.example",
+        makeMockResolver({ mx: { "acme.example": [{ exchange: "mx.acme.example", priority: 1 }] } }));
+      expect(await quality()).toMatchObject({ verifyGatePassed: true, withValidBusinessEmail: guessed.withValidBusinessEmail + 1 });
+
+      expect(await enrich({ contacts: [{ ...john, email: "jsmith@acme.example" }] })).toEqual([{ name: "John Smith", email: "jsmith@acme.example" }]);
+      for (const overwriteExisting of [false, true]) {
+        expect(await enrich({ ...guess, overwriteExisting, contacts: [jane] })).toEqual([{ name: "Jane Smith", email: null }]);
+      }
+      expect(await enrich({ ...guess, contacts: [{ ...jane, id: "jane-2" }] })).toEqual([{ name: "Jane Smith", email: null }]);
+      expect(await enrich({ ...guess, overwriteExisting: true, contacts: [{ name: "Alan Grant", title: "Director" }] }))
+        .toEqual([{ name: "Alan Grant", email: "agrant@acme.example" }]);
+
+      const two = [{ ...john, id: "js1", email: "john@bolt.example" }, { ...john, id: "js2", title: "CTO", email: "john.smith2@bolt.example" }];
+      const both = two.map(({ name, email }) => ({ name, email })).reverse();
+      expect(await enrich({ contacts: two }, "bolt.example")).toEqual(both);
+      expect(await enrich({ contacts: two.map(({ id: _id, ...person }) => person) }, "bolt.example")).toEqual(both);
+      const linked = ["a", "b"].map(slug => ({ ...john, linkedin: `https://www.linkedin.com/in/john-smith-${slug}` }));
+      for (const contacts of [linked, linked.slice(1)]) expect(await enrich({ contacts }, "dot.example")).toHaveLength(contacts.length);
+      const dots = (await enrichCommand(w, "alpha-phone", { op: "list", companyDomain: "dot.example" })).leads;
+      expect(dots.map(lead => lead.linkedin).sort()).toEqual(linked.map(person => person.linkedin));
+      await expect(enrich({ contacts: [two[0], { ...two[0], id: "js3" }] }, "bolt.example")).rejects.toThrow("existing lead");
+      expect(await enrich({ contacts: [{ ...john, email: "john@cog.example" }, { ...john, phone: "+1-415-555-0142" }] }, "cog.example"))
+        .toEqual([{ name: "John Smith", email: "john@cog.example" }]);
+      await enrich({ contacts: [{ ...john, email: "john.smith2@cog.example" }] }, "cog.example");
+      expect((await enrichCommand(w, "alpha-phone", { op: "list", companyDomain: "cog.example" })).leads).toHaveLength(2);
+      expect(await enrich({ overwriteExisting: true, contacts: [{ ...john, email: "john.smith3@cog.example" }, { ...john, email: "john@cog.example" }] }, "cog.example"))
+        .toEqual([{ name: "John Smith", email: "john.smith3@cog.example" }, { name: "John Smith", email: "john@cog.example" }]);
+    });
+
+    // spec/engine/index.md, "Suppression follows the recipient across products and channels"
+    test("keeps a minor suppressed when a later enrichment adds a contact route", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const kid = { name: "Kid Doe", title: "Intern" };
+      const enrich = async (contact: Record<string, unknown>, input: Record<string, unknown> = {}, companyDomain = "acme.example") => {
+        const result = await enrichCommand(w, "alpha-phone", { op: "company", company: "Acme Works", companyDomain, contacts: [contact], ...input });
+        if (result.op !== "company") throw new Error("Expected company enrichment");
+        return result.leads;
+      };
+      expect(await enrich({ ...kid, minor: true })).toMatchObject([{ suppressed: true }]);
+      expect(await enrich({ ...kid, email: "kid@acme.example" }, { syncContacts: true })).toMatchObject([{ suppressed: true, contactId: null }]);
+      expect(await enrich({ ...kid, id: "kid-2", email: "kid2@acme.example" })).toMatchObject([{ id: "kid-2", suppressed: true }]);
+      expect(await enrich({ ...kid, email: "kid3@acme.example" }, { overwriteExisting: true })).toMatchObject([{ suppressed: true }]);
+      const tables = w.tables("alpha-phone");
+      for (const email of ["kid@acme.example", "kid2@acme.example", "kid3@acme.example"]) {
+        expect(matchingStops(tables, { email }).map(stop => stop.reason)).toContain("minor");
+      }
+      expect(await enrich({ name: "Dana Ross", title: "VP Ops", email: "dana@acme.example" })).toMatchObject([{ suppressed: false }]);
+      wavesCommand(w, "alpha-phone", { op: "plan", companyDomain: "acme.example", requireWarmTouch: false });
+      expect(wavesCommand(w, "alpha-phone", { op: "next", companyDomain: "acme.example" }))
+        .toMatchObject({ eligibleEmails: [{ email: "dana@acme.example" }] });
+
+      await enrich({ ...kid, email: "kid@bolt.example" }, {}, "bolt.example");
+      expect(await enrich({ ...kid, minor: true }, {}, "bolt.example")).toMatchObject([{ email: "kid@bolt.example", suppressed: true }]);
+      expect(new Set(matchingStops(tables, { email: "kid@bolt.example" }).map(stop => stop.reason))).toEqual(new Set(["minor"]));
+
+      expect(await enrich({}, { contacts: [
+        { name: "Kim Lee", title: "CTO", id: "adult", email: "kim@dot.example" },
+        { name: "Kim Lee", title: "Intern", id: "child", email: "kim2@dot.example", minor: true },
+      ] }, "dot.example")).toMatchObject([{ suppressed: true }, { suppressed: true }]);
+      expect(matchingStops(tables, { email: "kim2@dot.example" }).map(stop => stop.reason)).toContain("minor");
+
+      const guess = { inferPattern: true, checkMx: false };
+      const ellie = { name: "Ellie Sattler", title: "VP Ops" };
+      await enrich({ name: "Alan Grant", title: "Director", email: "agrant@cog.example" }, {}, "cog.example");
+      expect(await enrich(ellie, guess, "cog.example")).toMatchObject([{ email: "esattler@cog.example", suppressed: false }]);
+      expect(await enrich({ ...ellie, email: "ellie@cog.example" }, {}, "cog.example")).toMatchObject([{ email: "esattler@cog.example", suppressed: false }]);
+      w.store.transaction(() => block(tables, { email: "esattler@cog.example" }, w.now(), "stop"));
+      expect(await enrich({ ...ellie, email: "ellie@cog.example" }, {}, "cog.example")).toMatchObject([{ email: "esattler@cog.example", suppressed: true }]);
+      expect(await enrich({ ...ellie, email: "ellie@cog.example" }, { overwriteExisting: true }, "cog.example"))
+        .toMatchObject([{ email: "ellie@cog.example", suppressed: true }]);
+      expect(matchingStops(tables, { email: "ellie@cog.example" })).not.toEqual([]);
+    });
+
+    test("reads social and company links by host", async () => {
+      const { w } = makeWorkspace();
+      await projectsCommand(w, { op: "seed-v2" });
+      const rows = [
+        ["fedex", "FedEx", "https://www.fedex.com/en-us"], ["field", "Field Notes", "https://x.com/fieldnotes"],
+        ["old", "Old Bird", "https://twitter.com/oldbird"], ["in", "Lee Park", "https://www.linkedin.com/in/lee-park"],
+        ["fake", "Fake Link", "https://notlinkedin.com/in/fake"], ["drop", "Dropbox", "https://www.dropbox.com/"],
+      ];
+      const targets = w.store.collection("alpha-phone", "target-list", S.Unknown);
+      w.store.transaction(() => rows.forEach(([id, name, link]) =>
+        targets.put(id, { id, name, section: "Buyers", type: "Buyer", link, why: "Fit", priorityTier: "A" }, w.now(), "test row")));
+      const routes = async (company: string, companyDomain: string) => {
+        const result = await enrichCommand(w, "alpha-phone", { op: "company", company, companyDomain });
+        if (result.op !== "company") throw new Error("Expected company enrichment");
+        return result.leads.map(({ name, xHandle, linkedin }) => ({ name, xHandle, linkedin }));
+      };
+      const none = { xHandle: null, linkedin: null };
+      expect(await routes("FedEx", "fedex.com")).toEqual([{ ...none, name: "FedEx" }]);
+      expect(await routes("Field Notes", "field.example")).toEqual([{ ...none, name: "Field Notes", xHandle: "https://x.com/fieldnotes" }]);
+      expect(await routes("Old Bird", "bird.example")).toEqual([{ ...none, name: "Old Bird", xHandle: "https://twitter.com/oldbird" }]);
+      expect(await routes("Lee Park", "park.example")).toEqual([{ ...none, name: "Lee Park", linkedin: "https://www.linkedin.com/in/lee-park" }]);
+      expect(await routes("Fake Link", "fake.example")).toEqual([{ ...none, name: "Fake Link" }]);
+      expect(await routes("Box Inc", "box.com")).toEqual([]);
     });
 
     test("exposes gtm_outbound_scorecard via MCP JSON-RPC 2.0 and CLI outbound-scorecard with zero live sends", async () => {

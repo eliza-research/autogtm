@@ -156,6 +156,38 @@ module t {
     expect(routeKey("ada+x@harbor.example")).toBe(routeKey("ada@harbor.example"));
   });
 
+  // spec/engine/index.md, "Story: Publish social posts"
+  test("a post the earlier version saved becomes a draft to approve, and one it published or wrote to a person does not", () => {
+    const w = ledger(true), run = (command: string, value: unknown) => w.run(product, command, value);
+    run("account", { id: "field-x", channel: "x", sender: "@field", dailyCap: 5, warmupDay: 20, risk: 0, linkFree: true, suspended: false });
+    const ask = { op: "post", id: "post-open", accountId: "field-x", campaign: "opening", review: "Checked against the calendar", rights: "Own words" };
+    expect(earlierCommand(w, product, ask)).toMatchObject({ action: { packet: { channel: "x", kind: "post", body: "The visitor calendar is open." }, state: { phase: "Draft" } },
+      firstReply: "Ask us for a sample.", next: expect.stringContaining("approve") });
+    expect(() => earlierCommand(w, product, ask)).toThrow(/already used/u);
+    expect(() => earlierCommand(w, product, { ...ask, id: "post-wes" })).toThrow(/one person/u);
+    expect(() => earlierCommand(w, product, { ...ask, id: "absent" })).toThrow(/No earlier post/u);
+    expect(prospecting(w, product)).toMatchObject({ posts: [{ state: "to-approve" }] });
+    expect(() => projects(w, { op: "content-queue", productId: product })).toThrow(/earlier PRODUCT and op post/u);
+    expect(projects(w)).toMatchObject({ projects: [{ productId: product, earlierCompanies: 3 }] });
+  });
+
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  test("an export leaves out the common words of a demand check, where a first name can appear", () => {
+    const w = ledger(true, true, {});
+    demandCheckCommand(w, product, { op: "evaluate", id: "named", hypothesis: "Guides want one calendar", painThreads: [{ platform: "reddit", community: "r/guides", title: "Double booked again",
+      painSummary: "Henrietta double booked the hall" }] });
+    expect(demandCheckCommand(w, product, { op: "get", id: "named" })).toMatchObject({ record: { normieProfiles: [{ topPainThemes: expect.arrayContaining(["henrietta"]) }] } });
+    expect(projects(w, { op: "export" })).toMatchObject({ projects: [{ results: { demand: [{ id: "named", normieProfiles: [{ topPainThemes: [], threadCount: 1 }] }] } }] });
+  });
+
+  // spec/engine/index.md, "Compare user numbers against a weekly growth plan"
+  test("weekly user numbers are kept and compared with the growth plan", () => {
+    const w = ledger(true);
+    expect(projects(w, { op: "wow-update", productId: product, currentWeek: 5, currentUsers: 15 })).toMatchObject({ expectedAtWeek: 16, deltaUsers: -1, onTrack: false });
+    expect(projects(w, { op: "wow-update", productId: product, currentUsers: 16, lumaEventsPlanned: 2 })).toMatchObject({ onTrack: true, tracker: { currentWeek: 5, lumaEventsPlanned: 2 } });
+    expect(() => projects(w, { op: "wow-update", productId: product, currentUsers: 20 }, "other")).toThrow(/pinned/u);
+  });
+
   test("a project without segments refuses a new message to someone an earlier wave reached", () => {
     const { run } = attach(ledger(true));
     const person = (id: string) => run("contact", { id, name: "Guide " + id, company: "harbor hall", segment: "guides", role: "buyer", profiles: { email: id + "@harbor.example" },

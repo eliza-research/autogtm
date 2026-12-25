@@ -7,6 +7,7 @@ module impl {
   import { canonical, personalMail, sameRecipient, senderKeys } from "./contacts.vibe";
   import { earlierPeople } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { movedFields } from "./former-names.vibe";
   import { requireThat } from "./ledger.vibe";
   import { secretText } from "./private-text.vibe";
   import { accountType, id, label, product, text, type Tables } from "./records.vibe";
@@ -86,6 +87,9 @@ module impl {
       : signIn ? "Open the profile for " + signIn.id + " yourself and sign in, then save its login as ready." : "Every saved account is signed in." };
   }
 
+  export const everyAccount = (w: Workspace) => ({ simulated: w.simulated,
+    projects: w.store.collection("workspace", "product", product).list().map(({ brief }) => list(w, brief.id)) });
+
   export const accountSenders = (w: Workspace, productId: string) =>
     [...rows(w, productId).list.map(({ channel, sender, agent }) => ({ channel, sender, enrolled: false, agent: !!agent })),
       ...w.tables(productId).accounts.list().map(({ channel, sender }) => ({ channel, sender, enrolled: true, agent: false }))];
@@ -104,7 +108,7 @@ module impl {
 
   export function accountProfiles(w: Workspace, productId: string, value: unknown = {}, agent = false) {
     const parsed = read(value);
-    requireThat(parsed._tag === "Some", "Save an account with id, channel, sender, profile, owner, vaultItem and login. Never send a password");
+    requireThat(parsed._tag === "Some", movedFields(value && typeof value === "object" ? Object.keys(value) : []) ?? "Save an account with id, channel, sender, profile, owner, vaultItem and login. Never send a password");
     const input = parsed.value;
     if (!("id" in input)) return list(w, productId);
     return w.store.transaction(() => {
@@ -137,4 +141,4 @@ module impl {
     });
   }
 }
-export { accountProfiles, accountSenders, saveProfile, type AccountProfile } from impl;
+export { accountProfiles, accountSenders, everyAccount, saveProfile, type AccountProfile } from impl;

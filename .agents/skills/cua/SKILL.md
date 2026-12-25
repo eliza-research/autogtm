@@ -24,7 +24,7 @@ The agent opens the right profile, fills in the approved words and stops. The pe
 
 4. Open the project's own Chrome profile and check that exactly one account is signed in.
 5. Fill in the approved text. Compare the account, recipient, text and file with the ledger. Then stop and say what to click.
-6. When the person says it is done, look at the result and record it with `gtm_report_done`, or with the commands in the shared rules.
+6. When the person says it is done, look at the result and record it. Use `gtm_report_done` for an action from `onSites` and `gtm_report_sent` for an approved email or post, or the commands in the shared rules.
 
 `cua-runner.vibe` and the console read the header of each site page, so keep its fields when you edit one.
 

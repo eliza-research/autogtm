@@ -33,6 +33,17 @@ const edit = S.Union([
 const decode = S.decodeUnknownOption(S.Union([S.Struct({ op: S.optionalKey(S.Literal("status")) }), edit]),
   { onExcessProperty: "error" });
 
+const kinds = signalFields.kind.literals;
+const formerKinds: Readonly<Record<string, (typeof kinds)[number]>> = { hiring_spike: "hiring", funding_event: "funding", competitor_engagement: "competitor", job_change: "change",
+  luma_event: "event", social_post: "engagement", reddit_hn_thread: "engagement", pixel_repeat: "engagement" };
+
+function unread(value: unknown) {
+  const asked = S.decodeUnknownOption(S.Struct({ op: S.Literal("signal"), kind: S.String }))(value);
+  if (asked._tag === "None" || kinds.some(kind => kind === asked.value.kind)) return "Supply a valid prospecting review for one segment, employer, buyer, signal or next step";
+  const { kind } = asked.value, now = Object.hasOwn(formerKinds, kind) ? formerKinds[kind] : undefined;
+  return (now ? "Save " + kind + " as " + now : "There is no signal kind " + kind.slice(0, 40)) + ". The kinds are " + kinds.join(", ");
+}
+
 function version(w: Workspace, productId: string, tables: Tables) {
   const head = w.store.db.prepare("SELECT hash FROM events WHERE scope=? ORDER BY seq DESC LIMIT 1").get(productId);
   const epoch = w.store.db.prepare("SELECT hash FROM events WHERE scope='workspace' AND collection=? AND key=? ORDER BY seq DESC LIMIT 1");
@@ -131,7 +142,8 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
     return;
   }
   const domain = firmDomain(input.domain);
-  const company = tables.prospectCompanies.get(domain);
+  const company = tables.prospectCompanies.find(domain);
+  requireThat(company, "Save this company first with op company, then add its people and signals");
   requireThat(companyActive(tables, productId, domain), "Review the segment and employer hold first");
   if (input.op === "buyer") {
     const { contactId, authority, evidence } = input;
@@ -163,10 +175,11 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
   const inbox = inboxView(tables, nativeMail.uncredited);
   const instantly = instantlySummary(w, productId);
   const pipeline = prospectView(w, tables, productId, asOf);
-  const { wave, companies, pass, drafts } = pipeline;
+  const { wave, companies, pass, drafts, posts } = pipeline;
   const social = socialSummary(w, productId);
   const due = followups.find(item => item.status === "open" && Date.parse(item.due) <= asOf);
   const waiting = drafts.filter(item => item.state === "to-approve").length;
+  const unread = posts.filter(item => item.state === "to-approve").length, unposted = posts.filter(item => item.state === "ready-to-post").length;
   const next = shared && observer ? "Work on the records and suggest drafts. Only the computer that shared this project approves and sends." :
     observer ? "Read the last prospect-sync handoff. Only the designated ledger can dispatch." :
     !active(tables, productId) ? "Resolve the project hold before starting new work." :
@@ -179,6 +192,8 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
     !segments.length ? "Propose a segment with evidence, buying roles, pitch and ask." :
     !segments.some(row => row.active) ? "Review the proposed segments and select an active audience." :
     waiting ? "Read and approve the prepared emails. " + waiting + " waiting." :
+    unread ? "Read and approve the prepared posts. " + unread + " waiting." :
+    unposted ? "Publish the approved posts by hand, then record each one. " + unposted + " waiting." :
     wave.some(row => row.ready) ? pass.number === 2 ? "Everyone has had a first email. Review the follow-ups, then preview the exact emails." :
       "Review the highest-ranked first contacts, then preview the exact campaign." :
     companies.some(row => row.status === "prospect" && !wave.some(item => item.domain === row.domain)) ?
@@ -194,7 +209,7 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
 export function prospecting(w: Workspace, productId: string, value: unknown = {}) {
   refuseSecrets(value);
   const input = decode(value);
-  requireThat(input._tag === "Some", "Supply a valid prospecting review for one segment, employer, buyer, signal or next step");
+  requireThat(input._tag === "Some", unread(value));
   const run = () => {
     const tables = w.tables(productId);
     const at = w.now();

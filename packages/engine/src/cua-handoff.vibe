@@ -9,7 +9,7 @@ module impl {
   import { checkAsset, media as inspectMedia } from "./assets.vibe";
   import { active, requireSendingCopy } from "./authority.vibe";
   import { checkPermission, isSuppressed, requireReadableStops } from "./contacts.vibe";
-  import { metaReplyRoute, replyIsCurrent, reserve, settle } from "./dispatch.vibe";
+  import { handSent, metaReplyRoute, recordByHand, replyIsCurrent, reserve, settle } from "./dispatch.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { gtmCommand } from "./project.vibe";
@@ -45,6 +45,8 @@ module impl {
     surface: opt(surfaceSchema),
     nativeApp: opt(nativeAppSchema),
     reviewer: label,
+    sender: opt(handSent.sender),
+    sentAt: opt(handSent.sentAt),
     notes: opt(text),
   });
 
@@ -418,13 +420,15 @@ module impl {
     if (input.op === "record") {
       return workspace.store.transaction(() => {
         const at = workspace.now();
-        requireThat(active(tables, productId), "Global STOP, lockdown or product pause blocks CUA receipt recording");
         const row = tables.actions.get(input.id);
         const { packet } = row;
+        const { sender, sentAt } = input;
+        const byHand = sender && sentAt && (row.state.phase === "Approved" || row.state.phase === "Confirmed" || row.state.phase === "Draft") ? { sender, sentAt } : undefined;
+        requireThat(byHand ?? active(tables, productId), "Global STOP, lockdown or product pause blocks CUA receipt recording");
         requireThat(!row.erased && row.fingerprint === input.fingerprint && row.fingerprint === fingerprint(packet),
           "Exact action fingerprint mismatch");
-        requireThat(row.state.phase === "Reserved" || row.state.phase === "Uncertain",
-          "Record a live CUA post only for a Reserved or Uncertain handoff");
+        requireThat(byHand ?? (row.state.phase === "Reserved" || row.state.phase === "Uncertain"),
+          "Record a live CUA post only for a Reserved or Uncertain handoff. If a person sent an approved message by hand, add sender and sentAt");
         requireThat(input.postUrl || input.receipt,
           "Provide postUrl (HTTPS) or a native receipt identifier when recording a CUA delivery");
         const postUrl = input.postUrl ? receiptUrl(packet.channel, input.postUrl) : undefined;
@@ -435,14 +439,11 @@ module impl {
             "Provide a clean native receipt without secrets or control characters");
         }
         const evidence = postUrl ?? nativeReceipt ?? "";
-        const settled = settle(tables, {
-          id: input.id,
-          outcome: "confirmed",
-          evidence,
-          reviewer: input.reviewer,
-        }, at);
+        const delivery = { id: input.id, evidence, reviewer: input.reviewer };
+        const { action: settled, already } = byHand ? recordByHand(tables, { ...delivery, ...byHand, fingerprint: input.fingerprint }, at) :
+          { action: settle(tables, { ...delivery, outcome: "confirmed" }, at), already: false };
         const receiptCol = workspace.store.collection(productId, "cua-receipt", cuaReceiptSchema);
-        const receipt = receiptCol.put(input.id, {
+        const receipt = receiptCol.find(input.id) ?? receiptCol.put(input.id, {
           id: input.id,
           actionId: input.id,
           channel: packet.channel,
@@ -458,6 +459,7 @@ module impl {
         }, at, "cua live post receipt recorded");
         return {
           op: "record" as const,
+          already,
           action: settled,
           receipt,
         };

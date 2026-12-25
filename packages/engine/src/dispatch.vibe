@@ -1,5 +1,5 @@
 module impl {
-  import { answerAvailable, answerClaims, answerReviewBoundary, conversationAnswered, suppress, newswireBudget, audienceMatch, pageReelEligible, videoReceiptRequired, confirmationOrigin, serviceChannel, outreachSendable, contactSafetyEligible, gmailReviewTransitionAllowed } from "../gen/engine.ts";
+  import { answerAvailable, answerClaims, answerReviewBoundary, conversationAnswered, suppress, newswireBudget, audienceMatch, pageReelEligible, videoReceiptRequired, confirmationOrigin, serviceChannel, outreachSendable, contactSafetyEligible, gmailReviewTransitionAllowed, sentByHand } from "../gen/engine.ts";
   import { isPageReel, pageReelDisposition, requireDistinctPageReel } from "./page-reel-store.vibe";
   import { currentBrief, revisionHash } from "./revisions.vibe";
   import { Schema as S } from "effect";
@@ -15,7 +15,7 @@ module impl {
   import { paidWire } from "./measurements.vibe";
   import { nonSubmission, reviewCancellation, type CancellationReview } from "./paid-guard.vibe";
   import { validateAction } from "./browser-surfaces.vibe";
-  import { checkPermission, checkRecipient, counted, day, fitBinding, isSuppressed, linkedKeys, links, requireOwnBrand, targetFor } from "./contacts.vibe";
+  import { canonical, checkPermission, checkRecipient, counted, day, fitBinding, isSuppressed, linkedKeys, links, requireOwnBrand, targetFor } from "./contacts.vibe";
   // spec/engine/index.md, "Story: Run a local prospecting pipeline"
   import { prospectBinding, socialCapacity } from "./prospect-wave.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
@@ -432,5 +432,29 @@ module impl {
       ...(confirmed ? { receipt: answer.evidence } : {}) }, at, answer.outcome + (answer.reviewer ? " " + fingerprint(answer.reviewer) : ""));
   }
 
+  const clockTime = label.check(S.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/u));
+  export const handSent = { id, fingerprint: id, sender: label, sentAt: clockTime, evidence: label, reviewer: label };
+
+  // spec/engine/index.md, "Record an approved message a person sent by hand"
+  export function recordByHand(tables: Tables, input: unknown, at: number) {
+    const { sender, sentAt, fingerprint: exact, ...delivery } = parse(S.Struct(handSent), input);
+    const row = tables.actions.get(delivery.id), { packet } = row;
+    if (row.state.phase === "Confirmed" && row.fingerprint === exact && row.receipt === delivery.evidence) return { action: row, already: true };
+    requireThat(row.state.phase === "Approved", row.state.phase === "Draft" ? "A person must approve this exact message before anyone records it as sent" :
+      "Only an approved action that was never handed off is recorded this way. This one is " + row.state.phase.toLowerCase());
+    requireThat(!packet.amountCents, "Reconcile paid work with its confirmation receipt");
+    requireThat(canonical(packet.channel, sender) === canonical(packet.channel, packet.sender),
+      "This was approved for " + packet.sender + ". Save a message that went out from another account with activity");
+    const approved = tables.actionHistory(delivery.id).findLast(({ reason }) => /(?:^| )approved$/u.test(reason))?.at ?? at;
+    const sent = Date.parse(sentAt), unchanged = !row.erased && row.fingerprint === exact && exact === fingerprint(packet);
+    requireThat(unchanged, "This message changed. Read it again and copy its digest");
+    requireThat(sentByHand(row.state.phase, unchanged, true, !!packet.amountCents, Math.floor(approved / 60_000) * 60_000, sent, at),
+      "Give the time it was sent, after the approval and not in the future");
+    const time = Math.max(sent, approved);
+    transition(tables, row, { type: "reserve", allowed: true }, at);
+    const settled = settle(tables, { ...delivery, outcome: "confirmed" }, at);
+    return { action: tables.actions.put(delivery.id, { ...settled, reservedAt: time, verifiedAt: time }, at, "sent by hand"), already: false };
+  }
+
 }
-export { reserved, summarizeCost, Refusal, recordTransition, previewAction, propose, conversationState, replyIsCurrent, metaReplyRoute, relatedActions, approve, recheckSend, reserve, distinctXPost, settle } from impl;
+export { handSent, recordByHand, reserved, summarizeCost, Refusal, recordTransition, previewAction, propose, conversationState, replyIsCurrent, metaReplyRoute, relatedActions, approve, recheckSend, reserve, distinctXPost, settle } from impl;

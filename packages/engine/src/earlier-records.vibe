@@ -52,8 +52,10 @@ module impl {
   const routes = (row: { email?: string | null; linkedin?: string | null; xHandle?: string | null }): Record<string, string> => ({
     ...(row.email ? { email: row.email } : {}), ...(row.linkedin ? { linkedin: row.linkedin } : {}), ...(row.xHandle ? { x: row.xHandle } : {}) });
 
+  export const earlierPosts = (tables: Tables) => readable(tables, "gojiberry-content", post).rows;
+
   function direct(tables: Tables) {
-    const posts = readable(tables, "gojiberry-content", post).rows, actions = readable(tables, "gojiberry-cua-action", site).rows;
+    const posts = earlierPosts(tables), actions = readable(tables, "gojiberry-cua-action", site).rows;
     const recipients = new Map(posts.flatMap(row => row.recipient ? [[row.id, row] as const] : []));
     const reached = [
       ...posts.map(row => ({ key: row.id, channel: row.channel, to: row.recipient, status: row.status, at: row.completedAt ?? row.reviewedAt })),
@@ -151,9 +153,9 @@ module impl {
       leads: leads.rows, signals: signals.rows, posts: posts.rows, siteActions: sites.rows,
       unread: unread + leads.unread + signals.unread + posts.unread + sites.unread,
       next: [firms, leads.rows, signals.rows, posts.rows, sites.rows].some(rows => rows.length) ?
-        "Contact in these records already counts. To bring companies and people over, run earlier with op import, or save them with prospecting and contact. Then choose the buying role. To use an approved post, save its words with draft." :
+        "Contact in these records already counts. To bring companies and people over, run earlier with op import, or save them with prospecting and contact. Then choose the buying role. To use a saved post, run earlier with op post, its id, accountId, campaign, review and rights. That makes a draft to approve." :
         "This project has no records from an earlier version.",
     };
   }
 }
-export { earlierCommand, earlierCounts, earlierLeads, earlierPeople, earlierRecords, earlierSends, earlierTouches, targetPeople } from impl;
+export { earlierCommand, earlierCounts, earlierLeads, earlierPeople, earlierPosts, earlierRecords, earlierSends, earlierTouches, targetPeople } from impl;

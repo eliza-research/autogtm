@@ -507,7 +507,7 @@ module impl {
           case "status": return { settings: product, creative:tables.creative.list(), control:tables.control.find("lockdown"), accountDetails: tables.accounts.list().map(({mail,...details}) => ({...details,...(mail ? {mail:{enabled:mail.enabled,configured:mail.configured,verifiedAt:mail.verifiedAt,recipients:mail.allowlist.length}} : {})})), research: tables.research.list(), replies: tables.deliveryHistory(),
             outcomes: tables.results.list(), media: tables.media.list(), credits: this.apollo(productId).usage(),
             ...snapshot(tables, productId, at, this.simulated) };
-          default: throw new Error(movedCommand(command));
+          default: throw new Error(movedCommand(command) ?? "Unknown command " + command);
         }
       });
     }

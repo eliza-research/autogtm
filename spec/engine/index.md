@@ -58,7 +58,8 @@ Check lawNamedLedgerOpens(live of boolean, liveLeftInCheckout of boolean) when l
 
 An export holds a project's brief, its account names, its demand checks, site audits, sending checks and copy
 results, and its contact history and closed addresses as digests. It leaves out people,
-threads, activity and limits, and counts the first three. A person can name the projects to export or the ones to
+threads, activity and limits, and counts the first three. It also leaves out the common words of a demand check,
+because one of them can be a first name. A person can name the projects to export or the ones to
 keep out. Every export carries every stop in the ledger as a digest, whichever projects it covers. An import needs
 the exact, unchanged file and a ledger in the same mode. It adds the project paused, with every account signed out
 and nothing allowed to send. It never replaces a project that is already there, and importing the same file twice
@@ -1200,6 +1201,26 @@ Check stepNoRetry(before of Dispatch, after of Dispatch) when
 Check sometimesRecovered(d of Dispatch) when d.phase is Confirmed.
 Check sometimesAmbiguous(d of Dispatch) when d.phase is Uncertain.
 Value eval_witness_sometimesRecovered equals (("approve", true), ("reserve", true), "loseReceipt", ("confirm", true)).
+```
+
+### Record an approved message a person sent by hand
+
+A person may send an approved email or publish an approved post from their own app, without a mail setup or a
+handoff here. One record then moves it from approved to confirmed. It names the action, its exact fingerprint, the
+account it went out from, the time it went out and the evidence. It counts like any other delivery: in the
+results, in the comparison of the copy and in the wait before a second email. It records what already happened, so
+a hold does not refuse it. A draft nobody approved, other wording, another sender, a time before the approval and
+a time in the future are refused. Paid work keeps its own reconciliation.
+
+```rules
+Check sentByHand(phase of Phase, exact of boolean, sameSender of boolean, paid of boolean, approvedAt of integer, sentAt of integer, now of integer) when
+  phase is Approved and exact and sameSender and not(paid) and approvedAt is at most sentAt and sentAt is at most now.
+Check lawNothingUnapprovedIsRecordedAsSent(exact of boolean, sentAt of integer, now of integer) when
+  not(sentByHand(Draft, exact, true, false, 0, sentAt, now)) and not(sentByHand(Cancelled, exact, true, false, 0, sentAt, now)).
+Check lawHandSentCopyIsExact(sentAt of integer, now of integer) when
+  not(sentByHand(Approved, false, true, false, 0, sentAt, now)) and not(sentByHand(Approved, true, false, false, 0, sentAt, now)).
+Check lawASentTimeIsNeverInTheFuture(approvedAt of integer, now of integer) when
+  not(sentByHand(Approved, true, true, false, approvedAt, now plus 1, now)).
 ```
 
 ### A reservation stays exclusive while the provider is running
@@ -4128,6 +4149,18 @@ Compute retentionDecision(mature of integer, complete of boolean, enough of bool
 
 Check lawNoGapClaimWithoutCoverage(mature of integer, enough of boolean, belowGoal of boolean, refunds of boolean) when
   retentionDecision(mature, false, enough, belowGoal, refunds) is not "investigate-gap".
+```
+
+### Compare user numbers against a weekly growth plan
+
+`projects` with op `wow-update` keeps the user count a person typed for each week, and the events planned and held.
+It compares that count with what the plan expects by then: the starting users, grown by the weekly rate. The
+numbers are the person's own. They are never read as measured results.
+
+```rules
+Check growthOnTrack(users of integer, expected of integer) when users is at least expected.
+Check lawMoreUsersNeverFallBehind(users of integer, expected of integer) when
+  growthOnTrack(users, expected) implies growthOnTrack(users plus 1, expected).
 ```
 
 ### Compare growth checkpoints within one product brief
@@ -7333,6 +7366,9 @@ exact rows and why others stay out. Nothing is saved until a person confirms tho
 adult. The person names the audience and the time zone, because an earlier version could fill in one of its own. An
 imported person starts as research without permission to be written to.
 
+`earlier` with op `post` turns one saved post into a draft here with its exact words, its review and its rights. A
+person approves it again. A post that was published, skipped or written to one person stays where it is.
+
 ```rules
 Check earlierContact(dated of boolean, status of string) when
   dated or status is "sent" or status is "completed_by_human" or status is "replied" or status is "stopped" or status is "bounced".
@@ -7485,9 +7521,11 @@ Check lawProspectNoPartialInbox(workspaceMatches of boolean, accountMatches of b
 ### Share progress without delegating dispatch
 
 One local agent server covers a live or a simulated ledger. It lists every project, or is pinned to one
-product and cannot name another. It reads progress, changes local reviews and records what a person says they
+product and cannot name another. A call with a missing or unknown field is refused in words: which field, and
+which ones the tool takes. Copied threads, activity and accounts can be listed across every project. It reads progress, changes local reviews and records what a person says they
 did on a site, with evidence. It has no tool that sends, approves an outgoing message, spends, lifts a hold,
-grants permission or changes a credential. A practice run is offered only on a simulated ledger. Share only a
+grants permission or changes a credential. It lists the approved emails and posts with their exact words, and
+records one as sent only from its digest, its sender, the time and the evidence. A practice run is offered only on a simulated ledger. Share only a
 redacted checkpoint through the project's private Git repository. The checkpoint carries stops as keyed
 digests, or says how many it left out. A second ledger can observe a non-conflicting sequence for the same
 product and mode. Receiving a checkpoint never grants permission to send.

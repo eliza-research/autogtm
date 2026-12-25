@@ -39,7 +39,7 @@ module impl {
     "            create",
     "  Setup     agent-skill  connect  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
     "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
-    "            projects (list, export and import)  cloud-sync  triage  activity",
+    "            projects (list, export, import, wow-update)  cloud-sync  triage  activity  accounts",
     "  Targets   plays  qualify  target-test  examples  board  jobs  social-examples",
     "  Creative  creative  video-create  video-edit  video-render  video-mix  video-montage",
     "            video-transcode  video-versions",
@@ -262,11 +262,12 @@ module impl {
     const file = ledgerFile(db, live);
     const key = productOf(command, first);
     const privateFile = second?.startsWith("@") && second.length > 1 ? second.slice(1) : undefined;
-    requireThat(existsSync(file) && out === undefined && (second === undefined || second === "-" || privateFile),
+    requireThat(existsSync(file) && out === undefined,
       "Select one existing ledger and project. Use an owner-only @file or stdin for a local command, without --out");
+    const reads = command === "crm-summary" || command === "earlier";
+    requireThat(second === undefined || second === "-" || privateFile || reads, "Put the JSON in an owner-only @file or on stdin (-). " + command + " can name people");
     const { privateJson } = await import("./private-input.vibe");
-    const value = privateFile ? privateJson(privateFile, 1048576, "Supply a private JSON file of up to 1 MiB") :
-      second === "-" ? json(second) : {};
+    const value = privateFile ? privateJson(privateFile, 1048576, "Supply a private JSON file of up to 1 MiB") : second === undefined ? {} : json(second);
     const workspace = new Workspace(file, !live, undefined, "review");
     try {
       workspace.tables(key);
@@ -371,13 +372,16 @@ module impl {
     const { values, positionals } = parseArgs({ args, allowPositionals:true, options:{
       live:{type:"boolean"}, db:{type:"string"}, out:{type:"string"}, project:{type:"string"}, tools:{type:"boolean"}, help:{type:"boolean", short:"h"},
     } });
-    const [command, first, second] = positionals;
-    if (!command || values.help || command === "help") return help;
+    const [name, first, second] = positionals;
+    if (!name || values.help || name === "help") return help;
+    const place = movedCommand(name);
+    if (place) throw new Error(place);
+    const older = name === "prospecting-tools", command = older ? "prospecting" : name, tools = values.tools ?? older;
     requireThat(positionals.length <= 3, "Too many arguments. Pass one JSON object or @file.");
-    const served = command === "mcp" || command === "prospecting" && values.tools;
-    requireThat(served || !values.tools && values.project === undefined, "Use --tools with prospecting PRODUCT and --project with mcp");
+    const served = command === "mcp" || command === "prospecting" && tools;
+    requireThat(served || !tools && values.project === undefined, "Use --tools with prospecting PRODUCT and --project with mcp");
     if (served) {
-      requireThat(second === undefined && !values.out && (command === "mcp" ? first === undefined && !values.tools : values.project === undefined),
+      requireThat(second === undefined && !values.out && (command === "mcp" ? first === undefined && !tools : values.project === undefined),
         "Use mcp [--project PRODUCT] or prospecting PRODUCT --tools, without JSON or --out");
       return agentServer(values.db, values.live, command === "mcp" ? values.project && productOf(command, values.project) : productOf(command, first));
     }
@@ -967,7 +971,7 @@ module impl {
         return setupCommand(w, key, value);
       }
     }
-    throw new Error(movedCommand(command));
+    throw new Error("Unknown command " + command);
   }
 
   // spec/engine/index.md, "Story: Publish social posts"
@@ -1039,6 +1043,15 @@ module impl {
     return people ? roster(w, key, value) : (await import("./account-profiles.vibe")).accountProfiles(w, key, value);
   }
 
+  // spec/engine/index.md, "Keep account profiles without their secrets"
+  async function everyProjectAccounts(w: Workspace, command: string, first?: string, second?: string) {
+    const { projectId, ...value } = parse(S.Record(S.String, S.Unknown), first === undefined ? {} : json(first));
+    const { accountProfiles, everyAccount } = await import("./account-profiles.vibe");
+    requireThat(second === undefined && (projectId !== undefined || value.op === undefined || value.op === "list"),
+      "Name the product first: pnpm gtm " + command + " PRODUCT [JSON | @file | -]. Without one this lists the accounts of every project");
+    return projectId === undefined ? everyAccount(w) : accountProfiles(w, parse(id, projectId), value);
+  }
+
   function addProject(w: Workspace, file: string, project: [unknown, unknown]) {
     const empty = w.store.collection("workspace", "product", S.Unknown).list().length === 0;
     const made = w.create(...project);
@@ -1065,6 +1078,7 @@ module impl {
     try {
       if (command === "portfolio") return await portfolioCommand(w, first, out);
       if (project) return addProject(w, file, project);
+      if ((command === "accounts" || command === "roster") && (first === undefined || /^[{@-]/u.test(first))) return await everyProjectAccounts(w, command, first, second);
       const key = productOf(command, first);
       if (command === "tools") return await assistantCommand(w, key, second, out);
       // spec/engine/index.md, "Story: Find openings"

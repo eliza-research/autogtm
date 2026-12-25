@@ -69,6 +69,17 @@ module t {
     expect(active()).toEqual(["venues"]);
   });
 
+  // spec/engine/index.md, "Review an audience before working on its companies"
+  test("a refused signal names the kinds it takes, the new name of an earlier one and a company that is not saved", () => {
+    const { review, enroll } = setup();
+    enroll();
+    expect(() => review({ ...signal, kind: "social_post" })).toThrow("Save social_post as engagement. The kinds are hiring, funding, competitor");
+    expect(() => review({ ...signal, kind: "competitor_engagement" })).toThrow("as competitor");
+    expect(() => review({ ...signal, kind: "rumour" })).toThrow("There is no signal kind rumour");
+    expect(() => review({ ...signal, domain: "absent.example" })).toThrow("Save this company first");
+    expect(review(signal).signals).toMatchObject([{ kind: "event" }]);
+  });
+
   // spec/engine/index.md, "Story: Freeze and isolate products"
   test("a review token cannot cross products or overwrite a newer decision", () => {
     const { w, read, review } = setup();

@@ -21,17 +21,18 @@ module t {
   const decode = S.decodeUnknownSync(S.Struct({ result: S.Struct({
     content: S.NonEmptyArray(S.Struct({ type: S.Literal("text"), text: S.fromJsonString(S.JsonObject) })),
   }) }));
-  const data = (input: unknown) => decode(input).result.content[0].text;
+  const data = (input: unknown) => { try { return decode(input).result.content[0].text; } catch { throw new Error(JSON.stringify(input)); } };
   const listed = S.decodeUnknownSync(S.Struct({ result: S.Struct({ tools: S.Array(S.Struct({ name: S.String, description: S.String,
     inputSchema: S.Struct({ properties: S.JsonObject, required: S.Array(S.String), additionalProperties: S.Literal(false) }),
     annotations: S.Struct({ readOnlyHint: S.Boolean }) })) }) }));
   const names = (input: unknown) => listed(input).result.tools.map(tool => tool.name);
   const refused = (text: string) => ({ result: { isError: true, content: [{ text: expect.stringContaining(text) }] } });
 
-  const shared = ["gtm_projects", "gtm_status", "gtm_next", "gtm_review", "gtm_preview_email", "gtm_inbox", "gtm_report_done",
+  const shared = ["gtm_projects", "gtm_status", "gtm_next", "gtm_review", "gtm_preview_email", "gtm_inbox", "gtm_report_done", "gtm_report_sent",
     "gtm_triage", "gtm_activity", "gtm_accounts", "gtm_earlier", "gtm_crm_summary", "gtm_verify_email", "gtm_transfer"];
   const results = ["gtm_research_account", "gtm_lookup", "gtm_pixel_events", "gtm_demand_check", "gtm_aeo_audit", "gtm_gepa_evolve",
     "gtm_outbound_scorecard", "gtm_cloud_sync"];
+  const across = ["gtm_triage", "gtm_activity", "gtm_accounts"];
   const global = ["gtm_projects", "gtm_verify_email", "gtm_transfer", "gtm_cloud_sync"];
   const day = 86_400_000, reviewer = "robin";
   const segment = { id: "venues", name: "Venues", problem: "Duplicated bookings", roles: ["Director"],
@@ -114,7 +115,7 @@ module t {
         expect(names(client.list)).toEqual([...shared, ...(simulated ? ["gtm_simulate"] : []), ...results]);
         for (const { name, inputSchema: { properties, required } } of listed(client.list).result.tools) {
           expect(name).not.toMatch(/send|deliver|approve|enrich|spend|buy|pause|resume|unlock|release|permission|credential|password|limit/u);
-          expect(required.includes("project")).toBe(!global.includes(name));
+          expect(required.includes("project")).toBe(!global.includes(name) && !across.includes(name));
           expect(Object.keys(properties).join(" ")).not.toMatch(/preview\b|permission|adultConfirmed|limits|armed|password|reviewer/u);
         }
         expect(data(await client.call("gtm_projects"))).toMatchObject({ simulated, projects: [{ project: "field", paused: false }, { project: "sibling" }] });
@@ -123,13 +124,13 @@ module t {
         expect(JSON.stringify(status)).not.toContain("Private Sibling");
         expect(data(await client.call("gtm_status", { project: "sibling" }))).toMatchObject({ people: [{ name: "Private Sibling" }] });
         expect(await client.call("gtm_status", { project: "absent" })).toMatchObject(refused("Call gtm_projects"));
-        expect(await client.call("gtm_status")).toMatchObject(invalid);
+        expect(await client.call("gtm_status")).toMatchObject(refused("gtm_status needs project. It accepts project"));
         for (const name of ["deliver", "approve", "apollo-match", "contact-review", "limits", "resume", "unlock", "gtm_send",
           "gtm_prepare_drafts", ...(simulated ? [] : ["gtm_simulate"])]) {
           expect(await client.call(name, { project: "field", scenario: {} }), name).toMatchObject(invalid);
         }
         for (const [name, place] of [["gtm_signals", "gtm_review"], ["gtm_waves", "gtm_status"], ["gtm_approval_queue", "A person approves"], ["gtm_enrich", "gtm_lookup"],
-          ["gtm_next_action", "gtm_next"], ["gtm_record_outcome", "gtm_report_done"], ["gtm_simulate_e2e", "gtm_simulate"]]) {
+          ["gtm_next_action", "gtm_next"], ["gtm_record_outcome", "gtm_report_sent"], ["gtm_simulate_e2e", "gtm_simulate"]]) {
           expect(await client.call(name, { productId: "field" }), name).toMatchObject(refused(name + " was replaced. Use "));
           expect(JSON.stringify(await client.call(name)), name).toContain(place);
         }
@@ -137,13 +138,39 @@ module t {
           expect(await client.call("gtm_review", { project: "field", op, revision: status.revision }), op).toMatchObject(refused("Choose one op"));
         }
         for (const extra of [{ reviewer: "owner" }, { intent: "send" }]) {
-          expect(await client.call("gtm_review", { project: "field", op: "segment", revision: status.revision, ...segment, ...extra })).toMatchObject(invalid);
+          expect(await client.call("gtm_review", { project: "field", op: "segment", revision: status.revision, ...segment, ...extra })).toMatchObject(refused("gtm_review takes no " + Object.keys(extra)[0]));
         }
-        expect(await client.call("gtm_preview_email", { project: "field", contactIds: [contactId], preview: "0".repeat(64) })).toMatchObject(invalid);
+        expect(await client.call("gtm_preview_email", { project: "field", contactIds: [contactId], preview: "0".repeat(64) })).toMatchObject(refused("takes no preview. It accepts project, contactIds, accountId, subject"));
       } finally { await client.close(); }
       expect(recorded(db)).toEqual(before);
     }
   }, 120000);
+
+  // spec/engine/index.md, "Share progress without delegating dispatch"
+  test("a call names what is missing or unknown, the earlier spellings still work and lists cover every project", async () => {
+    const client = await connect(ledger(false), ["mcp"]);
+    const all = [{ project: "field" }, { project: "sibling" }];
+    try {
+      expect(data(await client.call("gtm_projects", { op: "list" }))).toMatchObject({ projects: all });
+      const thread = { op: "upsert", platform: "x", threadKey: "dm:1", senderName: "One", senderHandle: "@orbit_one", snippet: "Is it open?" };
+      expect(await client.call("gtm_triage", thread)).toMatchObject(refused("Name the project for gtm_triage upsert"));
+      expect(data(await client.call("gtm_triage", { ...thread, projectId: "sibling", subject: "Demo" }))).toMatchObject({ created: true });
+      for (const args of [{}, { op: "list" }]) expect(data(await client.call("gtm_triage", args))).toMatchObject({ op: "list", count: 1, items: [{ projectId: "sibling" }] });
+      expect(data(await client.call("gtm_triage", { projectId: "field" }))).toMatchObject({ count: 0 });
+      expect(data(await client.call("gtm_activity"))).toMatchObject({ op: "list", projectId: null, count: 0 });
+      expect(data(await client.call("gtm_accounts"))).toMatchObject({ projects: [{ productId: "field", accounts: [] }, { productId: "sibling" }] });
+      for (const name of ["projectId", "productId"]) expect(data(await client.call("gtm_accounts", { [name]: "field" })), name).toMatchObject({ productId: "field" });
+      expect(await client.call("gtm_accounts", { op: "save", projectId: "field", id: "a", platform: "x", handleOrEmail: "@field", chromeProfile: "Field", vaultRef: "Field X" }))
+        .toMatchObject(refused("platform is now channel, handleOrEmail is now sender, chromeProfile is now profile, vaultRef is now vaultItem"));
+      expect(data(await client.call("gtm_verify_email", { email: "one@orbit.example", checkMx: false }))).toMatchObject({ op: "verify-email", email: "one@orbit.example" });
+      expect(await client.call("gtm_verify_email", { op: "check-domain", domain: "not a domain", dkimSelectors: ["s1"] })).toMatchObject(refused("Invalid sending domain"));
+      expect(await client.call("gtm_report_done", { project: "field", key: "k" })).toMatchObject(refused("gtm_report_done needs digest, by, profile, target, evidence."));
+      expect(await client.call("gtm_accounts", { op: "upsert" })).toMatchObject(refused("Choose one op: list, save, remove"));
+      for (const [op, place] of [["content-queue", "draft PRODUCT"], ["export", "gtm_transfer"], ["wow-update", "wow-update"]]) {
+        expect(await client.call("gtm_projects", { op, productId: "field" }), op).toMatchObject(refused(place));
+      }
+    } finally { await client.close(); }
+  }, 60000);
 
   test("a bad line answers with an error and the session goes on, whatever text the caller uses as an ID", async () => {
     const client = await connect(ledger(false), ["mcp", "--project", "field"]);
@@ -164,10 +191,10 @@ module t {
       expect(data(await client.call("gtm_projects"))).toMatchObject({ projects: [{ project: "field" }] });
       expect(JSON.stringify(data(await client.call("gtm_projects")))).not.toContain("sibling");
       for (const name of ["project", "projectId", "productId"]) {
-        expect(await client.call("gtm_status", { [name]: "sibling" }), name).toMatchObject(invalid);
+        expect(await client.call("gtm_status", { [name]: "sibling" }), name).toMatchObject(refused("pinned to another project"));
         expect(data(await client.call("gtm_status", { [name]: "field" })), name).toMatchObject({ productId: "field" });
       }
-      expect(await client.call("gtm_status", { project: "field", productId: "sibling" })).toMatchObject(invalid);
+      expect(await client.call("gtm_status", { project: "field", productId: "sibling" })).toMatchObject(refused("Conflicting project"));
       let { revision } = data(await client.call("gtm_status", { project: "field" }));
       const first = revision;
       const review = async (op: string, fields: object) => {
@@ -251,7 +278,7 @@ module t {
       expect(data(await client.call("gtm_research_account", { companyDomain: domain }))).toMatchObject({ domain, company: null, demand: { score: expect.any(Number) } });
       const looked = data(await client.call("gtm_lookup", { name: "One Orbit", domain }));
       expect(looked).toMatchObject({ creditsUsed: 0, simulated: false });
-      for (const extra of [{ reviewer }, { adultConfirmed: true }, { maxCredits: 5 }]) expect(await client.call("gtm_lookup", { contactId, ...extra })).toMatchObject(invalid);
+      for (const extra of [{ reviewer }, { adultConfirmed: true }, { maxCredits: 5 }]) expect(await client.call("gtm_lookup", { contactId, ...extra })).toMatchObject(refused("gtm_lookup takes no " + Object.keys(extra)[0]));
       expect(data(await client.call("gtm_pixel_events"))).toMatchObject({ op: "list", events: [] });
       expect(await client.call("gtm_pixel_events", { op: "record", actionId: "a-1", event: "click" })).toMatchObject(refused("practice ledger"));
       const key = S.decodeUnknownSync(S.Struct({ secretKey: S.String }))(data(await client.call("gtm_cloud_sync", { op: "init", projectId: "field" }))).secretKey;
@@ -362,6 +389,42 @@ module t {
       expect(data(await client.call("gtm_next"))).toMatchObject({ onSites: [] });
     } finally { await client.close(); }
     expect(recorded(db)).toMatchObject({ actions: [], permissions: [] });
+  }, 90000);
+
+  // spec/engine/index.md, "Record an approved message a person sent by hand"
+  // spec/engine/index.md, "Story: Publish social posts"
+  test("an approved post is listed with its exact words, and a person's report of it is recorded once", async () => {
+    const db = ledger(false);
+    const saved = S.decodeUnknownSync(S.Struct({ fingerprint: S.String }));
+    function prepare() {
+      const w = new Workspace(db.file, false);
+      try {
+        w.run("field", "account", { id: "field-x", channel: "x", sender: "@field_studio", dailyCap: 5, warmupDay: 20, risk: 0, linkFree: true, suspended: false });
+        const post = { accountId: "field-x", channel: "x", kind: "post", target: "public", source: "https://field.example/", campaign: "opening", review: "Checked against the calendar", rights: "Own words" };
+        const { fingerprint: digest } = saved(w.run("field", "draft", { ...post, id: "opening", body: "The shared calendar is open." }));
+        const { fingerprint: second } = saved(w.run("field", "draft", { ...post, id: "second", body: "Two rooms, one calendar." }));
+        w.run("field", "approve", { id: "opening", fingerprint: digest, reviewer });
+        return { digest, second };
+      } finally { w.close(); }
+    }
+    const { digest, second } = prepare();
+    const client = await connect(db, ["mcp", "--project", "field"]);
+    try {
+      expect(data(await client.call("gtm_status"))).toMatchObject({ posts: expect.arrayContaining([expect.objectContaining({ actionId: "opening", state: "ready-to-post" }),
+        expect.objectContaining({ actionId: "second", state: "to-approve" })]) });
+      expect(data(await client.call("gtm_next"))).toMatchObject({ posts: { toApprove: [{ actionId: "second" }], toPublish: [{ actionId: "opening", digest, sender: "@field_studio",
+        body: "The shared calendar is open.", stop: expect.stringContaining("last button") }] } });
+      const sentAt = new Date().toISOString(), report = { actionId: "opening", digest, by: reviewer, sender: "@field_studio", sentAt, evidence: "https://x.com/field_studio/status/1" };
+      for (const [change, reason] of [[{ actionId: "second", digest: second }, "must approve"], [{ digest: "0".repeat(64) }, "fingerprint"], [{ sender: "@other" }, "@field_studio"],
+        [{ sentAt: "2020-01-01T10:00:00Z" }, "after the approval"], [{ sentAt: "2999-01-01T10:00:00Z" }, "not in the future"], [{ evidence: "https://other.example/1" }, "does not match channel x"]] as const) {
+        expect(await client.call("gtm_report_sent", { ...report, ...change }), reason).toMatchObject(refused(reason));
+      }
+      expect(data(await client.call("gtm_report_sent", report))).toMatchObject({ actionId: "opening", status: "sent", already: false });
+      expect(data(await client.call("gtm_report_sent", report))).toMatchObject({ already: true });
+      expect(data(await client.call("gtm_next"))).toMatchObject({ posts: { toPublish: [] } });
+      expect(data(await client.call("gtm_status"))).toMatchObject({ posts: expect.arrayContaining([expect.objectContaining({ actionId: "opening", state: "posted", receipt: report.evidence })]) });
+    } finally { await client.close(); }
+    expect(recorded(db)).toMatchObject({ permissions: [], actions: expect.arrayContaining([expect.objectContaining({ confirmation: "operator" })]) });
   }, 90000);
 
   // spec/engine/index.md, "Story: Rehearse the plan offline"

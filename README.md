@@ -83,7 +83,7 @@ The practice buyer should be held. A company match and a high score cannot grant
 
 ### Local agent connection
 
-For a trusted local MCP client, start `pnpm -s gtm --db "$DB" mcp --project "$PRODUCT"` over stdio in the checkout. Leave out `--project` to see every project on that ledger. `prospecting "$PRODUCT" --tools` starts the same pinned server. Supply the full path and product ID as literal arguments when configuring a client without a shell. Call `gtm_status` with an empty object, or with `project` when the server is not pinned. Inspect the mode, ID, observer flag, revision and next decision. Every `gtm_review` uses that revision, in live and simulation sessions. `gtm_triage` and `gtm_activity` save copied threads, mail and posts. No tool can send, approve an outgoing message, spend, lift a hold or grant permission. Leave the local server private. The separate HTTP assistant does not expose these tools.
+For a trusted local MCP client, start `pnpm -s gtm --db "$DB" mcp --project "$PRODUCT"` over stdio in the checkout. Leave out `--project` to see every project on that ledger. `prospecting "$PRODUCT" --tools` starts the same pinned server. Supply the full path and product ID as literal arguments when configuring a client without a shell. Call `gtm_status` with an empty object, or with `project` when the server is not pinned. Inspect the mode, ID, observer flag, revision and next decision. Every `gtm_review` uses that revision, in live and simulation sessions. `gtm_triage` and `gtm_activity` save copied threads, mail and posts. `gtm_next` lists the approved emails and posts, and `gtm_report_sent` records one after a person sent it by hand. No tool can send, approve an outgoing message, spend, lift a hold or grant permission. Leave the local server private. The separate HTTP assistant does not expose these tools.
 
 | Command after choosing the ledger | Read or review |
 | --- | --- |
@@ -92,16 +92,18 @@ For a trusted local MCP client, start `pnpm -s gtm --db "$DB" mcp --project "$PR
 | `prospect-social PRODUCT` | Review, edit or skip a proposed follow, connection, like or short comment with the profile, relevant source and observation time. Simulate a reviewed action or recover an uncertain receipt. Record evidence of a separately permitted manual action on a real account. |
 | `instantly PRODUCT -` | Read permitted replies scoped by organization, sending account, campaign and simulation mode. Review against an existing delivery and verified parent headers. Scans cannot enroll, send or infer a delivery. Resolve stale, missing or uncertain mailbox evidence before starting the next wave. |
 | `prospect-sync PRODUCT` | Inspect the last shared checkpoint. Follow the [private handoff procedure](#share-progress-through-a-private-project-repository) to exchange redacted progress. |
-| `triage PRODUCT` | Save and list threads copied from email and seven social platforms. A known person's thread joins their conversation. `resolved` archives a thread. A STOP is recorded once a named person confirms it. |
+| `triage PRODUCT` | Save and list threads copied from email and seven social platforms. A known person's thread joins their conversation. `resolved` archives a thread. A STOP is recorded once a named person confirms it. A copied delivery notice marks the address it names as bounced. |
 | `activity PRODUCT` | Save and list mail and posts already sent, received or published on the project's own accounts. |
-| `earlier PRODUCT` | Read company waves, leads, signals, posts and site actions saved by an earlier version. `{"op":"import","segment":"guides","timeZone":"Europe/Paris"}` previews its companies and people, and saves them once you repeat it with `preview`, `reviewer` and `adultConfirmed`. |
+| `earlier PRODUCT` | Read company waves, leads, signals, posts and site actions saved by an earlier version. `{"op":"import","segment":"guides","timeZone":"Europe/Paris"}` previews its companies and people, and saves them once you repeat it with `preview`, `reviewer` and `adultConfirmed`. `op` as `post` turns a saved post into a draft to approve. |
 | `crm-summary PRODUCT` | Read contacts, opportunities, pipeline, agenda, outcomes, stops and threads in one snapshot. |
 | `research-account PRODUCT` | Read what the ledger knows about one company: people by who decides, signals, demand checks and what is missing. |
 | `demand-check PRODUCT`, `aeo-audit PRODUCT` | Score saved evidence that people want this, and whether search engines and assistants can find the page. |
 | `outbound-scorecard PRODUCT` | Grade the list and the sending history, watch the sending domains, check a draft and suggest an opener from current news. |
 | `gepa-evolve PRODUCT` | Compare versions of the copy once each has enough sends. |
 | `cloud-sync PRODUCT` | Seal a project export with a key only you hold, or check and open one. It uploads nothing. |
-| `projects` | List the projects in a ledger, or export and import them without their people. `excludeProductIds` keeps a project out of the file. |
+| `projects` | List the projects in a ledger, or export and import them without their people. `excludeProductIds` keeps a project out of the file. `wow-update` keeps weekly user numbers beside the growth plan. |
+| `accounts PRODUCT` | Save which browser profile, sender and owner each account uses. Without `PRODUCT` it lists the accounts of every project. |
+| `cua-handoff PRODUCT` | Prepare the exact steps for an approved email or post. `{"op":"record"}` with `sender` and `sentAt` records one a person sent by hand. |
 | `agenda PRODUCT`, `pipeline PRODUCT` | Check overdue work and opportunities. Keep discovery, demos, a bounded pilot, written terms, acceptance, onboarding and renewal tied to evidence and a next owner. |
 
 For private command inputs append `-` for stdin or supply an owner-only `@file`. Do not paste a contact list, email body, session token or credentials into command arguments. Keep a separate browser profile for each project and account. Browser sign-in and any challenges belong to the operator. Never share the profile directory or expose a remote debugging port to collaborators.

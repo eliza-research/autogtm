@@ -126,6 +126,9 @@ module t {
       expect(read(text), text).toMatchObject({ effect: "stop", bucket: "stop_optout", suggestedReply: null });
     }
     expect(read("We already use another planner and are under contract.")).toMatchObject({ bucket: "incumbent_tool", suggestedReply: expect.stringContaining("Hi Chris") });
+    for (const text of ["We already use another planner and are under contract.", "Not right now, check back next quarter.", "How much is it?"]) {
+      expect(read(text, { senderName: undefined }).suggestedReply, text).toMatch(/^[A-Z]/u);
+    }
     expect(read("Can you send me more info and a quick overview?")).toMatchObject({ bucket: "send_more_info", suggestedReply: expect.stringContaining("Field Guide") });
     expect(read("Not right now, check back next quarter.")).toMatchObject({ bucket: "timing_deferral", suggestedReply: expect.any(String) });
     expect(read("550 5.1.1 Recipient address rejected", { from: "mailer-daemon@" + domain, headers: { "Auto-Submitted": "auto-generated" } })).toMatchObject({ bucket: "bounce", suggestedReply: null });

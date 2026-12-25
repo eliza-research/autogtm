@@ -51,7 +51,7 @@ module t {
     const composePath = resolve(core.dir, "../../../packages/engine/tools/oss-gtm-stack.compose.yml");
     const composeRaw = readFileSync(composePath, "utf8");
     expect(composeRaw.toLowerCase()).not.toContain("quickly");
-    expect(composeRaw).toContain("reacherhq/backend");
+    expect(composeRaw).not.toContain("reacher");
     expect(composeRaw).toContain("unclecode/crawl4ai");
     expect(composeRaw).toContain("searxng/searxng");
     expect(composeRaw).toContain("dgtlmoon/changedetection.io");
@@ -59,7 +59,7 @@ module t {
     expect(composeRaw).toContain("POSTIZ_MODE: \"draft_only\"");
     expect(composeRaw).toContain("AUTO_SEND: \"false\"");
     const portLines = composeRaw.split("\n").filter(line => /^\s*-\s*"[^"]*:\d+"/u.test(line));
-    expect(portLines.length).toBeGreaterThanOrEqual(5);
+    expect(portLines.length).toBeGreaterThanOrEqual(4);
     for (const line of portLines) {
       expect(line).toContain("127.0.0.1:");
     }

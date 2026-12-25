@@ -156,8 +156,27 @@ module impl {
       const state = phase === "Confirmed" ? "sent" as const : reason ? "held" as const : phase === "Draft" ? "to-approve" as const : "ready-to-click" as const;
       return { actionId: packet.id, contactId: packet.contactId ?? "", channel: packet.channel, subject: packet.subject ?? "", body: packet.body, state,
         reason: reason || (state === "sent" ? "Confirmed as sent" : state === "to-approve" ? "Read and approve this exact message" :
-          "Approved. A person sends it and records the receipt"), createdAt: row.created };
+          "Approved. A person sends it, then records it with cua-handoff op record, sender and sentAt"), createdAt: row.created };
     }).sort((a, b) => b.createdAt - a.createdAt || (a.actionId < b.actionId ? -1 : 1));
+  }
+
+  // spec/engine/index.md, "A post publishes only when approved, authorized, healthy, due and unpaused"
+  export function postStates(tables: Tables, productId: string, at: number) {
+    const open = active(tables, productId), elsewhere = tables.sendsElsewhere(), stale = sendingHold(tables, at);
+    const rows = tables.actions.list().filter(({ erased, state, packet }) => !erased && state.phase !== "Cancelled" && !packet.contactId && !["research", "generate", "ad"].includes(packet.kind));
+    const states = rows.map(row => {
+      const { packet, state: { phase }, created, verifiedAt, receipt } = row, due = packet.dueAt ?? 0;
+      const account = tables.accounts.find(packet.accountId);
+      const held = phase === "Confirmed" ? "" : reserved(row) ? "Look at the site to see whether this was published. Do not publish it again" : !open ? "Workspace or product on hold" :
+        elsewhere ? "Only the computer that shared this project approves and publishes its posts" : !account || account.suspended || account.takeover ? "This account is on hold" :
+        phase === "Approved" && stale ? stale : phase === "Approved" && due > at ? "Due on " + new Date(due).toISOString() : "";
+      const state = phase === "Confirmed" ? "posted" as const : held ? "held" as const : phase === "Draft" ? "to-approve" as const : "ready-to-post" as const;
+      const { subject = "", body, link = "", imageUrl = "", videoUrl = "", altText = "", asset = "" } = packet;
+      return { actionId: packet.id, digest: row.fingerprint, channel: packet.channel, kind: packet.kind, accountId: packet.accountId, sender: packet.sender, target: packet.target, campaign: packet.campaign,
+        subject, body, link, imageUrl, videoUrl, altText, asset, paid: !!packet.amountCents, dueAt: packet.dueAt ?? null, state, receipt: receipt ?? null, at: verifiedAt ?? created,
+        reason: held || (state === "posted" ? "Recorded as published" : state === "to-approve" ? "Read and approve this exact post" : "Approved. A person publishes it and then records it") };
+    }).sort((a, b) => b.at - a.at || (a.actionId < b.actionId ? -1 : 1));
+    return [...states.filter(row => row.state !== "posted"), ...states.filter(row => row.state === "posted").slice(0, 50)];
   }
 
   function companyHold(tables: Tables, productId: string, company: Company, rows: Standing[], people: { stage: string }[]) {
@@ -225,7 +244,7 @@ module impl {
       ...[...signals].map(([kind, domains]) => tally("signal", kind, people.filter(row => domains.has(row.domain)).map(row => row.contactId))),
     ];
     const wave = rows.map(({ opens: _opens, routed: _routed, ...row }) => row);
-    return { companies, people, wave, counts, pass, drafts: draftStates(tables, productId, at), messages: conversations(tables), results };
+    return { companies, people, wave, counts, pass, drafts: draftStates(tables, productId, at), posts: postStates(tables, productId, at), messages: conversations(tables), results };
   }
 
   // spec/engine/index.md, "Learn why early users leave"

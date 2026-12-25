@@ -9,11 +9,10 @@ name: autogtm-oss-stack
 #   Its flags express intent only. No Postiz publishing API is wired into AutoGTM.
 #
 # Quick start examples:
-#   docker compose -f packages/engine/tools/oss-gtm-stack.compose.yml --profile verify up -d
 #   docker compose -f packages/engine/tools/oss-gtm-stack.compose.yml --profile research up -d
 #   docker compose -f packages/engine/tools/oss-gtm-stack.compose.yml --profile search up -d
 #   docker compose -f packages/engine/tools/oss-gtm-stack.compose.yml --profile signals up -d
-#   docker compose -f packages/engine/tools/oss-gtm-stack.compose.yml --profile core up -d      # verify + research + search + signals
+#   docker compose -f packages/engine/tools/oss-gtm-stack.compose.yml --profile core up -d      # research + search + signals
 #   docker compose -f packages/engine/tools/oss-gtm-stack.compose.yml --profile social up -d    # optional Postiz draft-only hub (2-4GB RAM)
 
 networks:
@@ -24,28 +23,7 @@ networks:
 
 services:
   # ---------------------------------------------------------------------------
-  # 1. VERIFY: Local SMTP / Catch-All Email Verification (MIT)
-  # ---------------------------------------------------------------------------
-  reacher:
-    image: ${REACHER_IMAGE:-reacherhq/backend:latest}
-    container_name: autogtm-reacher
-    profiles: ["verify", "core", "all"]
-    restart: unless-stopped
-    networks: ["autogtm-internal"]
-    ports:
-      - "127.0.0.1:${REACHER_PORT:-8080}:8080"
-    environment:
-      RCH__HTTP_HOST: "0.0.0.0"
-      RCH__HTTP_PORT: "8080"
-      RCH__HELLO_NAME: "${REACHER_HELLO_NAME:-localhost}"
-      RCH__FROM_EMAIL: "${REACHER_FROM_EMAIL:-verify@localhost}"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
-
-  # ---------------------------------------------------------------------------
-  # 2. RESEARCH: LLM-Ready Web Crawler (Apache-2.0)
+  # 1. RESEARCH: LLM-Ready Web Crawler (Apache-2.0)
   # ---------------------------------------------------------------------------
   crawl4ai:
     image: ${CRAWL4AI_IMAGE:-unclecode/crawl4ai:latest}
@@ -62,7 +40,7 @@ services:
       - no-new-privileges:true
 
   # ---------------------------------------------------------------------------
-  # 3. SEARCH: Local JSON Metasearch for company research (AGPL-3.0)
+  # 2. SEARCH: Local JSON Metasearch for company research (AGPL-3.0)
   #    Supply SEARXNG_SECRET via local .env or 1Password shell env (never commit).
   # ---------------------------------------------------------------------------
   searxng:
@@ -88,7 +66,7 @@ services:
       - SETUID
 
   # ---------------------------------------------------------------------------
-  # 4. SIGNALS: Hiring / Pricing / Luma Page-Diff Watcher for buying signals (Apache-2.0)
+  # 3. SIGNALS: Hiring / Pricing / Luma Page-Diff Watcher for buying signals (Apache-2.0)
   # ---------------------------------------------------------------------------
   changedetection:
     image: ${CHANGEDETECTION_IMAGE:-ghcr.io/dgtlmoon/changedetection.io:latest}
@@ -109,7 +87,7 @@ services:
       - ALL
 
   # ---------------------------------------------------------------------------
-  # 5. SOCIAL (OPTIONAL, DRAFT-ONLY): Postiz Multi-Channel Draft Hub (AGPL-3.0)
+  # 4. SOCIAL (OPTIONAL, DRAFT-ONLY): Postiz Multi-Channel Draft Hub (AGPL-3.0)
   #    Supply URL-safe POSTIZ_DB_PASSWORD and POSTIZ_JWT_SECRET outside the repository.
   #    Check them only for this profile so core services work without social credentials.
   # ---------------------------------------------------------------------------

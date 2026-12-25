@@ -114,9 +114,19 @@ module t {
     expect(existsSync(db)).toBe(false);
     await gtm("create", fixture("studio.json"));
     expect(await refused("mcp", "--project", "absent")).toContain("Unknown product");
-    for (const command of ["signals", "waves", "approval-queue", "next-action", "record-outcome", "simulate-e2e"]) {
-      expect(await refused(command, "sample-studio", "{}"), command).toMatch(/unknown.*It was replaced. Use /iu);
+    for (const command of ["signals", "waves", "approval-queue", "next-action", "record-outcome", "simulate-e2e", "sync", "sync-join", "sync-status"]) {
+      for (const more of [[], ["sample-studio", "{}"]]) expect(await refused(command, ...more), command).toMatch(/unknown.*It was replaced. Use /iu);
     }
+    expect(await refused("sync")).toContain("earlier sync is not read here");
+    expect(await refused("prospecting-tools", "absent")).toContain("Unknown product");
+    expect(await refused("prospecting", "sample-studio", '{"op":"tester"}')).toContain("Put the JSON in an owner-only @file or on stdin");
+    expect(await gtm("crm-summary", "sample-studio", '{"limit":3}')).toMatchObject({ op: "crm-summary" });
+    expect(await gtm("earlier", "sample-studio", '{"op":"rows","collection":"gojiberry-content"}')).toMatchObject({ rows: [] });
+    for (const asked of [[], ['{"op":"list"}']]) expect(await gtm("accounts", ...asked)).toMatchObject({ projects: [{ productId: "sample-studio", accounts: [] }] });
+    expect(await gtm("accounts", '{"projectId":"sample-studio"}')).toMatchObject({ productId: "sample-studio" });
+    expect(await refused("accounts", '{"op":"save","id":"a"}')).toContain("Name the product first");
+    expect(await refused("accounts", "sample-studio", '{"op":"upsert","platform":"x","handleOrEmail":"@studio","chromeProfile":"Studio","vaultRef":"Studio X"}'))
+      .toContain("platform is now channel, handleOrEmail is now sender, chromeProfile is now profile, vaultRef is now vaultItem");
     expect(await gtm("research-account", "sample-studio", '{"op":"list"}')).toMatchObject({ op: "list", simulated: true, companies: [] });
     expect(await gtm("accounts", "sample-studio")).toMatchObject({ productId: "sample-studio", simulated: true, accounts: [] });
     expect(await gtm("roster", "sample-studio")).toMatchObject({ accounts: [] });

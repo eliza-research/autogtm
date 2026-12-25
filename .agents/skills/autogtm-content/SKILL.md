@@ -24,10 +24,23 @@ Show the real thing working and ask for one action. The agent prepares everythin
 4. Write it with the operator in the project's voice. Open with the point. One idea, one action, no hashtags unless the place uses them. Cut anything a reader would call generated.
 5. Check claims against the project's approved list, rights to every picture, voice and song, captions, alt text, and the AI label for synthetic media.
 6. Prepare the platform version. Limits and upload steps are in `autogtm-social`. For a video read [the video guide](../cua/astra-viral-studio.md). For measuring, ads and several edits read [release and measure](references/release-and-measure.md).
-7. Give the operator the file, the exact text, the link and the account. STOP BEFORE POST. They publish and send you the link.
+7. Save the exact text as a draft, see the commands below. The operator reads and approves it. Give them the file, the text, the link and the account. STOP BEFORE POST. They publish and send you the link.
 8. Look at results after 24 and 72 hours. Count people who took the action, not views.
 
 Two or three posts a week from one account beats daily posts nobody finishes. Post from the project's own accounts. A made-up presenter must be labelled as one, with a real person to contact.
+
+## Commands
+
+Run each one as `pnpm -s gtm --live --db "$DB" COMMAND PRODUCT @file.json`. The agent never runs `approve`.
+
+| Step | Command and input |
+| --- | --- |
+| Save the draft | `draft` with `id`, `accountId`, `channel`, `kind` as `post`, `target` as `public`, `body`, `source`, `campaign`, `review` and `rights`. Add `asset` for a picture or video registered with `asset` |
+| Use a post an earlier version saved | `earlier` with `op` as `post`, its `id`, `accountId`, `campaign`, `review` and `rights` |
+| Approve, a person only | `approve` with `id`, `fingerprint` and `reviewer` |
+| See what waits | `gtm_next` lists `posts.toApprove`, `posts.held` and `posts.toPublish`. `gtm_status` and `prospecting` list every post |
+| Preview the steps on the site | `cua-handoff` with `op` as `prepare`, `previewOnly`, `id` and `fingerprint` |
+| Record what the person published | `gtm_report_sent` with `actionId`, `digest`, `by`, `sender`, `sentAt` and the link as `evidence`, or `cua-handoff` with `op` as `record`, `id`, `fingerprint`, `reviewer`, `sender`, `sentAt` and `postUrl` |
 
 ## Test an idea with a waitlist
 

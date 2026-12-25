@@ -10,9 +10,11 @@ module t {
   import { shellWords } from "./cli-paths.vibe";
   import { registerAsset } from "../src/assets.vibe";
   import { cuaHandoffCommand } from "../src/cua-handoff.vibe";
+  import { outboundScorecardCommand } from "../src/deliverability-watch.vibe";
   import { Workspace } from "../src/engine.vibe";
   import { fingerprint } from "../src/ledger.vibe";
   import { operatorSkill } from "../src/strategy.vibe";
+  import { desk, firm, outreach, product, reviewer } from "./outreach-fixture.vibe";
   import { MAX_VIDEO_BYTES } from "../src/video-generate.vibe";
 
   function fakeMp4(size = 300): Buffer {
@@ -619,6 +621,39 @@ module t {
       w.close();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // spec/engine/index.md, "Record an approved message a person sent by hand"
+  // spec/engine/index.md, "Compare versions of the copy after enough sends"
+  it("an approved email a person sent by hand counts in the results, the copy and the wait before a second one", async () => {
+    const { w, run, open, change, add, draft, view, advance } = outreach();
+    try {
+      open();
+      change({ op: "company", ...firm("canal.example") });
+      add({ id: "robin", domain: "canal.example", authority: "buyer" });
+      const actionId = draft("robin") ?? "", tables = w.tables(product), { fingerprint } = tables.actions.get(actionId);
+      const sentAt = new Date(w.now()).toISOString(), record = { op: "record", id: actionId, fingerprint, reviewer, sender: desk.sender, sentAt, receipt: "19bd2f7a41c05e11" };
+      const save = (more = {}) => cuaHandoffCommand(w, product, { ...record, ...more });
+      expect(() => save()).toThrow(/must approve/u);
+      run("approve", { id: actionId, fingerprint, reviewer });
+      expect(view()).toMatchObject({ drafts: [{ state: "ready-to-click", reason: expect.stringContaining("cua-handoff") }], results: [{ emailed: 0 }] });
+      advance(1);
+      for (const [more, reason] of [[{ sender: "other@field.example" }, /approved for desk@field/u], [{ sentAt: "2026-01-04T12:00:00Z" }, /after the approval/u],
+        [{ sentAt: "2026-02-01T12:00:00Z" }, /not in the future/u], [{ sentAt: "yesterday" }, /./u], [{ fingerprint: "a".repeat(64) }, /fingerprint/u]] as const) expect(() => save(more)).toThrow(reason);
+      const { sender: _sender, sentAt: _sentAt, ...bare } = record;
+      expect(() => cuaHandoffCommand(w, product, bare)).toThrow(/add sender and sentAt/u);
+      run("lockdown", { reviewer, reason: "Checking the list" });
+      expect(save()).toMatchObject({ already: false, action: { state: { phase: "Confirmed", attempts: 1 }, verifiedAt: Date.parse(sentAt), confirmation: "operator" } });
+      expect(save()).toMatchObject({ already: true });
+      run("unlock", { reviewer, reason: "Checked" });
+      expect(view()).toMatchObject({ people: [{ stage: "Emailed" }], results: [{ kind: "segment", emailed: 1 }], drafts: [{ state: "sent" }] });
+      expect(await outboundScorecardCommand(w, product)).toMatchObject({ funnel: { sent: 1 } });
+      expect(view().wave).toMatchObject([{ ready: false }]);
+      advance(12.9);
+      expect(view().wave).toMatchObject([{ ready: false }]);
+      advance(0.2);
+      expect(view().wave).toMatchObject([{ ready: true, pass: 2 }]);
+    } finally { w.close(); }
   });
 
   export const loaded = true;

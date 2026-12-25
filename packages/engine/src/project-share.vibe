@@ -2,13 +2,14 @@
 // spec/engine/index.md, "Move a project between ledgers without its people"
 module impl {
   import { Schema as S } from "effect";
-  import { projectMoveReady } from "../gen/engine.ts";
+  import { growthOnTrack, projectMoveReady } from "../gen/engine.ts";
   import { accountProfiles, saveProfile, type AccountProfile } from "./account-profiles.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import { domainWatchRecordSchema } from "./deliverability-watch.vibe";
   import { aeoAuditRecordSchema, demandValidationRecordSchema } from "./demand-aeo.vibe";
-  import { earlierPeople } from "./earlier-records.vibe";
+  import { earlierCounts, earlierPeople } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { movedOp } from "./former-names.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { closedAddresses } from "./prospect-routes.vibe";
@@ -37,7 +38,10 @@ module impl {
     S.Struct({ op: opt(S.Literal("list")) }),
     S.Struct({ op: S.Literal("export"), productIds: opt(S.NonEmptyArray(id)), excludeProductIds: opt(S.NonEmptyArray(id)) }),
     S.Struct({ op: S.Literal("import"), snapshot: S.Unknown }),
+    S.Struct({ op: S.Literal("wow-update"), productId: id, currentWeek: opt(amount), currentUsers: opt(amount), lumaEventsPlanned: opt(amount), lumaEventsCompleted: opt(amount) }),
   ]);
+  const growthPlan = S.Struct({ productId: id, baselineUsers: amount, targetUsers: amount, weeklyRateBps: amount, currentWeek: amount, currentUsers: amount,
+    lumaEventsPlanned: amount, lumaEventsCompleted: amount, milestones: S.Array(S.Unknown), updatedAt: amount });
 
   const still = { armed: false, autoSend: false, sends: 0 } as const;
   const held = { turns: 0, sends: 0, perTask: 0, daily: 0, monthly: 0, armed: false };
@@ -47,7 +51,7 @@ module impl {
     const projects = products(w).filter(item => !pinned || item.brief.id === pinned).map(({ brief: { id: productId, name, url }, limits }) => {
       const tables = w.tables(productId);
       return { productId, name, url, paused: !active(tables, productId), armed: limits.armed, sends: limits.sends, companies: tables.prospectCompanies.list().length,
-        contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length };
+        contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length, earlierCompanies: earlierCounts(tables).companies };
     });
     return { op: "list" as const, simulated: w.simulated, armed: projects.some(item => item.armed), autoSend: false as const, count: projects.length, projects };
   }
@@ -72,6 +76,8 @@ module impl {
       sending: store.collection(productId, "deliverability-watch", domainWatchRecordSchema), copy: store.collection(productId, "gepa-variant", gepaVariantRecordSchema) };
   }
 
+  const withoutThemes = (row: typeof demandValidationRecordSchema.Type) => ({ ...row, normieProfiles: row.normieProfiles.map(group => ({ ...group, topPainThemes: [] })) });
+
   function exportProjects(w: Workspace, wanted?: readonly string[], excluded: readonly string[] = []) {
     const all = products(w), names = all.map(item => item.brief.id);
     const chosen = all.filter(item => (!wanted || wanted.includes(item.brief.id)) && !excluded.includes(item.brief.id));
@@ -89,7 +95,7 @@ module impl {
         return { productId: info.id, brief: info,
           accounts: accountProfiles(w, info.id).accounts.map(({ health: _health, login: _login, ...kept }) => kept), history: history(w, info.id),
           leftOut: { contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length },
-          results: parse(resultRows, withoutPeople({ demand: kept.demand.list(), visibility: kept.visibility.list(), sending: kept.sending.list(), copy: kept.copy.list() },
+          results: parse(resultRows, withoutPeople({ demand: kept.demand.list().map(withoutThemes), visibility: kept.visibility.list(), sending: kept.sending.list(), copy: kept.copy.list() },
             [...tables.contacts.list(), ...earlierPeople(tables)])), closedAddresses: closedAddresses(tables) };
       }),
     };
@@ -161,8 +167,25 @@ module impl {
     return { ...result, projectsCreated: read.projects.length, suppressionsImported: fresh.length };
   }
 
+  // spec/engine/index.md, "Compare user numbers against a weekly growth plan"
+  function weeklyGrowth(w: Workspace, { op, productId, ...numbers }: Extract<typeof request.Type, { op: "wow-update" }>) {
+    const at = w.now(), tables = w.tables(productId), saved = w.store.collection(productId, "gojiberry-wow", growthPlan);
+    requireOwnWork(tables, "records its growth numbers");
+    requireThat(active(tables, productId), "Resolve the project hold before recording growth");
+    const plan = saved.find("tracker") ?? { productId, baselineUsers: 10, targetUsers: 300, weeklyRateBps: 1000, currentWeek: 0, currentUsers: 10, lumaEventsPlanned: 0, lumaEventsCompleted: 0, milestones: [], updatedAt: at };
+    const tracker = saved.put("tracker", { ...plan, ...numbers, updatedAt: at }, at, "growth numbers recorded");
+    const expectedAtWeek = Math.round(tracker.baselineUsers * (1 + tracker.weeklyRateBps / 10_000) ** tracker.currentWeek);
+    return { op, productId, expectedAtWeek, deltaUsers: tracker.currentUsers - expectedAtWeek, onTrack: growthOnTrack(tracker.currentUsers, expectedAtWeek), tracker };
+  }
+
   export function projects(w: Workspace, value: unknown = {}, pinned?: string) {
+    const asked = S.decodeUnknownOption(S.Struct({ op: S.Literals(["content-queue", "approval-queue", "next-action", "record-outcome", "seed-v2"]) }))(value);
+    requireThat(asked._tag === "None", movedOp(asked._tag === "Some" ? asked.value.op : "") ?? "");
     const input = parse(request, value);
+    if (input.op === "wow-update") {
+      requireThat(!pinned || pinned === input.productId, "This session is pinned to another project");
+      return w.store.transaction(() => weeklyGrowth(w, input));
+    }
     if (input.op === "export") {
       requireThat(!pinned || !input.productIds || input.productIds.every(key => key === pinned), "This session is pinned to another project");
       return w.store.transaction(() => exportProjects(w, pinned ? [pinned] : input.productIds, input.excludeProductIds));

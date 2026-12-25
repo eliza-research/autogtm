@@ -27,7 +27,7 @@ export function createApi(base = "") {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
       });
     } catch {
-      throw new ConsoleError("The console stopped. Start it again with pnpm console, then refresh.");
+      throw new ConsoleError("The console is not running. Start it again with pnpm console, then refresh.");
     }
     const raw: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
@@ -66,10 +66,10 @@ export function createApi(base = "") {
     social: async (id: string) => (await call(prospectSocialQueue, product(id, "prospect-social"))).items,
     changeSocial: async (id: string, input: ProspectSocialInput): Promise<ProspectSocialItem> =>
       (await call(S.Struct({ item: prospectSocialItem }), product(id, "prospect-social"), input)).item,
-    answerComment: (id: string, { id: item, draftFingerprint }: Comment, reviewer: string, action: "approve" | "dismiss" | "stop") =>
+    answerComment: (id: string, { id: item, draftFingerprint }: Comment, action: "approve" | "dismiss" | "stop", accountId?: string) =>
       call(S.Struct({ ok: S.Literal(true) }), product(id, "meta/triage/" + encodeURIComponent(item) + (action === "approve" ? "/approve" : "/dismiss")),
-        action === "approve" ? { draftFingerprint, reviewer }
-          : { draftFingerprint, reviewer, suppressAuthor: action === "stop", reason: action === "stop" ? "Asked to stop" : "No reply needed" }),
+        action === "approve" ? { draftFingerprint, createAction: true, accountId }
+          : { draftFingerprint, suppressAuthor: action === "stop", reason: action === "stop" ? "Asked to stop" : "No reply needed" }),
   };
 }
 export type Api = ReturnType<typeof createApi>;

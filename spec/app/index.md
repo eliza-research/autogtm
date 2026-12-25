@@ -83,7 +83,8 @@ opens the step where that work happens, and so does the project's name. Work is 
 in four groups: messages that may have been sent, replies to answer, messages to approve and messages to send by hand. A
 message that may have been sent is never counted as one to send. A public comment that waits counts as a reply. Each
 number is the size of the same group in the inbox. An account that a person last saved as signed out is named too.
-Message text and money stay inside the project.
+Someone who asked to stop and is not on the stop list yet is always mentioned, whatever else waits. A reply that nobody
+checked may be a request to stop, and the sentence says so. Message text and money stay inside the project.
 
 ```rules
 Compute waiting(unsure of integer, replies of integer, approvals of integer, clicks of integer) returning integer using unsure plus replies plus approvals plus clicks.
@@ -138,11 +139,11 @@ Check lawAHoldStopsNewWork(observer of boolean) when not(reviewOpen(observer, tr
 
 ### Six steps lead from a segment to a result
 
-The strip reads Segments, Companies, People, Warm up, Email, Results. Warm-up is optional. Every person and company shows
-one short status, and the opened row gives the full reason and the next possible time when the engine knows it. A company
-shows the status of the person there who is furthest along. Someone who waits for a colleague's message names that
-colleague. A person nobody has worked on yet shows no status. People who need something come first, and people who must
-not be contacted come last. A stop or a pause is said once at the top and changes no status.
+The strip reads Segments, Companies, People, Warm up, Email, Results. Warm-up is optional. Every person and company
+shows one short status, and the opened row gives the full reason and the next possible time when the engine knows it. A
+company shows the status of the person there who is furthest along. Someone who waits for a colleague's message, reply
+or next step names that colleague. A person nobody has worked on yet shows no status. People who need something come
+first, and people who must not be contacted come last. A stop or a pause is said once at the top and changes no status.
 
 ```rules
 Check isSection(section of string) when
@@ -174,7 +175,9 @@ The inbox has two pages: To do and Sent. To do groups what waits under Check fir
 leaves out a heading with nothing under it. A message that may have been sent is always under Check first and never among
 the ones to send. A held message stays in its group and shows why: one still to approve stays under Approve, and an
 approved one stays under Send by hand. A hold on a whole project is said once above the list, and a message's own reason
-comes before it. Replies are listed oldest first. A sent message shows its day and its proof.
+comes before it. Replies are listed oldest first. A stop request that nobody confirmed stays under Reply until that person
+is on the stop list. An approved public reply moves to Send by hand, so approving it needs an account on that channel. A
+sent message shows its day and its proof.
 
 ```rules
 Compute inboxList(draft of string, approved of boolean, unsure of boolean) returning string using
@@ -192,8 +195,8 @@ Check lawAHeldMessageStaysInItsGroup(approved of boolean) when
 
 A reply waits until an answer is on record or a person writes down who does what next, and by when. An open next step
 puts the reply off until its due date. On that day the reply waits again, and after it the reply is overdue. A finished
-next step takes the reply off for good. A newer reply from the same person always waits. Days are counted on the
-operator's own calendar.
+next step takes the reply off for good. Answering keeps a next step that a person planned for a later day. A newer reply
+from the same person always waits. Days are counted on the operator's own calendar.
 
 ```rules
 Check replyWaits(answered of boolean, repliedAt of integer, nextStepAt of integer, pending of boolean, dueDay of integer, today of integer) when
@@ -210,6 +213,11 @@ Check lawADelayedReplyReturns(repliedAt of integer, nextStepAt of integer, dueDa
 Check lawADelayedReplyRestsUntilItsDay(repliedAt of integer, nextStepAt of integer, dueDay of integer, today of integer) when
   (repliedAt is at most nextStepAt and dueDay is greater than today) implies not(replyWaits(false, repliedAt, nextStepAt, true, dueDay, today)).
 
+Check keepsStep(planned of boolean, dueDay of integer, today of integer) when planned and dueDay is greater than today.
+
+Check lawAPlannedStepKeepsTheReplyAway(planned of boolean, repliedAt of integer, dueDay of integer, today of integer) when
+  keepsStep(planned, dueDay, today) implies not(replyWaits(false, repliedAt, repliedAt, true, dueDay, today)).
+
 Check lawAFinishedStepEndsTheWait(repliedAt of integer, nextStepAt of integer, dueDay of integer, today of integer) when
   (repliedAt is at most nextStepAt) implies not(replyWaits(false, repliedAt, nextStepAt, false, dueDay, today)).
 ```
@@ -218,8 +226,8 @@ Check lawAFinishedStepEndsTheWait(repliedAt of integer, nextStepAt of integer, d
 
 The next message opens at the click that handles this one. Nothing moves when the save ends, so a person who is already
 reading or typing stays where they are. If the save is refused, the notice names the person and links back to the message.
-A request to stop writing is the exception: it waits for a save that is still running, and the question stays open until
-the stop itself is saved.
+A request to stop writing is the exception: it is sent at once, also while another save runs, and the question stays
+open until the stop itself is saved.
 
 ```rules
 Compute nextItem(index of integer, remaining of integer) returning integer using
@@ -251,7 +259,8 @@ Compute clickOutcome(answer of string) returning string using
 
 An account or a segment gets its short ID from its channel and handle or its name, and keeps that ID when it is edited.
 An email account needs a full address. It can send only after it has a postal address, and saving one enrolls the mailbox
-in that project. A project name is used once.
+in that project. An account that already sends keeps its channel and address, and a new address is a new account. A form
+never overwrites what another window saved. A project name is used once.
 
 ### A domain check covers only the project's own domains
 

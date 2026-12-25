@@ -5,11 +5,11 @@ import { approvalReady, needsPerson } from "../../gen/app.ts";
 import type { ScreenProps } from "./Console.tsx";
 import {
   type CommentItem, type DraftItem, inboxGroups, type InboxItem, inboxItems, nextAfter, openItem, ownReason, type ReceiptItem, type ReplyItem,
-  sharedHold, signedOut, sortGroups, started, toItem,
+  sharedHold, signedOut, sortGroups, started, toItem, wrongPerson,
 } from "./messages.ts";
 import { type PostText, readPost } from "./post.ts";
 import { Video } from "./Posts.tsx";
-import { type Route, toHome, toInbox } from "./route.ts";
+import { type Route, toHome, toInbox, toSetup } from "./route.ts";
 import { type Binding, channelName, focusOnMount, focusTitle, knownPages, laterDays, short, shortDay, showOnMount, single, useReturnFocus, waited, when } from "./screen.ts";
 import { type ReplyChoice, saving } from "./store.ts";
 import { Ask, button, control, CopyButton, danger, Details, Dot, Editor, Empty, Field, primary, quiet, SignedOut, textLink } from "./ui.tsx";
@@ -50,8 +50,8 @@ function blocked({ state, item }: ScreenProps & { item: InboxItem }): Block | un
 
 function Reason({ text, href }: Block) {
   return (
-    <p className="flex min-w-0 items-start gap-2"><span className="mt-1.5 flex"><Dot tone="warn" /></span>
-      <span className="min-w-0 wrap-anywhere">{href ? <a className={textLink} href={href}>{text}</a> : text}</span></p>
+    <p className="flex min-w-0 items-start gap-2">{href ? <a className={textLink + " gap-2"} href={href}><Dot tone="warn" />{text}</a>
+      : <><span className="mt-1.5 flex"><Dot tone="warn" /></span><span className="min-w-0 wrap-anywhere">{text}</span></>}</p>
   );
 }
 
@@ -74,19 +74,19 @@ function Heading({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function ReplyBody({ state, item }: ScreenProps & { item: ReplyItem }) {
-  const { message: { contactId, accountId, actionId, address, at, text, overdue }, channel, project } = item;
-  const view = state.views[project];
+  const { message: { contactId, accountId, actionId, address, at, text, overdue, type }, channel, project } = item;
+  const stop = type === "stop", view = state.views[project];
   const who = view?.people.find(row => row.contactId === contactId);
   const first = view?.drafts.find(row => row.actionId === actionId);
   const from = state.desks[project]?.accounts.find(row => row.id === accountId)?.sender ?? first?.from;
   const lost = signedOut(projectRow(state, project), { accountId, channel, from });
   return (
     <>
-      <Heading title={item.title + " replied"}>
+      <Heading title={item.title + (stop ? " asked to stop" : " replied")}>
         {who ? <p className="text-muted-foreground">{[who.title, who.company].filter(Boolean).join(", ")}</p> : null}
-        <p className="wrap-anywhere">Answer {address ?? item.title}{from ? " from " + from : ""}{address && channel === "email" ? "" : by(channel)}.</p>
-        {lost ? <SignedOut project={project} accounts={[lost]} /> : null}
-        {address ? <div className="pt-1"><CopyButton value={address} label="Copy address" /></div> : null}
+        {stop ? null : <p className="wrap-anywhere">Answer {address ?? item.title}{from ? " from " + from : ""}{address && channel === "email" ? "" : by(channel)}.</p>}
+        {lost && !stop ? <SignedOut project={project} accounts={[lost]} /> : null}
+        {address && !stop ? <div className="pt-1"><CopyButton value={address} label="Copy address" /></div> : null}
       </Heading>
       <Labelled label={"They wrote, " + when(at)}>
         {overdue ? <p className="text-xs font-medium text-destructive">Your answer is overdue.</p> : null}
@@ -103,7 +103,8 @@ function CommentBody({ item: { comment, channel } }: { item: CommentItem }) {
       <Heading title={(comment.eventKind.includes("mention") ? "Mention on " : "Comment on ") + channelName(channel)}>
         {comment.threadUrl ? <p><a className={textLink} href={comment.threadUrl} target="_blank" rel="noreferrer">Open the thread</a></p> : null}
       </Heading>
-      <Labelled label={"They wrote, " + when(comment.observedAt)}><Quote>{comment.redactedSnippet}</Quote></Labelled>
+      <Labelled label={"They wrote, " + when(comment.observedAt)}>{comment.redactedSnippet ? <Quote>{comment.redactedSnippet}</Quote>
+        : <p>The text is not kept here. {comment.threadUrl ? "Open the thread to read it." : "Read it on " + channelName(channel) + "."}</p>}</Labelled>
       {comment.draftReply ? <Labelled label="Suggested reply"><Words>{comment.draftReply}</Words></Labelled> : null}
     </>
   );
@@ -177,7 +178,7 @@ function EditDraft({ store, state, item, route, setPane, decide }: PaneProps & {
       }}>
       <Field binding={approve} first wide label="Subject" name="subject" value={draft.subject ?? ""} />
       {row?.pass === 2 ? null : <>
-        <Field binding={approve} label="Opening sentence" name="opener" value={row?.opener ?? ""} long={240} required={false} hint="One true sentence, up to 240 characters, no link" />
+        <Field binding={approve} label="Opening sentence" name="opener" value={row?.opener ?? ""} long={240} required={!!row?.opener} hint="One true sentence, up to 240 characters, no link" />
         <Field binding={approve} wide label="Public page it comes from" name="source" type="url" required={false} list={knownPages(view, draft.contactId ?? "")} />
       </>}
     </Editor>
@@ -251,7 +252,7 @@ function Outcome({ item, unsure, typed, keep, act, decide, state }: PaneProps & 
   );
 }
 
-const reasons = ["Wrong person", "The copy needs work", "Wrong time", "A newer version replaces it"] as const;
+const reasons = [wrongPerson, "The copy needs work", "Wrong time", "A newer version replaces it"] as const;
 
 function Skip({ state, pane, setPane, act, decide, item, opener }: PaneProps & { item: DraftItem; opener: Opener }) {
   if (pane !== "skip") {
@@ -272,7 +273,7 @@ function Skip({ state, pane, setPane, act, decide, item, opener }: PaneProps & {
 
 function StopWriting({ store, route, next, save }: Pick<PaneProps, "store" | "route" | "next"> & { save: () => Promise<boolean> }) {
   return (
-    <Ask binding={{ "data-story": 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"', "data-quint": "suppress" }} final yes="Stop writing"
+    <Ask binding={{ "data-story": 'spec/engine/index.md, "Story: Attribute replies and honor opt-outs"', "data-quint": "suppress" }} forever yes="Stop writing"
       title="Stop writing to this person? This cannot be undone here." onYes={async () => { if (await save() && store.get().route === route) store.go(next); }}
       trigger={open => <button type="button" className={danger + " border-transparent"} onClick={open}
         data-story='spec/engine/index.md, "Story: Attribute replies and honor opt-outs"' data-quint="suppress">They asked to stop</button>} />
@@ -283,7 +284,9 @@ function StopWriting({ store, route, next, save }: Pick<PaneProps, "store" | "ro
 function ReplyActions({ store, state, item, route, next, pane, setPane, act, opener }: PaneProps & { item: ReplyItem; opener: Opener }) {
   const answer = (choice: ReplyChoice) => act(() => store.answerReply(item, choice));
   const days = laterDays(state.views[item.project]?.asOf ?? item.at);
+  const stop = <StopWriting store={store} route={route} next={next} save={() => store.answerReply(item, { action: "stop" })} />;
   if (!item.message.contactId) return <p className="text-muted-foreground">This sender is not on your list of people. Answer from the mailbox.</p>;
+  if (item.message.type === "stop") return stop;
   if (pane === "later") {
     return (
       <Choices label="When should it come back?" onClose={() => setPane("")}>
@@ -318,20 +321,24 @@ function ReplyActions({ store, state, item, route, next, pane, setPane, act, ope
         data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Answered</button>
       <button type="button" className={button} {...opener("later")}
         data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="replyWaits">Later</button>
-      <StopWriting store={store} route={route} next={next} save={() => store.answerReply(item, { action: "stop" })} />
+      {stop}
     </>
   );
 }
 
 function CommentActions({ store, state, item, route, next, act, block }: PaneProps & { item: CommentItem; block?: Block }) {
   const { comment, project } = item;
-  const answer = (action: "approve" | "dismiss" | "stop") => () => store.answerComment(project, comment, action);
+  const place = channelName(item.channel);
+  const account = state.desks[project]?.accounts.find(row => row.channel === (item.channel === "partiful" ? "events" : item.channel) && !row.suspended && !row.takeover);
+  const answer = (action: "approve" | "dismiss" | "stop") => () => store.answerComment(project, comment, action, account?.id);
+  const held: Block | undefined = block ?? (!(comment.eventKind === "dm" ? comment.contactId : comment.threadUrl) ? { text: "Answer this one on " + place + " yourself." }
+    : account ? undefined : { text: "No " + place + " account can answer yet. Your agent can add one.", href: toSetup(project, "agent") });
   return (
     <>
-      {block ? <Reason {...block} /> : comment.draftFingerprint && comment.draftReply ? (
+      {!comment.draftFingerprint || !comment.draftReply ? null : held ? <Reason {...held} /> : (
         <button type="button" className={primary} aria-disabled={!!state.busy} onClick={single(() => act(answer("approve")))}
           data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button>
-      ) : null}
+      )}
       <button type="button" className={button} aria-disabled={!!state.busy} onClick={single(() => act(answer("dismiss")))}
         data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">No reply needed</button>
       <StopWriting store={store} route={route} next={next} save={answer("stop")} />
@@ -344,7 +351,9 @@ function Actions(props: PaneProps & { opener: Opener }) {
   if (saving(state, item.id)) return <p role="status" className="text-muted-foreground">Saving</p>;
   if (item.kind === "draft" && item.draft.state === "sent") return null;
   if (!state.list?.operator) {
-    return <><NameForm store={store} state={state} />{item.kind === "reply" && item.message.contactId ? <StopWriting store={store} route={route} next={next} save={() => store.answerReply(item, { action: "stop" })} /> : null}</>;
+    const stop = item.kind === "reply" && item.message.contactId ? () => store.answerReply(item, { action: "stop" })
+      : item.kind === "comment" ? () => store.answerComment(item.project, item.comment, "stop") : undefined;
+    return <><NameForm store={store} state={state} />{stop ? <StopWriting store={store} route={route} next={next} save={stop} /> : null}</>;
   }
   const block = blocked(props);
   if (item.kind === "reply") return <ReplyActions {...props} item={item} />;
@@ -471,7 +480,7 @@ function Holds({ state, projects }: Pick<ScreenProps, "state"> & { projects: rea
     const hold = view && (projects.length === 1 || !row.paused) && sharedHold(row, view, !!state.list?.lockdown);
     return hold ? (
       <div key={row.id} className="px-3 text-xs">
-        <Reason href={hold.href} text={(projects.length === 1 ? "" : row.name + ": ") + hold.cause + (hold.approved ? " " + String(hold.approved) + " approved message" + (hold.approved === 1 ? " waits." : "s wait.") : "")} />
+        <Reason href={hold.href} text={projects.length > 1 && hold.brief ? row.name + ": " + hold.brief : (projects.length === 1 ? "" : row.name + ": ") + hold.cause + (hold.approved ? " " + String(hold.approved) + " approved message" + (hold.approved === 1 ? " waits." : "s wait.") : "")} />
       </div>
     ) : null;
   });

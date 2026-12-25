@@ -22,6 +22,10 @@ const work: Record<Exclude<InboxList, "sent">, Standing> = {
 };
 export const rest = 6;
 const early = new Set(["Found", "Enriched"]);
+const talking = "Finish the open conversation";
+const plain = [["Already contacted in this project", "Emailed"], ["Choose this person's buying role", "Choose a role"], ["Choose the buying role", "Choose a role"],
+  [talking, "Someone there answered"]] as const;
+const label = (reason: string) => plain.find(([start]) => reason.startsWith(start))?.[1] ?? firstSentence(reason);
 const stageOf = (stage: string): Standing => ({ place: rest, text: early.has(stage) ? "" : stage });
 
 export function standings(view: PipelineView) {
@@ -32,7 +36,7 @@ export function standings(view: PipelineView) {
   for (const row of view.people) teams.set(row.domain, [...teams.get(row.domain) ?? [], row]);
   const busy = ({ contactId }: Person) => {
     const list = mail.get(contactId)?.list;
-    return list !== undefined && list !== "sent" || !!wave.get(contactId)?.ready;
+    return list !== undefined && list !== "sent" || steps.has(contactId) || !!wave.get(contactId)?.ready;
   };
   const person = (row: Person): Standing => {
     const { contactId, stage, reason, domain } = row;
@@ -41,16 +45,16 @@ export function standings(view: PipelineView) {
     if (letter && letter.list !== "sent" && !letter.held) return work[letter.list];
     if (due) return { place: 4, text: "Next step by " + shortDay(Date.parse(due + "T12:00")) };
     if (turn?.ready) return { place: 5, text: reason };
-    const first = turn?.owed ? teams.get(domain)?.find(other => other.contactId !== contactId && busy(other)) : undefined;
+    const first = turn?.owed || reason.startsWith(talking) ? teams.get(domain)?.find(other => other.contactId !== contactId && busy(other)) : undefined;
     if (first) return { place: rest, text: "Waits for " + first.name };
-    return reason === view.hold || stage === "Emailed" || stage === "Replied" ? stageOf(stage) : { place: rest, text: firstSentence(reason) };
+    return reason === view.hold || stage === "Emailed" || stage === "Replied" ? stageOf(stage) : { place: rest, text: label(reason) };
   };
   const company = ({ domain, status, stage, held, nextAt }: Company): Standing => {
     if (status === "relationship") return { place: rest, text: "Existing relationship" };
     if (status === "excluded" || stage === "Do not contact") return never;
     const [best] = (teams.get(domain) ?? []).map(person).toSorted((a, b) => a.place - b.place);
     if (best && best.place < rest) return best;
-    return !held || held === view.hold ? stageOf(stage) : { place: rest, text: firstSentence(held) + (nextAt ? ". Next try " + shortDay(nextAt) : "") };
+    return !held || held === view.hold ? stageOf(stage) : { place: rest, text: label(held) + (nextAt ? ". Next try " + shortDay(nextAt) : "") };
   };
   return { mail, person, company };
 }

@@ -2,12 +2,12 @@
 import { promises as dns } from "node:dns";
 import { Schema as S } from "effect";
 import { domainCheckable } from "../gen/app.ts";
-import { accountDraft, type AccountRow, type DomainReport, type DomainRow } from "../src/console/view.ts";
+import { accountDraft, type AccountRow, accountStamp, type DomainReport, type DomainRow } from "../src/console/view.ts";
 import { EngineFailure } from "./engine-runner.ts";
 import { isRecord, num, optStr, str } from "./ledger-reader.ts";
 import { operatorName, saveOperator } from "./operator.ts";
 import type { Scope } from "./pipeline-bridge.ts";
-import { readRecord, readRecords } from "./pipeline-records.ts";
+import { changed, readRecord, readRecords } from "./pipeline-records.ts";
 
 type Body = Record<string, unknown>;
 export interface Audit {
@@ -87,7 +87,7 @@ async function enroll({ engine, flags, dbPath }: Scope, project: string, id: str
 async function saveAccount(current: Scope, id: string, body: Body) {
   const input = S.decodeUnknownOption(accountDraft, { onExcessProperty: "error" })(body);
   if (input._tag === "None") return refuse(400, "Fill in the channel and the address or handle, then save again.");
-  const { postalAddress: written, ...account } = input.value;
+  const { postalAddress: written, seen, ...account } = input.value;
   for (const [key, label] of Object.entries(fields) as [keyof typeof fields, string][]) {
     const value = input.value[key];
     if (value && (value.length > 320 || /\p{Cc}/u.test(value))) return refuse(400, "Shorten the " + label + " and keep it on one line.");
@@ -97,11 +97,17 @@ async function saveAccount(current: Scope, id: string, body: Body) {
   if (!sender) return refuse(400, "Write the address or handle.");
   const mails = channel === "email";
   if (mails && !address.test(sender)) return refuse(400, "Write a full email address, for example maya@company.example.");
+  const { accounts: known } = await accounts(current, id);
+  const before = known.find(row => row.id === account.id);
+  if (seen !== undefined && (!before || accountStamp(before) !== seen)) return refuse(409, changed);
+  if (before && before.status !== "not enrolled" && (before.channel !== channel || before.sender !== sender)) {
+    return refuse(409, "This account already sends. Add the new address as another account.");
+  }
+  if (before?.postalAddress && postalAddress === "") return refuse(400, "This mailbox needs its postal address.");
   const { brief } = readRecord(current.dbPath, "workspace", "product", id);
   if (mails && postalAddress && !(isRecord(brief) && Array.isArray(brief.channels) && brief.channels.includes(channel))) {
     return refuse(409, "This project does not use email yet. Your agent can add it. Save the account without a postal address until then.");
   }
-  const { accounts: known } = await accounts(current, id);
   const same = known.find(row => row.channel === channel && row.sender.toLowerCase() === sender.toLowerCase());
   if (!account.id && same && !(postalAddress && !same.postalAddress)) return refuse(409, "This account is already here. Edit it instead.");
   const key = account.id ?? same?.id ?? freeId(channel + "-" + sender, new Set(known.map(row => row.id)));
@@ -176,6 +182,8 @@ async function checkDomain(current: Scope, id: string, domain: string) {
   return domains(current, id);
 }
 
+const notHandoff = /^(?:Use a redacted handoff|Invalid handoff digest)/u;
+
 // spec/engine/index.md, "Share progress without delegating dispatch"
 async function sync(current: Scope, id: string, method: string, body: Body) {
   const { engine, flags } = current;
@@ -186,7 +194,9 @@ async function sync(current: Scope, id: string, method: string, body: Body) {
   const input = body.op === "export" ? { op: "export", base, reviewer }
     : body.op === "import" ? { op: "import", base, reviewer, snapshot: body.snapshot } : undefined;
   if (method === "POST" && !input) return refuse(400, "Choose to prepare or read a handoff.");
-  const status = method === "POST" && input ? doc(await engine.write([...flags, "prospect-sync", id], input)) : before;
+  const status = method === "POST" && input ? doc(await engine.write([...flags, "prospect-sync", id], input).catch((error: unknown) => {
+    throw error instanceof EngineFailure && notHandoff.test(error.message) ? new EngineFailure(400, "That file is not a handoff. Ask for a new one.") : error;
+  })) : before;
   const snapshot = isRecord(status.snapshot) ? status.snapshot : null;
   return {
     role: str(status.role), digest: optStr(status.digest), next: str(status.next),
@@ -209,6 +219,8 @@ export async function setupRoute(current: Scope, method: string, [id, part]: rea
     const offer = S.decodeUnknownOption(newProject, { onExcessProperty: "error" })(body);
     if (offer._tag === "None") return refuse(400, "Fill in the name, website, offer, audience, goal and place.");
     const name = offer.value.name.trim().toLowerCase();
+    if (!/[\p{L}\p{N}]/u.test(name)) return refuse(400, "Use at least one letter or number in the name.");
+    if (!/^https:\/\//iu.test(offer.value.url.trim())) return refuse(400, "Start the website with https://");
     if (current.projects.some(row => row.name.toLowerCase() === name || row.id === shortId(name))) return refuse(409, "A project with this name is already here. Use another name.");
     await current.engine.write([...current.flags, "create", JSON.stringify(offer.value)]);
     const added = readRecords(current.dbPath, "workspace", "product").map(row => isRecord(row.brief) ? str(row.brief.id) : "")

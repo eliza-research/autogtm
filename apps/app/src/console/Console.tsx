@@ -84,9 +84,9 @@ function Notices({ store, state }: ScreenProps) {
           </span>
         </div>
       ) : null}
-      <div role="status">
+      <div role="status" className="relative">
         {read && !problem ? <div className={bar + "bg-warn-wash text-warn"}><p>{read}</p>{refresh}</div> : null}
-        {notice ? <p key={notice} className="pointer-events-none absolute inset-x-4 bottom-20 z-10 mx-auto w-fit animate-[leave_300ms_ease-in_6s_forwards] rounded-md bg-foreground px-4 py-2 text-background shadow-md wrap-anywhere">{notice}</p> : null}
+        {notice ? <p key={notice} className="pointer-events-none absolute inset-x-4 top-3 z-10 mx-auto w-fit animate-[leave_300ms_ease-in_6s_forwards] rounded-md bg-foreground px-4 py-2 text-background shadow-md wrap-anywhere">{notice}</p> : null}
         {list || problem ? null : <p className="px-4 py-24 text-center text-muted-foreground">Reading your projects</p>}
       </div>
     </>
@@ -108,7 +108,7 @@ export function Console({ store }: { store: Store }) {
   return (
     <div data-console="" data-moved={state.moved || undefined} className="flex h-dvh min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-card pt-safe-top pb-safe-bottom text-sm text-foreground lg:flex-row">
       <Rail store={store} state={state} />
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Notices store={store} state={state} />
         <main key={route.screen + ("project" in route ? route.project : "")} aria-label={route.screen}
           className={"min-h-60 min-w-0 flex-1 " + (route.screen === "inbox" ? "max-lg:overflow-y-auto lg:flex lg:flex-col" : "overflow-y-auto")}>

@@ -106,7 +106,7 @@ export function consoleFetch() {
       toCheck: 0, toReply: 0, toApprove: 0, toClick: 0, signedOut: [], error: null }] };
     return json({ ok: true, id });
   }
-  function keepAccount(project: string, { id, ...body }: NewAccount) {
+  function keepAccount(project: string, { id, seen: _seen, ...body }: NewAccount) {
     const kept = accounts[project] ?? [];
     const row = { id: id ?? slug(body.channel + "-" + body.sender), status: "not enrolled", dailyCap: 0, warmupDay: 0, postalAddress: null, ...kept.find(one => one.id === id), ...body };
     accounts[project] = [row, ...kept.filter(one => one.id !== row.id)];
@@ -154,7 +154,7 @@ export function consoleFetch() {
     return json({ role: "sender", digest: "d".repeat(64), briefMatches: null, next: "Prepare a handoff when you want to share.", snapshot: null, handoff: null });
   };
   return {
-    calls, answers, views, accounts,
+    calls, answers, views, desks, accounts,
     setList: (next: Partial<typeof list>) => { list = { ...list, ...next }; },
     setView: (id: string, next: Partial<PipelineView>) => { save(id, next); },
     wait: (path: string) => {

@@ -147,13 +147,19 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
   const { wave, companies, pass, drafts } = pipeline;
   const social = socialSummary(w, productId);
   const due = followups.find(item => item.status === "open" && Date.parse(item.due) <= asOf);
+  // spec/app/index.md, "A next step takes a reply off the list"
+  const planned = new Map(followups.map(row => [row.contactId, row]));
+  const toAnswer = [...inbox.threads, ...pipeline.messages.filter(row => !row.actionId && !row.answered)].some(({ contactId, at }) => {
+    const step = planned.get(contactId ?? "");
+    return !step || step.at < at || step.status === "open" && Date.parse(step.due) <= asOf;
+  });
   const waiting = drafts.filter(item => item.state === "to-approve").length;
   const next = observer ? "This is a shared copy. Read the last handoff. Only the main ledger sends." :
     !active(tables, productId) ? "This project is paused or everything is stopped." :
     inbox.uncertain || social.pending ? "Say what happened with the last message or social step first." :
     inbox.review || !nativeMail.clear || instantly.some(item => item.status !== "clear") ? "Read this project's mailbox first." :
     inbox.triage.stopsToConfirm ? "Confirm each thread marked STOP. It is not on the stop list yet." :
-    inbox.unanswered ? "Answer the unanswered replies first." :
+    toAnswer ? "Answer the unanswered replies first." :
     due ? "A next step is due. It is with " + due.owner + " for " + due.due + "." :
     !segments.length ? "Add who you want to reach." :
     !segments.some(row => row.active) ? "Approve a segment to start." :

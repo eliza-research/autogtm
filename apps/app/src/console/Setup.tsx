@@ -6,7 +6,7 @@ import { DomainPanel } from "./DomainPanel.tsx";
 import { toHome, toSetup } from "./route.ts";
 import { type Binding, channelName, focusTitle, showOnMount, useReturnFocus, when } from "./screen.ts";
 import { button, Choice, control, CopyButton, Details, Dot, Editor, Empty, Field, Panel, primary, quiet, Row } from "./ui.tsx";
-import type { AccountRow, Connection, ProjectRow } from "./view.ts";
+import { type AccountRow, accountStamp, type Connection, type ProjectRow } from "./view.ts";
 
 type ProjectProps = ScreenProps & { project: string };
 
@@ -160,22 +160,25 @@ function Fact({ label, value, copy = false }: { label: string; value: string | n
   ) : null;
 }
 
-function AccountForm({ store, state, project, row, onClose }: ProjectProps & { row?: AccountRow; onClose: () => void }) {
+function AccountForm({ store, state, project, row: latest, onClose }: ProjectProps & { row?: AccountRow; onClose: () => void }) {
+  const [row] = useState(latest);
+  const fixed = !!row && row.status !== "not enrolled";
   const [channel, setChannel] = useState(row?.channel ?? "email");
   return (
     <Editor binding={own} title={row ? "Edit " + row.sender : "Add an account"} submit="Save account" busy={state.busy === "account"} onClose={onClose} onSave={async read => {
       const [login, postalAddress] = [read("login"), read("postalAddress")];
       const saved = await store.saveAccount(project, {
-        ...(row ? { id: row.id } : {}), channel: read("channel"), sender: read("sender"), profile: read("profile") || null, owner: read("owner") || null,
+        ...(row ? { id: row.id, seen: accountStamp(row) } : {}), channel: fixed ? row.channel : read("channel"), sender: read("sender"), profile: read("profile") || null, owner: read("owner") || null,
         vaultItem: read("vaultItem") || null, login: isLogin(login) ? login : "unknown",
         ...(postalAddress ? { postalAddress } : {}),
       });
       if (saved) onClose();
       return saved;
     }}>
-      <Choice binding={own} first label="Channel" name="channel" value={channel} onChange={setChannel} options={[...new Set([row?.channel ?? "email", ...channels])].map(item => [item, channelName(item)])} />
-      <Field binding={own} label="Address or handle" name="sender" value={row?.sender} />
-      {channel === "email" ? <Field binding={own} wide label="Postal address for emails" name="postalAddress" value={row?.postalAddress ?? ""} required={false}
+      {fixed ? <Field binding={own} first label="Channel" name="channel" value={channelName(row.channel)} readOnly />
+        : <Choice binding={own} first label="Channel" name="channel" value={channel} onChange={setChannel} options={[...new Set([row?.channel ?? "email", ...channels])].map(item => [item, channelName(item)])} />}
+      <Field binding={own} label="Address or handle" name="sender" value={row?.sender} readOnly={fixed} />
+      {channel === "email" ? <Field binding={own} wide label="Postal address for emails" name="postalAddress" value={row?.postalAddress ?? ""} required={!!row?.postalAddress}
         hint="At the end of each email. Needed before the first one" /> : null}
       <Field binding={own} label="Browser profile" name="profile" value={row?.profile ?? ""} required={false} hint="Use a different one for each project" />
       <Field binding={own} label="Password item" name="vaultItem" value={row?.vaultItem ?? ""} required={false} hint="Its name in your password manager, never the password" />
@@ -192,7 +195,7 @@ function Broken({ store, state, project, row, edit, onSign }: ProjectProps & { r
     if (state.busy) return;
     onSign();
     setSaving(true);
-    await store.saveAccount(project, { id, channel, sender, profile, owner, vaultItem, login: "ready" });
+    await store.saveAccount(project, { id, channel, sender, profile, owner, vaultItem, login: "ready", seen: accountStamp(row) });
     setSaving(false);
   };
   return (
@@ -256,7 +259,7 @@ function Accounts({ store, state, project, account }: ProjectProps & { account: 
       {editing === "new" ? <AccountForm store={store} state={state} project={project} onClose={close} /> : null}
       {rows?.length === 0 && !editing ? <p className="px-4 text-muted-foreground lg:px-6">No accounts yet. Add the mailbox this project sends from.</p> : null}
       <ul data-story='spec/engine/index.md, "Story: Freeze and isolate products"' data-quint="mayOwn">
-        {rows?.map(row => <li key={row.id} tabIndex={-1} ref={row.id === account ? showOnMount : focus.holder("row:" + row.id)}>{item(row)}</li>)}
+        {rows?.map(row => <li key={row.id} tabIndex={-1} ref={focus.holder("row:" + row.id)}>{row.id === account ? <div ref={showOnMount}>{item(row)}</div> : item(row)}</li>)}
       </ul>
     </Panel>
   );

@@ -6,7 +6,10 @@ import type { Comment, Draft, Message, PipelineView, ProjectRow, SignedOut } fro
 
 export const onHold = "This project is paused or everything is stopped";
 
-type Waiting = Pick<PipelineView, "asOf" | "drafts" | "messages" | "followups" | "inbox">;
+export const answerNext = "Answer their reply";
+export const wrongPerson = "Wrong person";
+
+type Waiting = Pick<PipelineView, "asOf" | "drafts" | "messages" | "followups" | "inbox" | "people">;
 type InboxRoute = Extract<Route, { screen: "inbox" }>;
 export type InboxList = Exclude<InboxTab, "todo">;
 export interface WaitingReply extends Message { readonly overdue: boolean }
@@ -25,7 +28,7 @@ export const localDate = (at: number) => calendar.format(at);
 export const dayNumber = (date: string) => Math.floor(Date.parse(date) / 86_400_000);
 
 // spec/app/index.md, "A next step takes a reply off the list"
-export function waitingReplies({ asOf, drafts, messages, followups, inbox }: Waiting): WaitingReply[] {
+export function waitingReplies({ asOf, drafts, messages, followups, inbox, people }: Waiting): WaitingReply[] {
   const today = dayNumber(localDate(asOf));
   const steps = new Map(followups.map(row => [row.contactId, { at: row.at ?? 0, open: row.status === "open", day: dayNumber(row.due) }]));
   const step = ({ contactId }: Message) => steps.get(contactId ?? "") ?? { at: 0, open: false, day: 0 };
@@ -39,10 +42,12 @@ export function waitingReplies({ asOf, drafts, messages, followups, inbox }: Wai
     const known = newest.get(message.actionId ?? message.id);
     if (!known || message.at >= known.at) newest.set(message.actionId ?? message.id, message);
   }
-  return [...newest.values()].flatMap(row => {
+  const stops = messages.filter(row => row.answered && row.type === "stop" && !row.actionId &&
+    people.some(one => one.contactId === row.contactId && one.stage !== "Do not contact")).map(row => ({ ...row, overdue: false }));
+  return [...stops, ...[...newest.values()].flatMap(row => {
     const { at, open, day } = step(row);
     return replyWaits(row.answered, row.at, at, open, day, today) ? [{ ...row, overdue: at >= row.at && replyOverdue(open, day, today) }] : [];
-  }).sort((a, b) => a.at - b.at);
+  })].sort((a, b) => a.at - b.at);
 }
 
 export const waitingComment = ({ status }: { readonly status: string }) => status === "pending_approval";
@@ -85,11 +90,12 @@ export function inboxItems(tab: InboxTab, view: PipelineView, comments: readonly
     })),
     ...waitingReplies(view).map((message): InboxItem => ({
       kind: "reply", list: "reply", id: message.id, project, message, title: who(message.contactId, message.address ?? "Unknown sender"),
-      channel: message.channel ?? "email", line: firstLine(message.text) || "Read it in the mailbox", at: message.at,
+      channel: message.channel ?? "email", at: message.at,
+      ...(message.type === "stop" ? { line: "Asked to stop", tone: "bad" as const } : { line: firstLine(message.text) || "Read it in the mailbox" }),
     })),
     ...comments.filter(waitingComment).map((comment): InboxItem => ({
       kind: "comment", list: "reply", id: comment.id, project, comment, title: who(comment.contactId, "Public comment"), channel: comment.platform,
-      line: firstLine(comment.redactedSnippet), at: comment.observedAt,
+      line: firstLine(comment.redactedSnippet) || "Read it in the thread", at: comment.observedAt,
     })),
     ...drafts.sort((a, b) => holdLast(a) - holdLast(b)),
   ];
@@ -118,7 +124,11 @@ export function nextAfter(items: readonly InboxItem[], item: InboxItem): InboxIt
   return rest[nextItem(Math.max(0, items.indexOf(item)), rest.length)];
 }
 
-export interface SharedHold { readonly cause: string; readonly href: string; readonly approved: number }
+export interface SharedHold { readonly cause: string; readonly brief?: string; readonly href: string; readonly approved: number }
+
+// spec/app/index.md, "A project asks for a person while anything waits"
+export const mailCause = ({ hold, inbox, instantly, nativeMail }: PipelineView) =>
+  inbox.review || [...instantly, ...nativeMail.gmail].some(row => row.pending) ? "A reply may be a request to stop. Check it first." : (hold ?? "") + ".";
 
 export function sharedHold({ id, name, paused }: ProjectRow, view: PipelineView, stopped: boolean): SharedHold | undefined {
   const approved = view.drafts.filter(row => row.approved && row.state === "held").length;
@@ -126,8 +136,8 @@ export function sharedHold({ id, name, paused }: ProjectRow, view: PipelineView,
   if (paused) return { cause: name + " is paused.", href: toProject(id), approved };
   if (!view.hold || view.hold === onHold) return undefined;
   const lost = view.nativeMail.uncertain ? inboxItems("check", view, []).find(item => item.kind === "draft" && item.draft.contactId) : undefined;
-  return lost ? { cause: "All email waits until you check the message to " + lost.title + ".", href: toItem(lost), approved }
-    : { cause: view.hold + ".", href: toProject(id, "email"), approved };
+  return lost ? { cause: "All email waits until you check the message to " + lost.title + ".", brief: "all email waits.", href: toItem(lost), approved }
+    : { cause: view.nativeMail.uncertain ? view.hold + "." : mailCause(view), href: toProject(id, "email"), approved };
 }
 
 export function started(view: PipelineView, { actionId, accountId }: Draft) {

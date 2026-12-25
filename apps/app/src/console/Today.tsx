@@ -8,29 +8,33 @@ import type { ProjectRow } from "./view.ts";
 
 const waits = (row: ProjectRow) => !!row.error || needsPerson(row.toCheck, row.toReply, row.toApprove, row.toClick);
 
+function Unread({ error }: { error: string }) {
+  return <p role="alert" className="flex items-start gap-2 text-destructive"><span className="mt-1.5 flex"><Dot tone="bad" /></span>{error}</p>;
+}
+
 function Why({ row }: { row: ProjectRow }) {
-  if (row.error) return <p role="alert" className="flex items-start gap-2 text-destructive"><span className="mt-1.5 flex"><Dot tone="bad" /></span>{row.error}</p>;
+  if (row.error) return <Unread error={row.error} />;
   return (
     <>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
-        {row.paused ? <p className="flex items-center gap-2 text-warn"><Dot tone="warn" />Paused</p> : null}
-        <WorkButtons row={row} />
-      </div>
+      <WorkButtons row={row} />
       <SignedOut project={row.id} accounts={row.signedOut} />
-      {row.next && !row.paused ? <p><a className={textLink + " text-muted-foreground hover:text-foreground"} href={toHome(row)}
+      {row.next ? <p><a className={textLink + " text-muted-foreground hover:text-foreground"} href={toHome(row)}
         data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">{row.next}</a></p> : null}
     </>
   );
 }
 
-function Projects({ rows }: { rows: readonly ProjectRow[] }) {
+function Projects({ rows, shared }: { rows: readonly ProjectRow[]; shared: boolean }) {
   return (
     <ul className="space-y-8">
       {rows.map(row => (
         <li key={row.id} className="grid gap-x-6 gap-y-1 sm:grid-cols-4"
           data-story='spec/app/index.md, "Story: See what every project needs today"' data-quint="needsPerson">
-          <a href={toHome(row)} className="flex min-h-9 min-w-0 items-center self-start text-base font-semibold hover:underline pointer-coarse:min-h-11"><span className="min-w-0 wrap-anywhere">{row.name}</span></a>
-          <div className="flex min-w-0 flex-col justify-center gap-2 empty:hidden sm:col-span-3 sm:min-h-9"><Why row={row} /></div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 self-start">
+            <a href={toHome(row)} className="flex min-h-9 min-w-0 items-center text-base font-semibold hover:underline pointer-coarse:min-h-11"><span className="min-w-0 wrap-anywhere">{row.name}</span></a>
+            {row.paused ? <span className="flex items-center gap-2 text-warn"><Dot tone="warn" />Paused</span> : null}
+          </div>
+          <div className="flex min-w-0 flex-col justify-center gap-2 empty:hidden sm:col-span-3 sm:min-h-9">{shared ? null : <Why row={row} />}</div>
         </li>
       ))}
     </ul>
@@ -49,12 +53,15 @@ export function Today({ state }: ScreenProps) {
       </div>
     );
   }
+  const [{ error }] = projects;
+  const shared = projects.length > 1 && !!error && projects.every(row => row.error === error);
   const [first, rest] = [projects.filter(waits), projects.filter(row => !waits(row))];
   return (
     <section aria-label="Projects today" className={column + " space-y-8 lg:py-10"}>
       <h1 tabIndex={-1} ref={focusTitle} className="text-xl font-semibold outline-none">Today</h1>
-      {first.length ? <Projects rows={first} /> : <p className="text-base">Nothing waits for you.</p>}
-      {rest.length ? <div className="border-t border-border pt-8"><Projects rows={rest} /></div> : null}
+      {shared ? <Unread error={error} /> : null}
+      {first.length ? <Projects rows={first} shared={shared} /> : <p className="text-base">Nothing waits for you.</p>}
+      {rest.length ? <div className="border-t border-border pt-8"><Projects rows={rest} shared={false} /></div> : null}
     </section>
   );
 }

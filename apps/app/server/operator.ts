@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+export const unnamed = "Add your name first. Every decision records who made it.";
 export const operatorName = /^[a-z][a-z0-9-]{1,63}$/u;
 interface Source { readonly dbPath: string; readonly operator?: string }
 const file = ({ dbPath }: Source) => join(dirname(dbPath), "operator");

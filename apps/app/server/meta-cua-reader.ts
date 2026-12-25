@@ -148,10 +148,6 @@ function isCuaPlatform(value: string): value is CuaPlatform {
   return (CUA_PLATFORMS as readonly string[]).includes(value);
 }
 
-function shortHash(hex: string): string {
-  return hex.length > 12 ? `${hex.slice(0, 8)}…${hex.slice(-4)}` : hex;
-}
-
 function readRegularFileNoSymlink(canonicalDir: string, fileName: string): { path: string; raw: string } | null {
   const candidate = resolve(canonicalDir, fileName);
   const dirPrefix = canonicalDir.endsWith(sep) ? canonicalDir : canonicalDir + sep;
@@ -293,24 +289,6 @@ export function readCuaSkillFiles(skillsDir?: string): ParsedSkillFile[] {
   return results;
 }
 
-function buildRedactedSnippet(doc: Record<string, unknown>, door: MetaDoor, city: MetaCity): string {
-  const eventKind = str(doc.eventKind, "mention");
-  const classification = str(doc.classification, "neutral");
-  const platform = str(doc.platform, "social");
-  const privacyRedacted = bool(doc.privacyRedacted);
-  const inboundHash = str(doc.inboundTextHash);
-  const storedSnippet = optStr(doc.redactedSnippet);
-  if (storedSnippet && storedSnippet.trim().length > 0) {
-    return sanitizeZeroPiiText(storedSnippet.trim()).slice(0, 220);
-  }
-  const domain = META_DOOR_DOMAINS[door];
-  const base = `Inbound ${eventKind} (${classification}) on ${platform} · ${city.toUpperCase()} / ${domain}`;
-  if (privacyRedacted) {
-    return `${base} · [PII redacted & SHA-256 hashed ${shortHash(inboundHash)}]`;
-  }
-  return `${base} · hash ${shortHash(inboundHash)}`;
-}
-
 function parseMetaTriageItems(db: DatabaseSync, productId: string): {
   items: MetaTriageItem[];
   counts: MetaTriageCounts;
@@ -359,7 +337,7 @@ function parseMetaTriageItems(db: DatabaseSync, productId: string): {
       status,
       privacyRedacted: bool(doc.privacyRedacted),
       inboundTextHash: str(doc.inboundTextHash),
-      redactedSnippet: buildRedactedSnippet(doc, door, city),
+      redactedSnippet: sanitizeZeroPiiText(str(doc.redactedSnippet).trim()).slice(0, 220),
       handoffWebUrl: rawWebUrl ? sanitizeZeroPiiText(rawWebUrl) : null,
       handoffSmsUrl: rawSmsUrl ? sanitizeZeroPiiText(rawSmsUrl) : null,
       draftReply,

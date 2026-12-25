@@ -1,8 +1,8 @@
 // spec/app/index.md, "Story: See what every project needs today"
 // spec/app/index.md, "Story: Approve messages and answer replies"
 import { Schema as S } from "effect";
-import { approvalReady, clickOutcome, needsPerson, projectPlace } from "../gen/app.ts";
-import { dayNumber, inboxItems, localDate } from "../src/console/messages.ts";
+import { approvalReady, clickOutcome, needsPerson, projectPlace, keepsStep } from "../gen/app.ts";
+import { answerNext, dayNumber, inboxItems, localDate, mailCause } from "../src/console/messages.ts";
 import {
   draftDecision, pipelineChange, pipelineView, type DraftDecision, type PipelineList, type PipelineView, type ProjectRow, type ReplyAnswer, replyAnswer,
 } from "../src/console/view.ts";
@@ -11,7 +11,7 @@ import { ID_PATTERN, isRecord, readWorkspaceMeta, str } from "./ledger-reader.ts
 import { changed, commentsWaiting, openLedger, readRecord, record, signedOutAccounts, withPosts } from "./pipeline-records.ts";
 import { type Audit, segmentId, setupRoute } from "./pipeline-setup.ts";
 import { createDrafts, previewEmails, rewriteDraft } from "./pipeline-email.ts";
-import { readOperator } from "./operator.ts";
+import { readOperator, unnamed } from "./operator.ts";
 
 export interface PipelineContext {
   readonly dbPath: string;
@@ -66,11 +66,11 @@ const unread = ({ nativeMail, instantly }: PipelineView) =>
   !nativeMail.uncertain && (!nativeMail.clear || instantly.some(row => row.status !== "clear"));
 
 // spec/app/index.md, "A project asks for a person while anything waits"
-function sentence(view: PipelineView, { name, paused }: Project, locked: boolean, waits: boolean) {
-  if (locked) return "";
-  if (paused) return name + " is paused.";
-  if (!waits) return view.next;
-  return view.hold && unread(view) ? view.hold + "." : "";
+function sentence(view: PipelineView, held: boolean, waits: boolean) {
+  if (view.inbox.triage.stopsToConfirm) return "Someone asked to stop and is not on the stop list yet.";
+  if (held) return "";
+  if (view.hold && unread(view)) return mailCause(view);
+  return waits ? "" : view.next;
 }
 
 // spec/app/index.md, "Six steps lead from a segment to a result"
@@ -87,7 +87,7 @@ async function projectRow(current: Scope, project: Project, locked: boolean): Pr
     const work = [size("check"), size("reply") + commentsWaiting(current.dbPath, id), size("approve"), size("click")] as const;
     const [toCheck, toReply, toApprove, toClick] = work;
     return {
-      ...base, next: sentence(view, project, locked, needsPerson(...work)), step: nextStep(view), toCheck, toReply, toApprove, toClick, error: null,
+      ...base, next: sentence(view, locked || paused, needsPerson(...work)), step: nextStep(view), toCheck, toReply, toApprove, toClick, error: null,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "This project could not be read.";
@@ -130,7 +130,7 @@ async function listProjects(current: Scope, order: readonly string[]): Promise<P
 }
 
 function reviewer(current: PipelineContext) {
-  return readOperator(current) ?? refuse(409, "Add your name first. Every decision records who made it.");
+  return readOperator(current) ?? refuse(409, unnamed);
 }
 
 export function readAction({ dbPath }: PipelineContext, project: string, id: string) {
@@ -191,13 +191,14 @@ async function answerReply(current: Scope, project: string, input: ReplyAnswer) 
   const today = localDate(view.asOf);
   if (input.action === "later" && !(dayNumber(input.due) > dayNumber(today))) return refuse(400, "Choose a day after today.");
   const open = view.followups.find(row => row.contactId === contactId && row.status === "open");
-  const step = input.action === "later" ? { owner, due: input.due, next: open?.next ?? "Answer their reply" }
-    : { owner: open?.owner ?? owner, due: open?.due ?? today, next: open?.next ?? "Answer their reply" };
+  const step = input.action === "later" ? { owner, due: input.due, next: open?.next ?? answerNext }
+    : { owner: open?.owner ?? owner, due: open?.due ?? today, next: open?.next ?? answerNext };
   const save = async (status: "open" | "done", revision: string) => {
     const saved = await engine.write([...flags, "prospecting", project], { op: "followup", contactId, ...step, status, revision, reviewer: owner });
     return isRecord(saved) ? str(saved.revision) : "";
   };
-  if (input.action === "later") await save("open", view.revision);
+  const kept = !!open && keepsStep(open.next !== answerNext, dayNumber(open.due), dayNumber(today));
+  if (input.action === "later" || kept) await save("open", view.revision);
   else await save("done", open ? view.revision : await save("open", view.revision));
 }
 
@@ -205,11 +206,11 @@ const holds: Partial<Record<string, string>> = { pause: "Paused by ", resume: "R
 
 async function hold(current: Scope, body: Body) {
   const op = str(body.op);
-  const project = str(body.project) || current.projects[0]?.id;
+  const locks = op === "lockdown" || op === "unlock";
+  const project = str(body.project) || (locks ? current.projects[0]?.id : "");
   const words = holds[op];
   if (!words || !project || !current.projects.some(row => row.id === project)) return refuse(400, "Choose a project first.");
   const name = op === "lockdown" ? readOperator(current) ?? "local-operator" : reviewer(current);
-  const locks = op === "lockdown" || op === "unlock";
   await current.engine.write([...current.flags, op, project, JSON.stringify({ reason: words + name, ...(locks ? { reviewer: name } : {}) })]);
 }
 

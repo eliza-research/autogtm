@@ -117,9 +117,13 @@ it("reviews a segment, holds a company and assigns a next step in the standalone
     await act("In 3 days", "Blair Fox");
     await told("Back on 21 Jun: Blair Fox");
     await act("Approve reply", "Public comment");
+    expect(await waits()).toEqual(["1 to send by hand", start]);
+    await act("Start sending by hand", "Public comment");
+    await messages.getByRole("article", { name: "Public comment" }).getByLabel("Link, receipt or note").fill("https://x.com/i/web/status/1");
+    await act("I sent it", "Public comment");
     await says(today, "Nothing waits for you.");
     await messages.getByRole("button", { name: "Sent", exact: true }).click();
-    expect(await messages.getByRole("article").allTextContents()).toEqual([expect.stringContaining("Noor")]);
+    expect(await messages.getByRole("article").allTextContents()).toEqual([expect.stringContaining("Does this work offline?"), expect.stringContaining("Noor")]);
     await says(setup, "Cannot send yet");
     await setup.getByRole("button", { name: "Check now" }).click();
     await says(setup, "A made-up name for practice. It is never looked up.");

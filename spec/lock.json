@@ -47,7 +47,7 @@
         "4d78ba19d807"
       ],
       "Story: See what every project needs today / A project asks for a person while anything waits": [
-        "38ba5ed5993d",
+        "720428b1bcbb",
         "be482ace7fce"
       ],
       "Story: See what every project needs today / The project that needs a person first is on top": [
@@ -62,7 +62,7 @@
         "b12a14bd3e35"
       ],
       "Story: Work one project from research to results / Six steps lead from a segment to a result": [
-        "b43a1c98319f",
+        "9b2a32c3b384",
         "2e68131f85f5"
       ],
       "## Story: Approve messages and answer replies": [
@@ -73,15 +73,15 @@
         "09a3af0aa44a"
       ],
       "Story: Approve messages and answer replies / Each message sits in one list": [
-        "35fae6c62676",
+        "1ea57dd26f07",
         "67078ca41307"
       ],
       "Story: Approve messages and answer replies / A next step takes a reply off the list": [
-        "20ef5ee428b7",
-        "872b663d3af9"
+        "68a7c4be8157",
+        "d26fbd5e5fe5"
       ],
       "Story: Approve messages and answer replies / The next message takes the place of a handled one": [
-        "b6b0bbf74882",
+        "ca772865f246",
         "0a4bb863cf0c"
       ],
       "Story: Approve messages and answer replies / A person reports what happened on the site": [
@@ -89,7 +89,7 @@
         "496ab039a9a6"
       ],
       "## Story: Set up projects, accounts and domains": [
-        "98db7f35715d"
+        "18f392174f5a"
       ],
       "Story: Set up projects, accounts and domains / A domain check covers only the project's own domains": [
         "0dfcd83cc7ef",

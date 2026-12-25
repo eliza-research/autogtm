@@ -64,7 +64,7 @@ interface FieldProps {
 export function Field({ binding, label, name, value, hint, type = "text", required = true, readOnly, max, long, first, wide, list, placeholder }: FieldProps) {
   const id = useId();
   const shared = {
-    ...binding, name, required, readOnly, placeholder, defaultValue: value, className: control, "aria-describedby": hint ? id : undefined,
+    ...binding, name, required, readOnly, placeholder, defaultValue: value, className: readOnly ? control + " text-muted-foreground" : control, "aria-describedby": hint ? id : undefined,
     ref: first ? focusOnMount : undefined,
   };
   return (
@@ -166,10 +166,11 @@ export function Leaving({ store, state }: { store: Store; state: ConsoleState })
   ) : null;
 }
 
-export function Ask({ binding, title, yes, final: last = false, trigger, onYes }: {
-  binding: Binding; title: string; yes: string; final?: boolean; trigger: (open: () => void) => ReactNode; onYes: () => unknown;
+export function Ask({ binding, title, yes, final: last = false, forever = false, trigger, onYes }: {
+  binding: Binding; title: string; yes: string; final?: boolean; forever?: boolean; trigger: (open: () => void) => ReactNode; onYes: () => unknown;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const [saving, setSaving] = useState(false);
   const answer = async () => {
     if (saving) return;
@@ -180,12 +181,15 @@ export function Ask({ binding, title, yes, final: last = false, trigger, onYes }
   };
   return (
     <>
-      {trigger(() => dialogRef.current?.showModal())}
-      <dialog ref={dialogRef} aria-label={title} className={dialog}>
+      {trigger(() => {
+        dialogRef.current?.showModal();
+        if (forever) cancelRef.current?.focus();
+      })}
+      <dialog ref={dialogRef} aria-label={title} className={dialog} onCancel={event => { if (saving) event.preventDefault(); }}>
         <div className="grid gap-2">
           <h2 className="pb-3 text-lg font-semibold">{title}</h2>
-          <button {...binding} type="button" className={last ? final : primary} aria-disabled={saving} onClick={single(() => void answer())}>{saving ? "Saving" : yes}</button>
-          <button type="button" className={button} onClick={() => dialogRef.current?.close()}>Cancel</button>
+          <button {...binding} type="button" className={last || forever ? final : primary} aria-disabled={saving} onClick={single(() => void answer())}>{saving ? "Saving" : yes}</button>
+          {saving ? null : <button type="button" className={button} ref={cancelRef} onClick={() => dialogRef.current?.close()}>Cancel</button>}
         </div>
       </dialog>
     </>

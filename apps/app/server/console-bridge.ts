@@ -1001,6 +1001,7 @@ export function createConsoleBridge(options: ConsoleBridgeOptions): ConsoleBridg
 
   const metaContext: MetaBridgeContext = {
     dbPath,
+    operator: options.operator,
     skillsDir,
     dbArgs,
     runEngine,

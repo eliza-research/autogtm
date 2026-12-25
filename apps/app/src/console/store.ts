@@ -42,16 +42,6 @@ const samePlace = (a: Route, b: Route) => a.screen === b.screen && (a.screen ===
 const words = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Refresh, then try again.";
 export const saving = ({ busy }: ConsoleState, id: string) => busy.endsWith(":" + id);
 
-const until = (listeners: Set<() => void>, ready: () => boolean) => new Promise<void>(done => {
-  const look = () => {
-    if (!ready()) return;
-    listeners.delete(look);
-    done();
-  };
-  listeners.add(look);
-  look();
-});
-
 export function createStore(api: Api, page: Page) {
   let shown = page.hash();
   let state: ConsoleState = {
@@ -80,15 +70,16 @@ export function createStore(api: Api, page: Page) {
   async function readList() {
     const latest = nextRead("");
     const list = await api.list();
-    if (latest()) set({ list });
+    if (latest() || !state.list) set({ list });
   }
-  async function readView(id: string) {
-    const latest = nextRead(id);
-    const view = await api.view(id);
-    if (latest()) keep(view);
+  async function newest<T>(key: string, read: Promise<T>, put: (value: T) => void) {
+    const latest = nextRead(key);
+    const value = await read;
+    if (latest()) put(value);
   }
-  const loadDesk = async (id: string) => { const desk = await api.desk(id); set({ desks: { ...state.desks, [id]: desk } }); };
-  const loadSocial = async (id: string) => { const items = await api.social(id); set({ social: { ...state.social, [id]: items } }); };
+  const readView = (id: string) => newest(id, api.view(id), keep);
+  const loadDesk = (id: string) => newest("desk:" + id, api.desk(id), desk => { set({ desks: { ...state.desks, [id]: desk } }); });
+  const loadSocial = (id: string) => newest("social:" + id, api.social(id), items => { set({ social: { ...state.social, [id]: items } }); });
   const inboxProjects = (project: string) => project ? [project] : state.list?.projects.filter(row => !row.error).map(row => row.id) ?? [];
   async function loadInbox(project: string) {
     const reads: Promise<void>[] = [];
@@ -142,24 +133,24 @@ export function createStore(api: Api, page: Page) {
       set({ unread: true });
     }
   }
-  async function work(key: string, run: () => Promise<string | undefined>, about?: About, project = "") {
-    if (state.busy) return false;
-    set({ busy: key, notice: "", ...clean() });
+  // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+  async function finish(run: () => Promise<string | undefined>, about?: About, project = "", after: Partial<ConsoleState> = {}) {
+    set({ notice: "", ...clean() });
     let done: string | undefined;
     try {
       done = await run();
     } catch (error) {
-      set({ busy: "", problem: (about ? about.title + ": " : "") + words(error), problemLink: about?.href ?? "" });
+      set({ ...after, problem: (about ? about.title + ": " : "") + words(error), problemLink: about?.href ?? "" });
       void reread(project);
       return false;
     }
-    set({ busy: "", notice: done ?? "", ...(about && about.href === state.problemLink ? { problem: "", problemLink: "" } : {}) });
+    set({ ...after, notice: done ?? "", ...(about && about.href === state.problemLink ? { problem: "", problemLink: "" } : {}) });
     return true;
   }
-  // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
-  async function stopWriting(run: () => Promise<boolean>) {
-    while (state.busy) await until(listeners, () => !state.busy);
-    return run();
+  async function work(key: string, run: () => Promise<string | undefined>, about?: About, project = "") {
+    if (state.busy) return false;
+    set({ busy: key });
+    return finish(run, about, project, { busy: "" });
   }
   const refreshList = () => readList().catch(() => { set({ unread: true }); });
   const settle = (id: string, view: PipelineView | undefined, message: string) => {
@@ -210,7 +201,7 @@ export function createStore(api: Api, page: Page) {
       leaving?.();
     },
     refresh: () => load(true),
-    reread: () => reread(),
+    reread: () => state.loading ? Promise.resolve() : reread(),
     refuse(problem: string) {
       set({ notice: "", problem, problemLink: "" });
       return false;
@@ -238,11 +229,12 @@ export function createStore(api: Api, page: Page) {
       const { project, title, message: { contactId, at } } = item;
       const done = choice.action === "answered" ? "Answered: " + title : choice.action === "stop" ? "Nobody will write to " + title + " again."
         : "Back on " + shortDay(Date.parse(choice.due + "T12:00")) + ": " + title;
-      const save = () => work((choice.action === "stop" ? "stop-" : "reply:") + item.id, async () => {
+      const save = async () => {
         if (!contactId) return undefined;
         return settle(project, await api.answer(project, choice.action === "stop" ? { action: "stop", contactId } : { ...choice, contactId, seenAt: at }), done);
-      }, { title, href: toItem(item) }, project);
-      return choice.action === "stop" ? stopWriting(save) : save();
+      };
+      const about = { title, href: toItem(item) };
+      return choice.action === "stop" ? finish(save, about, project) : work("reply:" + item.id, save, about, project);
     },
     async hold(op: Hold, id?: string) {
       set({ notice: "", ...clean() });
@@ -254,7 +246,7 @@ export function createStore(api: Api, page: Page) {
         void reread();
         return true;
       } catch (error) {
-        set({ problem: words(error), problemLink: "" });
+        set({ problem: (op === "lockdown" || op === "pause" ? "Nothing was stopped. " : "") + words(error), problemLink: "" });
         void reread();
         return false;
       }
@@ -292,14 +284,15 @@ export function createStore(api: Api, page: Page) {
       await loadSocial(id).catch(() => undefined);
       return "Saved as " + item.status + ".";
     }),
-    answerComment(id: string, item: Comment, action: "approve" | "dismiss" | "stop") {
-      const save = () => work((action === "stop" ? "stop-" : "comment:") + item.id, async () => {
-        await api.answerComment(id, item, state.list?.operator ?? "", action);
-        await loadDesk(id).catch(() => undefined);
+    answerComment(id: string, item: Comment, action: "approve" | "dismiss" | "stop", accountId?: string) {
+      const save = async () => {
+        await api.answerComment(id, item, action, accountId);
+        await Promise.all([loadDesk(id), action === "approve" ? readView(id) : undefined]).catch(() => undefined);
         void refreshList();
         return action === "approve" ? "Reply approved." : action === "stop" ? "This person will not be contacted again." : "Closed without a reply.";
-      }, { title: "Public comment", href: toInbox(id, "reply", item.id) }, id);
-      return action === "stop" ? stopWriting(save) : save();
+      };
+      const about = { title: "Public comment", href: toInbox(id, "reply", item.id) };
+      return action === "stop" ? finish(save, about, id) : work("comment:" + item.id, save, about, id);
     },
   };
 }

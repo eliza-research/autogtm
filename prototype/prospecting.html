@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-//hdpWJp36iOyp73RM/zEvA5EphlIPTatZFCr5KVBLE='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-+trtGl+95zmV/W/BRELRbqKkeC2uM7u8g1SYfq3v7iw='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-33MZFptVvlfEeLnHaU/lzS4jtgyjeI79H8sPRmWSr08='; style-src 'sha256-d1R6J+oHfcpjG7MMEUT7UBP50evG1b5PngFveDL+LCE=' 'sha256-+trtGl+95zmV/W/BRELRbqKkeC2uM7u8g1SYfq3v7iw='; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="format-detection" content="telephone=no,email=no,address=no">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -350,7 +350,12 @@ button:enabled:hover { border-color: var(--primary) }
     <article id="comment" aria-label="Public comment">
       <h3>Comment on X</h3>
       <p>Does this work offline?</p><p class="quiet">Suggested reply: Yes. Notes sync when the phone reconnects.</p>
-      <div class="row"><button type="button" class="primary" value="reply" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button><button type="button" value="dismiss" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">No reply needed</button></div>
+      <div class="row" data-list="reply"><button type="button" class="primary" value="reply" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="approve">Approve reply</button><button type="button" value="dismiss" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="inboxList">No reply needed</button></div>
+      <div class="row" data-list="click"><button type="button" class="primary" value="start" data-story='spec/engine/index.md, "Story: Review an action before release"' data-quint="reserve" data-held>Start sending by hand</button></div>
+      <form data-list="started check" autocomplete="off">
+        <label>Link, receipt or note<input name="evidence" required maxlength="320" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome"></label>
+        <div class="row"><button type="button" class="primary" value="sent" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I sent it</button><button type="button" value="gone" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome">I did not send it</button><button type="button" value="check" data-story='spec/app/index.md, "Story: Approve messages and answer replies"' data-quint="clickOutcome" data-list="started">Not sure</button></div>
+      </form>
     </article>
     <article id="noor" aria-label="Noor Ellis">
       <p class="alert bad" data-list="check">This may have been sent. Do not send it again.</p>
@@ -494,7 +499,7 @@ messages.addEventListener("click", event => {
     approve: ["click", "Approved: " + name], skip: ["gone", "Skipped: " + name], start: ["started", "Ready to send: " + name],
     sent: ["sent", "Marked as sent: " + name], gone: ["gone", "Closed without sending: " + name], check: ["check", "Check later: " + name],
     answered: ["gone", "Answered: " + name], stop: ["gone", "Nobody will write to " + name + " again."],
-    reply: ["gone", "Reply approved."], dismiss: ["gone", "Closed without a reply."],
+    reply: ["click", "Reply approved."], dismiss: ["gone", "Closed without a reply."],
   };
   const [place, said] = steps[act] ?? ["gone", "Back on " + act + ": " + name];
   places[id] = place;

@@ -65,18 +65,19 @@ export function People({ state, project, view, can, save }: PartProps) {
     const letter = letters.get(id);
     const authority = buyers.get(id)?.authority;
     const stopped = row.stage === "Do not contact";
+    const mailed = letter?.list === "sent" || stages.findIndex(item => item === row.stage) >= stages.indexOf("Emailed");
     return (
       <>
         {reason === view.hold || letter && letter.list !== "sent" && !letter.held && !stopped ? null : <p>{reason.replace(/[.]?$/u, ".")}</p>}
         {step && !stopped ? <p><span className="font-medium">{word(step.owner)} by {shortDay(Date.parse(step.due + "T12:00"))}:</span> {step.next}</p> : null}
-        {opener && !stopped ? <p className="max-w-prose wrap-anywhere"><span className={quiet + " block"}>The email opens with</span>{opener}</p> : null}
+        {opener && !mailed ? <p className="max-w-prose wrap-anywhere"><span className={quiet + " block"}>The email opens with</span>{opener}</p> : null}
         <p className={quiet}>{[authority ? word(authority) : "", ...routes.length ? routes.map(channelName) : ["No address or profile yet"],
           lastTouchAt ? "Last contact " + shortDay(lastTouchAt) : "Never contacted"].filter(Boolean).join(" · ")}</p>
         <div className="flex flex-wrap gap-2">
           {letter ? <a className={letter.list === "sent" || stopped ? button : primary} href={letter.href}>{actions[letter.list]}</a> : null}
           {can(false) && !stopped && companies.length ? <button type="button" className={button} ref={focus.opener("role:" + id)} onClick={() => open("role:" + id)}
             data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">{authority ? "Change role" : "Set role"}</button> : null}
-          {can(false) && !stopped && authority ? <button type="button" className={button} ref={focus.opener("open:" + id)} onClick={() => open("open:" + id)}
+          {can(false) && !mailed && authority ? <button type="button" className={button} ref={focus.opener("open:" + id)} onClick={() => open("open:" + id)}
             data-story='spec/engine/index.md, "Story: Run a local prospecting pipeline"' data-quint="prospectDecision">Opening sentence</button> : null}
           {can(true) && !stopped ? <button type="button" className={button} ref={focus.opener("step:" + id)} onClick={() => open("step:" + id)}
             data-story='spec/app/index.md, "Story: Work one project from research to results"' data-quint="reviewOpen">Next step</button> : null}

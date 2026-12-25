@@ -66,7 +66,8 @@ export const pipelineView = S.Struct({
   productId: S.String, simulated: S.Boolean, asOf: S.Int, revision: S.NonEmptyString, observer: S.Boolean, enabled: S.Boolean,
   next: S.String, hold: reason, segments: list(segment), companies: list(company), people: list(person), buyers: list(buyer), wave: list(wave),
   signals: list(signal), followups: list(nextStep),
-  inbox: S.Struct({ unanswered: S.Int, uncertain: S.Int, review: S.Int, threads: list(thread), receipts: list(receipt) }),
+  inbox: S.Struct({ unanswered: S.Int, uncertain: S.Int, review: S.Int, threads: list(thread), receipts: list(receipt),
+    triage: S.Struct({ total: S.Int, known: S.Int, unknown: S.Int, stopsToConfirm: S.Int }) }),
   nativeMail: S.Struct({ clear: S.Boolean, uncertain: S.Int, uncredited: S.Int, gmail: list(gmail) }),
   instantly: list(mailbox),
   social: S.Struct({ proposed: S.Int, reviewed: S.Int, skipped: S.Int, pending: S.Int, rehearsed: S.Int, recorded: S.Int, held: S.Int }),
@@ -83,7 +84,9 @@ export const pipelineView = S.Struct({
   }),
 });
 
-export const consoleView = S.Struct({ ...pipelineView.fields, drafts: list(letter), messages: list(S.Struct({ ...message.fields, address: reason })) });
+export const consoleView = S.Struct({
+  ...pipelineView.fields, skipped: S.Record(S.String, S.String), drafts: list(letter), messages: list(S.Struct({ ...message.fields, address: reason })),
+});
 
 const lockdown = S.NullOr(S.Struct({ reviewer: S.String, at: S.Int }));
 export const holdAnswer = S.Struct({ lockdown, paused: list(S.String) });
@@ -108,8 +111,10 @@ const account = S.Struct({
 });
 export const accountDraft = S.Struct({
   id: S.optionalKey(S.String), channel: S.String, sender: S.String, profile: reason, login: account.fields.login, owner: reason, vaultItem: reason,
-  postalAddress: S.optionalKey(S.String),
+  postalAddress: S.optionalKey(S.String), seen: S.optionalKey(S.String),
 });
+export const accountStamp = ({ channel, sender, profile, login, owner, vaultItem, postalAddress }: typeof account.Type) =>
+  JSON.stringify([channel, sender, profile, login, owner, vaultItem, postalAddress]);
 export const accountList = S.Struct({ accounts: list(account) });
 
 const dnsRecord = S.Struct({ type: S.String, host: S.String, value: S.String, priority: S.optionalKey(S.Int), purpose: S.String });

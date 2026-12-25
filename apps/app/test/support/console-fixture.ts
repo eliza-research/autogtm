@@ -27,6 +27,7 @@ const draft = (actionId: string, contactId: string | null, state: PipelineView["
   accountId: "fleet-mail", campaign: "fleet-pilot", asset: null, approved: state === "ready-to-click", claimed: false, unsure: false, sentAt: null, proof: null, ...extra,
 });
 
+const triage = { total: 0, known: 0, unknown: 0, stopsToConfirm: 0 };
 export function fieldNotes(): PipelineView {
   return {
     productId: "field-notes", simulated: true, asOf: now, revision: "a".repeat(64), observer: false, enabled: true,
@@ -50,7 +51,7 @@ export function fieldNotes(): PipelineView {
     signals: [{ domain: "northfield.example", kind: "hiring", source: "https://northfield.example/careers", observedOn: "2027-03-01", evidence: "Two open depot roles", current: true }],
     followups: [],
     inbox: { unanswered: 1, uncertain: 1, review: 0, threads: [{ actionId: "mail-sam", accountId: "fleet-mail", contactId: "sam", channel: "email", type: "positive", at: now - 7200_000, next: "Offer two times" }],
-      receipts: [{ actionId: "mail-lost", accountId: "fleet-mail", channel: "email", phase: "Uncertain" }] },
+      receipts: [{ actionId: "mail-lost", accountId: "fleet-mail", channel: "email", phase: "Uncertain" }], triage },
     nativeMail: { clear: true, uncertain: 0, uncredited: 0, gmail: [] }, instantly: [],
     social: { proposed: 0, reviewed: 0, skipped: 0, pending: 0, rehearsed: 0, recorded: 0, held: 0 },
     counts: { Found: 1, Enriched: 0, Warming: 1, Ready: 1, Emailed: 1, Replied: 1, Meeting: 0, Closed: 0, "Do not contact": 1 },
@@ -66,7 +67,7 @@ export function fieldNotes(): PipelineView {
     ],
     messages: [{ id: "reply-sam", actionId: "mail-sam", contactId: "sam", accountId: "fleet-mail", channel: "email", type: "positive", at: now - 7200_000,
       text: "This looks useful.\nCan you send the checklist before Friday?", answered: false, next: "Offer two times", address: "sam@hillworks.example" }],
-    owners: ["office"],
+    owners: ["office"], skipped: {},
     results: [{ label: "Fleet teams", kind: "segment", emailed: 2, replied: 1, meetings: 0 }, { label: "hiring", kind: "signal", emailed: 1, replied: 1, meetings: 0 }],
     testers: [{ alias: "tester-one", joinedOn: "2027-03-02", leftWithin60s: true, reason: "Could not find the start button", community: "Fleet forum" }],
     learning: { testers: 1, left60s: 1, reasons: [{ reason: "Could not find the start button", count: 1 }] },
@@ -75,7 +76,7 @@ export function fieldNotes(): PipelineView {
 
 export function harborDesk(): PipelineView {
   return { ...fieldNotes(), productId: "harbor-desk", next: "Add who you want to reach.", segments: [], companies: [], people: [], buyers: [], wave: [], signals: [],
-    inbox: { unanswered: 0, uncertain: 0, review: 0, threads: [], receipts: [] }, drafts: [], messages: [], owners: [], results: [], testers: [],
+    inbox: { unanswered: 0, uncertain: 0, review: 0, threads: [], receipts: [], triage }, drafts: [], messages: [], owners: [], results: [], testers: [],
     learning: { testers: 0, left60s: 0, reasons: [] }, counts: {}, pass: { number: 1, remainingFirst: 0, opensAt: null } };
 }
 
@@ -95,6 +96,6 @@ export const desk = (productId: string): Desk => ({
   assets: [{ id: "walkaround", description: "Walkaround cut", format: "video/mp4", stage: "VideoQa", streamAvailable: false, streamUrl: "", fileBytes: 2_400_000, linkedDraftIds: [], firstReplyText: null,
     gates: [{ stage: "VideoScript", passed: true, evidence: "Script checked" }, { stage: "VideoQa", passed: false, evidence: null }] },
   { id: "van-card", description: "Van card", format: "image/png", stage: "VideoQa", streamAvailable: true, streamUrl: "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=", fileBytes: 19, linkedDraftIds: [], firstReplyText: null, gates: [] }],
-  metaCua: { triageItems: productId === "field-notes" ? [{ id: "comment-1", platform: "x", eventKind: "comment", status: "pending_approval", redactedSnippet: "Does this work offline?",
+  metaCua: { triageItems: productId === "field-notes" ? [{ id: "comment-1", platform: "x", eventKind: "comment", status: "pending_approval", redactedSnippet: "",
     draftReply: "Yes. Notes sync when you are back online.", draftFingerprint: "b".repeat(64), threadUrl: "https://x.com/fieldnotes/status/1", contactId: null, observedAt: now - 3600_000, actionId: null }] : [] },
 });

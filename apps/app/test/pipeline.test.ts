@@ -11,6 +11,7 @@ import { createApi } from "../src/console/api.ts";
 import { dayNumber, firstLine, inboxGroups, inboxItems, localDate, nextAfter, openItem, sharedHold, waitingReplies } from "../src/console/messages.ts";
 import { readPost, settleFirst } from "../src/console/post.ts";
 import { readRoute, toInbox, toSetup } from "../src/console/route.ts";
+import { accountStamp } from "../src/console/view.ts";
 import { desk, fieldNotes, projects } from "./support/console-fixture.ts";
 import { seedLedger } from "./support/ledger.ts";
 
@@ -96,12 +97,13 @@ it("lets anyone stop everything at once, and only a named person lift the stop",
   expect(await api.hold("unlock")).toEqual({ lockdown: null, paused: [] });
   await api.decide(product, { action: "approve", actionId: "clear", subject: null, body: posts.clear });
   expect(await api.hold("pause", product)).toEqual({ lockdown: null, paused: [product] });
-  await expect(api.hold("pause", "elsewhere")).rejects.toThrow("Choose a project");
+  for (const project of ["elsewhere", undefined]) await expect(api.hold("pause", project)).rejects.toThrow("Choose a project first.");
+  await expect(api.hold("resume")).rejects.toThrow("Choose a project first.");
   const view = await api.view(product);
   expect(view.hold).toBe("This project is paused or everything is stopped");
   expect(view.drafts.find(row => row.actionId === "clear")).toMatchObject({ state: "held", approved: true, reason: view.hold });
   expect(inboxItems("click", view, []).map(row => [row.title, row.tone])).toEqual([["Inspection notes that stay with the van.", undefined]]);
-  expect((await api.list()).projects[0]).toMatchObject({ paused: true, next: "Field Notes is paused.", toCheck: 0, toApprove: 2, toClick: 1 });
+  expect((await api.list()).projects[0]).toMatchObject({ paused: true, next: "", toCheck: 0, toApprove: 2, toClick: 1 });
 }, 90_000);
 
 // spec/app/index.md, "Each message sits in one list"
@@ -152,19 +154,25 @@ const conversations = `
     run("advance", { milliseconds: 86400000 });
     run("reply", { id: "reply-" + id, actionId: "mail-" + id, from: target, body: "When can we review?" });
   }
+  const { triageCommand } = await import(new URL("inbox-triage.vibe", engine));
+  const thread = { op: "upsert", projectId: "field-notes", platform: "email", senderName: "Someone", subject: "Re: checklist", snippet: "Please remove me." };
+  for (const senderHandle of ["ivo@elsewhere.example", "kit@quarry.example"]) triageCommand(w, { ...thread, threadKey: senderHandle, senderHandle, status: "closed_stop" });
   const comment = { id: "comment-1", platform: "x", eventKind: "comment", status: "pending_approval" };
   w.store.transaction(() => w.store.collection("field-notes", "meta-triage", Schema.Json).put(comment.id, comment, w.now(), "seen"));
 `;
 
 // spec/app/index.md, "A next step takes a reply off the list"
 it("puts a reply off, refuses an early day and an answer to an older reply, and stops writing without a name", async () => {
-  const { api } = await open({ seed: conversations });
-  const { messages, asOf } = await api.view(product);
+  const { api, dbPath } = await open({ seed: conversations });
+  const { messages: all, asOf } = await api.view(product);
+  const messages = all.filter(row => row.actionId);
   const seenAt = messages.find(row => row.contactId === "sam")?.at ?? 0;
+  const engineNext = async () => (await api.view(product)).next;
   const day = (days: number) => localDate(asOf + days * 86_400_000);
   const waiting = async () => (await api.list()).projects[0]?.toReply;
   expect(messages.map(row => [row.contactId, row.address]).sort()).toEqual([["kit", "kit@quarry.example"], ["sam", "sam@hillworks.example"]]);
-  expect(await waiting()).toBe(3);
+  expect(await waiting()).toBe(4);
+  expect((await api.list()).projects[0]?.next).toBe("Someone asked to stop and is not on the stop list yet.");
   await expect(api.answer(product, { action: "answered", contactId: "sam", seenAt })).rejects.toThrow("Add your name first");
   await api.answer(product, { action: "stop", contactId: "kit" });
   expect((await api.view(product)).people.find(row => row.contactId === "kit")?.stage).toBe("Do not contact");
@@ -173,10 +181,27 @@ it("puts a reply off, refuses an early day and an answer to an older reply, and 
   await expect(api.answer(product, { action: "later", contactId: "sam", seenAt, due: day(0) })).rejects.toThrow("Choose a day after today");
   await expect(api.answer(product, { action: "later", contactId: "sam", seenAt: seenAt - 1, due: day(3) })).rejects.toThrow("They wrote again");
   expect(await waiting()).toBe(2);
+  expect((await api.view(product)).inbox.triage).toMatchObject({ stopsToConfirm: 1 });
+  await seedLedger(dbPath, sharedNodeCompileCacheDir(), `
+    const { triageCommand } = await import(new URL("inbox-triage.vibe", engine));
+    const w = new Workspace(process.argv[1], true);
+    try {
+      for (const { id } of triageCommand(w, { op: "list", status: "closed_stop" }).items) triageCommand(w, { op: "update", id, status: "closed_stop", confirmStop: true, reviewer: "maya" });
+    } finally { w.close(); }
+  `);
+  expect((await api.list()).projects[0]?.next).toBe("");
+  expect(await engineNext()).toBe("Answer the unanswered replies first.");
   const later = await api.answer(product, { action: "later", contactId: "sam", seenAt, due: day(3) });
+  expect(await engineNext()).not.toContain("unanswered");
   expect(later?.followups).toMatchObject([{ contactId: "sam", owner: "maya", due: day(3), status: "open" }]);
   expect(await waiting()).toBe(1);
   expect((await api.answer(product, { action: "answered", contactId: "sam", seenAt }))?.followups).toMatchObject([{ contactId: "sam", status: "done" }]);
+  expect(await waiting()).toBe(1);
+  expect(await engineNext()).not.toContain("unanswered");
+  const { revision } = await api.view(product);
+  const step = { owner: "ines", due: day(5), next: "Send the contract", status: "open" as const };
+  await api.change(product, revision, { op: "followup", contactId: "sam", ...step });
+  expect((await api.answer(product, { action: "answered", contactId: "sam", seenAt }))?.followups).toMatchObject([step]);
   expect(await waiting()).toBe(1);
 }, 90_000);
 
@@ -202,6 +227,9 @@ it("checks the project's own domain on a live ledger, tells a failed lookup from
   await expect(api.checkDomain(product, "someone-else.com")).rejects.toThrow("only this project's own");
   expect(asked).toEqual(["fieldnotes.internal", "fieldnotes.internal"]);
   expect(await api.create({ name: "Tide Tables", url: "https://tidetables.example", offer: "Tide charts for small ports", audience: "Harbor masters", goal: "5 pilots by June", markets: ["Lisbon"] })).toEqual({ ok: true, id: "tide-tables" });
+  const offer = { name: "Loom Room", url: "http://loomroom.example", offer: "Shared looms", audience: "Weavers", goal: "5 pilots by June", markets: ["Lisbon"] };
+  await expect(api.create(offer)).rejects.toThrow("Start the website with https://");
+  await expect(api.create({ ...offer, name: "\u{1F9F6}" })).rejects.toThrow("Use at least one letter or number in the name.");
   // spec/app/index.md, "The project that needs a person first is on top"
   await api.create({ name: "Kiln Club", url: "https://kilnclub.example", offer: "Shared kilns", audience: "Potters", goal: "5 pilots by June", markets: ["Lisbon"] });
   await api.name("maya");
@@ -232,6 +260,14 @@ it("saves which browser profile each account uses on a live ledger, and never a 
   const zoe = async (more: object) => (await api.saveAccount(product, { ...email, sender: "zoe@fieldnotes.internal", ...more })).accounts.find(row => row.sender.startsWith("zoe"));
   expect(await zoe({})).toMatchObject({ status: "not enrolled", postalAddress: null });
   expect(await zoe({ postalAddress: "2 Demo Plaza" })).toMatchObject({ status: "ready", postalAddress: "2 Demo Plaza" });
+  const mailbox = (await api.accounts(product)).accounts.find(row => row.sender.startsWith("zoe"));
+  if (!mailbox) throw new Error("The mailbox was not saved");
+  const change = (more: object) => api.saveAccount(product, { ...email, id: mailbox.id, sender: mailbox.sender, ...more });
+  await expect(change({ sender: "ada@fieldnotes.internal" })).rejects.toThrow("This account already sends. Add the new address as another account.");
+  await expect(change({ postalAddress: " " })).rejects.toThrow("This mailbox needs its postal address.");
+  const seen = accountStamp(mailbox);
+  expect((await change({ owner: "maya", seen })).accounts.find(row => row.id === mailbox.id)).toMatchObject({ owner: "maya", postalAddress: "2 Demo Plaza" });
+  await expect(change({ owner: "ines", seen })).rejects.toThrow("This changed in another window.");
   expect((await api.accounts(product)).accounts.find(row => row.id === "x-main")).toEqual({ ...x, ...enrolled });
 }, 90_000);
 
@@ -244,7 +280,7 @@ it("prepares a handoff another copy can read", async () => {
   expect(shared.snapshot?.sequence).toBeGreaterThan(0);
   expect(shared.handoff).toContain('"format": "autogtm-prospect-1"');
   expect(shared.handoff).not.toContain("Inspection notes that stay");
-  await expect(api.receive(product, { made: "up" })).rejects.toThrow();
+  for (const made of [{ made: "up" }, "", undefined]) await expect(api.receive(product, made)).rejects.toThrow("That file is not a handoff. Ask for a new one.");
 }, 90_000);
 
 it("answers in plain words when the engine hangs or breaks, instead of waiting for ever", async () => {
@@ -301,9 +337,11 @@ it("groups what waits, opens the group a link names and says once what holds the
   const [row] = projects().projects;
   if (!row) throw new Error("The fixture has no project");
   const lost = view.drafts.map(draft => draft.actionId === "mail-ready" ? { ...draft, unsure: true } : draft);
+  const pending = { accountId: "fleet-mail", scope: "s", status: "review" as const, checkedAt: 1, lastReadAt: 1, messages: 2, pending: 1, safety: 0 };
   const mail = { ...view, hold: "Check the message that may have been sent first", nativeMail: { ...view.nativeMail, uncertain: 1 }, drafts: lost };
   expect(sharedHold(row, mail, false)?.cause).toBe("All email waits until you check the message to Drew Lane.");
   expect(sharedHold(row, { ...view, hold: "Read this project's mailbox first" }, false)?.cause).toBe("Read this project's mailbox first.");
+  expect(sharedHold(row, { ...view, instantly: [pending], hold: "Read this project's mailbox first" }, false)?.cause).toBe("A reply may be a request to stop. Check it first.");
   expect([sharedHold({ ...row, paused: true }, view, false)?.cause, sharedHold(row, mail, true), sharedHold(row, view, false)])
     .toEqual(["Field Notes is paused.", undefined, undefined]);
   expect(firstLine("Hi Maya,\n\nCan you do Thursday?")).toBe("Can you do Thursday?");

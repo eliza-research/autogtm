@@ -65,7 +65,7 @@ export function withPosts(dbPath: string, project: string, view: EngineView, sto
   const packets = new Map(readRecords(dbPath, project, "action").filter(row => row.erased !== true).map(row => {
     const packet = isRecord(row.packet) ? row.packet : {};
     return [str(packet.id), {
-      packet, phase: isRecord(row.state) ? str(row.state.phase) : "", created: num(row.created), sentAt: num(row.verifiedAt), proof: optStr(row.receipt),
+      packet, phase: isRecord(row.state) ? str(row.state.phase) : "", created: num(row.created), sentAt: num(row.verifiedAt), proof: optStr(row.receipt), result: str(row.result),
     }] as const;
   }));
   const senders = new Map(readRecords(dbPath, project, "account").map(row => [str(row.id), str(row.sender)]));
@@ -79,6 +79,8 @@ export function withPosts(dbPath: string, project: string, view: EngineView, sto
       sentAt: phase === "Confirmed" && sentAt ? sentAt : null, proof: phase === "Confirmed" ? proof : null,
     };
   };
+  const lastOf = new Map([...packets.values()].sort((a, b) => a.created - b.created).map(row => [str(row.packet.contactId), row]));
+  const skipped = Object.fromEntries([...lastOf].flatMap(([id, { phase, result }]) => id && phase === "Cancelled" && result ? [[id, result]] : []));
   const listed = new Set(view.drafts.map(row => row.actionId));
   const letters = view.drafts.map((row): Letter => {
     const label = labels(row.actionId);
@@ -103,7 +105,7 @@ export function withPosts(dbPath: string, project: string, view: EngineView, sto
     return optStr(packets.get(actionId ?? "")?.packet.target) ?? (isRecord(profiles) ? optStr(profiles[channel ?? "email"]) : null);
   };
   return {
-    ...view, messages: view.messages.map(row => ({ ...row, address: address(row) })),
+    ...view, skipped, messages: view.messages.map(row => ({ ...row, address: address(row) })),
     drafts: [...letters, ...posts].sort((a, b) => b.createdAt - a.createdAt),
   };
 }

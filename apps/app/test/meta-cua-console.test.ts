@@ -14,6 +14,8 @@ import {
   type ConsoleHttpServer,
 } from "../server/console-bridge.ts";
 import { readCuaSkillFiles, readMetaCuaSnapshot } from "../server/meta-cua-reader.ts";
+import { createApi } from "../src/console/api.ts";
+import { inboxItems } from "../src/console/messages.ts";
 import {
   type MetaCuaSnapshot,
   type MetaHandoffLinkResponse,
@@ -265,6 +267,7 @@ describe("Meta & CUA operator console server endpoints", () => {
   let dbPath = "";
   let cacheDir = "";
   let server: ConsoleHttpServer | undefined;
+  let unnamed: ConsoleHttpServer | undefined;
 
   beforeAll(async () => {
     tempDir = mkdtempSync(join(tmpdir(), "autogtm-meta-cua-console-"));
@@ -272,11 +275,12 @@ describe("Meta & CUA operator console server endpoints", () => {
     cacheDir = sharedNodeCompileCacheDir();
     seedMetaCuaLedger(dbPath, cacheDir);
     chmodSync(dbPath, 0o600);
-    server = await startConsoleBridgeServer({ dbPath, port: 0 });
+    server = await startConsoleBridgeServer({ dbPath, port: 0, operator: "robin-operator" });
   }, 120_000);
 
   afterAll(async () => {
     await server?.close();
+    await unnamed?.close();
     if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -303,6 +307,7 @@ describe("Meta & CUA operator console server endpoints", () => {
     expect(serialized).not.toContain("leak@example.org");
     expect(serialized).not.toContain("212-555-0144");
     expect(serialized).not.toContain("@curious_nyc");
+    expect(snapshot.triageItems.map((item) => item.redactedSnippet)).toEqual(["", "", "", "", ""]);
     expect(serialized).not.toContain("curious_nyc");
     expect(snapshot.triageItems.find((item) => item.externalId === "x-mention-101")?.threadUrl)
       .toBe("https://x.com/i/web/status/1900000000000000101");
@@ -377,7 +382,7 @@ describe("Meta & CUA operator console server endpoints", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftFingerprint: "a".repeat(64), reviewer: "robin-operator" }),
+        body: JSON.stringify({ draftFingerprint: "a".repeat(64) }),
       },
     );
     expect(traversalApprove.status).toBe(400);
@@ -395,7 +400,7 @@ describe("Meta & CUA operator console server endpoints", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
-        body: JSON.stringify({ draftFingerprint: xPending.draftFingerprint, reviewer: "robin-operator" }),
+        body: JSON.stringify({ draftFingerprint: xPending.draftFingerprint }),
       },
     );
     expect(crossSite.status).toBe(403);
@@ -415,7 +420,7 @@ describe("Meta & CUA operator console server endpoints", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewer: "robin-operator" }),
+        body: JSON.stringify({}),
       },
     );
     expect(missingFpDismiss.status).toBe(400);
@@ -425,7 +430,7 @@ describe("Meta & CUA operator console server endpoints", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftFingerprint: "0".repeat(64), reviewer: "robin-operator" }),
+        body: JSON.stringify({ draftFingerprint: "0".repeat(64) }),
       },
     );
     expect(wrongFpApprove.status).toBe(409);
@@ -435,7 +440,7 @@ describe("Meta & CUA operator console server endpoints", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftFingerprint: "f".repeat(64), reviewer: "robin-operator", suppressAuthor: true }),
+        body: JSON.stringify({ draftFingerprint: "f".repeat(64), suppressAuthor: true }),
       },
     );
     expect(wrongFpDismiss.status).toBe(409);
@@ -447,7 +452,6 @@ describe("Meta & CUA operator console server endpoints", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           draftFingerprint: xPending.draftFingerprint,
-          reviewer: "robin-operator",
           createAction: true,
           accountId: "acc-x",
         }),
@@ -459,16 +463,27 @@ describe("Meta & CUA operator console server endpoints", () => {
     expect(approvedData.createdActionId).toBeTruthy();
     expect(approvedData.detail.drafts.some((draft) => draft.id === approvedData.createdActionId && draft.phase === "Approved")).toBe(true);
     expect(approvedData.detail.metaCua?.triageCounts.approved).toBe(1);
+    expect(approvedData.detail.metaCua?.triageItems.find((item) => item.id === xPending.id)?.approvedBy).toBe("robin-operator");
+    const view = await createApi(server.origin).view(PRODUCT);
+    expect(inboxItems("click", view, []).find((item) => item.id === approvedData.createdActionId)).toMatchObject({ list: "click", channel: "x" });
+
+    unnamed = await startConsoleBridgeServer({ dbPath, port: 0 });
+    const triage = `${unnamed.origin}/api/console/products/${PRODUCT}/meta/triage/${rdPending.id}`;
+    const unnamedApprove = await fetch(`${triage}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draftFingerprint: rdPending.draftFingerprint }),
+    });
+    expect([unnamedApprove.status, await unnamedApprove.json()]).toEqual([409, { error: "Add your name first. Every decision records who made it." }]);
 
     const beforeSuppressions = approvedData.detail.suppressions.length;
     const dismissedRes = await fetch(
-      `${server.origin}/api/console/products/${PRODUCT}/meta/triage/${rdPending.id}/dismiss`,
+      `${triage}/dismiss`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           draftFingerprint: rdPending.draftFingerprint,
-          reviewer: "robin-operator",
           reason: "Operator dismissed and stopped",
           suppressAuthor: true,
         }),
@@ -478,6 +493,7 @@ describe("Meta & CUA operator console server endpoints", () => {
     const dismissedData = (await dismissedRes.json()) as MetaTriageMutationResponse;
     expect(dismissedData.autoSend).toBe(false);
     expect(dismissedData.suppressed).toBe(true);
+    expect(dismissedData.detail.metaCua?.triageItems.find((item) => item.id === rdPending.id)?.dismissedBy).toBe("local-operator");
     expect(dismissedData.detail.suppressions.length).toBeGreaterThan(beforeSuppressions);
     expect(dismissedData.detail.metaCua?.triageCounts.pendingApproval).toBe(0);
     expect(dismissedData.detail.metaCua?.triageCounts.dismissed).toBe(1);
@@ -487,7 +503,7 @@ describe("Meta & CUA operator console server endpoints", () => {
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftFingerprint: xPending.draftFingerprint, reviewer: "robin-operator" }),
+        body: JSON.stringify({ draftFingerprint: xPending.draftFingerprint }),
       },
     );
     expect(replayApprove.status).toBe(409);

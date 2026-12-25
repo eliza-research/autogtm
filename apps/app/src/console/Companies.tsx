@@ -3,24 +3,33 @@ import { useState } from "react";
 import type { PartProps } from "./Project.tsx";
 import { toProject } from "./route.ts";
 import { day, prospect, shortDay, useReturnFocus, word } from "./screen.ts";
-import { never, standings } from "./standing.ts";
+import { rest, standings } from "./standing.ts";
 import { button, Choice, Editor, Empty, Field, Panel, primary, quiet, type Read, Row, SearchBox, Status } from "./ui.tsx";
 import { type Company, companyStates, signalKinds } from "./view.ts";
 
 const stateWords: Record<Company["status"], string> = { prospect: "Can be contacted", relationship: "Existing relationship", excluded: "Do not contact" };
 
 const plainDomain = (text: string) => text.trim().toLowerCase().replace(/^https?:\/\//u, "").replace(/^www\./u, "").replace(/[/?#].*$/u, "");
+const isDomain = (text: string) => /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/u.test(text);
+const here = (name: string) => name + " is already here. Edit it instead.";
 const score = (text: string) => /^\d+$/u.test(text) && Number(text) <= 100;
 
-function readRows(text: string, segment: string) {
+function readRows(text: string, segment: string, companies: readonly Company[]) {
   const rows = [];
+  const known = new Map(companies.map(row => [row.domain, here(row.name)]));
   for (const [index, line] of text.split("\n").entries()) {
     if (!line.trim()) continue;
-    const [name = "", domain = "", value = "", urgency = "", ...rest] = line.split("|").map(part => part.trim());
+    const place = "Line " + String(index + 1);
+    const [name = "", site = "", value = "", urgency = "", ...rest] = line.split("|").map(part => part.trim());
     const evidence = rest.join(" | ");
-    if (!name || !domain.includes(".") || !evidence) return "Line " + String(index + 1) + " needs a name, a domain, two numbers and a reason.";
-    if (!score(value) || !score(urgency)) return "Line " + String(index + 1) + " needs a value and an urgency from 0 to 100.";
-    rows.push({ name, domain: plainDomain(domain), segment, status: "prospect" as const, value: Number(value), urgency: Number(urgency), evidence });
+    if (!name || !site || !evidence) return place + " needs a name, a domain, two numbers and a reason.";
+    const domain = plainDomain(site);
+    if (!isDomain(domain)) return place + " needs a domain such as company.example.";
+    if (!score(value) || !score(urgency)) return place + " needs a value and an urgency from 0 to 100.";
+    const again = known.get(domain);
+    if (again) return place + ": " + again;
+    known.set(domain, domain + " is already on an earlier line.");
+    rows.push({ name, domain, segment, status: "prospect" as const, value: Number(value), urgency: Number(urgency), evidence });
   }
   return rows;
 }
@@ -45,7 +54,11 @@ export function Companies({ store, state, project, view, can, save }: PartProps)
   };
   const editor = (row?: Company) => (
     <Editor binding={prospect} title={row ? "Edit " + row.name : "Add a company"} submit="Save company" busy={busy} onClose={close}
-      onSave={read => closing(save(company(read, row), "Company saved."))}>
+      onSave={read => {
+        const next = company(read, row);
+        const known = row ? undefined : view.companies.find(item => item.domain === next.domain);
+        return known ? store.refuse(here(known.name)) : closing(save(next, "Company saved."));
+      }}>
       <Field binding={prospect} first label="Company name" name="name" value={row?.name} />
       <Field binding={prospect} label="Website domain" name="domain" value={row?.domain} readOnly={!!row} placeholder="company.example" />
       <Choice binding={prospect} label="Segment" name="segment" value={row?.segment ?? usable[0]?.[0]} options={row ? view.segments.map(item => [item.id, item.name]) : usable} />
@@ -58,7 +71,7 @@ export function Companies({ store, state, project, view, can, save }: PartProps)
   const batch = (
     <Editor binding={prospect} title="Add several companies" submit="Add companies" busy={busy} onClose={close}
       note="Every line needs all five parts. All or none are added, up to 50 at a time." onSave={read => {
-        const rows = readRows(read("rows"), read("segment"));
+        const rows = readRows(read("rows"), read("segment"), view.companies);
         if (typeof rows === "string") return store.refuse(rows);
         return closing(save({ op: "companies", rows }, String(rows.length) + (rows.length === 1 ? " company added." : " companies added.")));
       }}>
@@ -81,10 +94,10 @@ export function Companies({ store, state, project, view, can, save }: PartProps)
   );
   const standing = standings(view);
   const placed = new Map(view.companies.map(row => [row.domain, standing.company(row)]));
-  const last = ({ domain }: Company) => Number(placed.get(domain)?.place === never.place);
+  const placeOf = ({ domain }: Company) => placed.get(domain)?.place ?? rest;
   const words = query.trim().toLowerCase();
   const rows = view.companies.filter(row => (row.name + " " + row.domain + " " + row.stage).toLowerCase().includes(words))
-    .toSorted((a, b) => last(a) - last(b) || Number(!!a.held) - Number(!!b.held) || b.value * b.urgency - a.value * a.urgency);
+    .toSorted((a, b) => placeOf(a) - placeOf(b) || Number(!!a.held) - Number(!!b.held) || b.value * b.urgency - a.value * a.urgency);
   const adds = can(false) && usable.length > 0 && editing !== "new" && editing !== "batch";
   const add = (look: string) => <>
     <button type="button" className={look} ref={focus.opener("new")} onClick={() => open("new")}
@@ -121,7 +134,7 @@ export function Companies({ store, state, project, view, can, save }: PartProps)
               <Row label={name} title={name} note={domain} status={place?.text ? <Status {...place} /> : null}>
                 {editing === domain ? <div className="-mx-4 lg:-mx-6">{editor(row)}</div>
                   : editing === "signal:" + domain ? <div className="-mx-4 lg:-mx-6">{signal(row)}</div> : <>
-                    {held && held !== view.hold && !place?.text.startsWith(held) ? <p>{held}.{nextAt ? " Next try " + shortDay(nextAt) + "." : ""}</p> : null}
+                    {held && held !== view.hold && (nextAt || placeOf(row) >= rest) && !place?.text.startsWith(held) ? <p>{held}.{nextAt ? " Next try " + shortDay(nextAt) + "." : ""}</p> : null}
                     {signals.map(item => <p key={item.kind + item.source} className="wrap-anywhere"><span className="font-medium">{word(item.kind)}.</span> {item.evidence}</p>)}
                     <p className="wrap-anywhere">{evidence}</p>
                     <p className={quiet}>{segments.get(segment) ?? segment}</p>

@@ -101,11 +101,11 @@ module t {
       expect(JSON.stringify(b.snapshot)).not.toMatch(/private|@|\.example|booking|calendar|interviews|director|sender|salt|binding/iu);
       change(w, { op: "decide", id: segment.id, status: "disabled" });
       const c = sync(w, { ...dispatcher, base: b.digest });
-      expect(() => sync(peer, { ...observer, base: a.digest, snapshot: c.snapshot })).toThrow("skipped");
-      expect(() => sync(peer, { ...observer, snapshot: b.snapshot })).toThrow("Stale");
+      expect(() => sync(peer, { ...observer, base: a.digest, snapshot: c.snapshot })).toThrow("out of date");
+      expect(() => sync(peer, { ...observer, snapshot: b.snapshot })).toThrow("out of date");
       expect(sync(peer, { ...observer, base: a.digest, snapshot: b.snapshot })).toMatchObject({ changed: true });
       expect(sync(peer, { ...observer, base: b.digest, snapshot: c.snapshot })).toMatchObject({ changed: true });
-      expect(() => sync(peer, first)).toThrow("Stale");
+      expect(() => sync(peer, first)).toThrow("out of date");
       expect(sync(w, { op: "read", digest: c.snapshot?.parent }).snapshot).toEqual(b.snapshot);
       expect(sync(peer, { op: "read", digest: a.digest }).snapshot).toEqual(a.snapshot);
       expect(sync(peer).digest).toBe(c.digest);
@@ -201,7 +201,7 @@ module t {
       if (!row) throw new Error("Missing first export");
       const { digest, ...payload } = row;
       peer.create({ brief: { ...brief, id: "other" } });
-      expect(() => prospectSync(peer, "other", { ...observer, snapshot: row })).toThrow("product");
+      expect(() => prospectSync(peer, "other", { ...observer, snapshot: row })).toThrow("another project");
       const before = peer.store.verify();
       for (const snapshot of [{ ...row, asOf: row.asOf + 1 }, { ...row, summary: { ...row.summary, address: "private" } },
         { ...payload, simulated: false, digest: fingerprint({ ...payload, simulated: false }) }]) {
@@ -211,7 +211,7 @@ module t {
       expect(sync(peer, { ...observer, snapshot: row }).digest).toBe(digest);
       const fork = { ...payload, parent: digest, sequence: 2, source: "a".repeat(64) };
       const prior = peer.store.verify();
-      expect(() => sync(peer, { ...observer, base: digest, snapshot: { ...fork, digest: fingerprint(fork) } })).toThrow("conflicting");
+      expect(() => sync(peer, { ...observer, base: digest, snapshot: { ...fork, digest: fingerprint(fork) } })).toThrow("out of date");
       expect(peer.store.verify()).toEqual(prior);
     } finally { w.close(); peer.close(); }
   });

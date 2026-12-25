@@ -15,6 +15,7 @@ import {
   readMetaCuaSnapshot,
   readMetaTriageRecord,
 } from "./meta-cua-reader.ts";
+import { readOperator, unnamed } from "./operator.ts";
 import { changed } from "./pipeline-records.ts";
 
 const PLATFORM_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/u;
@@ -27,6 +28,7 @@ export interface MetaBridgeErrorFactory {
 
 export interface MetaBridgeContext {
   dbPath: string;
+  operator?: string;
   skillsDir?: string;
   dbArgs: (simulated: boolean) => string[];
   runEngine: (args: readonly string[]) => Promise<unknown>;
@@ -171,7 +173,8 @@ async function handleTriageApprove(
   res: ServerResponse,
 ): Promise<boolean> {
   const draftFingerprint = validateFingerprint(body.draftFingerprint, ctx.makeError);
-  const reviewer = validateLabel(body.reviewer, "reviewer", ctx.makeError);
+  const reviewer = readOperator(ctx);
+  if (!reviewer) throw ctx.makeError(409, unnamed);
   const createAction = body.createAction === true;
   const accountId = createAction
     ? validateId(typeof body.accountId === "string" ? body.accountId.trim() : "", "accountId", ctx.makeError)
@@ -222,12 +225,13 @@ async function handleTriageDismiss(
   res: ServerResponse,
 ): Promise<boolean> {
   const expectedFingerprint = validateFingerprint(body.draftFingerprint, ctx.makeError);
-  const reviewer = validateLabel(body.reviewer, "reviewer", ctx.makeError);
+  const suppressAuthor = body.suppressAuthor === true;
+  const reviewer = readOperator(ctx) ?? (suppressAuthor ? "local-operator" : undefined);
+  if (!reviewer) throw ctx.makeError(409, unnamed);
   const reason =
     typeof body.reason === "string" && body.reason.trim().length > 0
       ? validateLabel(body.reason, "reason", ctx.makeError)
       : undefined;
-  const suppressAuthor = body.suppressAuthor === true;
 
   const response: MetaTriageMutationResponse = await ctx.enqueueMutation(async () => {
     const stored = readMetaTriageRecord(ctx.dbPath, productId, triageId);

@@ -119,7 +119,7 @@ module impl {
         const conflict = head ? row.source !== head.source || row.asOf < head.asOf : row.brief !== revision;
         requireThat(prospectSyncNext(row.project === project, row.simulated === simulated, input.base === current,
           row.parent === current && row.sequence === (head?.sequence ?? 0) + 1, conflict),
-        "Stale, skipped or conflicting handoff. Verify the original product, mode and Git history");
+        "This handoff belongs to another project or is out of date. Ask for a new one");
         if (!designation) {
           requireThat(!limits.armed && !w.store.activity(productId).length, "Import only into a fresh, unarmed observer project");
           roles.put("role", { role: "observer" }, now, "assigned handoff observer");

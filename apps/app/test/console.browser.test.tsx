@@ -7,7 +7,7 @@ import { Console } from "../src/console/Console.tsx";
 import { openStore } from "../src/console/store.ts";
 import "../src/main.css";
 import { consoleFetch } from "./support/console-fetch.ts";
-import { fieldNotes, now, projects } from "./support/console-fixture.ts";
+import { desk, fieldNotes, now, projects } from "./support/console-fixture.ts";
 
 let server: ReturnType<typeof consoleFetch>;
 let opened: { root: Root; container: HTMLElement; stop: AbortController } | undefined;
@@ -52,6 +52,7 @@ const show = (name: string) => row(name).getByRole("button", { expanded: false }
 const seen = (name: string) => expect.element(page.getByText(name, { exact: true }).first()).toBeVisible();
 const sent = (path: string) => server.calls.filter(call => call.path === path).map(call => call.body);
 const project = "/api/pipeline/field-notes", drafts = project + "/drafts", replies = project + "/reply", holds = "/api/pipeline/hold";
+const comments = "/api/console/products/field-notes/meta/triage/comment-1";
 const inboxStory = 'spec/app/index.md, "Story: Approve messages and answer replies"', releaseStory = 'spec/engine/index.md, "Story: Review an action before release"';
 const post = "Inspection notes that stay with the van.";
 const comeBack = () => { window.dispatchEvent(new Event("focus")); };
@@ -96,7 +97,8 @@ it("names a signed-out account until somebody signs in again", async () => {
   await expect.element(row("X fieldnotes").getByText("fieldnotes X")).toBeVisible();
   await button("I signed in").click();
   await expect.element(row("X fieldnotes").getByText("Signed in")).toBeVisible();
-  expect(sent(project + "/accounts")).toEqual([{ id: "fleet-x", channel: "x", sender: "fieldnotes", profile: "Field Notes", owner: "maya", vaultItem: "fieldnotes X", login: "ready" }]);
+  expect(sent(project + "/accounts")).toEqual([{ id: "fleet-x", channel: "x", sender: "fieldnotes", profile: "Field Notes", owner: "maya", vaultItem: "fieldnotes X", login: "ready",
+    seen: JSON.stringify(["x", "fieldnotes", "Field Notes", "needs-login", "maya", "fieldnotes X", null]) }]);
   await link("Today").click();
   await expect.element(page.getByRole("region", { name: "Projects today" })).toBeVisible();
   await expect.element(lost).not.toBeInTheDocument();
@@ -105,21 +107,37 @@ it("names a signed-out account until somebody signs in again", async () => {
 it("keeps the other projects usable when one cannot be read, and says when the screen is old", async () => {
   const [first, second] = projects().projects;
   if (!first || !second) throw new Error("The fixture has no projects");
-  server.setList({ projects: [first, { ...second, error: "This project could not be read." }] });
+  const error = "This project could not be read.";
+  server.setList({ projects: [{ ...first, error, paused: true }, { ...second, error }] });
   open();
-  await expect.element(page.getByRole("alert").getByText("This project could not be read.")).toBeVisible();
+  const today = page.getByRole("region", { name: "Projects today" });
+  await expect.element(today.getByText(error)).toBeVisible();
+  await expect.element(today.getByRole("listitem").first().getByText("Paused")).toBeVisible();
+  expect(today.getByText(error).elements()).toHaveLength(1);
+  server.setList({ projects: [first, { ...second, error }] });
+  open();
+  await expect.element(page.getByRole("alert").getByText(error)).toBeVisible();
   await expect.element(link("4 to approve")).toBeVisible();
   await expect.element(button("Refresh")).not.toBeInTheDocument();
   server.answers.set("/api/pipeline", () => { throw new TypeError("offline"); });
   comeBack();
   await expect.element(page.getByText("Not refreshed since", { exact: false })).toBeVisible();
   await button("Refresh").click();
-  await expect.element(page.getByText("The console stopped. Start it again with pnpm console, then refresh.", { exact: false })).toBeVisible();
+  await expect.element(page.getByText("The console is not running. Start it again with pnpm console, then refresh.", { exact: false })).toBeVisible();
   await expect.element(link("4 to approve")).toBeVisible();
   server.answers.clear();
   await button("Refresh").click();
-  await expect.element(page.getByText("The console stopped.", { exact: false })).not.toBeInTheDocument();
+  await expect.element(page.getByText("The console is not running.", { exact: false })).not.toBeInTheDocument();
   await expect.element(page.getByText("Not refreshed since", { exact: false })).not.toBeInTheDocument();
+});
+
+it("reads a project even when the person comes back before the first list arrives", async () => {
+  const release = server.wait("/api/pipeline");
+  open("#/project/field-notes/people");
+  await seen("Reading your projects");
+  comeBack();
+  release();
+  await expect.element(row("Rowan Day")).toBeVisible();
 });
 
 it("names the open screen and starts a keyboard at its heading", async () => {
@@ -158,13 +176,18 @@ it("pauses one project and stops everything after one question, and keeps the ho
   await link("Companies").click();
   await show("Northfield Transit");
   await expect.element(row("Northfield Transit").getByRole("button", { name: "Set aside" })).toBeVisible();
+  server.answers.set(holds, () => { throw new TypeError("offline"); });
+  await button("Stop everything").click();
+  await inDialog("Stop every project now?", "Stop everything").click();
+  await expect.element(page.getByRole("alert").getByText("Nothing was stopped. The console is not running.", { exact: false })).toBeVisible();
+  server.answers.clear();
   await button("Stop everything").click();
   await inDialog("Stop every project now?", "Stop everything").click();
   await expect.element(group("Safety").getByText("Everything is stopped by maya", { exact: false })).toBeVisible();
   await button("Lift the stop").click();
   await inDialog("Lift the stop on every project?", "Lift the stop").click();
   await expect.element(group("Safety")).not.toBeInTheDocument();
-  expect(sent(holds).slice(1)).toEqual([{ op: "lockdown" }, { op: "unlock" }]);
+  expect(sent(holds).slice(1)).toEqual([{ op: "lockdown" }, { op: "lockdown" }, { op: "unlock" }]);
 });
 
 it("notices a stop that somebody made in another window", async () => {
@@ -205,7 +228,24 @@ it("adds several companies, keeps the list when a save is refused, sets one asid
   await show("Lakeside Freight");
   await expect.element(row("Lakeside Freight").getByText("Wait 14 days between contacts at one company. Next try 15 Mar.")).toBeVisible();
   await expect.element(row("Quarry Lines").getByText("Existing relationship")).toBeVisible();
+  expect(page.getByRole("article").elements().map(node => node.getAttribute("aria-label"))).toEqual(["Lakeside Freight", "Northfield Transit", "Quarry Lines"]);
+  await button("Add a company").click();
+  for (const [label, value] of [["Company name", "Quarry"], ["Website domain", "https://www.quarry.example/about"], ["Evidence", "Trade show"]] as const) await box(label).fill(value);
+  await button("Save company").click();
+  await expect.element(page.getByRole("alert").getByText("Quarry Lines is already here. Edit it instead.")).toBeVisible();
+  await button("Cancel").click();
+  await button("Discard").click();
   await button("Add several").click();
+  for (const [text, problem] of [
+    ["Hill Works | hill works.example | 70 | 60 | Jobs", "Line 1 needs a domain such as company.example."],
+    ["Hill Works | hillworks.example | 70 | 60 | Jobs\nHill | www.HillWorks.example | 1 | 1 | Jobs", "Line 2: hillworks.example is already on an earlier line."],
+    ["Hill Works | hillworks.example | 70 | 60 | Jobs\nQuarry | quarry.example | 70 | 60 | Jobs", "Line 2: Quarry Lines is already here. Edit it instead."],
+  ] as const) {
+    await box("One company per line").fill(text);
+    await button("Add companies").click();
+    await expect.element(page.getByRole("alert").getByText(problem)).toBeVisible();
+  }
+  expect(sent(project)).toEqual([]);
   const lines = "Hill Works | hillworks.example | 70 | 60 | https://hillworks.example/jobs\nWest Bay | WestBay.example | 40 | 30 | Trade show";
   await box("One company per line").fill(lines);
   refuseOnce(project, "Hill Works is already on the list.");
@@ -241,6 +281,8 @@ it("clears a buyer, writes an opening sentence from a page already on file and p
   await box("Opening sentence").fill("Your team posted two depot roles this week.");
   await button("Save sentence").click();
   await seen("Opening sentence saved.");
+  await show("Drew Lane");
+  await expect.element(row("Drew Lane").getByRole("button", { name: "Opening sentence" })).not.toBeInTheDocument();
   expect(sent(project)).toMatchObject([{ op: "buyer", contactId: "noor", authority: "approver" }, { op: "opener", contactId: "rowan", source: "https://northfield.example/team" }]);
 });
 
@@ -276,7 +318,21 @@ it("previews the exact emails, then prepares only those drafts", async () => {
   await button("Prepare 1 draft").click();
   await seen("Drafts are in the inbox, ready to approve.");
   expect(sent(drafts)).toEqual([{ action: "create", contactIds: ["rowan"], preview: "c".repeat(64) }]);
-  await expect.element(page.getByText("Nobody is ready for an email")).toBeVisible();
+  await expect.element(page.getByText("still to get a first email", { exact: false })).toHaveFocus();
+  await expect.element(page.getByText("See why", { exact: false })).not.toBeInTheDocument();
+  await link("Read the draft").click();
+  await expect.element(row("Rowan Day")).toBeVisible();
+});
+
+it("starts a person skipped as wrong unticked, and names each mailbox with replies to check once", async () => {
+  const wait = { accountId: "fleet-mail", status: "review" as const, checkedAt: now, lastReadAt: now, pending: 1 };
+  server.setView("field-notes", { skipped: { rowan: "Wrong person", noor: "Wrong time" }, hold: "Read this project's mailbox first",
+    nativeMail: { clear: false, uncertain: 0, uncredited: 0, gmail: [{ ...wait, actionId: "mail-1" }, { ...wait, actionId: "mail-2" }] } });
+  open("#/project/field-notes/email");
+  await seen("Skipped: wrong person");
+  await expect.element(page.getByRole("checkbox")).not.toBeChecked();
+  await seen("A reply may be a request to stop. Check it first.");
+  expect(page.getByText("has 2 replies to check", { exact: false }).elements()).toHaveLength(1);
 });
 
 it("says when a preview covers only the first fifty, and links a mailbox that cannot send to its account", async () => {
@@ -428,6 +484,7 @@ it("puts a reply off until its day, brings it back and closes it when it is answ
   await expect.element(row("Public comment").getByText("Yes. Notes sync when you are back online.")).toBeVisible();
   await button("Approve reply").click();
   await seen("Reply approved.");
+  expect(sent(comments + "/approve")).toEqual([{ draftFingerprint: "b".repeat(64), createAction: true, accountId: "fleet-x" }]);
   server.setView("field-notes", { asOf: now + 3 * 86_400_000 });
   comeBack();
   await page.getByRole("link", { name: /^Sam Reed/u }).click();
@@ -439,23 +496,51 @@ it("puts a reply off until its day, brings it back and closes it when it is answ
 });
 
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
-it("keeps a confirmed stop while another save runs, and says so when the stop itself is refused", async () => {
+it("lists a stop that nobody confirmed, and offers no approval without an account to answer from", async () => {
+  const [reply] = server.views["field-notes"]?.messages ?? [];
+  if (!reply) throw new Error("The fixture has no reply");
+  server.setView("field-notes", { messages: [reply, { ...reply, id: "thread-drew", actionId: null, contactId: "drew", type: "stop", text: "Please stop.", answered: true, at: now - 9_000_000 }] });
+  server.desks["field-notes"] = { ...desk("field-notes"), accounts: [] };
+  open("#/inbox/field-notes/reply");
+  await expect.element(group("Reply").getByRole("link", { name: /^Drew Lane.*Asked to stop/u })).toBeVisible();
+  await expect.element(row("Drew Lane").getByText("Please stop.")).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Drew Lane asked to stop" })).toBeVisible();
+  await expect.element(button("Copy address")).not.toBeInTheDocument();
+  await expect.element(button("Answered")).not.toBeInTheDocument();
+  await button("They asked to stop").click();
+  await inDialog("Stop writing to this person?", "Stop writing").click();
+  await seen("Nobody will write to Drew Lane again.");
+  await expect.element(group("Reply").getByRole("link", { name: /^Drew Lane/u })).not.toBeInTheDocument();
+  await page.getByRole("link", { name: /^Public comment/u }).click();
+  await expect.element(button("Approve reply")).not.toBeInTheDocument();
+  await expect.element(link("No X account can answer yet. Your agent can add one.")).toHaveAttribute("href", "#/setup/field-notes/agent");
+});
+
+// spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+it("sends a confirmed stop at once while another save runs, and says so when the stop itself is refused", async () => {
   open("#/inbox/field-notes/approve");
   const release = server.wait(drafts);
   await button("Approve").click();
   await page.getByRole("link", { name: /^Sam Reed/u }).click();
   await button("They asked to stop").click();
   const question = page.getByRole("dialog", { name: "Stop writing to this person?", exact: false });
-  await question.getByRole("button", { name: "Stop writing" }).click();
-  await expect.element(question.getByRole("button", { name: "Saving" })).toBeVisible();
-  expect(sent(replies)).toEqual([]);
+  await expect.element(question.getByRole("button", { name: "Cancel" })).toHaveFocus();
   refuseOnce(replies, "The ledger is busy. Try again.");
-  release();
+  await question.getByRole("button", { name: "Stop writing" }).click();
   await expect.element(link("Sam Reed: The ledger is busy. Try again.")).toBeVisible();
   await expect.element(row("Sam Reed")).toBeVisible();
+  const answer = server.wait(replies);
   await button("They asked to stop").click();
-  await inDialog("Stop writing to this person?", "Stop writing").click();
+  await question.getByRole("button", { name: "Stop writing" }).click();
+  await expect.element(question.getByRole("button", { name: "Saving" })).toBeVisible();
+  await expect.element(question.getByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(question).toBeVisible();
+  answer();
   await seen("Nobody will write to Sam Reed again.");
+  await expect.element(page.getByRole("link", { name: /^Noor Ellis/u }).getByText("Saving")).toBeVisible();
+  release();
+  await seen("Approved: Noor Ellis");
   await expect.element(page.getByRole("link", { name: /^Sam Reed/u })).not.toBeInTheDocument();
   expect(sent(drafts).map(body => body.action)).toEqual(["approve"]);
   expect(sent(replies)).toEqual([{ action: "stop", contactId: "sam" }, { action: "stop", contactId: "sam" }]);
@@ -472,6 +557,12 @@ it("asks once before a stop, takes it without a name, and takes a name inside th
   await inDialog("Stop writing to this person?", "Stop writing").click();
   await seen("Nobody will write to Sam Reed again.");
   expect(sent(replies)).toEqual([{ action: "stop", contactId: "sam" }]);
+  await expect.element(row("Public comment").getByText("The text is not kept here. Open the thread to read it.")).toBeVisible();
+  await expect.element(button("Approve reply")).not.toBeInTheDocument();
+  await button("They asked to stop").click();
+  await inDialog("Stop writing to this person?", "Stop writing").click();
+  await seen("This person will not be contacted again.");
+  expect(sent(comments + "/dismiss")).toEqual([{ draftFingerprint: "b".repeat(64), suppressAuthor: true, reason: "Asked to stop" }]);
   await page.getByRole("link", { name: /^Noor Ellis/u }).click();
   await expect.element(button("Approve")).not.toBeInTheDocument();
   await box("Your name, kept with every decision").fill("maya");
@@ -574,6 +665,12 @@ it("adds a project and an account, and checks only the project's own domain on r
   await expect.element(mailbox.getByText("Signed in", { exact: true })).toBeVisible();
   location.hash = "#/setup/field-notes";
   await expect.element(row("Email desk@fieldnotes.example").getByText("Signed in")).toBeVisible();
+  await show("Email desk@fieldnotes.example");
+  await row("Email desk@fieldnotes.example").getByRole("button", { name: "Edit" }).click();
+  await expect.element(box("Address or handle")).toHaveAttribute("readonly");
+  await expect.element(box("Channel")).toHaveAttribute("readonly");
+  await expect.element(box("Postal address for emails")).toBeRequired();
+  await button("Cancel").click();
   const domains = group("Domains");
   await expect.element(domains.getByText("A free mailbox. Its provider manages the records.")).toBeVisible();
   expect(domains.getByRole("button").elements()).toHaveLength(1);
@@ -602,6 +699,23 @@ it("lists posts with their state, shows loose media, and says what early users d
   await expect.element(page.getByText("It is too early to change the pitch.", { exact: false })).toBeVisible();
   expect(group("Results").getByRole("listitem").elements().map(node => node.textContent)).toEqual(["Emailed2", "Replied1", "Meetings0"]);
   await expect.element(page.getByText("1 joined. 1 left within 60 seconds.")).toBeVisible();
+});
+
+// spec/engine/index.md, "Keep paid discovery and social review separate from delivery"
+it("suggests a social step only for a person with a profile on that channel", async () => {
+  open("#/project/field-notes/warm-up");
+  await button("Suggest a step").click();
+  await seen("Nobody here has an X profile yet.");
+  await box("Reason").fill("They posted about depots");
+  await button("Save suggestion").click();
+  await expect.element(page.getByRole("alert").getByText("Nobody here has an X profile yet.")).toBeVisible();
+  await button("Cancel").click();
+  await button("Discard").click();
+  server.setView("field-notes", { people: fieldNotes().people.map(one => one.contactId === "noor" ? { ...one, routes: ["email", "x"] } : one) });
+  comeBack();
+  await button("Suggest a step").click();
+  await expect.element(page.getByRole("combobox", { name: "Person" })).toBeVisible();
+  expect(page.getByRole("combobox", { name: "Person" }).getByRole("option").elements().map(node => node.textContent)).toEqual(["Choose", "Noor Ellis, Lakeside Freight"]);
 });
 
 const screens = ["#/", "#/project/field-notes/segments", "#/project/field-notes/companies", "#/project/field-notes/people", "#/project/field-notes/warm-up",

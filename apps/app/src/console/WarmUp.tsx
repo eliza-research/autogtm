@@ -29,6 +29,8 @@ export function WarmUp({ store, state, project, view, can }: PartProps) {
   const reviewer = state.list?.operator ?? "";
   const accounts = desk?.accounts.filter(row => channels.has(row.channel) && !row.suspended && !row.takeover && row.dailyCap > 0 && row.warmupDay > 0) ?? [];
   const account = accounts.find(row => row.id === accountId) ?? accounts[0];
+  const reach = view.people.filter(row => row.stage !== "Do not contact" && account && row.routes.includes(account.channel));
+  const nobody = account ? "Nobody here has " + (/^[ix]/u.test(account.channel) ? "an " : "a ") + channelName(account.channel) + " profile yet." : "";
   const kinds: Kind[] = ["follow", "like", "comment", ...account?.channel === "linkedin" || account?.channel === "facebook" ? ["connect" as const] : []];
   const names = new Map(view.people.map(row => [row.contactId, row.name]));
   const close = () => setEditing("");
@@ -45,15 +47,17 @@ export function WarmUp({ store, state, project, view, can }: PartProps) {
         const now = item?.kind ?? kind;
         const copy = { reason: read("reason"), observedAt: Date.parse(read("observedAt")), ...(now === "comment" ? { body: read("body") } : {}) };
         if (item) return change({ op: "edit", key: item.key, digest: item.digest, ...copy });
+        if (!read("contactId")) return store.refuse(nobody);
         return account && change({
           op: "propose", accountId: account.id, kind, contactId: read("contactId"), campaign: read("campaign"), ...copy,
           ...(kind === "comment" || kind === "like" ? { post: read("post") } : {}),
         });
       }}>
       {item ? null : <>
-        <Choice binding={social} first label="Person" name="contactId" options={view.people.filter(row => row.stage !== "Do not contact").map(row => [row.contactId, row.name + ", " + row.company])} />
-        <Choice binding={social} label="Your account" value={account?.id ?? ""} onChange={id => { setAccountId(id); setKind("follow"); }}
+        <Choice binding={social} first label="Your account" value={account?.id ?? ""} onChange={id => { setAccountId(id); setKind("follow"); }}
           options={accounts.map(row => [row.id, row.sender + " on " + channelName(row.channel)])} />
+        {reach.length ? <Choice key={account?.channel} binding={social} label="Person" name="contactId" options={reach.map(row => [row.contactId, row.name + ", " + row.company])} />
+          : <p className="self-end text-muted-foreground">{nobody}</p>}
         <Choice binding={social} label="What to do" value={kind} onChange={value => setKind(kinds.find(one => one === value) ?? "follow")} options={kinds.map(one => [one, word(one)])} />
         <Choice binding={social} label="Segment" name="campaign" value={view.segments.find(row => row.active)?.id} options={view.segments.map(row => [row.id, row.name])} />
         {kind === "comment" || kind === "like" ? <Field binding={social} label="Link to the post" name="post" type="url" wide /> : null}

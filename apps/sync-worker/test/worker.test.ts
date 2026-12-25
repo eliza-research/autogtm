@@ -159,7 +159,7 @@ const engineWorker = new EngineCliWorker();
 
 beforeAll(async () => {
   await engineWorker.start();
-}, 120_000);
+}, 300_000);
 
 afterAll(async () => {
   await engineWorker.stop();

@@ -7,6 +7,7 @@ module t {
   import { Schema as S } from "effect";
   import { accountsCommand } from "../src/account-roster.vibe";
   import { open, proof, seal } from "../src/cloud-code.vibe";
+  import { baseOf } from "../src/cloud-base.vibe";
   import { cloudSyncCommand } from "../src/cf-e2e-sync.vibe";
   import { joinProject, syncAfterSending, syncAll, syncBeforeSending, syncCommand, syncProject, syncStatus } from "../src/cloud-sync.vibe";
   import { kindOf, mergeCopies, mergeValue, type Row } from "../src/cloud-records.vibe";
@@ -650,7 +651,10 @@ module t {
     office.w.run(brief.id, "forget", { id: "ada" });
     await office.on(w => syncProject(w, brief.id));
     await laptop.on(w => syncCommand(w, brief.id, { removals: "keep" }));
-    expect(laptop.w.store.db.prepare("SELECT collection FROM documents WHERE scope=? AND data LIKE '%ada%'").all(brief.id)).toEqual([]);
+    expect(laptop.w.store.db.prepare("SELECT collection FROM documents WHERE scope=? AND collection NOT LIKE 'cloud-%' AND data LIKE '%ada%'").all(brief.id)).toEqual([]);
+    const agreed = baseOf(laptop.w.store, brief.id)?.rows ?? [];
+    expect(agreed.length).toBeGreaterThan(0);
+    expect(agreed.filter(([, , , value]) => /ada/iu.test(JSON.stringify(value)))).toEqual([]);
     const { home } = laptop;
     const later = new Workspace(join(home, "later.sqlite"));
     onTestFinished(() => { later.close(); });

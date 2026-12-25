@@ -28,6 +28,11 @@ export function Status({ place, text, bad = false }: Standing) {
   return <span className={"inline-flex items-center gap-1.5 " + (bad ? "" : place < rest ? "font-medium" : "text-muted-foreground")}>{bad ? <Dot tone="bad" /> : null}{text}</span>;
 }
 
+export const trouble = "flex items-start gap-2 text-destructive";
+export const Mark = () => <span className="mt-1.5 flex"><Dot tone="bad" /></span>;
+// spec/app/index.md, "A project asks for a person while anything waits"
+export const StopElsewhere = () => <p className={trouble}><Mark />Someone asked to stop, but you cannot save that here. Ask your agent to put them on the stop list.</p>;
+
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="px-4 py-10 text-center">

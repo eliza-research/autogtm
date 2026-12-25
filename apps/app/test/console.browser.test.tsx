@@ -106,10 +106,22 @@ it("opens the replies for a stop that waits there, and says what to do about a s
   expect(stranger.element().querySelector("a")).toBeNull();
   await expect.element(listed).not.toBeInTheDocument();
   await expect.element(calm).not.toBeInTheDocument();
+  const inbox = page.getByRole("region", { name: "Inbox" });
+  const told = inbox.getByText("Someone asked to stop, but you cannot save that here. Ask your agent to put them on the stop list.");
+  const nothing = inbox.getByText("Nothing waits", { exact: false });
+  for (const hash of ["#/inbox", "#/inbox/field-notes"]) {
+    location.hash = hash;
+    await expect.element(told).toBeVisible();
+    await expect.element(nothing).not.toBeInTheDocument();
+  }
+  location.hash = "#/";
   server.setView("field-notes", { inbox: stops(0) });
   comeBack();
   await expect.element(calm).toBeVisible();
   await expect.element(stranger).not.toBeInTheDocument();
+  location.hash = "#/inbox/field-notes";
+  await expect.element(nothing).toBeVisible();
+  await expect.element(told).not.toBeInTheDocument();
 });
 
 it("names a signed-out account until somebody signs in again", async () => {

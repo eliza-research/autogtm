@@ -12,7 +12,7 @@ import { Video } from "./Posts.tsx";
 import { type Route, toHome, toInbox, toSetup } from "./route.ts";
 import { type Binding, channelName, focusOnMount, focusTitle, knownPages, laterDays, short, shortDay, showOnMount, single, useReturnFocus, waited, when } from "./screen.ts";
 import { type ReplyChoice, saving } from "./store.ts";
-import { Ask, button, control, CopyButton, danger, Details, Dot, Editor, Empty, Field, primary, quiet, SignedOut, textLink } from "./ui.tsx";
+import { Ask, button, control, CopyButton, danger, Details, Dot, Editor, Empty, Field, primary, quiet, SignedOut, StopElsewhere, textLink } from "./ui.tsx";
 import type { DraftDecision, ProjectRow } from "./view.ts";
 
 type InboxRoute = Extract<Route, { screen: "inbox" }>;
@@ -498,7 +498,9 @@ function Nothing({ state, route }: Pick<ScreenProps, "state"> & { route: InboxRo
   const sent = route.tab === "sent";
   const link = sent && projects.some(row => (!route.project || row === here) && works(row)) ? ["See what waits", toInbox(route.project)]
     : here && !sent && projects.length > 1 ? ["See all projects", toInbox()] : here ? ["Open " + here.name, toHome(here)] : ["Open Today", "#/"];
-  return <Empty title={sent ? "Nothing sent yet." : here && projects.length > 1 ? "Nothing waits in " + here.name + "." : "Nothing waits for you."}><a className={button + " mt-3"} href={link[1]}>{link[0]}</a></Empty>;
+  const open = <a className={button + " mt-3"} href={link[1]}>{link[0]}</a>;
+  return !sent && projects.some(row => (!route.project || row === here) && row.stopsElsewhere) ? <div className="mx-auto max-w-md px-4 py-10 text-center"><StopElsewhere />{open}</div>
+    : <Empty title={sent ? "Nothing sent yet." : here && projects.length > 1 ? "Nothing waits in " + here.name + "." : "Nothing waits for you."}>{open}</Empty>;
 }
 
 function Gone({ state, route, next }: Pick<ScreenProps, "state"> & { route: InboxRoute; next: string }) {

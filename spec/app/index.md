@@ -85,7 +85,7 @@ message that may have been sent is never counted as one to send. A public commen
 number is the size of the same group in the inbox. An account that a person last saved as signed out is named too.
 Someone who asked to stop and is not on the stop list yet is always mentioned, whatever else waits. The sentence opens the
 Reply list when that person waits there. For anyone else the console has no button, so the sentence says to ask an agent, and
-the project counts one more reply. A reply that nobody checked may be a request to stop, and the sentence says so. Message
+the project waits for a person and ranks like one with a reply. The number of replies stays the same. A reply that nobody checked may be a request to stop, and the sentence says so. Message
 text and money stay inside the project.
 
 ```rules
@@ -184,7 +184,8 @@ leaves out a heading with nothing under it. A message that may have been sent is
 the ones to send. A held message stays in its group and shows why: one still to approve stays under Approve, and an
 approved one stays under Send by hand. A hold on a whole project is said once above the list, and a message's own reason
 comes before it. Replies are listed oldest first. A stop request that nobody confirmed stays under Reply until that person
-is on the stop list. An approved public reply moves to Send by hand, so approving it needs an account on that channel. A
+is on the stop list. When the console has no button for that person, an empty list says to ask an agent instead of saying
+that nothing waits. An approved public reply moves to Send by hand, so approving it needs an account on that channel. A
 sent message shows its day and its proof.
 
 ```rules

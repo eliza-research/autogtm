@@ -49,7 +49,7 @@
     {"id": "last-avery-sent", "command": "deliver", "input": {"id": {"$from": "last-avery.packet.id"}, "fingerprint": {"$from": "last-avery.fingerprint"}, "intent": "rehearse"}, "expect": {"action.state.phase": "Confirmed", "action.state.attempts": 1}},
     {"id": "answer", "command": "reply", "input": {"id": "avery-yes", "actionId": {"$from": "last-avery.packet.id"}, "from": "avery@orbit.example", "body": "Yes, I would like to see the sample."}, "expect": {"type": "positive", "human": true}},
     {"id": "day-seventeen", "command": "advance", "input": {"milliseconds": 172800000}, "expect": {"time": 1769018400000}},
-    {"id": "conversation", "command": "prospecting", "input": {"op": "preview", "contactIds": ["avery", "sam"], "subject": "Workshop tours"}, "expect": {"emails.length": 0, "held.length": 2, "held.0.reason": "Finish the open conversation with this company first", "held.1.reason": "Finish the open conversation with this company first"}},
+    {"id": "conversation", "command": "prospecting", "input": {"op": "preview", "contactIds": ["avery", "sam"], "subject": "Workshop tours"}, "expect": {"emails.length": 0, "held.length": 2, "held.0.reason": "Finish the open conversation or next step with this company first", "held.1.reason": "Finish the open conversation with this company first"}},
     {"id": "final", "command": "status", "expect": {"simulated": true, "settings.limits.armed": false, "actions.length": 4, "totals.sent": 4}}
   ]
 }

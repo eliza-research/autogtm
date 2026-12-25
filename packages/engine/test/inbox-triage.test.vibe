@@ -85,7 +85,7 @@ module t {
     expect(view()).toMatchObject({ inbox: { unanswered: 1, triage: { total: 1, known: 1, unknown: 0 } }, next: expect.stringContaining("unanswered") });
     expect(person("robin")).toMatchObject({ stage: "Replied" });
     expect([draft("robin"), draft("noa")]).toEqual([undefined, undefined]);
-    expect(view().wave.find(row => row.contactId === "noa")?.reason).toContain("existing conversation");
+    expect(view().wave.find(row => row.contactId === "noa")?.reason).toContain("open conversation");
     triage({ op: "update", id: item.id, status: "waiting_on_them" });
     expect(view().inbox.unanswered).toBe(0);
     expect(messages("robin")).toMatchObject([{ answered: true }]);

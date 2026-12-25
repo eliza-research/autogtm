@@ -47,7 +47,7 @@ it("reviews a segment, holds a company and assigns a next step in the standalone
     const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
     await page.goto(new URL("../../../prototype/prospecting.html", import.meta.url).href);
     const screen = (name: string) => page.getByRole("region", { name, exact: true });
-    const [segments, companies, people, warmUp, email, messages, today, setup] = ["Segments", "Companies", "People", "Warm up", "Email", "Messages", "Today", "Setup"].map(screen) as Locator[];
+    const segments = screen("Segments"), companies = screen("Companies"), people = screen("People"), warmUp = screen("Warm up"), email = screen("Email"), messages = screen("Messages"), today = screen("Today"), setup = screen("Setup");
     const says = async (place: Locator, text: string) => { expect(await place.getByText(text, { exact: true }).first().isVisible()).toBe(true); };
     await says(segments, "Waits for your approval");
     await press(segments, "Approve");

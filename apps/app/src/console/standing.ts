@@ -1,6 +1,6 @@
 // spec/app/index.md, "Six steps lead from a segment to a result"
-import { inboxItems, type InboxList, toItem } from "./inbox.ts";
-import { firstSentence, shortDay } from "./screen.ts";
+import { firstSentence, inboxItems, type InboxList, toItem } from "./inbox.ts";
+import { shortDay } from "./screen.ts";
 import type { Company, Person, PipelineView } from "./view.ts";
 
 export interface Letter { readonly list: InboxList; readonly href: string; readonly held: boolean }

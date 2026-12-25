@@ -4,7 +4,7 @@ import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { approvalReady, needsPerson } from "../../gen/app.ts";
 import type { ScreenProps } from "./Console.tsx";
 import {
-  type CommentItem, type DraftItem, inboxGroups, type InboxItem, inboxItems, nextAfter, onHold, openItem, ownReason, type ReceiptItem, type ReplyItem,
+  type CommentItem, type DraftItem, inboxGroups, type InboxItem, inboxItems, nextAfter, openItem, ownReason, type ReceiptItem, type ReplyItem,
   sharedHold, signedOut, sortGroups, started, toItem,
 } from "./inbox.ts";
 import { type PostText, readPost } from "./post.ts";

@@ -130,7 +130,7 @@ module t {
     const reopened = await read();
     expect(reopened.wave).toEqual(due.wave);
     expect(reopened.followups).toEqual(due.followups);
-    expect(due.wave).toMatchObject([{ contactId: "robin-vale", ready: false, reason: expect.stringMatching(/follow-up/iu) }]);
+    expect(due.wave).toMatchObject([{ contactId: "robin-vale", ready: false, reason: expect.stringMatching(/open conversation or next step/iu) }]);
     const done = await step(reopened.revision, { ...sample.followup, status: "done" });
     expect(done.wave).toMatchObject([{ contactId: "robin-vale", ready: true }]);
     const email = guides.find(guide => guide.file === join("autogtm-email", "SKILL.md"))?.text ?? "";

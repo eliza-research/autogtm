@@ -235,7 +235,8 @@ Check lawTheNextMessageExists(index of integer, remaining of integer) when
 For a message that is ready to click, the person says that they sent it, that they did not send it, or that they are not
 sure. Not sure keeps the message under Check first until a receipt settles it. For an email, every email in the project
 waits until then. A report records what already happened and releases nothing, so it is accepted while everything is
-stopped or the project is paused.
+stopped or the project is paused. Only a press on one of the three answers records it. The Enter key in the note does not.
+An account finishes one message before it starts another, so the next one names the message that is still open.
 
 ```rules
 Compute clickOutcome(answer of string) returning string using

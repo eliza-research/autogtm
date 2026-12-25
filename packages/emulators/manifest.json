@@ -17,7 +17,7 @@
         "packages/engine/src/prospecting-gates.vibe"
       ],
       "status": "unverified",
-      "contractHash": "d0428d3aab31529eab4446d418dbefffec85dbc6f7e9469291fb676828af73e7",
+      "contractHash": "a30ab1a100ce716d08eb8b2a60751e68a76a149eb2bc024bf6eecd3bd5a6a204",
       "notes": "Bodyless POST. Search repeats person_titles[] in the query and returns masked profiles. Match sends the selected ID and four false reveal and waterfall parameters, then checks the returned identity. Organization search accepts repeated company filters and paginates employers by domain. Each accepted page costs one synthetic credit. The loopback service accepts its synthetic X-Api-Key only. Use non-personal business search criteria. Authentication errors, injected 429 recovery and credit receipts are local checks. Live provider authentication, billing and parity remain unverified.",
       "startCommand": "node packages/emulators/service.mjs apollo",
       "port": 47834,
@@ -263,7 +263,7 @@
         "packages/engine/src/prospect-social.vibe"
       ],
       "status": "unverified",
-      "contractHash": "b2b6bc660cefc0b9bfc1d49de918c82da9d52c4ab149feee464bfa14de2b651c",
+      "contractHash": "cb7996ab49f907bc770f58c2fb775016896098169de4cb43364be64a612b8067",
       "notes": "Synthetic social interaction and receipt protocol for X, Instagram, LinkedIn, Facebook and TikTok. Refuses duplicate touches. No claim of provider API parity, permissions, publication or visibility.",
       "startCommand": "node packages/emulators/service.mjs engagement",
       "port": 47846,
@@ -681,7 +681,7 @@
         "packages/engine/fixtures/launch/apollo.json"
       ],
       "status": "unverified",
-      "contractHash": "bbfe1b2e89a41ad34c0738bc9714a138d316fe4da94ec101a8dd0d40ac224d03",
+      "contractHash": "429ce2b8f40192e03a4d2ee6ef83be276d6d3582590530b0a02cb7ffbec73308",
       "notes": "Synthetic browser journeys and in-process local services. No provider credentials. Local fixtures cannot establish current upstream parity.",
       "startCommand": "node packages/emulators/service.mjs lab",
       "port": 47850,

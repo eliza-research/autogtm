@@ -156,11 +156,11 @@ const dialog = "m-auto w-full max-w-sm rounded-panel border border-border bg-pop
 
 export function Leaving({ store, state }: { store: Store; state: ConsoleState }) {
   return state.leaving ? (
-    <dialog ref={showModal} aria-label="Discard your changes?" className={dialog} onClose={store.keepEditing}>
+    <dialog ref={showModal} aria-label="Discard your changes?" className={dialog} onClose={() => { store.keepEditing(); }}>
       <div className="grid gap-2">
         <h2 className="pb-3 text-lg font-semibold">Discard your changes?</h2>
         <button type="button" className={button} onClick={event => { event.currentTarget.closest("dialog")?.close(); }}>Keep editing</button>
-        <button type="button" className={danger} onClick={store.discard}>Discard</button>
+        <button type="button" className={danger} onClick={() => { store.discard(); }}>Discard</button>
       </div>
     </dialog>
   ) : null;

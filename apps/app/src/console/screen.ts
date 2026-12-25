@@ -69,8 +69,6 @@ const channels: Partial<Record<string, string>> = {
   imessage: "iMessage", hackernews: "Hacker News",
 };
 export const word = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll(/[-_]/gu, " ");
-const sentence = /^.*?[.](?=\s)/u;
-export const firstSentence = (text: string) => (sentence.exec(text)?.[0] ?? text).replace(/[.]$/u, "");
 export const channelName = (channel: string) => channels[channel.toLowerCase()] ?? word(channel);
 
 export const single = (run: () => void) => (event: { readonly detail: number }) => { if (event.detail <= 1) run(); };

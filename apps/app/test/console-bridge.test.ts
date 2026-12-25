@@ -555,7 +555,7 @@ describe("Local ledger API bridge", () => {
     expect(view.inbox.threads[0]?.type).toBeTypeOf("string");
     expect(view.inbox.threads[0]?.next).toBeTypeOf("string");
     expect(view.nativeMail).toMatchObject({ clear: false, uncredited: 1 });
-    expect(view.next).toMatch(/reconcile/i);
+    expect(view.next).toMatch(/say what happened/iu);
     expect(JSON.stringify(view.inbox)).not.toMatch(/@|Can we meet/);
   }, 90_000);
 

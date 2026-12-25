@@ -54,6 +54,9 @@ export function firstLine(text: string) {
   return lines.find(line => !greeting.test(line)) ?? lines[0] ?? "";
 }
 
+const sentence = /^.*?[.](?=\s)/u;
+export const firstSentence = (text: string) => (sentence.exec(text)?.[0] ?? text).replace(/[.]$/u, "");
+
 const order = (list: InboxList) => inboxTabs.findIndex(([id]) => id === list);
 const holdLast = ({ tone }: InboxItem) => tone === "warn" ? 1 : 0;
 
@@ -70,7 +73,7 @@ export function inboxItems(tab: InboxTab, view: PipelineView, comments: readonly
     return {
       kind: "draft", id: draft.actionId, project, draft, list: listOf(draft), channel: draft.channel, at: draft.sentAt ?? draft.createdAt,
       title: draft.contactId ? who(draft.contactId, draft.to ?? "Unknown person") : first || draft.campaign || "Post",
-      line: draft.unsure ? "May have been sent" : held ? draft.reason : draft.contactId ? draft.subject ?? firstLine(draft.body) : second,
+      line: draft.unsure ? "May have been sent" : held ? firstSentence(draft.reason) : draft.contactId ? draft.subject ?? firstLine(draft.body) : second,
       ...(draft.unsure ? { tone: "bad" as const } : held ? { tone: "warn" as const } : {}),
     };
   });

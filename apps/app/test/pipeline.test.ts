@@ -11,7 +11,7 @@ import { createApi } from "../src/console/api.ts";
 import { dayNumber, firstLine, inboxGroups, inboxItems, localDate, nextAfter, openItem, sharedHold, waitingReplies } from "../src/console/inbox.ts";
 import { readPost, settleFirst } from "../src/console/post.ts";
 import { readRoute, toInbox, toSetup } from "../src/console/route.ts";
-import { desk, fieldNotes, legalFirst, projects } from "./support/console-fixture.ts";
+import { desk, fieldNotes, projects } from "./support/console-fixture.ts";
 import { seedLedger } from "./support/ledger.ts";
 
 const product = "field-notes";
@@ -297,7 +297,7 @@ it("groups what waits, opens the group a link names and says once what holds the
   const [, sam] = items;
   expect(sam && nextAfter(items, sam)?.id).toBe("comment-1");
   expect(items[0]).toMatchObject({ title: "Message from desk@fieldnotes.example", line: "May have been sent", tone: "bad" });
-  expect(items.find(row => row.id === "post-held")).toMatchObject({ title: "Inspection notes that stay with the van.", line: legalFirst, tone: "warn" });
+  expect(items.find(row => row.id === "post-held")).toMatchObject({ title: "Inspection notes that stay with the van.", line: "Legal must check this first: pricing line", tone: "warn" });
   const [row] = projects().projects;
   if (!row) throw new Error("The fixture has no project");
   const lost = view.drafts.map(draft => draft.actionId === "mail-ready" ? { ...draft, unsure: true } : draft);

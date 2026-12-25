@@ -162,7 +162,7 @@ module t {
     send("cat");
     reply("ana", "Yes, when can we meet?");
     expect(person("ana")).toMatchObject({ stage: "Replied" });
-    expect(company(west)).toMatchObject({ stage: "Replied", held: "Finish the open conversation with this company first", nextAt: null });
+    expect(company(west)).toMatchObject({ stage: "Replied", held: "Finish the open conversation or next step with this company first", nextAt: null });
     expect(view().messages).toMatchObject([{ contactId: "ana", accountId: desk.id, channel: "email", text: "Yes, when can we meet?", answered: false }]);
     run("attribute", { id: "visit-1", event: "meeting", actionId: view().messages[0].actionId, evidence: "Calendar receipt" });
     expect(person("ana")).toMatchObject({ stage: "Meeting" });

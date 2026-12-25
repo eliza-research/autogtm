@@ -311,7 +311,7 @@ export function prospectStanding(source: Tables, productId: string, at: number, 
     const opens = open && available && inbox ? Math.max(touched ? original.at + prospectFollowupWait : 0, last + 2 * day,
       capped ? (Math.floor(at / day) + 1) * day : 0) : null;
     const contacted = "Already contacted in this project";
-    const reason = hold || issue || (heard ? "Finish the open conversation with this company first" :
+    const reason = hold || issue || (heard ? "Finish the open conversation or next step with this company first" :
       bounced ? "The address bounced. Find someone else at this company" :
       pending ? "Another message to this company is not finished" :
       emails.length > 1 ? contacted + ". The one follow-up was sent" :

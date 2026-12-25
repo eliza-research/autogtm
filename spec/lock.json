@@ -44,6 +44,30 @@
         "e2e92dda8e62"
       ]
     },
+    "spec/app/sync.md": {
+      "@document": [
+        "51e4f7d09764"
+      ],
+      "## Story: Keep shared projects on a server": [
+        "9c2af57123b9"
+      ],
+      "Story: Keep shared projects on a server / A copy is opened only with proof of its key": [
+        "928c1be91738",
+        "d90152ad4289"
+      ],
+      "Story: Keep shared projects on a server / An upload replaces only the copy it was made from": [
+        "4d86991d9812",
+        "5309868c1271"
+      ],
+      "Story: Keep shared projects on a server / The free server has limits": [
+        "8e404b9c93d1",
+        "69065da09ed6"
+      ],
+      "Story: Keep shared projects on a server / Only the owner code deletes a copy or replaces its key": [
+        "32681ee21e34",
+        "9c916a7d0ea7"
+      ]
+    },
     "spec/engine/acquisition.md": {
       "@document": [
         "2e364411d840"
@@ -1232,7 +1256,7 @@
         "6a3535cb8ddc"
       ],
       "Story: Run a local prospecting pipeline / Share progress without delegating dispatch": [
-        "b4aa22ce990b",
+        "b3c91ea0637d",
         "fdb036567851"
       ]
     },
@@ -1281,9 +1305,49 @@
         "fcb501ab6139"
       ]
     },
+    "spec/engine/sync.md": {
+      "@document": [
+        "10eb608057b8"
+      ],
+      "## Story: Share a project between computers": [
+        "ff054467a1b5"
+      ],
+      "Story: Share a project between computers / Anyone with the project ID and secret key can join": [
+        "40ce89922c71",
+        "20a5be39852a"
+      ],
+      "Story: Share a project between computers / The server never sees the project": [
+        "cae2fa7f4ebd",
+        "a68286481598"
+      ],
+      "Story: Share a project between computers / The records of a project are shared and private machine state is not": [
+        "3f771330115e",
+        "703c62f468bb"
+      ],
+      "Story: Share a project between computers / Changes made on both sides are merged": [
+        "7a2bc0a50a7c",
+        "0da6c919e5bc"
+      ],
+      "Story: Share a project between computers / A stop is never lifted by a merge": [
+        "3f5fb7368e4d",
+        "b915856791dc"
+      ],
+      "Story: Share a project between computers / Only the copy that shared a project sends its messages": [
+        "020750bc41f9",
+        "ca9a48132754"
+      ],
+      "Story: Share a project between computers / A large removal waits for the operator": [
+        "69619e901de5",
+        "dd8ec7d25e37"
+      ],
+      "Story: Share a project between computers / Only the owner can change the key or delete the shared copy": [
+        "9dc0f745e510",
+        "1183d4b1c257"
+      ]
+    },
     "spec/index.md": {
       "@document": [
-        "430f1eac3f73"
+        "2f6f5f418224"
       ]
     }
   },

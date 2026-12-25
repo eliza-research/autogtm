@@ -3,7 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { freshObservation, maxPlatformReportRisk, prospectSocialReady, prospectWarmup } from "../gen/engine.ts";
-  import { active, identity } from "./authority.vibe";
+  import { active, identity, requireSendingCopy } from "./authority.vibe";
   import { canonical, checkPermission, checkSafety, counted, currentFit, day, excluded, fitBinding, isSuppressed, links, ownsSender,
     pulledStopsReadable, recipientStopped, restricted, sensitiveProfessional, targetFor } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -211,7 +211,7 @@ module impl {
   type Selection = { key:string; digest:string };
 
   function current(w:Workspace, productId:string, selection:Selection) {
-    requireThat(!w.tables(productId).prospectObserver(), "Only the designated dispatch ledger can change social interactions");
+    requireThat(!w.tables(productId).sendsElsewhere(), "Only the designated dispatch ledger can change social interactions");
     const item = history(w,productId).get(selection.key);
     requireThat(fingerprint(item) === selection.digest, "Refresh this social suggestion before acting");
     return item;
@@ -352,6 +352,8 @@ module impl {
       const tables = w.tables(productId);
       ready(tables,productId,item,at);
       if (data.op === "review") {
+        // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+        requireSendingCopy(tables, at);
         requireThat(item.status === "proposed", "This suggestion was already reviewed");
         return save(w,productId,{...updated,status:"reviewed",reviewer:data.reviewer});
       }

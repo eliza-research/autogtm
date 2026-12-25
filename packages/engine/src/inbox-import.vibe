@@ -313,7 +313,7 @@ module impl {
     const db = records(w,productId);
     // spec/engine/index.md, "Share progress without delegating dispatch"
     if (input.op === "browser-read" || input.op === "import") {
-      requireThat(!tables.prospectObserver(),"Review private messages only on the original ledger");
+      requireThat(!tables.sendsElsewhere(),"Review private messages only on the original ledger");
     }
     if (input.op === "browser-read") return attestBrowserRead(w,productId,tables,db,input,now);
     const base = { source:"owner-export", simulated:w.simulated, providerVerified:false, outbound:false };

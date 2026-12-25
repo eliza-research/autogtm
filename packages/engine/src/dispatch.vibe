@@ -8,14 +8,14 @@ module impl {
   import { checkTracking } from "./analytics.vibe";
   import { checkAsset, publishedAsset } from "./assets.vibe";
   import { requireList } from "./unsubscribe.vibe";
-  import { active, identity, invalidateDevice, useDevice } from "./authority.vibe";
+  import { active, identity, invalidateDevice, requireSendingCopy, useDevice } from "./authority.vibe";
   import { opportunityBinding } from "./opportunities.vibe";
   import { distributionSource, requireDistributionEvidence } from "./distribution-check.vibe";
   import { checkSpend, reserved } from "./spending.vibe";
   import { paidWire } from "./measurements.vibe";
   import { nonSubmission, reviewCancellation, type CancellationReview } from "./paid-guard.vibe";
   import { validateAction } from "./browser-surfaces.vibe";
-  import { checkPermission, checkRecipient, counted, day, fitBinding, isSuppressed, links, requireOwnBrand, targetFor } from "./contacts.vibe";
+  import { checkPermission, checkRecipient, counted, day, fitBinding, isSuppressed, linkedKeys, links, requireOwnBrand, targetFor } from "./contacts.vibe";
   // spec/engine/index.md, "Story: Run a local prospecting pipeline"
   import { prospectBinding, socialCapacity } from "./prospect-wave.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
@@ -242,6 +242,8 @@ module impl {
   export function approve(tables: Tables, input: unknown, at: number) {
     const decision = parse(S.Struct({ id, fingerprint: id, reviewer: label }), input);
     const row = tables.actions.get(decision.id);
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireThat(tables.cloud()?.role !== "member", "Only the computer that shared this project approves its messages");
     requireThat(replyIsCurrent(tables, row), replyHold);
     checkOriginal(tables, row.packet);
     checkTracking(tables, row.packet, at);
@@ -258,6 +260,13 @@ module impl {
   // spec/engine/index.md, "Suppression follows the recipient across products and channels"
   export function metaReplyRoute(productId: string, actionId: string) {
     return { "$meta-action": fingerprint([productId, actionId]) };
+  }
+
+  // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+  export function relatedActions(tables: Tables, productId: string, contactId: string, profiles: Record<string, string>) {
+    const keys = linkedKeys(tables, profiles);
+    return tables.actions.list().filter(({ erased, packet }) => packet.contactId ? packet.contactId === contactId :
+      !erased && [...linkedKeys(tables, metaReplyRoute(productId, packet.id))].some(route => keys.has(route)));
   }
 
   // spec/engine/index.md, "Story: Lease a healthy account"
@@ -286,6 +295,8 @@ module impl {
 
   // spec/engine/index.md, "Each product's Gmail runs in its own signed-in browser profile"
   export function recheckSend(tables: Tables, productId: string, row: Action, at: number) {
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireSendingCopy(tables, at);
     const { account, product, verifiedUnsubscribe } = requireCurrent(tables, productId, row, at, row.fingerprint);
     const used = usedToday(tables, at, row.packet.id);
     const social = socialCapacity(tables, at, account.id);
@@ -304,6 +315,8 @@ module impl {
     options: {token?:string; reading?: unknown; community?:string; directEmail?:true} = {}) {
     const row = tables.actions.get(actionId);
     const { packet } = row;
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireSendingCopy(tables, at);
     requireThat(!packet.community || (options.token && options.community === packet.community.fingerprint), "Community approval required");
     const { account, product, verifiedUnsubscribe } = requireCurrent(tables, productId, row, at, expected, !!options.directEmail && !!options.token);
     const all = tables.actions.list();
@@ -347,6 +360,8 @@ module impl {
     const disposition = parse(S.Struct({ id, outcome: S.Literals(["confirmed","cancelled","uncertain","takeover"]), evidence: text,
       reviewer:S.optionalKey(label), fingerprint:S.optionalKey(id), nonSubmission: S.optionalKey(nonSubmission) }), input);
     const answer = { ...disposition };
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireThat(tables.cloud()?.role !== "member", "Only the computer that shared this project records its deliveries");
     const row = tables.actions.get(answer.id);
     const owned = !!token && row.flight?.tokenHash === fingerprint(token);
     requireThat(!row.erased && mayReconcile(row.flight?.until ?? 0, at, owned, !!answer.reviewer),
@@ -418,4 +433,4 @@ module impl {
   }
 
 }
-export { reserved, summarizeCost, Refusal, recordTransition, previewAction, propose, conversationState, replyIsCurrent, metaReplyRoute, approve, recheckSend, reserve, distinctXPost, settle } from impl;
+export { reserved, summarizeCost, Refusal, recordTransition, previewAction, propose, conversationState, replyIsCurrent, metaReplyRoute, relatedActions, approve, recheckSend, reserve, distinctXPost, settle } from impl;

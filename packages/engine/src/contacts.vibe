@@ -398,6 +398,8 @@ function validateContact(tables: Tables, productId: string, input: unknown, at: 
 export function addContact(tables: Tables, productId: string, input: unknown, at: number) {
   const { data, score } = validateContact(tables,productId,input,at);
   requireThat(!tables.contacts.find(data.id) && !matchingContact(tables, data.profiles), "Existing identity. Review and link aliases first");
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  requireThat(!tables.cloud() || !tables.forgotten(data.id), "Someone with this ID was forgotten in this shared project. Choose another ID");
   linkAliases(tables, data.profiles, at, data.minor || data.banned ? "restricted" : undefined);
   return tables.contacts.put(data.id, { ...data, score, stage: "research", cents: 0, updated: at }, at, "sourced");
 }

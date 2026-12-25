@@ -153,7 +153,7 @@ module impl {
   function mailboxFor(w:Workspace, productId:string, input:Input) {
     const tables = w.tables(productId);
     const account = tables.accounts.get(input.accountId);
-    requireThat(!tables.prospectObserver() && account.productId === productId && account.channel === "email" &&
+    requireThat(!tables.sendsElsewhere() && account.productId === productId && account.channel === "email" &&
       !account.takeover && !account.suspended &&
       mailbox(account.sender) && ownsSender(tables,account),"Choose an enrolled, healthy email account for this product");
     if (input.op !== "scan") requireThat(!!input.reviewer === !!input.preview,"Supply the exact preview and reviewer together");

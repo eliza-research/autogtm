@@ -78,6 +78,9 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
   const { reviewer } = input;
   const stamp = { reviewer, at };
   requireThat(!tables.prospectObserver(), "Make changes on the designated dispatch ledger");
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  requireThat(!tables.sendsElsewhere() || input.op !== "segment" && input.op !== "decide",
+    "Only the computer that shared this project changes its segments");
   const restricting = input.op === "decide" && input.status === "disabled" ||
     input.op === "company" && input.status !== "prospect" || input.op === "followup" || input.op === "tester" ||
     input.op === "companies" && input.rows.every(row => row.status !== "prospect");
@@ -149,7 +152,9 @@ function change(tables: Tables, productId: string, input: typeof edit.Type, at: 
 
 function view(w: Workspace, productId: string, source: Tables, asOf: number) {
   const tables = readOnce(source);
-  const observer = tables.prospectObserver();
+  const observer = tables.sendsElsewhere(), link = tables.cloud();
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  const shared = link ? { sends: link.role === "sender", syncedAt: link.syncedAt } : null;
   const segments = tables.prospectSegments.list().map(row => ({ ...row, active: areaActive(tables, productId, row.id) }));
   const signals = tables.prospectSignals.list().map(row => ({ ...row, current: currentSignal(row.observedOn, asOf) }));
   const followups = [...tables.prospectFollowups.list()].sort((a,b) => a.due.localeCompare(b.due));
@@ -161,7 +166,8 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
   const social = socialSummary(w, productId);
   const due = followups.find(item => item.status === "open" && Date.parse(item.due) <= asOf);
   const waiting = drafts.filter(item => item.state === "to-approve").length;
-  const next = observer ? "Read the last prospect-sync handoff. Only the designated ledger can dispatch." :
+  const next = shared && observer ? "Work on the records and suggest drafts. Only the computer that shared this project approves and sends." :
+    observer ? "Read the last prospect-sync handoff. Only the designated ledger can dispatch." :
     !active(tables, productId) ? "Resolve the project hold before starting new work." :
     inbox.uncertain || social.pending ? "Reconcile pending receipts before attempting another action." :
     inbox.review || !nativeMail.clear || instantly.some(item => item.status !== "clear") ? "Check incomplete inbox coverage and resolve possible opt-outs." :
@@ -178,7 +184,7 @@ function view(w: Workspace, productId: string, source: Tables, asOf: number) {
     pass.opensAt !== null ? "The list is finished. Follow-ups open on " + new Date(pass.opensAt).toISOString().slice(0, 10) + ". Add companies in the meantime." :
     wave.length ? "Review holds and contact history. Expand research without repeating a pitch." :
       "Discover organizations in the active segments and check existing relationships.";
-  return { productId, simulated: w.simulated, asOf, revision: version(w, productId, tables), observer,
+  return { productId, simulated: w.simulated, asOf, revision: version(w, productId, tables), observer, shared,
     enabled: segments.length > 0, next, earlier: earlierCounts(tables), segments, buyers: tables.prospectBuyers.list(), signals, followups, inbox, nativeMail, instantly, social,
     ...pipeline, ...testerView(tables), owners: ownerAliases(tables) };
 }

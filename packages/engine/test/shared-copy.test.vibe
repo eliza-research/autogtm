@@ -1,0 +1,92 @@
+// spec/engine/sync.md, "Story: Share a project between computers"
+module t {
+  import { gunzipSync, gzipSync } from "node:zlib";
+  import { Schema as S } from "effect";
+  import { expect, test } from "vitest";
+  import { accountProfiles } from "../src/account-profiles.vibe";
+  import { reserve } from "../src/dispatch.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { projects } from "../src/project-share.vibe";
+  import { dispatchBinding } from "../src/prospect-sync-role.vibe";
+  import { desk, firm, outreach, product, reviewer, segment as audience } from "./outreach-fixture.vibe";
+
+  const mark = "ab".repeat(16);
+  type Kit = ReturnType<typeof outreach>;
+  const save = (w: Kit["w"], name: string, key: string, value: unknown) =>
+    w.store.transaction(() => w.store.collection(product, name, S.Unknown).put(key, value, w.now(), "main's sync"));
+  function share({ w }: Kit, role: "sender" | "member", binding = dispatchBinding(w.store, product)) {
+    save(w, "cloud-link", "link", { cloud: mark, server: "https://sync.example", role, binding, version: "1:" + mark, seen: 1, mark, stamp: mark, syncedAt: w.now(), removed: 0 });
+  }
+
+  function prepared() {
+    const kit = outreach();
+    kit.open();
+    for (const name of ["harbor", "pier"]) kit.change({ op: "company", ...firm(name + ".example") });
+    kit.add({ id: "ada", domain: "harbor.example", authority: "buyer" });
+    kit.add({ id: "grace", domain: "pier.example", authority: "buyer" });
+    const id = kit.draft("ada") ?? "", { fingerprint } = kit.w.tables(product).actions.get(id);
+    return { ...kit, id, approve: () => kit.run("approve", { id, fingerprint, reviewer }), claim: () => kit.w.store.transaction(() => reserve(kit.w.tables(product), product, id, kit.w.now(), fingerprint)) };
+  }
+
+  const limits = { turns: 50, sends: 9, perTask: 0, daily: 0, monthly: 0, armed: false };
+
+  test("a joined copy suggests drafts and stops people, and never approves, sends or changes limits", () => {
+    const kit = prepared(), { w, run, view, change, approve } = kit;
+    share(kit, "member");
+    expect(approve).toThrow(/Only the computer that shared this project approves/u);
+    expect(() => run("limits", limits)).toThrow(/Only the computer that shared this project changes its brief, limits/u);
+    expect(() => run("resume", { reason: "Go on" })).toThrow(/Only the computer that shared/u);
+    expect(() => run("reconcile", { id: kit.id, outcome: "confirmed", evidence: "Seen", reviewer })).toThrow(/Only the computer that shared/u);
+    expect(() => run("account", { ...desk, id: "desk-2", sender: "two@field.example" })).toThrow(/designated dispatch ledger/u);
+    expect(() => kit.permit("grace", "pier.example")).toThrow(/records permission to contact/u);
+    expect(() => change({ op: "decide", id: audience.id, status: "focused" })).toThrow(/changes its segments/u);
+    expect(() => projects(w, { op: "export", productIds: [product] })).toThrow(/already shared/u);
+    const thread = { op: "upsert", projectId: product, platform: "email", threadKey: "t-1", senderName: "Wren", senderHandle: "wren@weir.example", subject: "Hello", snippet: "What does it cost?" };
+    expect(() => triageCommand(w, thread)).toThrow(/records its replies/u);
+    expect(triageCommand(w, { ...thread, status: "closed_stop", confirmStop: true, reviewer })).toMatchObject({ stopRecorded: true });
+    expect(view()).toMatchObject({ observer: true, shared: { sends: false }, next: expect.stringMatching(/suggest drafts/u), drafts: [{ state: "held" }] });
+    change({ op: "company", ...firm("quay.example") });
+    expect(accountProfiles(w, product).accounts).toEqual([]);
+    expect(run("pause", { reason: "Hold" })).toMatchObject({ paused: true });
+  });
+
+  test("the sending copy approves, waits for the latest opt-outs, and stops when its file was moved", () => {
+    const kit = prepared(), { w, run, view, approve, claim } = kit;
+    share(kit, "sender");
+    approve();
+    expect(view()).toMatchObject({ observer: false, shared: { sends: true }, drafts: [{ state: "ready-to-click" }] });
+    run("advance", { milliseconds: 600_001 });
+    expect(claim).toThrow(/Sync this project before sending/u);
+    expect(view().drafts).toMatchObject([{ state: "held", reason: expect.stringMatching(/latest opt-outs/u) }]);
+    share(kit, "sender");
+    expect(claim()).toMatchObject({ state: { phase: "Reserved" } });
+    const moved = prepared();
+    share(moved, "sender", "0".repeat(64));
+    expect(moved.approve).toThrow(/Only the computer that shared this project approves/u);
+    expect(w.store.verify().count).toBeGreaterThan(0);
+  });
+
+  // spec/engine/index.md, "Erase a person from every saved record"
+  test("forgetting a person removes them from the copy both computers last agreed on, and their ID stays unused", () => {
+    const kit = prepared(), { w, run } = kit;
+    share(kit, "sender");
+    const people = w.tables(product).contacts.list().map(row => ["project", "contact", row.id, row]);
+    const step = ["project", "prospect-followup", "step", { contactId: "grace", next: "Call her back" }];
+    const packed = gzipSync(JSON.stringify([...people, step])).toString("base64");
+    save(w, "cloud-base", "copy", { packed, mark, seen: 1 });
+    save(w, "cloud-upload", mark, { packed, mark, seen: 2 });
+    const held = () => w.store.db.prepare("SELECT data FROM documents WHERE collection IN ('cloud-base','cloud-upload')").all()
+      .map(row => gunzipSync(Buffer.from((JSON.parse(String(row.data)) as { packed: string }).packed, "base64")).toString());
+    run("forget", { id: "grace" });
+    expect(held()).toHaveLength(2);
+    for (const copy of held()) {
+      expect(copy).not.toMatch(/grace@|Guide grace|Call her back/u);
+      expect(copy).toContain("ada@harbor.example");
+    }
+    expect(() => { kit.add({ id: "grace", domain: "pier.example", authority: "buyer" }); }).toThrow(/was forgotten in this shared project/u);
+  });
+  export const loaded = true;
+}
+
+import { loaded } from t;
+void loaded;

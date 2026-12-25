@@ -46,7 +46,7 @@ function remember<T>(rows: Rows<T>): Rows<T> {
 export function readOnce(tables: Tables): Tables {
   return {
     ...tables,
-    prospectObserver: once(tables.prospectObserver),
+    prospectObserver: once(tables.prospectObserver), cloud: once(tables.cloud), sendsElsewhere: once(tables.sendsElsewhere),
     products: remember(tables.products), control: remember(tables.control), mode: remember(tables.mode),
     contacts: remember(tables.contacts), actions: remember(tables.actions), accounts: remember(tables.accounts),
     aliases: remember(tables.aliases), suppressed: remember(tables.suppressed),

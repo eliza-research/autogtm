@@ -62,7 +62,7 @@ module impl {
   function canRead(tables:Tables, row:Action, pageId:string) {
     const account = pageOwner(tables,row.packet.productId,pageId);
     // spec/engine/index.md, "Share progress without delegating dispatch"
-    return !tables.prospectObserver() && mayRecover(account.id === row.packet.accountId && identity(account) === row.packet.accountHash,
+    return !tables.sendsElsewhere() && mayRecover(account.id === row.packet.accountId && identity(account) === row.packet.accountHash,
       !account.suspended && !account.takeover,true);
   }
 
@@ -344,7 +344,7 @@ module impl {
     const key = args.id;
     const tables = w.tables(productId);
     // spec/engine/index.md, "Share progress without delegating dispatch"
-    requireThat(!tables.prospectObserver(), "Use the designated dispatch ledger to publish a Page Reel");
+    requireThat(!tables.sendsElsewhere(), "Use the designated dispatch ledger to publish a Page Reel");
     const before = tables.actions.get(key);
     requireThat(w.simulated === (args.intent === "rehearse") && (w.simulated || enabled()),
       "Select rehearsal or explicitly enable live Page Reel publishing");

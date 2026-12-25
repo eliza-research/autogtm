@@ -5,7 +5,7 @@ module impl {
   import { Schema as S } from "effect";
   import { fieldFilled, lookupReady, lookupWithinLimit, matchAllowed } from "../gen/engine.ts";
   import { guessAddress } from "./address-pattern.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork, requireSendingCopy } from "./authority.vibe";
   import { address, day, employerSiteStopped, excluded, isSuppressed, matchingContact } from "./contacts.vibe";
   import { isRoleAddress } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -71,7 +71,10 @@ module impl {
     const at = w.now();
     const key = fingerprint([provider, subject, Math.floor(at / day)]);
     w.store.transaction(() => {
-      const { limits, paused } = w.tables(productId).products.get(productId);
+      const tables = w.tables(productId), { limits, paused } = tables.products.get(productId);
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      requireOwnWork(tables, "spends its lookup credits");
+      requireSendingCopy(tables, at);
       const usage = creditUsage(credits.list(), at);
       const room = matchAllowed(true, !!reviewer, usage.daily, limits.apolloDaily ?? 0, usage.monthly, limits.apolloMonthly ?? 0,
         limits.armed, paused, false, false);

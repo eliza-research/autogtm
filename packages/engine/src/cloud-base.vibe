@@ -1,0 +1,23 @@
+// spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+// spec/engine/index.md, "Erase a person from every saved record"
+module impl {
+  import { gunzipSync, gzipSync } from "node:zlib";
+  import { Schema as S } from "effect";
+  import { decode, type Ledger, parse } from "./ledger.vibe";
+
+  const held = S.Struct({ packed: S.NonEmptyString, mark: S.NonEmptyString, seen: S.Int });
+  const row = S.Tuple([S.String, S.String, S.String, S.Json]);
+  const documents = S.Array(S.Struct({ scope: S.String, collection: S.String, key: S.String }));
+  const limit = 96 * 1024 * 1024;
+
+  export function forgetInBases(store: Ledger, about: (scope: string, key: string, value: unknown) => boolean, at: number) {
+    for (const { scope, collection, key } of decode(documents, store.db.prepare(
+      "SELECT scope,collection,key FROM documents WHERE collection IN ('cloud-base','cloud-upload')").all())) {
+      const copies = store.collection(scope, collection, held), copy = copies.get(key);
+      const rows = parse(S.Array(row), JSON.parse(gunzipSync(Buffer.from(copy.packed, "base64"), { maxOutputLength: limit }).toString("utf8")));
+      const kept = rows.map(([place, name, id, value]) => [place, name, id, value !== null && about(scope, id, value) ? null : value] as const);
+      copies.put(key, { ...copy, packed: gzipSync(JSON.stringify(kept)).toString("base64") }, at, "erased person");
+    }
+  }
+}
+export { forgetInBases } from impl;

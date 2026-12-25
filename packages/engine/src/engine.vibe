@@ -32,7 +32,7 @@ module impl {
   import { campaignHealth, campaignOutcome, campaignOutcomeClaim, queuePressure } from "./spending.vibe";
   import { active, enroll, releaseAccount, invalidateDevice, lease, operator } from "./authority.vibe";
   import { addContact, block, canonical, isSuppressed, linkedKeys, receive, reviewContact, sameRecipient, sourceUrl, stopContact } from "./contacts.vibe";
-  import { approve, metaReplyRoute, propose, reserved, settle } from "./dispatch.vibe";
+  import { approve, metaReplyRoute, propose, relatedActions, reserved, settle } from "./dispatch.vibe";
   import { enrichment } from "./enrichment.vibe";
   import { movedCommand } from "./former-names.vibe";
   import { fingerprint, Ledger, parse, requireThat } from "./ledger.vibe";
@@ -44,6 +44,7 @@ module impl {
   import { advance, forgetQualifications, listOpportunities, qualify, stageSource } from "./opportunities.vibe";
 
   const key = S.Struct({ id });
+  const commits = S.is(S.Struct({ preview: S.String, permission: S.String }));
   const withEvidence = S.Struct({ id, evidence: text });
 
   // spec/engine/index.md, "Suppression follows the recipient across products and channels"
@@ -304,6 +305,12 @@ module impl {
       return this.store.transaction(() => {
         const product = tables.products.get(productId);
         const at = this.now();
+        // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+        requireThat(tables.cloud()?.role !== "member" ||
+          !["resume", "limits", "brief-review", "replan", "account-release", "reconcile", "campaign-draft"].includes(command),
+        "Only the computer that shared this project changes its brief, limits, accounts, campaigns and deliveries");
+        requireThat(command !== "contact-review" || tables.cloud()?.role !== "member" || !commits(value),
+          "Only the computer that shared this project records permission to contact someone");
         switch (command) {
           case "advance": {
             requireThat(this.simulated, "The live clock cannot be changed");
@@ -386,6 +393,7 @@ module impl {
             const contactId = input.id;
             const imported = tables.contacts.find(contactId) ? undefined : networkPerson(this, productId, contactId);
             const network = imported?.profiles;
+            requireThat(!network || tables.cloud()?.role !== "member", "Forget this person on the computer that shared the project");
             const profiles = network ?? tables.contacts.get(contactId).profiles;
             const remaining = this.store.collection("workspace", "product", productRecord).list().flatMap(({ brief: { id: other } }) => [
               ...sameRecipient(this.tables(other), profiles).filter(row => network || other !== productId || row.id !== contactId)
@@ -393,13 +401,11 @@ module impl {
               ...networkContacts(this, other, profiles).filter(row => !network || other !== productId || row.id !== contactId)
                 .map(row => ({ productId: other, contactId: row.id, network: true }))]);
             const result = { erased: true, ...(remaining.length ? { remaining } : {}) };
-            const keys = linkedKeys(tables, profiles);
-            const related = tables.actions.list().filter(({ erased, packet }) => packet.contactId ? packet.contactId === contactId :
-              !erased && [...linkedKeys(tables, metaReplyRoute(productId, packet.id))].some(route => keys.has(route)));
+            const related = relatedActions(tables, productId, contactId, profiles);
             requireThat(!related.some(reserved), "Reconcile pending actions before erasing");
             const actionIds = new Set(related.map(row => row.packet.id));
             const person = imported ? { id: contactId, ...imported } : tables.contacts.get(contactId);
-            forgetRetired(this.store, person, at);
+            forgetRetired(this.store, person, at, productId);
             for (const { brief: { id: other } } of this.store.collection("workspace", "product", productRecord).list()) forgetRoutes(this.tables(other), person, at);
             if (network) {
               block(tables, network, at, "erased");

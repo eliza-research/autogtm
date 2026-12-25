@@ -1,0 +1,23 @@
+// spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+module impl {
+  import { Schema as S } from "effect";
+  import { type Ledger, sha256Hex } from "./ledger.vibe";
+  import { dispatchBinding } from "./prospect-sync-role.vibe";
+
+  const mark = S.String.check(S.isPattern(/^[a-f0-9]{32}$/u));
+  const link = S.Struct({
+    cloud: mark, server: S.NonEmptyString, role: S.Literals(["sender", "member"]), binding: sha256Hex, version: S.NonEmptyString,
+    seen: S.Int, mark, stamp: mark, syncedAt: S.Int, removed: S.Int, left: S.optionalKey(S.Literal(true)),
+  });
+  export type CloudLink = typeof link.Type;
+
+  export function cloudLinks(store: Ledger, scope: string) {
+    return store.collection(scope, "cloud-link", link);
+  }
+
+  export function cloudLink(store: Ledger, scope: string): CloudLink | undefined {
+    const held = cloudLinks(store, scope).find("link");
+    return held?.role === "sender" && held.binding !== dispatchBinding(store, scope) ? { ...held, role: "member" } : held;
+  }
+}
+export { cloudLink, cloudLinks, type CloudLink } from impl;

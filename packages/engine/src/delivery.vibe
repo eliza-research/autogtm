@@ -66,7 +66,7 @@ module impl {
   // spec/engine/index.md, "Share progress without delegating dispatch"
   function deliveryTables(workspace:Workspace, productId:string) {
     const tables = workspace.tables(productId);
-    requireThat(!tables.prospectObserver(), "Use the designated dispatch ledger to reach a delivery service");
+    requireThat(!tables.sendsElsewhere(), "Use the designated dispatch ledger to reach a delivery service");
     return tables;
   }
 

@@ -3,6 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { forgottenRow } from "../gen/engine.ts";
+  import { forgetInBases } from "./cloud-base.vibe";
   import { canonical, senderKeys } from "./contacts.vibe";
   import { fingerprint, type Ledger } from "./ledger.vibe";
   import { activityItem, triageThread, type Contact } from "./records.vibe";
@@ -83,10 +84,9 @@ module impl {
     return forgottenRow(true, theirs) === "redact" && isActivity(rest) ? rest : undefined;
   }
 
-  export function forgetRetired(store: Ledger, contact: Pick<Contact, "id"|"name"|"profiles">, at: number) {
+  export function forgetRetired(store: Ledger, contact: Pick<Contact, "id"|"name"|"profiles">, at: number, productId?: string) {
     const rows = stored(store.db.prepare("SELECT scope,collection,key,data FROM documents WHERE collection IN (" +
       retired.map(() => "?").join(",") + ")").all(...retired));
-    if (!rows.length) return;
     const named = namesOf(contact);
     const known = new Set([contact.id]);
     const open = rows.map(row => ({ ...row, values: strings(JSON.parse(row.data)) }));
@@ -106,6 +106,7 @@ module impl {
         }
       }
     }
+    forgetInBases(store, (scope, key, value) => scope === productId && (key === contact.id || strings(value).includes(contact.id)) || strings(value).some(named), at);
   }
 }
 export { forgetRetired, withoutPeople } from impl;

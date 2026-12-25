@@ -4,6 +4,7 @@ module impl {
   import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
   import { Schema as S } from "effect";
   import { deviceRelease, handsetBound, handsetClock, handsetDay, handsetFree, holdChangeAllowed, mayOwn, operational, placementDevice, senderReleasable, sessionReady } from "../gen/engine.ts";
+  import { maySendShared } from "../gen/engine__sync.ts";
   import { day, senderKeys } from "./contacts.vibe";
   import { instantCoverage } from "./instantly-state.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
@@ -37,11 +38,29 @@ module impl {
     return operational(tables.control.find("lockdown")?.locked ?? false, tables.products.get(productId).paused, !tables.prospectObserver());
   }
 
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export function sendingHold(tables: Tables, at: number) {
+    const link = tables.cloud();
+    return maySendShared(!!link, link?.role === "sender", at - (link?.syncedAt ?? at)) ? "" :
+      link?.role === "member" ? "Only the computer that shared this project sends its messages. Suggest a draft instead"
+        : "Sync this project before sending, so the latest opt-outs are here. Run sync PRODUCT with the version that shared it";
+  }
+
+  export function requireSendingCopy(tables: Tables, at: number) {
+    const hold = sendingHold(tables, at);
+    requireThat(!hold, hold);
+  }
+
+  // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+  export function requireOwnWork(tables: Tables, work: string) {
+    requireThat(!tables.sendsElsewhere(), "Only the computer that shared this project " + work);
+  }
+
   const ownership = (channel: string, sender: string, providerId?: string) =>
     [...senderKeys(channel, sender), ...(providerId ? [channel + ":provider:" + providerId] : [])];
 
   export function enroll(tables: Tables, productId: string, value: unknown, at: number) {
-    requireThat(!tables.prospectObserver(), "Use the designated dispatch ledger to enroll a sender");
+    requireThat(!tables.sendsElsewhere(), "Use the designated dispatch ledger to enroll a sender");
     const input = parse(accountInput, value);
     requireThat(tables.products.get(productId).brief.channels.includes(input.channel), "Channel not selected in plan");
     const previous = tables.accounts.find(input.id);
@@ -216,4 +235,4 @@ module impl {
   }
 
 }
-export { agentAlias, keepHold, operator, active, enroll, releaseAccount, identity, invalidateDevice, holder, lease, reading, devicePreflight, deviceObservation, useDevice } from impl;
+export { agentAlias, keepHold, operator, active, requireOwnWork, requireSendingCopy, sendingHold, enroll, releaseAccount, identity, invalidateDevice, holder, lease, reading, devicePreflight, deviceObservation, useDevice } from impl;

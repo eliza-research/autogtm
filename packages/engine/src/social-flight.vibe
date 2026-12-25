@@ -4,7 +4,7 @@ module impl {
   import { Schema as S } from "effect";
   import { creatorCheckpoint, flightReady, lateCreatorReceipt, reelWindow, maxPlatformReportRisk } from "../gen/engine.ts";
   import { checkAsset } from "./assets.vibe";
-  import { active, deviceObservation, holder, identity, type reading } from "./authority.vibe";
+  import { active, deviceObservation, holder, identity, requireSendingCopy, type reading } from "./authority.vibe";
   import { counted, day, ownsSender } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat, sha256Hex as commitment } from "./ledger.vibe";
@@ -19,6 +19,8 @@ module impl {
 
   export function checkSocial(tables:Tables, productId:string, row:Action, selection:Selection, claim:boolean, at:number) {
     const {packet} = row;
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    requireSendingCopy(tables, at);
     const product = tables.products.get(productId);
     const account = tables.accounts.get(packet.accountId);
     const current = !!row.reviewedBy && !row.erased && packet.id === selection.id && packet.productId === productId &&

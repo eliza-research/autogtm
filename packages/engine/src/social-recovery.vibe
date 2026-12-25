@@ -68,7 +68,7 @@ module impl {
     function account() {
       const linked = tables.accounts.get(packet.accountId);
       // spec/engine/index.md, "Share progress without delegating dispatch"
-      requireThat(!tables.prospectObserver() && !!local === workspace.simulated && linked.providerId && identity(linked) === packet.accountHash &&
+      requireThat(!tables.sendsElsewhere() && !!local === workspace.simulated && linked.providerId && identity(linked) === packet.accountHash &&
         mayRecover(linked.productId === productId,!linked.takeover && !linked.suspended,true),"Select a healthy connected service");
       return linked.providerId;
     }

@@ -47,7 +47,7 @@ module impl {
   // spec/engine/index.md, "Share progress without delegating dispatch"
   function connected(tables:Tables, key:string, productId:string, recovery = false) {
     const account = tables.accounts.get(key);
-    requireThat(!tables.prospectObserver() && account.productId === productId && mailbox(account.sender) && !account.takeover &&
+    requireThat(!tables.sendsElsewhere() && account.productId === productId && mailbox(account.sender) && !account.takeover &&
       !account.suspended && (active(tables, productId) || mayRecover(account.productId === productId, !account.takeover && !account.suspended, recovery)), "Mail account or workspace inactive");
     return account;
   }

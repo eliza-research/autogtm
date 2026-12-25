@@ -1,3 +1,4 @@
+import { cloudLink } from "./cloud-link.vibe";
 import { prospectSyncObserver } from "./prospect-sync-role.vibe";
 import { pageReelStorage } from "./page-reel-store.vibe";
 import { paidReceiptStore } from "./ad-binding.vibe";
@@ -416,6 +417,9 @@ export function collections(store: Ledger, scope: string) {
     movedHistory: store.collection(scope, "moved-history", movedHistory),
     earlier: (name: EarlierRows) => store.collection(scope, name, S.Unknown),
     prospectObserver: () => prospectSyncObserver(store, scope),
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    cloud: () => cloudLink(store, scope),
+    sendsElsewhere: () => prospectSyncObserver(store, scope) || cloudLink(store, scope)?.role === "member",
     prospectSocial: <T>(schema: S.Decoder<T>) => store.collection(scope, "prospect-social", schema),
     prospectSocialHistory: store.collection(scope, "prospect-social-history", S.Struct({ accountId: id, at: amount, receipt: digest })),
     prospectSegments: store.collection(scope, "prospect-segment", prospectSegment),
@@ -458,6 +462,9 @@ export function collections(store: Ledger, scope: string) {
       [...professionalContacts(store, brief.id).list(), ...networkPeople(store, brief.id)]),
     linkedStops: (variant: string, scan: () => ReadonlySet<string>) => recipientScan(store, variant, scan),
     actions: placementActions(store, scope),
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    forgotten: (key: string) => store.db.prepare("SELECT data FROM events WHERE scope=? AND collection='contact' AND key=? ORDER BY seq DESC LIMIT 1")
+      .get(scope, key)?.data === "erased",
     actionHistory: (key: string) => decode(actionHistorySchema, store.db.prepare(
       "SELECT at,reason,hash FROM events WHERE scope=? AND collection='action' AND key=? ORDER BY seq"
     ).all(scope, key)),

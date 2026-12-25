@@ -3,7 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { stopStays, threadHolds, threadKept, threadStop, threadWaits } from "../gen/engine.ts";
-  import { keepHold } from "./authority.vibe";
+  import { keepHold, requireOwnWork } from "./authority.vibe";
   import { block, sameRecipient, stopContact } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
@@ -107,6 +107,8 @@ module impl {
     const { confirmStop, reviewer, ...fields } = change;
     const { stopFenceHint: _old, ...prior } = base;
     const row: TriageThread = { ...prior, ...fields, updatedAt: at };
+    // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+    if (row.status !== "closed_stop") requireOwnWork(tables, "records its replies");
     const sender = threadSender(row.platform, row.senderHandle), own = ownSenders(w);
     const marks = new Set(senderMarks(sender));
     keepHold(agent, threadHeld(base), threadHeld(row) && (base.status !== "closed_stop" || row.status === "closed_stop") &&

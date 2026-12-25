@@ -3,7 +3,7 @@
 module impl {
   import { Schema as S } from "effect";
   import { copyJudged } from "../gen/engine.ts";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import { postal } from "./contacts.vibe";
   import { earlierSends } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -700,6 +700,8 @@ module impl {
     if (input.op === "record") {
       return workspace.store.transaction(() => {
         requireThat(active(tables, productId), "Select an active project");
+        // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+        requireOwnWork(tables, "records its variant results");
         const now = workspace.now();
         const col = gepaVariantCollection(workspace, productId);
         const key = input.variant.trim();

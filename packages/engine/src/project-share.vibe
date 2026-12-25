@@ -84,6 +84,8 @@ module impl {
       zeroSecretsVerified: true as const, suppressionDigests: stops,
       projects: chosen.map(({ brief: info }) => {
         const tables = w.tables(info.id), kept = results(w, info.id);
+        // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+        requireThat(!tables.cloud(), "Project " + info.id + " is already shared. Give the other computer its project ID and secret key instead");
         return { productId: info.id, brief: info,
           accounts: accountProfiles(w, info.id).accounts.map(({ health: _health, login: _login, ...kept }) => kept), history: history(w, info.id),
           leftOut: { contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length },

@@ -4,7 +4,7 @@ module impl {
   import { Schema as S } from "effect";
   import { mailboxRamp, sendingBrake } from "../gen/engine.ts";
   import { accountProfiles } from "./account-profiles.vibe";
-  import { active } from "./authority.vibe";
+  import { active, requireOwnWork } from "./authority.vibe";
   import { address, day, postal } from "./contacts.vibe";
   import { DOMAIN_GRADES, checkDomainDeliverability, isDisposableDomain, isRoleAddress, normalizeTargetDomain, type DnsResolver } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -92,6 +92,8 @@ module impl {
     const domain = normalizeTargetDomain(raw);
     requireThat(domain, "Invalid sending domain: " + raw);
     const record = w.store.transaction(() => {
+      // spec/engine/sync.md, "Only the copy that shared a project sends its messages"
+      requireOwnWork(w.tables(productId), "records its domain checks");
       requireThat(active(w.tables(productId), productId), "Select an active project");
       const rows = watched(w, productId), existing = rows.find(domain), before = existing?.latest;
       requireThat(!before || now.checkedAt >= before.checkedAt, "A newer check of this domain is already saved");

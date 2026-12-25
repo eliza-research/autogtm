@@ -2,7 +2,7 @@
 // spec/engine/index.md, "Give every person and company a stage"
 module impl {
   import { prospectListed, prospectStage, prospectStageRank, testerReasonCounted, threadWaits } from "../gen/engine.ts";
-    import { active } from "./authority.vibe";
+  import { active, sendingHold } from "./authority.vibe";
   import { counted, day, excluded, fitBinding, postal } from "./contacts.vibe";
   import { conversationState, reserved } from "./dispatch.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -141,6 +141,8 @@ module impl {
       const person = packet.contactId ? tables.contacts.find(packet.contactId) : undefined;
       if (!person || restrictedPerson(tables, person)) return "Suppressed or restricted contact";
       if (!active(tables, productId)) return "Workspace or product on hold";
+      if (tables.sendsElsewhere()) return "Only the computer that shared this project approves and sends its messages";
+      if (state.phase === "Approved" && sendingHold(tables, at)) return sendingHold(tables, at);
       if (!planned || packet.kind !== "message" || !postal.has(packet.channel)) return "";
       const standing = rows.get(person.id);
       if (!standing) return "Review this person's buying role first";

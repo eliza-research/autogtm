@@ -87,7 +87,7 @@ it("names a signed-out account until somebody signs in again", async () => {
   const [first, second] = projects().projects;
   if (!first || !second) throw new Error("The fixture has no projects");
   server.accounts["field-notes"] = [{ id: "fleet-x", channel: "x", sender: "fieldnotes", status: "ready", dailyCap: 4, warmupDay: 10, profile: "Field Notes",
-    login: "needs-login", owner: "maya", vaultItem: "fieldnotes X" }];
+    login: "needs-login", owner: "maya", vaultItem: "fieldnotes X", postalAddress: null }];
   server.setList({ projects: [{ ...first, signedOut: [{ id: "fleet-x", channel: "x", sender: "fieldnotes" }] }, second] });
   open();
   const lost = page.getByRole("region", { name: "Projects today" }).getByRole("link", { name: "fieldnotes on X is signed out" });

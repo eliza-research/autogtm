@@ -190,19 +190,19 @@ it("checks the project's own domain on a live ledger, tells a failed lookup from
   await api.create({ name: "Kiln Club", url: "https://kilnclub.example", offer: "Shared kilns", audience: "Potters", goal: "5 pilots by June", markets: ["Lisbon"] });
   await api.name("maya");
   await api.hold("pause", "kiln-club");
-  expect((await api.list()).projects.map(row => [row.name, row.toApprove, row.hasPeople])).toEqual([["Field Notes", 3, false], ["Tide Tables", 0, false], ["Kiln Club", 0, false]]);
+  expect((await api.list()).projects.map(row => [row.name, row.toApprove, row.step])).toEqual([["Field Notes", 3, "segments"], ["Tide Tables", 0, "segments"], ["Kiln Club", 0, "segments"]]);
 }, 90_000);
 
 // spec/engine/index.md, "Keep account profiles without their secrets"
 it("saves which browser profile each account uses on a live ledger, and never a password", async () => {
   const { api } = await open({ simulated: false });
   const x = { id: "x-main", channel: "x", sender: "fieldnotes", profile: "Field Notes desk", owner: "robin", vaultItem: "Field Notes X", login: "ready" as const };
-  const enrolled = { status: "ready", dailyCap: 9, warmupDay: 20 };
+  const enrolled = { status: "ready", dailyCap: 9, warmupDay: 20, postalAddress: null };
   expect((await api.accounts(product)).accounts.map(row => [row.id, row.login, row.profile])).toEqual([["x-main", "unknown", null], ["mail", "unknown", null]]);
   expect((await api.saveAccount(product, x)).accounts.find(row => row.id === "x-main")).toEqual({ ...x, ...enrolled });
   const linkedin = { ...x, id: "linkedin", channel: "linkedin", sender: "Field Notes page", vaultItem: null, owner: null, login: "needs-login" as const };
   expect((await api.saveAccount(product, linkedin)).accounts.find(row => row.id === "linkedin"))
-    .toEqual({ ...linkedin, status: "not enrolled", dailyCap: 0, warmupDay: 0 });
+    .toEqual({ ...linkedin, status: "not enrolled", dailyCap: 0, warmupDay: 0, postalAddress: null });
   expect((await api.list()).projects[0]?.signedOut).toEqual([{ id: "linkedin", channel: "linkedin", sender: "Field Notes page" }]);
   const added = { channel: "instagram", sender: "@field.notes", profile: null, owner: null, vaultItem: null, login: "unknown" as const };
   const { accounts } = await api.saveAccount(product, added);

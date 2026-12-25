@@ -24,7 +24,7 @@ export const legalFirst = "Legal must check this first: pricing line. When they 
 const draft = (actionId: string, contactId: string | null, state: PipelineView["drafts"][number]["state"], body: string, extra: Partial<PipelineView["drafts"][number]> = {}) => ({
   actionId, contactId, channel: "email", subject: "Field Notes for " + (people.find(row => row.contactId === contactId)?.company ?? "fleets"), body, state,
   reason: state === "to-approve" ? "Read and approve this exact message" : "", createdAt: now - 1000, to: route(contactId), from: "desk@fieldnotes.example",
-  accountId: "fleet-mail", campaign: "fleet-pilot", asset: null, approved: state === "ready-to-click", claimed: false, unsure: false, ...extra,
+  accountId: "fleet-mail", campaign: "fleet-pilot", asset: null, approved: state === "ready-to-click", claimed: false, unsure: false, sentAt: null, proof: null, ...extra,
 });
 
 export function fieldNotes(): PipelineView {
@@ -44,8 +44,8 @@ export function fieldNotes(): PipelineView {
     ],
     people, buyers: [{ contactId: "rowan", domain: "northfield.example", evidence: "Team page, https://northfield.example/team", authority: "buyer" }],
     wave: [
-      { contactId: "rowan", name: "Rowan Day", domain: "northfield.example", segment: "fleet", authority: "buyer", score: 88, reason: "Ready", ready: true, pass: 1, opener: "You are hiring two depot leads." },
-      { contactId: "noor", name: "Noor Ellis", domain: "lakeside.example", segment: "fleet", authority: "approver", score: 61, reason: "Wait 14 days between contacts at one company", ready: false, pass: 1, opener: null },
+      { contactId: "rowan", name: "Rowan Day", domain: "northfield.example", segment: "fleet", authority: "buyer", score: 88, reason: "Ready", ready: true, owed: true, pass: 1, opener: "You are hiring two depot leads." },
+      { contactId: "noor", name: "Noor Ellis", domain: "lakeside.example", segment: "fleet", authority: "approver", score: 61, reason: "Wait 14 days between contacts at one company", ready: false, owed: true, pass: 1, opener: null },
     ],
     signals: [{ domain: "northfield.example", kind: "hiring", source: "https://northfield.example/careers", observedOn: "2027-03-01", evidence: "Two open depot roles", current: true }],
     followups: [],
@@ -62,7 +62,7 @@ export function fieldNotes(): PipelineView {
       draft("prospect-kit", "kit", "to-approve", email("Kit")),
       draft("prospect-drew-2", "drew", "to-approve", email("Drew"), { from: null }),
       draft("mail-ready", "drew", "ready-to-click", email("Drew"), { claimed: true, reason: "Approved. Send it by hand, then say what happened" }),
-      draft("mail-sam", "sam", "sent", email("Sam"), { reason: "Confirmed as sent", createdAt: now - day }),
+      draft("mail-sam", "sam", "sent", email("Sam"), { approved: false, reason: "Confirmed as sent.", createdAt: now - day, sentAt: now - day, proof: "https://mail.example/sent/sam" }),
     ],
     messages: [{ id: "reply-sam", actionId: "mail-sam", contactId: "sam", accountId: "fleet-mail", channel: "email", type: "positive", at: now - 7200_000,
       text: "This looks useful.\nCan you send the checklist before Friday?", answered: false, next: "Offer two times", address: "sam@hillworks.example" }],
@@ -80,7 +80,7 @@ export function harborDesk(): PipelineView {
 }
 
 const row = (id: string, name: string, view: PipelineView, extra: Partial<ProjectRow> = {}): ProjectRow => ({
-  id, name, simulated: true, paused: false, next: view.next, hasPeople: view.people.length > 0, toCheck: 0, toReply: 0, toApprove: 0, toClick: 0,
+  id, name, simulated: true, paused: false, next: view.next, step: view.segments.length ? "email" : "segments", toCheck: 0, toReply: 0, toApprove: 0, toClick: 0,
   signedOut: [], error: null, ...extra,
 });
 export const projects = (): PipelineList => ({

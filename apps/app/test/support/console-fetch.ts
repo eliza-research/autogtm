@@ -24,7 +24,7 @@ export function consoleFetch() {
   const views: Record<string, PipelineView> = { "field-notes": fieldNotes(), "harbor-desk": harborDesk() };
   const desks: Record<string, Desk> = { "field-notes": desk("field-notes"), "harbor-desk": desk("harbor-desk") };
   const accounts: Record<string, readonly AccountRow[]> = { "field-notes": [{ id: "fleet-mail", channel: "email", sender: "desk@fieldnotes.example", status: "ready", dailyCap: 20,
-    warmupDay: 10, profile: "Field Notes", login: "ready", owner: "maya", vaultItem: "fieldnotes desk" }] };
+    warmupDay: 10, profile: "Field Notes", login: "ready", owner: "maya", vaultItem: "fieldnotes desk", postalAddress: "1 Demo Plaza" }] };
   const domains: Record<string, readonly DomainRow[]> = { "field-notes": [
     { domain: "fieldnotes.example", checkable: true, note: "", report: null },
     { domain: "gmail.com", checkable: false, note: "A free mailbox. Its provider manages the records.", report: null },
@@ -56,13 +56,13 @@ export function consoleFetch() {
   function create(view: PipelineView, contactIds: readonly string[]) {
     const made = contactIds.map((contactId): Draft => ({ actionId: "prospect-" + contactId, contactId, channel: "email", subject: "Field Notes for Northfield Transit",
       body: email("Rowan", "You are hiring two depot leads."), state: "to-approve", reason: "Read and approve this exact message", createdAt: now, to: "rowan@northfield.example",
-      from: "desk@fieldnotes.example", accountId: "fleet-mail", campaign: "fleet", asset: null, approved: false, claimed: false, unsure: false }));
+      from: "desk@fieldnotes.example", accountId: "fleet-mail", campaign: "fleet", asset: null, approved: false, claimed: false, unsure: false, sentAt: null, proof: null }));
     return save(view.productId, { drafts: [...made, ...view.drafts] });
   }
   function settle(row: Draft, input: DraftDecision): readonly Draft[] | undefined {
     if (input.action === "report") {
       if (!row.claimed) return undefined;
-      return input.answer === "not-sent" ? [] : input.answer === "sent" ? [{ ...row, state: "sent", unsure: false, reason: "Confirmed as sent" }]
+      return input.answer === "not-sent" ? [] : input.answer === "sent" ? [{ ...row, state: "sent", unsure: false, reason: "Confirmed as sent.", sentAt: now, proof: input.evidence }]
         : [{ ...row, unsure: true, reason: "Check whether this went out, then say what happened." }];
     }
     if (input.action === "start") return row.approved && !row.claimed ? [{ ...row, claimed: true }] : undefined;
@@ -102,13 +102,13 @@ export function consoleFetch() {
   function add(body: Body) {
     const name = String(body.name), id = slug(name);
     views[id] = { ...harborDesk(), productId: id };
-    list = { ...list, projects: [...list.projects, { id, name, simulated: true, paused: false, next: "Add who you want to reach.", hasPeople: false,
+    list = { ...list, projects: [...list.projects, { id, name, simulated: true, paused: false, next: "Add who you want to reach.", step: "segments",
       toCheck: 0, toReply: 0, toApprove: 0, toClick: 0, signedOut: [], error: null }] };
     return json({ ok: true, id });
   }
   function keepAccount(project: string, { id, ...body }: NewAccount) {
     const kept = accounts[project] ?? [];
-    const row = { id: id ?? slug(body.channel + "-" + body.sender), status: "not enrolled", dailyCap: 0, warmupDay: 0, ...kept.find(one => one.id === id), ...body };
+    const row = { id: id ?? slug(body.channel + "-" + body.sender), status: "not enrolled", dailyCap: 0, warmupDay: 0, postalAddress: null, ...kept.find(one => one.id === id), ...body };
     accounts[project] = [row, ...kept.filter(one => one.id !== row.id)];
     list = { ...list, projects: list.projects.map(one => one.id === project ? { ...one, signedOut: one.signedOut.filter(account => account.id !== row.id || row.login === "needs-login") } : one) };
   }

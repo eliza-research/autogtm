@@ -81,7 +81,7 @@ const thingAge = new RegExp(
   String.raw`(${clauseStart}|\b(?:that|since) )(?:it(?:'s| is)|(?:my|our|the|this) (?:(?!${people} )[\p{L}\p{N}&'-]+ ){1,4}(?:is|was|turned)) (?:(?:just|only|about|almost|nearly|over|now|already) )?${years}(?! (?:[a-z]+ ){0,2}${people}\b)`, "gu",
 );
 const ventureAge = new RegExp(
-  String.raw`\b(?:we're|we are|it's|it is|at|for|run|own|have|started) an? ${years} (?!(?:[a-z'-]+ ){0,2}${people}\b|(?:and|or|but|at|in|from|with|that|to|so|if|is|looking|trying|interested)\b)[a-z]+|` +
+  String.raw`\b(?:we're|we are|it's|it is|this is|that's|that is|at|for|run|own|have|drive|use|bought|sold|built|restored|repairs?|started) an? ${years} (?!(?:[a-z'-]+ ){0,2}${people}\b|(?:and|or|but|at|in|from|with|that|to|so|if|is|looking|trying|interested)\b)[a-z]+|` +
   String.raw`\b${venture},? (?:was )?born (?:in |on )?\d{4}\b`, "g",
 );
 const nearly = "(?:almost|nearly|turning|about to (?:be|turn)|going on)";
@@ -110,6 +110,7 @@ function recentBirth(text: string): boolean {
 function ownAge(text: string): string {
   return text
     .replace(/\b(?:my|our) (?:child|kid|son|daughter|brother|sister|friend|student) (?:is )?(?:a )?(?:(?:\d\d?|[a-z]+)[ -]?(?:years?[ -]old|y\/?o)|under 18|a minor)\b/g, "")
+    .replace(new RegExp(String.raw`\b(?:i|we) (?:have got|'ve got|have|'ve|got) (?:a|an) ${age.source}[ -](?:years?|yrs?)[ -]old (?:(?:grand|step)?(?:child|son|daughter)|kid|brother|sister|friend|student)\b`, "g"), "")
     .replace(/\b(?:my|our) (?:\d\d?|[a-z]+)[ -]year[ -]old\b/g, "")
     .replace(/\b(?:not|never) (?:a minor|underage|under 18)\b/g, "")
     .replace(thingAge, "$1").replace(ventureAge, "");

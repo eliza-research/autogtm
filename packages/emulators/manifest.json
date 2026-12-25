@@ -290,7 +290,7 @@
         "packages/engine/src/inbound.vibe"
       ],
       "status": "unverified",
-      "contractHash": "75be7fea97a3cf022f9d9ab785f6115505523d284caf1835e6c4e54feeaa73cc",
+      "contractHash": "4eacd998ceb324edde77a9131e143da5a1bdb5f5aa18ae1a73b34e6a6bfcce6e",
       "notes": "YouTube commentThreads.list resource kind, etag, current-page counts, pageToken continuation and comments.insert reply linkage. The local page cursor binds the video, ordered comment IDs and limit. An unchanged page has a stable etag. The opt-out, duplicate refusal and canReply flags are fixture behaviors. No moderation or unsubscribe API claim.",
       "startCommand": "node packages/emulators/service.mjs community",
       "port": 47837,
@@ -423,7 +423,7 @@
         "packages/engine/src/inbound.vibe"
       ],
       "status": "unverified",
-      "contractHash": "5e4410d13e3036404b7851753ab0ecb89cb3f04cebe70f7bc0ab09c6e754417e",
+      "contractHash": "57413a54b7242f4f8ee8a3cc88fbae9cf55ab5cf7a851aab63e68d30029b7ef7",
       "notes": "Rehearse facebook, meta-ads via marketing at /action/{channel}/{kind}. Use social for API simulations. Use community for Instagram and YouTube comments. Use page-reels for Page video uploads."
     },
     {
@@ -464,7 +464,7 @@
         "packages/engine/src/gmail-web-emulator.vibe"
       ],
       "status": "unverified",
-      "contractHash": "a98e09d82abe3ac13e549ab7e24d2a1728e904f5188f48d1e44268c9312236e5",
+      "contractHash": "1bb07f7715cade3e7f618719530232f992b17273e004ad4ceddc9dcf26733026",
       "notes": "The shared Gmail website keeps accounts, drafts and Sent mail on loopback for browser mail. It does not establish that Gmail's live pages match."
     },
     {
@@ -510,7 +510,7 @@
         "packages/engine/src/native-mail-status.vibe"
       ],
       "status": "unverified",
-      "contractHash": "78b731804eb538f6cb9ddc3cab68582f4243d4b20cb6d61ccc4a52299b63fe52",
+      "contractHash": "d6117887c1ddffea0e6cc897b8b6ee0a934cc127af5542cb9c0d02fd1817a504",
       "notes": "Rehearse email, sms, podcast, press, partners, referral, creators, vc, sales, seo, google-ads, research via marketing at /action/{channel}/{kind}. Use social for API simulations. Use community for Instagram and YouTube comments. Use mail for Gmail draft and thread rehearsal."
     },
     {
@@ -608,7 +608,7 @@
         "packages/engine/src/inbound.vibe"
       ],
       "status": "unverified",
-      "contractHash": "2cb990a32652d1a90e46cb85c2ee93ef56d3b3807a209ef595dadf7c5e7b1003",
+      "contractHash": "dfc1f4723a91ba9b4071fe4aa0e2a24011b35281a04f0f58d262c79f64d9ad87",
       "notes": "Rehearse instagram via marketing at /action/{channel}/{kind}. Use social for API simulations. Use community for Instagram and YouTube comments."
     },
     {
@@ -761,7 +761,7 @@
         "packages/engine/fixtures/launch/apollo.json"
       ],
       "status": "unverified",
-      "contractHash": "8d60987aaaded64710e90361f6503eba10fa9e1ec999d58c2651c5668a30a8e8",
+      "contractHash": "218c6942bed03fa4741712f91a77823fe8379d9e75362342869f3aa4e71d8321",
       "notes": "Synthetic browser journeys and in-process local services. No provider credentials. Local fixtures cannot establish current upstream parity.",
       "startCommand": "node packages/emulators/service.mjs lab",
       "port": 47850,
@@ -866,7 +866,7 @@
         "packages/engine/src/native-mail-status.vibe"
       ],
       "status": "unverified",
-      "contractHash": "b6d075cc6d6c2a0d2e0ce1cf4a76db6df8f3c7efd31b4349746987f01c571680",
+      "contractHash": "2c253b94633c080d321f277fb7662201eee1f54f2ac513e8038814893399cb36",
       "notes": "Gmail full and projected profile, integer message and thread totals, history ID, Draft, separate Message, Sent thread and Message-ID via metadata. Mailbox history advances on observed changes to the local message index. The draft capability refuses submission. Google gmail.compose also permits sending. No OAuth, history feed or delivery evidence.",
       "startCommand": "node packages/emulators/service.mjs mail",
       "port": 47838,
@@ -1537,7 +1537,7 @@
         "packages/engine/src/inbound.vibe"
       ],
       "status": "unverified",
-      "contractHash": "2cb990a32652d1a90e46cb85c2ee93ef56d3b3807a209ef595dadf7c5e7b1003",
+      "contractHash": "dfc1f4723a91ba9b4071fe4aa0e2a24011b35281a04f0f58d262c79f64d9ad87",
       "notes": "Rehearse youtube via marketing at /action/{channel}/{kind}. Use social for API simulations. Use community for Instagram and YouTube comments."
     }
   ],

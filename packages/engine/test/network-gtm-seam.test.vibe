@@ -1225,6 +1225,27 @@ module impl {
       vi.unstubAllEnvs();
     }
   });
+
+  // spec/engine/index.md, "A site's prepared replies belong to that site's own product"
+  test("a live project on its own sites is told which setting names them, its shape and where it goes, and works once it is set", async () => {
+    const db = join(tempFolder(), "live.sqlite"), live = new Workspace(db, false);
+    try {
+      live.create({ brief: { id: PRODUCT, name: "North Rooms", url: "https://rooms.example/", description: "Introductions in the city.", audience: "Adults in the city",
+        goals: ["Grow supply"], markets: ["NYC"], channels: ["x"] } });
+    } finally { live.close(); }
+    const own = { name: "North Rooms", sms: "+12025550199", ntwrk: "rooms.example", friendship: "pals.example", love: "pairs.example", career: "work.example" };
+    const deficits = { op: "supply-deficits", payload: { ok: true, kFloor: 5, generatedAt: new Date(NOW).toISOString(), supplyGapSignals: [], deficits: [{ city: "nyc",
+      appId: "career", desireLane: "career_outcomes", activeAdults: 8, waitingAdults: 6, openTicketCount: 0, deficitScore: 70, priority: "high", topTags: [] }] } };
+    const link = { op: "handoff-link", platform: "x", city: "nyc", door: "career", campaignId: "spring" };
+    const cli = (command: string, input: object, setting: string) => promisify(execFile)(process.execPath,
+      ["--import", vibelangRegister, cliScript, "--live", "--db", db, command, PRODUCT, JSON.stringify(input)], { encoding: "utf8", env: { ...process.env, AUTOGTM_NETWORK: setting } });
+    for (const [command, input] of [["network-sync", deficits], ["meta-network", link]] as const) {
+      const refusal = expect.objectContaining({ stderr: expect.stringMatching(/AUTOGTM_NETWORK.*ntwrk\W+commons\.example.*shell profile.*README/su), stdout: expect.not.stringContaining(".example") });
+      await expect(cli(command, input, ""), command).rejects.toEqual(refusal);
+    }
+    expect(JSON.parse((await cli("network-sync", deficits, JSON.stringify(own))).stdout)).toMatchObject({ recommendations: [{ siteDomain: "work.example", recommendedFocus: expect.stringContaining("work.example") }] });
+    expect(JSON.parse((await cli("meta-network", link, JSON.stringify(own))).stdout)).toMatchObject({ link: { domain: "work.example", smsNumber: own.sms } });
+  }, 60000);
   }
 }
 

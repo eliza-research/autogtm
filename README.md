@@ -25,6 +25,24 @@ pnpm -s gtm connect '{"apply":true}'  # writes the plan
 
 It opens no ledger, prints no saved value and keeps every other server and setting. Repeating it changes nothing. Use `{"homeDir":"/tmp/test-home"}` to try it on an empty home folder. The connected server can read and review. It cannot send, approve, spend or lift a hold.
 
+### Name your own network of sites
+
+`meta-network` and `network-sync` write join links and site suggestions for one owner's group of four sites. The checkout knows only invented ones. On a live ledger both commands refuse until `AUTOGTM_NETWORK` names yours. It is one line of JSON with a name, a text number and the four domains without `https://`.
+
+1. Save it in a private file outside every repository, with `chmod 600`:
+
+   ```json
+   {"name":"The Commons","sms":"+12025550143","ntwrk":"commons.example","friendship":"friends.example","love":"dates.example","career":"careers.example"}
+   ```
+
+2. Add this line to your shell profile, such as `~/.zshrc`, and open a new terminal. Start `pnpm gtm`, `pnpm console` and your agent from it.
+
+   ```sh
+   export AUTOGTM_NETWORK="$(cat /absolute/path/to/network.json)"
+   ```
+
+An agent app opened from the Dock does not read the shell profile. Start it from the terminal, or add the variable to its server settings. Practice ledgers need no setting.
+
 ## Try the local prospecting pipeline
 
 Run the [operator skill](.agents/skills/autogtm/SKILL.md) in a private product workspace for actual research. Run the commands below from a prepared AutoGTM checkout for a fictional rehearsal. Use Node 26 with the pinned workspace dependencies and the [shared simulator](#emulator-evidence). A new temporary directory keeps the exercise separate from customer data.

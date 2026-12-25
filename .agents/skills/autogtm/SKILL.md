@@ -63,7 +63,8 @@ A review is local. It never sends, posts, spends, syncs or changes a limit.
 2. Save them in a private file outside every repository, readable only by the owner. Preview with `pnpm -s gtm launch-kit @offer.json`. The preview opens no ledger.
 3. Read the brief back to the operator. After a yes, run `pnpm -s gtm --live create @offer.json`.
 4. Give the project its own Chrome profile and its own sending address. One profile per project, signed in by the person. Record the profile name and account with `pnpm -s gtm --live roster PRODUCT` or the Setup screen. Passwords stay in the password manager; write down only the item's name.
-5. Continue with `autogtm-segments`.
+5. If the project is one of the owner's own group of sites and uses `meta-network` or `network-sync`, set `AUTOGTM_NETWORK` first. The README section "Name your own network of sites" shows its shape. Ask the operator for the values and keep them out of the checkout.
+6. Continue with `autogtm-segments`.
 
 Projects live in `~/.autogtm` or `AUTOGTM_HOME`, never in the AutoGTM checkout. To connect the agents on this machine to the ledger, preview with `pnpm -s gtm connect`, then run it again with `'{"apply":true}'` after the operator agrees. To share one through a private Git repository, read [sync](references/sync.md).
 

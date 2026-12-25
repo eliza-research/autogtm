@@ -2,7 +2,10 @@
 module impl {
   import { readFileSync } from "node:fs";
   import { Schema as S } from "effect";
+  import { networkNamed, preparedReplyAllowed } from "../gen/engine.ts";
   import { requireThat } from "./ledger.vibe";
+  import { brandOf } from "./policy.vibe";
+  import type { Tables } from "./records.vibe";
 
   const host = S.String.check(S.isPattern(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u));
   const network = S.Struct({
@@ -10,15 +13,24 @@ module impl {
     ntwrk: host, friendship: host, love: host, career: host,
   });
 
+  const help = 'Set AUTOGTM_NETWORK to one line of JSON such as {"name":"The Commons","sms":"+12025550143","ntwrk":"commons.example","friendship":"friends.example",' +
+    '"love":"dates.example","career":"careers.example"}, with the domains only. Export it in the shell profile that starts pnpm gtm, the console and the agent server. ' +
+    'See "Name your own network of sites" in README.md';
+
+  export function requireNetwork(tables: Tables, productId: string, sites: readonly string[]) {
+    requireThat(networkNamed(tables.mode.get("clock").simulated, !!process.env.AUTOGTM_NETWORK, preparedReplyAllowed(brandOf(tables.products.get(productId).brief.url), [...sites])),
+      "This live ledger does not know your own sites yet. " + help);
+  }
+
   export function configured(moduleUrl: string) {
     const value = process.env.AUTOGTM_NETWORK || readFileSync(new URL("../data/operations/network.json", moduleUrl), "utf8");
     const read = S.decodeUnknownOption(S.fromJsonString(network), { onExcessProperty: "error" })(value);
-    requireThat(read._tag === "Some", "Set AUTOGTM_NETWORK to JSON with name, sms and the ntwrk, friendship, love and career domains");
+    requireThat(read._tag === "Some", "AUTOGTM_NETWORK cannot be read. " + help);
     return read.value;
   }
 }
 
-export { configured as readNetwork } from impl;
+export { configured as readNetwork, requireNetwork } from impl;
 import { configured } from impl;
 const { name, sms, ...domains } = configured(import.meta.url);
 export const networkName = name, networkSms = sms, networkDomains = domains;

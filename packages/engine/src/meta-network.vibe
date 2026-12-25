@@ -15,7 +15,7 @@ module impl {
   import type { Workspace } from "./engine.vibe";
   import { replySignals } from "./inbound.vibe";
   import { decode, fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
-  import { networkDomains, networkName, networkSms } from "./network-doors.vibe";
+  import { networkDomains, networkName, networkSms, requireNetwork } from "./network-doors.vibe";
   import { GTM_K_ANONYMITY_FLOOR } from "./network-bridge-crypto.vibe";
   import { brandOf } from "./policy.vibe";
   import { looksPrivate } from "./privacy.vibe";
@@ -320,6 +320,7 @@ module impl {
 
   function checkGlobalFences(tables: Tables, productId: string) {
     // spec/engine/index.md, "A site's prepared replies belong to that site's own product"
+    requireNetwork(tables, productId, Object.values(META_DOOR_DOMAINS));
     requireThat(preparedReplyAllowed(brandOf(tables.products.get(productId).brief.url), Object.values(META_DOOR_DOMAINS)),
       "meta-network writes replies for " + networkName + "'s own sites. " + productId + " is a different product, so nothing was drafted. Set AUTOGTM_NETWORK to your own sites");
     requireThat(active(tables, productId), "Global STOP, lockdown or product pause blocks meta-network operation");

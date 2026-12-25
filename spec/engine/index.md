@@ -311,8 +311,15 @@ Some commands write replies and join links for one named group of sites. They wo
 website is one of those sites. Any other product is refused, so its accounts never carry another product's
 promotion.
 
+The owner names the sites and the text number in one private setting. Without it only invented sites are known, so a
+live project is told which setting is missing, its shape and where it goes, before anything is drafted or suggested.
+
 ```rules
 Check preparedReplyAllowed(sourceBrand of string, siteBrands of List[string]) when siteBrands.includes(sourceBrand).
+
+Check networkNamed(simulated of boolean, named of boolean, practiceSite of boolean) when simulated or named or practiceSite.
+
+Check lawLiveProjectNamesItsSites(practiceSite of boolean) when networkNamed(false, false, practiceSite) implies practiceSite.
 
 Check lawOtherProductsNeverCarryPreparedReplies(sourceBrand of string, targetBrand of string) when
   preparedReplyAllowed(sourceBrand, List(targetBrand)) is (sourceBrand is targetBrand).

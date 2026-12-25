@@ -15,7 +15,7 @@ module impl {
     suppressionHmacKeyFromEnv,
     type GtmDigestScheme,
   } from "./network-bridge-crypto.vibe";
-  import { networkDomains } from "./network-doors.vibe";
+  import { networkDomains, requireNetwork } from "./network-doors.vibe";
   import { looksPrivate } from "./privacy.vibe";
   import { amount, id, label, resultInput, type Action, type Tables } from "./records.vibe";
   import { suppressionExport } from "./suppression-export.vibe";
@@ -353,6 +353,8 @@ module impl {
     deps: NetworkSyncDeps,
     env: Readonly<Record<string, string | undefined>>,
   ) {
+    // spec/engine/index.md, "A site's prepared replies belong to that site's own product"
+    requireNetwork(w.tables(productId), productId, Object.values(networkDomains));
     let raw: unknown;
     if (input.payload !== undefined) {
       raw = input.payload;

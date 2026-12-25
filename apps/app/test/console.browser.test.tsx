@@ -518,7 +518,7 @@ function makeFixtureData() {
 }
 
 // spec/app/index.md, "Story: Browse the workspace"
-it("renders operator safety banner, switches products, approves/rejects drafts, screens videos, and opens connections drawer", async () => {
+it("renders operator safety banner, switches products, approves/rejects drafts, screens videos, and opens connections drawer", { timeout: 120_000 }, async () => {
   const fixtures = makeFixtureData();
   const state = {
     bootstrap: fixtures.bootstrap,

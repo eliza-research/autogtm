@@ -500,7 +500,8 @@ async function buildDependencies(rootDir: string, name: string): Promise<string 
 function fileDigest(file: string): string | undefined {
   try {
     if (!fs.statSync(file).isFile()) return undefined;
-    return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    const saved = fs.readFileSync(file);
+    return saved.length === 0 ? undefined : createHash("sha256").update(saved).digest("hex");
   } catch {
     return undefined;
   }

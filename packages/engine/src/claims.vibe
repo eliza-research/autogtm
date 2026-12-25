@@ -23,8 +23,10 @@ module impl {
   const money = "(?:[$€£]\\s?\\d[\\d,.]*k?|\\d[\\d,.]*k?\\s?(?:usd|eur|gbp|€|£))";
   const priced = "(?:(?:at\\s+)?" + money + "\\s+for\\s|" + few + term + "\\s+(?:of\\s+" + money + "|from\\sthe\\sstart" + termEnd + ")|" +
     "(?:\\p{L}+ly\\s+(?:package|retainer|plan)s?|package|retainer)\\s+for\\s)";
-  const adverb = "(?:(?:\\p{L}+ly|also|already|just|even|then|myself|ourselves)\\s){0,2}";
-  const doer = "(?<=(?<!\\p{L}|(?:once|until)\\s)(?:i|we|he|she|they|who|team|studio)(?:'(?:ve|d)|\\s(?:have|has|had))?\\s" + adverb + ")" +
+  const adverb = "(?:(?:\\p{L}+ly|also|already|just|even|then|myself|ourselves|often|always|once|twice|since|sometimes|and)\\s){0,4}";
+  const crew = "(?:our|my)\\s(?:(?!(?:for|to|the|an?)\\s)\\p{L}+\\s){0,3}(?:agency|company|crew|staff|people|(?:partner|colleague|contractor|freelancer|specialist|" +
+    "photographer|animator|designer|developer|engineer|editor|writer|artist|illustrator|technician)s?)";
+  const doer = "(?<=(?<!\\p{L}|(?:once|until)\\s)(?:i|we|he|she|they|who|team|studio|" + crew + ")(?:'(?:ve|d)|\\s(?:have|has|had))?\\s" + adverb + ")" +
     "(?<!\\s(?:have|has)\\s(?=\\p{L}+[\\s-]+" + few + "(?:" + price + "|" + term + ")" + termEnd + "))";
   const described = "(?<!(?<!\\p{L})(?:an?|the|your|our|my|their|its|no|any|every|each|(?:is|are|was|were)(?:n't)?|be|being|been|gets?|stays?|remains?|comes?|" +
     "you(?:'ve|\\shave)?|(?:once|until)\\s(?:i|we)(?:'ve|\\shave)|your\\s\\p{L}+(?:\\shas)?)[\\s-]" + adverb + ")";
@@ -32,9 +34,11 @@ module impl {
   const object = "(?=\\s+(?:and\\s+\\p{L}+\\s+)?(?:the(?!\\s+(?:same|next|first|following|right|way|day|moment)(?!\\p{L}))\\s|" +
     "an?(?!\\s+(?:" + time + "|second|bit|little|few)(?!\\p{L}))\\s|(?:our|their|his|her|my|several|many|multiple|dozens|hundreds|(?:two|three|four|five|" +
     "six|seven|eight|nine|ten|twelve)(?!\\s+" + time + "(?!\\p{L})))\\s|(?:(?:over|about|nearly|almost|more\\sthan)\\s)?" + amount + "|\\p{L}+'s\\s))";
-  const opening = "(?<=^(?:[-•*]\\s|\\d+[.)]\\s)?(?:(?:also|then|and|even|just|have|\\p{L}+ly)\\s)?)";
-  const bare = "(?=\\s+(?!(?:by|in|on|within|and|or|to|from|for|at|with|without|as|before|after|once|twice|per|every|each|your|you|if|when|using|until|" +
+  const opening = "(?<=^(?:[-•*]\\s|\\d+[.)]\\s)?(?:(?:hi|hello|hey|dear)(?:\\s\\p{L}+){0,2},\\s)?(?:(?:also|then|and|even|just|have|often|\\p{L}+ly)\\s){0,3})";
+  const bare = "(?=(?:\\s+and\\s+\\p{L}+ed)?\\s+(?!(?:by|in|on|within|and|or|to|from|for|at|with|without|as|before|after|once|twice|per|every|each|your|you|if|when|using|until|" +
     "under|only|via|into|online|the)(?!\\p{L}))\\p{L}(?![^.!?]*\\s(?:is|are|comes?|included|includes?|available)(?!\\p{L})))";
+  const others = "(?=(?:\\s+and\\s+\\p{L}+)?(?!\\s+" + few + term + "(?!\\p{L}))(?:\\s+(?!(?:on|in|by|to|with|for|from|and|or|can|is|are)(?!\\p{L}))[\\p{L}\\p{N}'-]+){1,4}\\s+(?:for|across)\\s+" +
+    "(?!(?:you|your|every|each|any|all|the|an?|free|use|print|web|when|if)(?!\\p{L}))\\p{L})";
   const passive = "(?<=(?<!\\p{L})(?:(?:was|were)(?:n't)?|(?:had|needed)\\sto\\sbe)\\s" + adverb + ")(?=[^?]*$)";
   const request = "(?:posts?|postings?|listings?|descriptions?|briefs?|requests?|requirements?|messages?|notes|files?|documents?|attachments?|ad|" +
     "specs?|specifications?|scope|details|references?|scripts?|articles?|manuscripts?|pdf|wireframes?|mock-?ups?|screenshots?)";
@@ -62,7 +66,7 @@ module impl {
     "streamlined", "studied", "supported", "surveyed", "taught", "tested", "took", "trained", "transcribed", "transformed", "translated", "tripled",
     "turned", "used", "won", "worked", "wrote", "written"];
   const stated = [
-    doer + "(?:" + states + "|shot(?!\\s+lists?(?!\\p{L})))", described + states + object, "(?:drew|redrew|rewrote)", opening + trades + bare,
+    doer + "(?:" + states + "|shot(?!\\s+lists?(?!\\p{L})))", described + states + object, opening + looks + others, "(?:drew|redrew|rewrote)", opening + trades + bare,
     opening + looks + "(?=\\s+(?!in\\s|on\\s|for\\s|across\\s)[^.,;:!?]*\\s(?:for|across)\\s+" + amount + ")",
     opening + "fixed(?!\\s+" + few + price + "(?![\\p{L}\\p{N}]|\\s+(?:" + defect + "|limit\\p{L}*)))(?:(?!\\s+" + priced + ")" +
       "(?=\\s[^.,;:!?]*\\s(?:(?:in|on|for|across)\\s+" + amount + "|from\\sthe\\s|(?:in|on)\\s\\p{L}+'s\\s))|" +
@@ -113,12 +117,15 @@ module impl {
     "\\d{1,2}(?:[./]\\d{1,2})?\\.?\\s*[-–]\\s*\\d{1,2}[./]\\d{1,2}(?!\\d))";
   const filler = "(?:\\s+(?:me|us|my|at|on|is|id|handle|username|number|no\\.?))*[\\s:–-]*";
   const phoneWord = "(?:call|(?:tele)?phone|tel|ring|sms|mobile|cell(?:phone)?|contact|(?:text|reach)\\s+(?:me|us)|(?:my|our)\\s+number|" + apps + ")";
-  const named = "(?<!(?<!\\p{L}|(?<!\\p{L})to\\s)(?:account|id|listing|item|order|job|isbn|sku|upc|ean|gtin|pixel|invoice|case|serial|part)" +
-    "(?:\\s+(?:number|no\\.?|id))?[\\s:]+)";
+  const word = (names: string) => "(?<!\\p{L}|(?<!\\p{L})to\\s)(?:" + names + ")";
+  const codes = "account|isbn|sku|upc|ean|gtin|pixel|invoice|serial", things = "listing|item|order|job|case|part";
+  const tagged = word("customer|client|ads|merchant|campaign") + "\\s+id[\\s:]+|" + word(codes + "|id|" + things) + "\\s+(?:number|no\\.?|id)[\\s:]+|" + word(codes) + "[\\s:]+";
+  const named = "(?<!" + tagged + ")", namedDigits = "(?<!" + tagged + "|" + word("id") + "[\\s:]+|" + word(things) + "\\s+|" + word("listing|item") + ":\\s*)";
   export const phone = new RegExp("(?<![\\p{L}\\p{N}$#]|\\d[-–./,:])(?!" + date + ")(?:" +
     "\\+(?!\\d{1,3}(?:[ \\u00a0.]\\d{3})*[ \\u00a0.]000(?!\\d))\\s?\\(?\\d(?:" + gap + "\\d){7,14}|" +
-    named + "(?:1[ .–-])?(?:\\(\\d{3}\\)[ .–-]{0,2}\\d{3}[ .–-]?\\d{4}|\\d{3}[.–-]\\d{3}[.–-]\\d{4}|\\d{3} \\d{3}[.–-](?!\\d\\d00)\\d{4}|\\d{10})|" +
-    named + "\\(?0{1,2}[1-9](?:" + gap + "\\d){7,13}|" +
+    named + "(?:1[ .–-])?(?:\\(\\d{3}\\)[ .–-]{0,2}\\d{3}[ .–-]?\\d{4}|\\d{3}[.–-]\\d{3}[.–-]\\d{4}|\\d{3} \\d{3}[.–-](?!\\d\\d00)\\d{4})|" +
+    namedDigits + "(?:1[ .–-])?\\d{10}|" +
+    namedDigits + "\\(?0{1,2}[1-9]\\d{7,13}|" + named + "\\(?0{1,2}[1-9](?=\\d*[^\\d\\n]{1,3}\\d)(?:" + gap + "\\d){7,13}|" +
     "(?:" + apps + ")" + filler + "(?:\\(\\s*@[a-z_][\\w.]{2,}\\s*\\)?|@[a-z_][\\w.]{2,})|" +
     "@[a-z_][\\w.]{2,}(?:\\s+(?:on|in|via)\\s+(?:my\\s+)?(?:" + apps + ")(?!\\p{L})|\\s*\\((?:" + apps + ")\\))|" +
     "(?<=(?<!\\p{L})" + phoneWord + filler + "\\(?)(?!\\d{3,4}(?:[ -]\\d{3,4})+\\s(?:px|pixels?|breakpoints?|widths?)(?!\\p{L}))\\d(?:" + gap + "\\d){8,14})(?!\\d)", "giu");

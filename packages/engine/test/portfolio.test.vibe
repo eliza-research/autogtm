@@ -104,6 +104,10 @@ module t {
       const replay = new Workspace(db);
       try {
         expect(replay.store.verify()).toEqual(ledger);
+        const calm = portfolio(replay, { products: ["alpha"] });
+        expect(calm.rows[0]?.pending).toBeGreaterThan(0);
+        expect(renderPortfolio(calm)).toContain(">Nothing urgent now</h1>");
+        expect(renderPortfolio({ ...calm, rows: calm.rows.map(row => ({ ...row, pending: 0, next: null })) })).toContain(">Nothing needs you now</h1>");
         replay.run("alpha", "lockdown", { reason: "Do not release anything", reviewer: "operator" });
         const locked = portfolio(replay);
         expect(locked.rows.map(row => row.product)).toEqual(["alpha", "beta", "zeta"]);

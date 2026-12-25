@@ -2,11 +2,11 @@
 // spec/engine/index.md, "Story: Plan a launch"
 module impl {
   import { Schema as S } from "effect";
-  import { assertNoRosterSecrets } from "./account-roster.vibe";
   import { active } from "./authority.vibe";
+  import { normalizeTargetDomain } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
-  import { normalizeDomainValue } from "./gojiberry-signals.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
+  import { refuseSecrets } from "./private-text.vibe";
   import { amount, id, label, text } from "./records.vibe";
 
   const opt = S.optionalKey;
@@ -426,7 +426,7 @@ module impl {
 
     const warnings: string[] = [];
     if (offXThreads.length === 0 && xOnlyThreads.length > 0) {
-      warnings.push("Only X threads supplied — off-X normie demand is unverified (X echo-chamber risk).");
+      warnings.push("Only X threads supplied — demand outside X is unverified.");
     } else if (offXThreads.length === 0) {
       warnings.push("No off-X community pain threads supplied (mine Reddit, HN, Discord, or TikTok comments).");
     }
@@ -521,7 +521,7 @@ module impl {
         verdictReasons.push(`Marketing video did not hold attention (${videoHold3sPct}% 3s hold over ${videoViews} views).`);
       }
       if (offXThreads.length === 0) {
-        verdictReasons.push("Zero verified off-X pain threads from normie communities.");
+        verdictReasons.push("Zero verified off-X pain threads outside X.");
       }
       if (paidCompetitors.length === 0 && paidPreorders === 0) {
         verdictReasons.push("No proven paid competitors or paid preorders.");
@@ -566,7 +566,7 @@ module impl {
         : `Do not build or launch outbound yet. Mine at least 5 off-X pain threads (Reddit/HN/Discord/TikTok) with real willingness-to-pay complaints and verify at least 1 paid competitor before running a waitlist test.`
       : verdict === "WAITLIST_TEST"
         ? `Ship a 1-page waitlist + 15-30s raw marketing video targeting ${topPersona} (${topCommunity}). Gate further build on >=5% waitlist conversion (>=15 signups on 300 visitors) and >=35% 3s video hold.`
-        : `Demand validated (${demandScore}/100). Execute Shaw 5-step outbound for ${topPersona}: pick 25 companies, run free-first website/MX discovery, send non-pitch LinkedIn adds, and launch crisp 3-line segment cold emails (minSample=10 per copy variant).`;
+        : `Demand validated (${demandScore}/100). Propose a segment for ${topPersona}, review 25 companies with free lookups first, and keep each version of the email until it has 10 confirmed sends.`;
 
     const recordId = input.id ?? `dem-${fingerprint([productId, input.hypothesis.trim().toLowerCase()]).slice(0, 12)}`;
     const base = {
@@ -614,7 +614,7 @@ module impl {
   }
 
   export function demandCheckCommand(workspace: Workspace, productId: string, value?: unknown) {
-    assertNoRosterSecrets(value);
+    refuseSecrets(value);
     const input = parse(demandCommandSchema, value ?? { op: "list" });
     const tables = workspace.tables(productId);
     const col = demandCollection(workspace, productId);
@@ -681,8 +681,8 @@ module impl {
 
   function resolveProductDomain(workspace: Workspace, productId: string, rawDomain?: string): string {
     const product = workspace.tables(productId).products.get(productId);
-    const normalized = normalizeDomainValue(rawDomain ?? product.brief.url);
-    requireThat(normalized, "Provide a valid public domain (e.g. autogtm.dev)");
+    const normalized = normalizeTargetDomain(rawDomain ?? product.brief.url);
+    requireThat(normalized, "Provide a valid public domain (such as shop.example)");
     return normalized;
   }
 
@@ -876,7 +876,7 @@ module impl {
   }
 
   export function aeoAuditCommand(workspace: Workspace, productId: string, value?: unknown) {
-    assertNoRosterSecrets(value);
+    refuseSecrets(value);
     const input = parse(aeoCommandSchema, value ?? { op: "summary" });
     const tables = workspace.tables(productId);
     const col = aeoCollection(workspace, productId);
@@ -942,7 +942,7 @@ module impl {
       });
     }
 
-    const domainFilter = input.domain ? normalizeDomainValue(input.domain) : null;
+    const domainFilter = input.domain ? normalizeTargetDomain(input.domain) : null;
     const allRecords = col.list().filter(row =>
       row.productId === productId && (!domainFilter || row.domain === domainFilter),
     );

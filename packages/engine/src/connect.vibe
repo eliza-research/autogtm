@@ -1,5 +1,4 @@
 // spec/engine/index.md, "Story: Coordinate parallel agents"
-// spec/engine/index.md, "Offline commands open no ledger and grant nothing"
 module impl {
   import { randomBytes } from "node:crypto";
   import {

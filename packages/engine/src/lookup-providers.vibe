@@ -13,7 +13,7 @@ module impl {
   } as const;
   export type Service = keyof typeof services;
   export type Found = { email?: string; title?: string; checked: boolean };
-  export const finders = ["pdl", "instantly"] as const;
+  export const finders = ["instantly", "apollo", "pdl"] as const;
   export const verifiers = ["hunter", "zerobounce"] as const;
   export const service = (id: Service) => services[id];
 
@@ -59,7 +59,7 @@ module impl {
     return result.value;
   };
 
-  export async function findPerson(id: (typeof finders)[number], name: string, domain: string, simulated: boolean): Promise<Found | undefined> {
+  export async function findPerson(id: "pdl" | "instantly", name: string, domain: string, simulated: boolean): Promise<Found | undefined> {
     if (id === "pdl") {
       const answer = await ask(id, simulated, "/v5/person/enrich", { name, company: domain, min_likelihood: "8" });
       if (answer === null) return;

@@ -5,11 +5,14 @@ module impl {
   import { projectMoveReady } from "../gen/engine.ts";
   import { accountProfiles, saveProfile, type AccountProfile } from "./account-profiles.vibe";
   import { active } from "./authority.vibe";
+  import { domainWatchRecordSchema } from "./deliverability-watch.vibe";
+  import { aeoAuditRecordSchema, demandValidationRecordSchema } from "./demand-aeo.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { prospectHistory } from "./prospect-wave.vibe";
   import { accountType, amount, brief, collections, id, label, movedHistory, product, text } from "./records.vibe";
+  import { gepaVariantRecordSchema } from "./segment-gepa.vibe";
 
   const opt = S.optionalKey;
   const row = S.Record(S.String, S.Unknown), old = S.Array(row);
@@ -18,12 +21,14 @@ module impl {
   const common = { exportedAt: amount, simulated: S.Boolean, armed: S.Literal(false), autoSend: S.Literal(false), zeroSecretsVerified: S.Literal(true),
     suppressionDigests: S.Array(sha256Hex), snapshotDigest: sha256Hex };
   const current = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v3"), ...common, projects: S.NonEmptyArray(S.Struct({
-    productId: id, brief, accounts: S.Array(account), history: movedHistory, leftOut: S.Struct({ contacts: amount, threads: amount, activity: amount }) })) });
+    productId: id, brief, accounts: S.Array(account), history: movedHistory, leftOut: S.Struct({ contacts: amount, threads: amount, activity: amount }),
+    results: opt(S.Struct({ demand: S.Array(demandValidationRecordSchema), visibility: S.Array(aeoAuditRecordSchema), sending: S.Array(domainWatchRecordSchema),
+      copy: S.Array(gepaVariantRecordSchema) })) })) });
   const earlier = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v2"), ...common, projects: S.NonEmptyArray(S.Struct({
     productId: id, brief, limits: S.Unknown, signals: old, enrichments: old, waves: old, warmTouches: old, contentQueue: old, accountRoster: opt(old),
     wow: S.NullOr(row), pixelSummary: S.Unknown })) });
   const snapshot = S.Union([current, earlier]);
-  type Snapshot = typeof snapshot.Type;
+  export type Snapshot = typeof snapshot.Type;
   const request = S.Union([
     S.Struct({ op: opt(S.Literal("list")) }),
     S.Struct({ op: S.Literal("export"), productIds: opt(S.NonEmptyArray(id)), excludeProductIds: opt(S.NonEmptyArray(id)) }),
@@ -57,6 +62,12 @@ module impl {
       held: [...new Set([...prior.answered, ...prior.bounced, ...prior.pending])].sort() };
   }
 
+  function results(w: Workspace, productId: string) {
+    const { store } = w;
+    return { demand: store.collection(productId, "demand-validation", demandValidationRecordSchema), visibility: store.collection(productId, "aeo-audit", aeoAuditRecordSchema),
+      sending: store.collection(productId, "deliverability-watch", domainWatchRecordSchema), copy: store.collection(productId, "gepa-variant", gepaVariantRecordSchema) };
+  }
+
   function exportProjects(w: Workspace, wanted?: readonly string[], excluded: readonly string[] = []) {
     const all = products(w), names = all.map(item => item.brief.id);
     const chosen = all.filter(item => (!wanted || wanted.includes(item.brief.id)) && !excluded.includes(item.brief.id));
@@ -68,10 +79,11 @@ module impl {
       schemaVersion: "autogtm-shared-state/v3" as const, exportedAt: w.now(), simulated: w.simulated, armed: false as const, autoSend: false as const,
       zeroSecretsVerified: true as const, suppressionDigests: stops,
       projects: chosen.map(({ brief: info }) => {
-        const tables = w.tables(info.id);
+        const tables = w.tables(info.id), kept = results(w, info.id);
         return { productId: info.id, brief: info,
           accounts: accountProfiles(w, info.id).accounts.map(({ health: _health, login: _login, ...kept }) => kept), history: history(w, info.id),
-          leftOut: { contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length } };
+          leftOut: { contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length },
+          results: { demand: kept.demand.list(), visibility: kept.visibility.list(), sending: kept.sending.list(), copy: kept.copy.list() } };
       }),
     };
     refuseSecrets(base);
@@ -102,6 +114,16 @@ module impl {
     if (project.wow) w.store.collection(project.productId, "gojiberry-wow", S.Unknown).put("tracker", project.wow, at, "imported earlier record");
   }
 
+  function importResults(w: Workspace, productId: string, given: (typeof current.Type)["projects"][number]["results"], at: number) {
+    if (!given) return;
+    const kept = results(w, productId), reason = "imported result";
+    requireThat(Object.values(given).flat().every(item => item.productId === productId), "This export names another project");
+    for (const item of given.demand) kept.demand.put(item.id, item, at, reason);
+    for (const item of given.visibility) kept.visibility.put(item.id, item, at, reason);
+    for (const item of given.sending) kept.sending.put(item.domain, item, at, reason);
+    for (const item of given.copy) kept.copy.put(item.id, item, at, reason);
+  }
+
   function importProjects(w: Workspace, value: unknown) {
     const read = checkSnapshot(value, w.simulated);
     const at = w.now(), { control, suppressed } = collections(w.store, "workspace");
@@ -121,6 +143,7 @@ module impl {
       if ("history" in project) {
         w.tables(productId).movedHistory.put(read.snapshotDigest, project.history, at, "imported contact history");
         for (const kept of project.accounts) saveProfile(w, productId, { ...kept, login: "needs-login" } satisfies AccountProfile, at);
+        importResults(w, productId, project.results, at);
       } else importEarlier(w, project, at);
     }
     const fresh = read.suppressionDigests.filter(digest => !suppressed.find(digest));
@@ -140,4 +163,4 @@ module impl {
     return w.store.transaction(() => importProjects(w, input.snapshot));
   }
 }
-export { checkSnapshot, projects } from impl;
+export { checkSnapshot, projects, type Snapshot } from impl;

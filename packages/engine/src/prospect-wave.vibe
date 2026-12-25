@@ -12,7 +12,7 @@ import { addressUsable } from "./prospect-routes.vibe";
 import { areaActive, companyActive, contactCompany, currentSignal, firmName, prospectingEnabled, readOnce } from "./prospecting-gates.vibe";
 import type { Action, Contact, Tables } from "./records.vibe";
 import { publicUrl } from "./research.vibe";
-import { threadSender } from "./thread-sender.vibe";
+import { activityHeld, threadHeld, threadSender } from "./thread-sender.vibe";
 
 type Packet = Action["packet"];
 type Row = {
@@ -168,16 +168,20 @@ export function prospectHistory(tables: Tables, contacts: Map<string, Contact>, 
     const person = owners.get(key), domain = person && contactCompany(tables, person);
     return domain ? [employer(domain)] : [];
   });
-  for (const { platform, senderHandle, status } of tables.triage.list()) {
+  // spec/engine/index.md, "Read the kind of a reply without softening its stop"
+  for (const row of tables.triage.list()) {
+    if (!threadHeld(row)) continue;
+    const { platform, senderHandle, status } = row;
     const { person, site } = threadSender(platform, senderHandle);
     const keys = linkedKeys(tables, person);
     const host = site?.slice(8) ?? person.email?.split("@")[1];
     for (const key of [...keys, ...firmOf(keys), ...(host && !personalMail.test(host) ? [employer(host)] : [])]) answered.add(key);
     if (status !== "closed_stop") for (const key of keys) wrote.add(key);
   }
-  for (const { id, channel, direction, status, fromAddr, toAddr, occurredAt } of tables.activity.list()) {
+  for (const row of tables.activity.list()) {
+    const { id, channel, direction, status, fromAddr, toAddr, occurredAt } = row;
     if (direction === "inbound") {
-      for (const key of linkedKeys(tables, threadSender(channel, fromAddr).person)) answered.add(key);
+      if (activityHeld(row)) for (const key of linkedKeys(tables, threadSender(channel, fromAddr).person)) answered.add(key);
       continue;
     }
     for (const target of direction === "outbound" && toAddr ? toAddr.split(/[,;]/u) : []) {

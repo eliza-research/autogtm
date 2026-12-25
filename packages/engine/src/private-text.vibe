@@ -5,7 +5,7 @@ module impl {
 
   const fields = new Set(["password", "passwd", "passphrase", "pwd", "secret", "secretkey", "clientsecret", "apikey", "token", "accesstoken", "refreshtoken",
     "sessiontoken", "authtoken", "csrftoken", "cookie", "cookies", "setcookie", "authorization", "credentials", "credential", "privatekey", "bearer"]);
-  const values = /\b(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]{12,}|github_pat_\w{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{10,}|Bearer\s+[a-z0-9._-]{16,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}|(?:password|passwd|passphrase|secret|api[_-]?key|(?:access|refresh|session|auth)[_-]?token|ct0|cookie|set-cookie|authorization)\s*[:=]\s*\S+)|-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/iu;
+  const values = /\b(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9]{12,}|github_pat_\w{12,}|AKIA[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{10,}|Bearer\s+[a-z0-9._-]{16,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}|(?:password|passwd|passphrase|(?:client[_-]?)?secret(?:[_-]?key)?|api[_-]?key|(?:access|refresh|session|auth)[_-]?token|ct0|cookie|set-cookie|authorization)\s*[:=]\s*\S+)|-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----/iu;
 
   export function refuseSecrets(value: unknown): void {
     if (typeof value === "string") requireThat(!values.test(value), "Refused a secret token, cookie, API key or password. Nothing was saved");

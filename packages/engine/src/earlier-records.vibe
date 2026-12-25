@@ -5,13 +5,13 @@ module impl {
   import { earlierAnswered, earlierContact } from "../gen/engine.ts";
   import type { Workspace } from "./engine.vibe";
   import { parse, requireThat } from "./ledger.vibe";
-  import type { EarlierRows, Tables } from "./records.vibe";
+  import { copyStyle, type EarlierRows, type Tables } from "./records.vibe";
   import { threadSender } from "./thread-sender.vibe";
 
   const word = S.optionalKey(S.NullOr(S.String)), number = S.optionalKey(S.NullOr(S.Number)), words = S.optionalKey(S.Array(S.String));
   const slot = S.Struct({ id: S.String, contactId: word, name: word, title: word, email: word, linkedin: word, xHandle: word, status: word,
-    lastContactedAt: number, actionId: word });
-  const wave = S.Struct({ companyDomain: S.String, companyName: word, status: word, lastWaveSentAt: number, fenceReason: word, updatedAt: number,
+    lastContactedAt: number, actionId: word, copyVariant: word, touchCount: number, maxTouches: number, nextTouchAt: number, lastTouchKind: word, threadSubject: word, lineLevel: word });
+  const wave = S.Struct({ companyDomain: S.String, companyName: word, status: word, lastWaveSentAt: number, fenceReason: word, updatedAt: number, cadenceMode: word,
     slots: S.Array(S.Unknown) });
   const lead = S.Struct({ id: S.String, name: S.String, company: word, companyDomain: word, title: word, segment: word, email: word, phone: word,
     linkedin: word, xHandle: word, timeZone: word, sourceStages: words, contactId: word, suppressed: S.optionalKey(S.Boolean), excluded: S.optionalKey(S.Boolean), enrichedAt: number });
@@ -21,7 +21,8 @@ module impl {
   const post = S.Struct({ id: S.String, persona: word, channel: word, title: word, body: word, recipient: word, subject: word, mediaPath: word, firstReply: word,
     status: word, reviewer: word, reviewedAt: number, completedAt: number });
   const site = S.Struct({ actionId: S.String, platform: word, actionType: word, target: word, slotId: word, contentItemId: word, subject: word, exactCopy: word,
-    mediaPath: word, status: word, replyText: word, notes: word, bounced60sReason: word, recordedAt: number });
+    mediaPath: word, status: word, replyText: word, notes: word, bounced60sReason: word, recordedAt: number, copyVariant: word, copyStyle: word,
+    touchNumber: number, touchKind: word });
   const kept = S.Literals(["gojiberry-company-wave", "gojiberry-enrichment", "gojiberry-signal", "gojiberry-account-roster", "gojiberry-content",
     "gojiberry-cua-action", "gojiberry-warm-touch", "gojiberry-wow", "account-dossier"]);
 
@@ -76,6 +77,23 @@ module impl {
     })];
   }
 
+  // spec/engine/index.md, "Compare versions of the copy after enough sends"
+  export function earlierSends(tables: Tables) {
+    const done = (status?: string | null) => ["sent", "completed_by_human", "replied", "stopped", "bounced"].includes(status ?? "");
+    const result = (status?: string | null) => ({ replied: status === "replied", stopped: status === "stopped", bounced: status === "bounced" });
+    const slots = waves(tables).firms.flatMap(firm => firm.people.filter(person => done(person.status)).map(person => ({
+      actionId: person.actionId ?? "", variant: person.copyVariant || "A", copyStyle: null, segment: null, subject: person.threadSubject ?? null,
+      sent: Math.max(1, person.touchCount ?? 1), ...result(person.status), reason: null })));
+    const counted = new Set(slots.map(row => row.actionId));
+    const sites = readable(tables, "gojiberry-cua-action", site).rows.filter(row => !!row.copyVariant && (done(row.status) || !!row.bounced60sReason)).map(row => {
+      const fresh = done(row.status) && !row.slotId && !counted.has(row.actionId);
+      const style = S.decodeUnknownOption(copyStyle)(row.copyStyle);
+      return { actionId: row.actionId, variant: row.copyVariant || "A", copyStyle: style._tag === "Some" ? style.value : null, segment: null, subject: row.subject ?? null,
+        sent: fresh ? 1 : 0, ...result(fresh ? row.status : null), reason: row.bounced60sReason?.trim() || null };
+    });
+    return [...slots, ...sites];
+  }
+
   export function earlierCounts(tables: Tables) {
     return { companies: tables.earlier("gojiberry-company-wave").list().length, leads: tables.earlier("gojiberry-enrichment").list().length,
       signals: tables.earlier("gojiberry-signal").list().length, posts: tables.earlier("gojiberry-content").list().length,
@@ -107,4 +125,4 @@ module impl {
     };
   }
 }
-export { earlierCommand, earlierCounts, earlierRecords, earlierTouches } from impl;
+export { earlierCommand, earlierCounts, earlierRecords, earlierSends, earlierTouches } from impl;

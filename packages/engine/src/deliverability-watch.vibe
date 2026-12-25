@@ -1,958 +1,281 @@
-// spec/engine/index.md, "Story: Qualify contacts"
 // spec/engine/index.md, "Story: Measure acquisition"
+// spec/engine/index.md, "Judge sending health before the next wave"
 module impl {
   import { Schema as S } from "effect";
-  import {
-    assertNoRosterSecrets,
-    listAccountRoster,
-    type AccountRosterStatus,
-  } from "./account-roster.vibe";
+  import { mailboxRamp, sendingBrake } from "../gen/engine.ts";
+  import { accountProfiles } from "./account-profiles.vibe";
   import { active } from "./authority.vibe";
-  import { companyWaveSchema } from "./company-waves.vibe";
-  import { address, day, isSuppressed } from "./contacts.vibe";
-  import { cuaNextActionRecordSchema } from "./cua-next-action.vibe";
-  import {
-    DOMAIN_GRADES,
-    checkDomainDeliverability,
-    isDisposableDomain,
-    isRoleAddress,
-    normalizeTargetDomain,
-    type DnsResolver,
-    type DomainDeliverabilityReport,
-    type DomainGrade,
-  } from "./deliverability.vibe";
+  import { address, day, postal } from "./contacts.vibe";
+  import { DOMAIN_GRADES, checkDomainDeliverability, isDisposableDomain, isRoleAddress, normalizeTargetDomain, type DnsResolver } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
-  import { signalRecordSchema } from "./gojiberry-signals.vibe";
-  import { listTriageItems } from "./inbox-triage.vibe";
   import { parse, requireThat } from "./ledger.vibe";
-  import { liveActivityItemSchema } from "./live-activity.vibe";
   import { summarizePixelIntent } from "./pixel-intent.vibe";
-  import { amount, id, label, text } from "./records.vibe";
-  import {
-    KISS_TOUCH_KINDS,
-    classifyOutboundReplyBucket,
-    lintColdEmailCopy,
-  } from "./reply-method.vibe";
-  import { gepaEvolveCommand, gepaVariantRecordSchema } from "./segment-gepa.vibe";
-  import { classifyLineLevel, enrichedLeadSchema, profilesOf } from "./waterfall-enrich.vibe";
+  import { refuseSecrets } from "./private-text.vibe";
+  import { addressUsable } from "./prospect-routes.vibe";
+  import { restrictedPerson } from "./prospect-wave.vibe";
+  import { currentSignal } from "./prospecting-gates.vibe";
+  import { amount, id, label, text, type Tables } from "./records.vibe";
+  import { fourStepCopy, lintColdEmail, readReply } from "./reply-method.vibe";
+  import { publicUrl } from "./research.vibe";
+  import { copyUses, gepaEvolveCommand, gepaVariantRecordSchema } from "./segment-gepa.vibe";
 
   const opt = S.optionalKey;
-
-  export const WATCH_STATES = ["green", "watch", "burning"] as const;
-  export type WatchState = (typeof WATCH_STATES)[number];
-
-  export const SCORECARD_STATUSES = ["healthy", "watch", "pause_recommended"] as const;
-  export type ScorecardStatus = (typeof SCORECARD_STATUSES)[number];
-
-  export const DELIVERABILITY_THRESHOLDS = {
-    bounceWarnBps: 200,
-    bounceHaltBps: 500,
-    stopWarnBps: 50,
-    stopHaltBps: 150,
-    dailyRampCaps: {
-      needs_login: 0,
-      warm: 15,
-      ready: 40,
-    },
-  } as const;
-
-  const domainGradeSchema = S.Literals(DOMAIN_GRADES);
-  const watchStateSchema = S.Literals(WATCH_STATES);
-
-  export const domainWatchSnapshotSchema = S.Struct({
-    checkedAt: amount,
-    score: S.Int.check(S.isBetween({ minimum: 0, maximum: 100 })),
-    grade: domainGradeSchema,
-    readyForColdEmail: S.Boolean,
-    mxValid: S.Boolean,
-    spfValid: S.Boolean,
-    spfQualifier: S.NullOr(label),
-    dmarcPresent: S.Boolean,
-    dmarcValid: S.Boolean,
-    dmarcPolicy: S.NullOr(label),
-    dkimValid: S.Boolean,
-    verifiedSelectors: S.Array(label),
-    providerHint: S.NullOr(label),
-    fixCount: amount,
+  const limits = { bounce: { warning: 200, halt: 500 }, stop: { warning: 50, halt: 150 } } as const;
+  const percent = S.Int.check(S.isBetween({ minimum: 0, maximum: 100 }));
+  const grade = S.Literals(DOMAIN_GRADES);
+  const snapshot = S.Struct({
+    checkedAt: amount, score: percent, grade, readyForColdEmail: S.Boolean, mxValid: S.Boolean, spfValid: S.Boolean, spfQualifier: S.NullOr(label),
+    dmarcPresent: S.Boolean, dmarcValid: S.Boolean, dmarcPolicy: S.NullOr(label), dkimValid: S.Boolean, verifiedSelectors: S.Array(label),
+    providerHint: S.NullOr(label), fixCount: amount,
   });
-
-  export const domainWatchRegressionSchema = S.Struct({
-    code: id,
-    severity: S.Literals(["critical", "high", "medium"]),
-    message: label,
-    detectedAt: amount,
-  });
-
+  const regression = S.Struct({ code: id, severity: S.Literals(["critical", "high", "medium"]), message: label, detectedAt: amount });
   export const domainWatchRecordSchema = S.Struct({
-    domain: label,
-    productId: id,
-    latest: domainWatchSnapshotSchema,
-    history: S.Array(domainWatchSnapshotSchema),
-    regressions: S.Array(domainWatchRegressionSchema),
-    scoreDelta: S.Int,
-    trend: S.Literals(["improving", "stable", "degrading"]),
-    watchState: watchStateSchema,
-    updatedAt: amount,
+    domain: label, productId: id, latest: snapshot, history: S.Array(snapshot), regressions: S.Array(regression), scoreDelta: S.Int,
+    trend: S.Literals(["improving", "stable", "degrading"]), watchState: S.Literals(["green", "watch", "burning"]), updatedAt: amount,
   });
+  type Snapshot = typeof snapshot.Type;
+  type Regression = typeof regression.Type;
 
-  export type DomainWatchSnapshot = typeof domainWatchSnapshotSchema.Type;
-  export type DomainWatchRegression = typeof domainWatchRegressionSchema.Type;
-  export type DomainWatchRecord = typeof domainWatchRecordSchema.Type;
-
-  const inlineDomainReportSchema = S.Struct({
-    domain: label,
-    score: S.Int.check(S.isBetween({ minimum: 0, maximum: 100 })),
-    grade: opt(domainGradeSchema),
-    readyForColdEmail: opt(S.Boolean),
-    mx: opt(S.Struct({
-      valid: S.Boolean,
-      providerHint: opt(S.NullOr(label)),
-    })),
-    spf: opt(S.Struct({
-      present: opt(S.Boolean),
-      valid: S.Boolean,
-      qualifier: opt(S.NullOr(label)),
-    })),
-    dmarc: opt(S.Struct({
-      present: S.Boolean,
-      valid: S.Boolean,
-      policy: opt(S.NullOr(label)),
-    })),
-    dkim: opt(S.Struct({
-      valid: S.Boolean,
-      verifiedSelectors: opt(S.Array(label)),
-    })),
-    fixes: opt(S.Array(S.Unknown)),
+  const report = S.Struct({
+    domain: label, score: percent, grade: opt(grade), readyForColdEmail: S.Boolean,
+    mx: S.Struct({ valid: S.Boolean, providerHint: opt(S.NullOr(label)) }), spf: S.Struct({ valid: S.Boolean, qualifier: opt(S.NullOr(label)) }),
+    dmarc: S.Struct({ present: S.Boolean, valid: S.Boolean, policy: opt(S.NullOr(label)) }),
+    dkim: S.Struct({ valid: S.Boolean, verifiedSelectors: opt(S.Array(label)) }), fixes: opt(S.Array(S.Unknown)),
   });
-
-  const recordDomainCheckSchema = S.Struct({
-    op: S.Literal("record-domain-check"),
-    domain: opt(label),
-    dkimSelectors: opt(S.Array(label).check(S.isBetweenLength(1, 20))),
-    checkedAt: opt(amount),
-    score: opt(S.Int.check(S.isBetween({ minimum: 0, maximum: 100 }))),
-    grade: opt(domainGradeSchema),
-    readyForColdEmail: opt(S.Boolean),
-    mxValid: opt(S.Boolean),
-    spfValid: opt(S.Boolean),
-    spfQualifier: opt(S.NullOr(label)),
-    dmarcPresent: opt(S.Boolean),
-    dmarcValid: opt(S.Boolean),
-    dmarcPolicy: opt(S.NullOr(label)),
-    dkimValid: opt(S.Boolean),
-    verifiedSelectors: opt(S.Array(label)),
-    providerHint: opt(S.NullOr(label)),
-    fixCount: opt(amount),
-    report: opt(inlineDomainReportSchema),
-  });
-
-  const watchListSchema = S.Struct({
-    op: S.Literal("watch-list"),
-    domain: opt(label),
-  });
-
-  const scorecardRequestSchema = S.Struct({
-    op: opt(S.Literal("scorecard")),
-    domain: opt(label),
-    verifyStats: opt(S.Struct({
-      verifiedCount: opt(amount),
-      unverifiedCount: opt(amount),
-      disposableCount: opt(amount),
-      roleCount: opt(amount),
-      invalidSyntaxCount: opt(amount),
-    })),
-  });
-
-  const lintCopyRequestSchema = S.Struct({
-    op: S.Literal("lint-copy"),
-    subject: text,
-    body: text,
-    touchKind: opt(S.Literals(KISS_TOUCH_KINDS)),
-    claimsGuardrails: opt(S.Array(label).check(S.isMaxLength(20))),
-  });
-
-  const replyPlaybookRequestSchema = S.Struct({
-    op: S.Literal("reply-playbook"),
-    text,
-    channel: opt(label),
-    subject: opt(label),
-    sentSubject: opt(label),
-    from: opt(label),
-    senderName: opt(label),
-    headers: opt(S.Record(S.String, S.String)),
-    claimsGuardrails: opt(S.Array(label).check(S.isMaxLength(20))),
-  });
-
-  const outboundScorecardCommandSchema = S.Union([
-    scorecardRequestSchema,
-    watchListSchema,
-    recordDomainCheckSchema,
-    lintCopyRequestSchema,
-    replyPlaybookRequestSchema,
+  const checked = S.Struct({ op: S.Literal("record-domain-check"), domain: label, score: percent, grade: opt(grade), readyForColdEmail: S.Boolean, checkedAt: opt(amount),
+    mxValid: S.Boolean, spfValid: S.Boolean, spfQualifier: opt(S.NullOr(label)), dmarcPresent: S.Boolean, dmarcValid: S.Boolean, dmarcPolicy: opt(S.NullOr(label)),
+    dkimValid: S.Boolean, verifiedSelectors: opt(S.Array(label)), providerHint: opt(S.NullOr(label)), fixCount: opt(amount) });
+  const guardrails = opt(S.Array(label).check(S.isMaxLength(20)));
+  const request = S.Union([
+    S.Struct({ op: opt(S.Literal("scorecard")), domain: opt(label) }),
+    S.Struct({ op: S.Literal("watch-list"), domain: opt(label) }),
+    S.Struct({ op: S.Literal("record-domain-check"), domain: label, dkimSelectors: opt(S.Array(label).check(S.isBetweenLength(1, 20))) }),
+    S.Struct({ op: S.Literal("record-domain-check"), report: S.Unknown, checkedAt: opt(amount) }),
+    checked,
+    S.Struct({ op: S.Literal("lint-copy"), subject: text, body: text, touchKind: opt(S.Literals(["initial", "followup"])), claimsGuardrails: guardrails }),
+    S.Struct({ op: S.Literal("reply-playbook"), text, channel: opt(label), subject: opt(label), sentSubject: opt(label), from: opt(label), senderName: opt(label),
+      headers: opt(S.Record(S.String, S.String)) }),
+    S.Struct({ op: S.Literal("four-step"), contactId: id }),
   ]);
+  const still = { ok: true, armed: false, autoSend: false, liveSends: 0, sends: 0 } as const;
+  const watched = (w: Workspace, productId: string) => w.store.collection(productId, "deliverability-watch", domainWatchRecordSchema);
+  const graded = (score: number) => score >= 95 ? "A+" as const : score >= 85 ? "A" as const : score >= 70 ? "B" as const : score >= 55 ? "C" as const : score >= 35 ? "D" as const : "F" as const;
 
-  function watchCollection(workspace: Workspace, productId: string) {
-    return workspace.store.collection(productId, "deliverability-watch", domainWatchRecordSchema);
+  // spec/engine/index.md, "Say only what a domain check read"
+  function fromReport(value: unknown, checkedAt: number): { domain: string; now: Snapshot } {
+    const open = S.decodeUnknownOption(report)(value);
+    requireThat(open._tag === "Some", "This check has no score, because a lookup did not finish. Nothing was saved. Run it again");
+    const { domain, score, grade: given, readyForColdEmail, mx, spf, dmarc, dkim, fixes } = open.value;
+    return { domain, now: { checkedAt, score, grade: given ?? graded(score), readyForColdEmail, mxValid: mx.valid, spfValid: spf.valid, spfQualifier: spf.qualifier ?? null,
+      dmarcPresent: dmarc.present, dmarcValid: dmarc.valid, dmarcPolicy: dmarc.policy ?? null, dkimValid: dkim.valid,
+      verifiedSelectors: [...dkim.verifiedSelectors ?? []], providerHint: mx.providerHint ?? null, fixCount: fixes?.length ?? 0 } };
   }
 
-  function gradeFromDnsScore(score: number): DomainGrade {
-    if (score >= 95) return "A+";
-    if (score >= 85) return "A";
-    if (score >= 70) return "B";
-    if (score >= 55) return "C";
-    if (score >= 35) return "D";
-    return "F";
+  const policies = ["none", "quarantine", "reject"];
+  function lost(before: Snapshot | undefined, now: Snapshot, domain: string): Regression[] {
+    if (!before) return [];
+    const at = now.checkedAt, rank = (policy: string | null) => policies.indexOf((policy ?? "").toLowerCase());
+    const noted: (false | readonly [string, Regression["severity"], string])[] = [
+      before.mxValid && !now.mxValid && ["mx_regressed", "critical", domain + " no longer accepts mail, so replies and bounces are lost"],
+      before.spfValid && !now.spfValid && ["spf_regressed", "critical", domain + " lost its valid SPF record"],
+      before.dmarcPresent && before.dmarcValid && !(now.dmarcPresent && now.dmarcValid) && ["dmarc_regressed", "critical", domain + " lost its valid DMARC record"],
+      now.dmarcPresent && now.dmarcValid && rank(now.dmarcPolicy) < rank(before.dmarcPolicy) &&
+        ["dmarc_policy_weakened", "high", domain + " weakened its DMARC policy from " + (before.dmarcPolicy ?? "none") + " to " + (now.dmarcPolicy ?? "none")],
+      before.dkimValid && !now.dkimValid && ["dkim_regressed", "high", domain + " has no working DKIM selector"],
+      before.readyForColdEmail && !now.readyForColdEmail && ["cold_email_readiness_lost", "critical", domain + " is no longer ready to send"],
+      now.score - before.score <= -10 && ["dns_score_dropped", now.score < 60 ? "high" : "medium", domain + " fell from " + before.score + " to " + now.score],
+    ];
+    return noted.flatMap(row => row ? [{ code: row[0], severity: row[1], message: row[2], detectedAt: at }] : []);
   }
 
-  function gradeFromListScore(score: number, verifyGatePassed: boolean, riskyPct: number, eligibleLeads: number): "A" | "B" | "C" | "D" | "F" {
-    if (!verifyGatePassed) {
-      if (eligibleLeads === 0 || riskyPct >= 20 || score < 55) return "F";
-      return "D";
-    }
-    if (score >= 90) return "A";
-    if (score >= 80) return "B";
-    if (score >= 70) return "C";
-    if (score >= 55) return "D";
-    return "F";
-  }
-
-  function dmarcPolicyRank(policy: string | null): number {
-    if (!policy) return 0;
-    const p = policy.toLowerCase();
-    if (p === "reject") return 3;
-    if (p === "quarantine") return 2;
-    if (p === "none") return 1;
-    return 0;
-  }
-
-  function snapshotFromReport(report: DomainDeliverabilityReport | typeof inlineDomainReportSchema.Type, checkedAt: number): DomainWatchSnapshot {
-    const mxValid = report.mx?.valid ?? report.score >= 25;
-    const spfValid = report.spf?.valid ?? report.score >= 50;
-    const dmarcPresent = report.dmarc?.present ?? report.score >= 70;
-    const dmarcValid = report.dmarc?.valid ?? dmarcPresent;
-    const dkimValid = report.dkim?.valid ?? report.score >= 90;
-    const readyForColdEmail = report.readyForColdEmail ?? (mxValid && spfValid && dmarcPresent && dmarcValid && dkimValid);
-    return {
-      checkedAt,
-      score: report.score,
-      grade: report.grade ?? gradeFromDnsScore(report.score),
-      readyForColdEmail,
-      mxValid,
-      spfValid,
-      spfQualifier: report.spf?.qualifier ?? null,
-      dmarcPresent,
-      dmarcValid,
-      dmarcPolicy: report.dmarc?.policy ?? null,
-      dkimValid,
-      verifiedSelectors: [...(report.dkim?.verifiedSelectors ?? [])],
-      providerHint: report.mx?.providerHint ?? null,
-      fixCount: report.fixes?.length ?? 0,
-    };
-  }
-
-  function detectDomainRegressions(
-    previous: DomainWatchSnapshot | undefined,
-    current: DomainWatchSnapshot,
-    domain: string,
-    at: number,
-  ): DomainWatchRegression[] {
-    if (!previous) return [];
-    const regressions: DomainWatchRegression[] = [];
-
-    if (previous.mxValid && !current.mxValid) {
-      regressions.push({
-        code: "mx_regressed",
-        severity: "critical",
-        message: `${domain} lost valid MX records (cannot receive replies or bounces).`,
-        detectedAt: at,
-      });
-    }
-    if (previous.spfValid && !current.spfValid) {
-      regressions.push({
-        code: "spf_regressed",
-        severity: "critical",
-        message: `${domain} SPF validation regressed from passing to failing.`,
-        detectedAt: at,
-      });
-    }
-    if (previous.dmarcPresent && previous.dmarcValid && (!current.dmarcPresent || !current.dmarcValid)) {
-      regressions.push({
-        code: "dmarc_regressed",
-        severity: "critical",
-        message: `${domain} DMARC record disappeared or became invalid.`,
-        detectedAt: at,
-      });
-    } else if (dmarcPolicyRank(current.dmarcPolicy) < dmarcPolicyRank(previous.dmarcPolicy)) {
-      regressions.push({
-        code: "dmarc_policy_weakened",
-        severity: "high",
-        message: `${domain} DMARC policy weakened from p=${previous.dmarcPolicy ?? "none"} to p=${current.dmarcPolicy ?? "none"}.`,
-        detectedAt: at,
-      });
-    }
-    if (previous.dkimValid && !current.dkimValid) {
-      regressions.push({
-        code: "dkim_regressed",
-        severity: "high",
-        message: `${domain} DKIM signature check regressed (no active selector verified).`,
-        detectedAt: at,
-      });
-    }
-    if (previous.readyForColdEmail && !current.readyForColdEmail) {
-      regressions.push({
-        code: "cold_email_readiness_lost",
-        severity: "critical",
-        message: `${domain} lost readyForColdEmail status (score ${previous.score} -> ${current.score}).`,
-        detectedAt: at,
-      });
-    }
-    if (current.score - previous.score <= -10) {
-      regressions.push({
-        code: "dns_score_dropped",
-        severity: current.score < 60 ? "high" : "medium",
-        message: `${domain} DNS score dropped by ${previous.score - current.score} points (${previous.score} -> ${current.score}).`,
-        detectedAt: at,
-      });
-    }
-    return regressions;
-  }
-
-  function computeTrend(history: readonly DomainWatchSnapshot[], regressions: readonly DomainWatchRegression[]): "improving" | "stable" | "degrading" {
-    if (regressions.length > 0) return "degrading";
-    if (history.length < 2) return "stable";
-    const first = history[0];
-    const last = history[history.length - 1];
-    if (!first || !last) return "stable";
-    const delta = last.score - first.score;
-    if (delta <= -10) return "degrading";
-    if (delta >= 10) return "improving";
-    return "stable";
-  }
-
-  function computeDomainWatchState(
-    latest: DomainWatchSnapshot,
-    regressions: readonly DomainWatchRegression[],
-  ): WatchState {
-    if (regressions.some(r => r.severity === "critical") || (!latest.readyForColdEmail && latest.score < 50)) {
-      return "burning";
-    }
-    if (regressions.length > 0 || !latest.readyForColdEmail || latest.score < 85) {
-      return "watch";
-    }
-    return "green";
-  }
-
-  export async function recordDomainDeliverabilityWatch(
-    workspace: Workspace,
-    productId: string,
-    input: typeof recordDomainCheckSchema.Type,
-    options?: { resolver?: DnsResolver },
-  ) {
-    const tables = workspace.tables(productId);
-    requireThat(active(tables, productId), "Select an active project");
-
-    const rawDomain = input.report?.domain ?? input.domain;
-    requireThat(rawDomain, "Provide domain or a check-domain report to record");
-    const domain = normalizeTargetDomain(rawDomain);
-    requireThat(domain, `Invalid sending domain: ${rawDomain}`);
-
-    const now = workspace.now();
-    const checkedAt = input.checkedAt ?? now;
-
-    let snapshot: DomainWatchSnapshot;
-    if (input.report) {
-      snapshot = snapshotFromReport(input.report, checkedAt);
-    } else if (input.score !== undefined) {
-      const mxValid = input.mxValid ?? input.score >= 25;
-      const spfValid = input.spfValid ?? input.score >= 50;
-      const dmarcPresent = input.dmarcPresent ?? input.score >= 70;
-      const dmarcValid = input.dmarcValid ?? dmarcPresent;
-      const dkimValid = input.dkimValid ?? input.score >= 90;
-      const readyForColdEmail = input.readyForColdEmail ?? (mxValid && spfValid && dmarcPresent && dmarcValid && dkimValid);
-      snapshot = {
-        checkedAt,
-        score: input.score,
-        grade: input.grade ?? gradeFromDnsScore(input.score),
-        readyForColdEmail,
-        mxValid,
-        spfValid,
-        spfQualifier: input.spfQualifier ?? null,
-        dmarcPresent,
-        dmarcValid,
-        dmarcPolicy: input.dmarcPolicy ?? null,
-        dkimValid,
-        verifiedSelectors: [...(input.verifiedSelectors ?? [])],
-        providerHint: input.providerHint ?? null,
-        fixCount: input.fixCount ?? 0,
-      };
-    } else {
-      const liveReport = await checkDomainDeliverability(domain, {
-        dkimSelectors: input.dkimSelectors,
-        resolver: options?.resolver,
-      });
-      snapshot = snapshotFromReport(liveReport, checkedAt);
-    }
-
-    const record = workspace.store.transaction(() => {
-      const col = watchCollection(workspace, productId);
-      const existing = col.find(domain);
-      const previous = existing?.latest;
-      const regressions = detectDomainRegressions(previous, snapshot, domain, checkedAt);
-      const scoreDelta = previous ? snapshot.score - previous.score : 0;
-      const history = [...(existing?.history ?? []), snapshot].slice(-30);
-      const trend = computeTrend(history, regressions);
-      const watchState = computeDomainWatchState(snapshot, regressions);
-
-      const next: DomainWatchRecord = {
-        domain,
-        productId,
-        latest: snapshot,
-        history,
-        regressions,
-        scoreDelta,
-        trend,
-        watchState,
-        updatedAt: now,
-      };
-      return col.put(domain, next, now, `deliverability watch check (${domain})`);
+  function saveCheck(w: Workspace, productId: string, raw: string, now: Snapshot) {
+    const domain = normalizeTargetDomain(raw);
+    requireThat(domain, "Invalid sending domain: " + raw);
+    const record = w.store.transaction(() => {
+      requireThat(active(w.tables(productId), productId), "Select an active project");
+      const rows = watched(w, productId), existing = rows.find(domain), before = existing?.latest;
+      requireThat(!before || now.checkedAt >= before.checkedAt, "A newer check of this domain is already saved");
+      const regressions = lost(before, now, domain), history = [...existing?.history ?? [], now].slice(-30);
+      const change = now.score - history[0].score;
+      const trend = regressions.length || change <= -10 ? "degrading" as const : change >= 10 ? "improving" as const : "stable" as const;
+      const watchState = regressions.some(row => row.severity === "critical") || !now.readyForColdEmail && now.score < 50 ? "burning" as const :
+        regressions.length || !now.readyForColdEmail || now.score < 85 ? "watch" as const : "green" as const;
+      return rows.put(domain, { domain, productId, latest: now, history, regressions, scoreDelta: before ? now.score - before.score : 0, trend, watchState,
+        updatedAt: w.now() }, w.now(), "sending domain check");
     });
-
-    return {
-      op: "record-domain-check" as const,
-      ok: true as const,
-      productId,
-      domain,
-      regressed: record.regressions.length > 0,
-      armed: false as const,
-      autoSend: false as const,
-      liveSends: 0 as const,
-      sends: 0 as const,
-      record,
-    };
+    return { op: "record-domain-check" as const, ...still, productId, domain, regressed: record.regressions.length > 0, record };
   }
 
-  function isEmailRosterAccount(platform: string, accountType?: string): boolean {
-    const p = platform.trim().toLowerCase();
-    if (p === "gmail" || p === "email" || p === "proton" || p === "protonmail" || p === "proton_mail" || p === "outlook" || p === "domain_email") {
-      return true;
-    }
-    return accountType === "personal_gmail"
-      || accountType === "proton_mail"
-      || accountType === "google_workspace"
-      || accountType === "domain_email";
+  function domains(w: Workspace, productId: string, wanted?: string) {
+    const only = wanted === undefined ? undefined : normalizeTargetDomain(wanted);
+    return watched(w, productId).list().filter(row => only === undefined || row.domain === only).sort((a, b) => a.domain.localeCompare(b.domain));
   }
 
-  function capForLoginStatus(status: AccountRosterStatus): number {
-    return DELIVERABILITY_THRESHOLDS.dailyRampCaps[status];
-  }
+  const mailAccount = (channel: string, kind?: string) => postal.has(channel) || /^(?:gmail|proton(?:_?mail)?|outlook|domain_email)$/u.test(channel) || !!kind && kind !== "social";
 
-  function computeMailboxHealth(
-    workspace: Workspace,
-    productId: string,
-    cuaActions: readonly (typeof cuaNextActionRecordSchema.Type)[],
-    now: number,
-  ) {
-    const roster = listAccountRoster(workspace, productId)
-      .filter(entry => isEmailRosterAccount(entry.platform, entry.accountType));
-    const activityItems = workspace.store.collection(productId, "gojiberry-live-activity", liveActivityItemSchema).list();
-    const last24hCutoff = now - day;
-
-    return roster.map(entry => {
-      const handleLower = entry.handleOrEmail.trim().toLowerCase();
-      const labelLower = entry.label.trim().toLowerCase();
-      const activitySends = activityItems.filter(item =>
-        item.channel === "email"
-        && item.direction === "outbound"
-        && item.status !== "draft"
-        && item.occurredAt >= last24hCutoff
-        && (item.fromAddr.trim().toLowerCase() === handleLower || item.accountLabel.trim().toLowerCase().includes(handleLower) || item.accountLabel.trim().toLowerCase() === labelLower),
-      ).length;
-      const cuaSends = cuaActions.filter(action =>
-        action.actionType === "cold_email_draft"
-        && action.status === "completed_by_human"
-        && (action.recordedAt ?? action.issuedAt) >= last24hCutoff
-        && action.browserProfileId === entry.chromeProfile,
-      ).length;
-      const sentLast24h = Math.max(activitySends, cuaSends);
-      const dailyCap = capForLoginStatus(entry.loginStatus);
-      const capExceeded = sentLast24h > dailyCap;
-      const utilizationPct = dailyCap > 0
-        ? Math.min(999, Math.round((sentLast24h / dailyCap) * 100))
-        : (sentLast24h > 0 ? 999 : 0);
-      const mailboxStatus: WatchState = capExceeded
-        ? "burning"
-        : (entry.loginStatus === "needs_login" || (dailyCap > 0 && utilizationPct >= 85))
-          ? "watch"
-          : "green";
-      return {
-        id: entry.id,
-        label: entry.label,
-        handleOrEmail: entry.handleOrEmail,
-        loginStatus: entry.loginStatus,
-        dailyCap,
-        sentLast24h,
-        utilizationPct,
-        capExceeded,
-        watchState: mailboxStatus,
-      };
+  function mailboxes(w: Workspace, productId: string) {
+    const tables = w.tables(productId), since = w.now() - day;
+    const copied = tables.activity.list().filter(row => row.channel === "email" && row.direction === "outbound" && row.status !== "draft" && row.occurredAt >= since);
+    const sent = tables.actions.list().filter(row => row.packet.kind === "message" && postal.has(row.packet.channel) && row.state.phase === "Confirmed" &&
+      (row.verifiedAt ?? row.reservedAt ?? row.created) >= since);
+    return accountProfiles(w, productId).accounts.filter(row => mailAccount(row.channel, row.accountType) && row.login !== "unknown").map(row => {
+      const sender = row.sender.trim().toLowerCase(), name = row.label?.trim().toLowerCase();
+      const sentLast24h = Math.max(copied.filter(item => item.fromAddr.toLowerCase().includes(sender) || item.accountLabel.trim().toLowerCase() === name).length,
+        sent.filter(item => item.packet.accountId === row.id || tables.accounts.find(item.packet.accountId)?.sender.toLowerCase() === sender).length);
+      const dailyCap = mailboxRamp(row.login), capExceeded = sentLast24h > dailyCap;
+      const watchState = capExceeded ? "burning" as const : row.login === "needs-login" || sentLast24h >= dailyCap * 0.85 ? "watch" as const : "green" as const;
+      return { id: row.id, label: row.label ?? row.id, sender: row.sender, login: row.login, dailyCap, sentLast24h, capExceeded, watchState };
     });
   }
 
-  function computeFunnelMetrics(
-    workspace: Workspace,
-    productId: string,
-    cuaActions: readonly (typeof cuaNextActionRecordSchema.Type)[],
-  ) {
-    const waves = workspace.store.collection(productId, "gojiberry-company-wave", companyWaveSchema).list();
-    const pixelSummary = summarizePixelIntent(workspace, productId);
-    const gepaRecords = workspace.store.collection(productId, "gepa-variant", gepaVariantRecordSchema).list();
-    const triageItems = listTriageItems(workspace, productId);
-
-    const seenActionIds = new Set<string>();
-    let sent = 0;
-    let bounced = 0;
-    let stopped = 0;
-    let waveReplies = 0;
-    const fencedDomains: string[] = [];
-    const pausedRepliedDomains: string[] = [];
-
-    for (const wave of waves) {
-      if (wave.status === "fenced_stopped" || wave.status === "fenced_bounced") {
-        fencedDomains.push(wave.companyDomain);
-      } else if (wave.status === "paused_replied") {
-        pausedRepliedDomains.push(wave.companyDomain);
-      }
-      for (const slot of wave.slots) {
-        if (!["sent", "replied", "stopped", "bounced"].includes(slot.status)) continue;
-        const touches = Math.max(1, slot.touchCount ?? 1);
-        sent += touches;
-        if (slot.status === "bounced") bounced += 1;
-        if (slot.status === "stopped") stopped += 1;
-        if (slot.status === "replied") waveReplies += 1;
-        if (slot.actionId) seenActionIds.add(slot.actionId);
-      }
-    }
-
-    for (const action of cuaActions) {
-      if (action.actionType !== "cold_email_draft") continue;
-      if (seenActionIds.has(action.actionId)) continue;
-      if (["completed_by_human", "replied", "stopped", "bounced"].includes(action.status)) {
-        sent += 1;
-        if (action.status === "bounced") bounced += 1;
-        if (action.status === "stopped") stopped += 1;
-        if (action.status === "replied") waveReplies += 1;
-      }
-    }
-
-    let gepaMeetings = 0;
-    let gepaReplies = 0;
-    let gepaGenuineClicks = 0;
-    let gepaFilteredBotClicks = 0;
-    for (const rec of gepaRecords) {
-      sent += rec.sent;
-      bounced += rec.bounced;
-      stopped += rec.stopped;
-      gepaReplies += rec.replies;
-      gepaMeetings += rec.meetings;
-      gepaGenuineClicks += rec.genuineClicks + rec.utmClicks;
-      gepaFilteredBotClicks += rec.filteredBotClicks;
-    }
-
-    const triageHumanReplies = triageItems.filter(item =>
-      item.status !== "closed_stop"
-      && item.replyBucket !== "ooo_away"
-      && item.replyBucket !== "bounce"
-      && item.replyBucket !== "stop_optout",
-    ).length;
-    const triagePositiveReplies = triageItems.filter(item =>
-      item.replyBucket === "positive_interest"
-      || (item.replyBucket === undefined && (item.status === "hot_update" || item.priority === "urgent")),
-    ).length;
-    const oooReplies = triageItems.filter(item => item.replyBucket === "ooo_away").length;
-
-    const delivered = Math.max(0, sent - bounced);
-    const bounceRateBps = sent > 0 ? Math.min(10_000, Math.round((bounced / sent) * 10_000)) : 0;
-    const stopRateBps = sent > 0 ? Math.min(10_000, Math.round((stopped / sent) * 10_000)) : 0;
-    const genuineClicks = pixelSummary.totals.genuineClicks + gepaGenuineClicks;
-    const filteredBotClicks = pixelSummary.totals.filteredInstantScanners + pixelSummary.totals.filteredBotAgents + gepaFilteredBotClicks;
-    const humanReplies = Math.max(waveReplies + gepaReplies, triageHumanReplies);
-    const positiveReplies = Math.max(triagePositiveReplies, gepaMeetings);
-
+  function funnel(w: Workspace, productId: string) {
+    const tables = w.tables(productId), uses = copyUses(tables), clicks = summarizePixelIntent(w, productId).totals;
+    const typed = w.store.collection(productId, "gepa-variant", gepaVariantRecordSchema).list();
+    const add = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0);
+    const sent = add([...uses, ...typed].map(row => row.sent));
+    const bounced = add([...uses.map(row => Number(row.bounced)), ...typed.map(row => row.bounced)]);
+    const stopped = add([...uses.map(row => Number(row.stopped)), ...typed.map(row => row.stopped)]);
+    const rate = (value: number) => sent > 0 ? Math.min(10_000, Math.round(value / sent * 10_000)) : 0;
+    const threads = tables.triage.list(), kinds = (bucket: string) => threads.filter(row => row.replyBucket === bucket).length;
     return {
-      sent,
-      delivered,
-      bounced,
-      bounceRateBps,
-      stopped,
-      stopRateBps,
-      genuineOpens: pixelSummary.totals.genuineOpens,
-      genuineClicks,
-      filteredBotClicks,
-      humanReplies,
-      positiveReplies,
-      oooReplies,
-      meetings: gepaMeetings,
-      fencedDomains: fencedDomains.sort(),
-      pausedRepliedDomains: pausedRepliedDomains.sort(),
+      sent, delivered: Math.max(0, sent - bounced), bounced, bounceRateBps: rate(bounced), stopped, stopRateBps: rate(stopped),
+      genuineOpens: clicks.genuineOpens, genuineClicks: clicks.genuineClicks + add(typed.map(row => row.genuineClicks + row.utmClicks)),
+      filteredBotClicks: clicks.filteredInstantScanners + clicks.filteredBotAgents + add(typed.map(row => row.filteredBotClicks)),
+      humanReplies: Math.max(uses.filter(row => row.replied).length + add(typed.map(row => row.replies)),
+        threads.filter(row => row.status !== "closed_stop" && !["ooo_away", "bounce", "stop_optout"].includes(row.replyBucket ?? "")).length),
+      positiveReplies: kinds("positive_interest"), awayNotes: kinds("ooo_away"), meetings: add(typed.map(row => row.meetings)),
     };
   }
 
-  function computeListQualityScorecard(
-    workspace: Workspace,
-    productId: string,
-    fencedCount: number,
-    input?: typeof scorecardRequestSchema.Type,
-  ) {
-    const tables = workspace.tables(productId);
-    const leads = workspace.store.collection(productId, "gojiberry-enrichment", enrichedLeadSchema).list();
-    const signals = workspace.store.collection(productId, "gojiberry-signal", signalRecordSchema).list()
-      .filter(sig => !sig.excluded && sig.companyDomain);
-    const signalDomains = new Set(signals.filter(s => s.compositeScore >= 60).map(s => s.companyDomain));
-
-    let eligibleLeads = 0;
-    let withValidBusinessEmail = 0;
-    let riskyRoleOrDisposableCount = 0;
-    let invalidSyntaxCount = 0;
-    let suppressedOrExcludedCount = 0;
-    let atlCount = 0;
-    let btlCount = 0;
-    let withWarmRouteCount = 0;
-    const leadDomains = new Set<string>();
-
-    for (const lead of leads) {
-      const suppressed = lead.suppressed || lead.excluded || isSuppressed(tables, profilesOf(lead));
-      if (suppressed) {
-        suppressedOrExcludedCount += 1;
-        continue;
-      }
-      eligibleLeads += 1;
-      leadDomains.add(lead.companyDomain);
-      const level = lead.lineLevel ?? classifyLineLevel(lead.waveTier);
-      if (level === "atl") atlCount += 1;
-      else btlCount += 1;
-      if (lead.linkedin || lead.xHandle) withWarmRouteCount += 1;
-
-      if (lead.email) {
-        const trimmed = lead.email.trim().toLowerCase();
-        const atIdx = trimmed.indexOf("@");
-        const localPart = atIdx > 0 ? trimmed.slice(0, atIdx) : "";
-        const emailDomain = atIdx > 0 ? trimmed.slice(atIdx + 1) : "";
-        if (!address.test(trimmed) || !localPart || !emailDomain) {
-          invalidSyntaxCount += 1;
-        } else if (isDisposableDomain(emailDomain) || isRoleAddress(localPart)) {
-          riskyRoleOrDisposableCount += 1;
-        } else {
-          withValidBusinessEmail += 1;
-        }
-      }
-    }
-
-    const extDisposable = input?.verifyStats?.disposableCount ?? 0;
-    const extRole = input?.verifyStats?.roleCount ?? 0;
-    const extInvalid = input?.verifyStats?.invalidSyntaxCount ?? 0;
-    const extUnverified = input?.verifyStats?.unverifiedCount ?? 0;
-    const totalRisky = riskyRoleOrDisposableCount + extDisposable + extRole;
-    const totalInvalid = invalidSyntaxCount + extInvalid;
-
-    const verifyGateReasons: string[] = [];
-    if (leads.length === 0 && (input?.verifyStats?.verifiedCount ?? 0) === 0) {
-      verifyGateReasons.push("No enriched leads ready in SQLite yet — run gtm_enrich + gtm_verify_email before sending.");
-    } else if (eligibleLeads === 0 && (input?.verifyStats?.verifiedCount ?? 0) === 0) {
-      verifyGateReasons.push("Zero eligible unfenced leads remaining after suppression/exclusion checks.");
-    }
-    if (totalInvalid > 0) {
-      verifyGateReasons.push(`${totalInvalid} lead(s) failed email syntax validation.`);
-    }
-    if (totalRisky > 0) {
-      verifyGateReasons.push(`${totalRisky} lead(s) use disposable domains or risky role inboxes (info@/support@/etc.).`);
-    }
-    if (extUnverified > 0) {
-      verifyGateReasons.push(`${extUnverified} lead(s) have unverified MX/deliverability status — run gtm_verify_email before release.`);
-    }
-    const verifyGatePassed = verifyGateReasons.length === 0;
-
-    const totalEmailChecked = Math.max(1, withValidBusinessEmail + totalRisky + totalInvalid + extUnverified + (input?.verifyStats?.verifiedCount ?? 0));
-    const cleanVerifiedRatio = eligibleLeads > 0 || (input?.verifyStats?.verifiedCount ?? 0) > 0
-      ? (withValidBusinessEmail + (input?.verifyStats?.verifiedCount ?? 0)) / totalEmailChecked
-      : 0;
-    const verificationScore = Math.round(Math.min(1, cleanVerifiedRatio) * 100);
-    const authorityFitScore = eligibleLeads > 0 ? Math.round((atlCount / eligibleLeads) * 100) : 0;
-    const signalBackedCompanies = [...leadDomains].filter(d => signalDomains.has(d)).length;
-    const signalCoverageScore = leadDomains.size > 0 ? Math.round((signalBackedCompanies / leadDomains.size) * 100) : 0;
-    const warmRouteCoveragePct = eligibleLeads > 0 ? Math.round((withWarmRouteCount / eligibleLeads) * 100) : 0;
-    const waveHygieneScore = eligibleLeads > 0
-      ? Math.round(Math.min(100, warmRouteCoveragePct * 0.6 + (fencedCount === 0 ? 40 : 25)))
-      : 0;
-
-    const rawListScore = Math.round(
-      verificationScore * 0.35
-      + authorityFitScore * 0.25
-      + signalCoverageScore * 0.20
-      + waveHygieneScore * 0.20,
-    );
-    const score = verifyGatePassed ? rawListScore : Math.min(rawListScore, 64);
-    const riskyPct = Math.round(((totalRisky + totalInvalid) / totalEmailChecked) * 100);
-    const grade = gradeFromListScore(score, verifyGatePassed, riskyPct, eligibleLeads + (input?.verifyStats?.verifiedCount ?? 0));
-
+  function listQuality(tables: Tables, at: number) {
+    const buyers = tables.prospectBuyers.list().filter(row => row.authority !== "blocker");
+    const signals = new Set(tables.prospectSignals.list().filter(row => currentSignal(row.observedOn, at)).map(row => row.domain));
+    const people = buyers.flatMap(buyer => {
+      const person = tables.contacts.find(buyer.contactId);
+      return person ? [{ buyer, person }] : [];
+    });
+    const open = people.filter(({ person }) => !restrictedPerson(tables, person));
+    const routes = open.map(({ person }) => {
+      const email = Object.entries(person.profiles).find(([channel, value]) => postal.has(channel) && !!value)?.[1]?.trim().toLowerCase() ?? "";
+      const [local = "", host = ""] = email.split("@");
+      return !email ? "none" : !address.test(email) ? "invalid" : isDisposableDomain(host) || isRoleAddress(local) ? "risky" : addressUsable(tables, email) ? "usable" : "guess";
+    });
+    const count = (kind: string) => routes.filter(value => value === kind).length;
+    const total = open.length, share = (value: number, of: number) => of > 0 ? Math.round(value / of * 100) : 0;
+    const usable = count("usable"), risky = count("risky"), invalid = count("invalid"), guesses = count("guess");
+    const atlCount = open.filter(({ buyer }) => buyer.authority === "buyer" || buyer.authority === "approver").length;
+    const companies = new Set(open.map(({ buyer }) => buyer.domain));
+    const reasons = [
+      ...(!total ? ["No reviewed people yet. Add people and choose their buying role first."] : !usable ? ["Nobody has an address you can write to."] : []),
+      ...(invalid ? [invalid + " addresses are not valid."] : []), ...(risky ? [risky + " addresses are shared or disposable inboxes."] : []),
+      ...(guesses ? [guesses + " addresses are guesses. Verify them first."] : []),
+    ];
+    const breakdown = { verificationScore: share(usable, usable + risky + invalid + guesses), authorityFitScore: share(atlCount, total),
+      signalCoverageScore: share([...companies].filter(domain => signals.has(domain)).length, companies.size),
+      warmRouteScore: share(open.filter(({ person }) => !!person.profiles.linkedin || !!person.profiles.x).length, total) };
+    const raw = Math.round(breakdown.verificationScore * 0.35 + breakdown.authorityFitScore * 0.25 + breakdown.signalCoverageScore * 0.2 + breakdown.warmRouteScore * 0.2);
+    const score = reasons.length ? Math.min(raw, 64) : raw, bad = share(risky + invalid, Math.max(1, usable + risky + invalid + guesses));
     return {
-      score,
-      grade,
-      verifyGatePassed,
-      verifyGateReasons,
-      totalLeads: leads.length,
-      eligibleLeads,
-      withValidBusinessEmail,
-      riskyRoleOrDisposableCount: totalRisky,
-      invalidSyntaxCount: totalInvalid,
-      suppressedOrExcludedCount,
-      atlCount,
-      btlCount,
-      signalBackedCompanyPct: signalCoverageScore,
-      warmRouteCoveragePct,
-      breakdown: {
-        verificationScore,
-        authorityFitScore,
-        signalCoverageScore,
-        waveHygieneScore,
-      },
+      score, grade: reasons.length ? !total || bad >= 20 || score < 55 ? "F" : "D" : score >= 90 ? "A" : score >= 80 ? "B" : score >= 70 ? "C" : score >= 55 ? "D" : "F",
+      verifyGatePassed: !reasons.length, verifyGateReasons: reasons, totalPeople: people.length, eligiblePeople: total, withUsableEmail: usable, guessed: guesses,
+      riskyRoleOrDisposableCount: risky, invalidSyntaxCount: invalid, stoppedOrRestricted: people.length - total, atlCount, btlCount: total - atlCount, breakdown,
     };
   }
 
-  export function computeOutboundScorecard(
-    workspace: Workspace,
-    productId: string,
-    input?: typeof scorecardRequestSchema.Type,
-  ) {
-    const tables = workspace.tables(productId);
-    const product = tables.products.get(productId);
-    const now = workspace.now();
-    const domainFilter = input?.domain ? normalizeTargetDomain(input.domain) : null;
+  function drafts(tables: Tables, exclusions: readonly string[]) {
+    const checks = tables.actions.list().filter(row => row.packet.kind === "message" && !!row.packet.contactId && postal.has(row.packet.channel) &&
+      ["Draft", "Approved"].includes(row.state.phase)).map(({ packet }) => lintColdEmail({ subject: packet.subject ?? "", body: packet.body, claimsGuardrails: exclusions,
+        touch: /^re:/iu.test(packet.subject ?? "") ? "followup" : "initial" }));
+    const passingCount = checks.filter(row => row.passed).length;
+    return { auditedDrafts: checks.length, avgScore: checks.length ? Math.round(checks.reduce((sum, row) => sum + row.score, 0) / checks.length) : null,
+      passingCount, failingCount: checks.length - passingCount };
+  }
 
-    const watchedDomains = watchCollection(workspace, productId).list()
-      .filter(item => !domainFilter || item.domain === domainFilter)
-      .sort((a, b) => a.domain.localeCompare(b.domain));
-    const cuaActions = workspace.store.collection(productId, "gojiberry-cua-action", cuaNextActionRecordSchema).list();
-    const mailboxHealth = computeMailboxHealth(workspace, productId, cuaActions, now);
-    const funnel = computeFunnelMetrics(workspace, productId, cuaActions);
-    const listQuality = computeListQualityScorecard(workspace, productId, funnel.fencedDomains.length, input);
-
-    const claimsGuardrails = (product.brief.exclusions ?? []).map(item => item.trim()).filter(Boolean);
-    const emailDrafts = cuaActions.filter(a => a.actionType === "cold_email_draft" && a.subject);
-    let lintTotal = 0;
-    let lintPass = 0;
-    let lintFail = 0;
-    for (const draft of emailDrafts) {
-      const lint = lintColdEmailCopy({
-        subject: draft.subject ?? "",
-        body: draft.exactCopy,
-        claimsGuardrails,
-        touchKind: draft.touchKind ?? "initial",
-      });
-      lintTotal += lint.score;
-      if (lint.passed) lintPass += 1;
-      else lintFail += 1;
+  function scorecard(w: Workspace, productId: string, wanted?: string) {
+    const tables = w.tables(productId), { brief } = tables.products.get(productId);
+    const result = funnel(w, productId), list = listQuality(tables, w.now()), boxes = mailboxes(w, productId), watch = domains(w, productId, wanted);
+    const copyLint = drafts(tables, brief.exclusions ?? []);
+    const evolved = gepaEvolveCommand(w, productId, { op: "evolve" });
+    const leader = evolved.op === "evolve" ? evolved.paretoWinners.at(0) : undefined;
+    const pauseReasons: string[] = [], warnings: string[] = [], recommendedActions: string[] = [];
+    const weigh = (name: string, count: number, limit: { warning: number; halt: number }, next: string) => {
+      const verdict = sendingBrake(count, result.sent, limit.warning, limit.halt);
+      if (verdict === "clear") return;
+      (verdict === "pause" ? pauseReasons : warnings).push(count + " of " + result.sent + " emails " + name);
+      recommendedActions.push(next);
+    };
+    weigh("bounced", result.bounced, limits.bounce, "Verify every address again before the next email.");
+    weigh("ended in a stop", result.stopped, limits.stop, "Review who is on the list and what the email says before the next one.");
+    for (const box of boxes) {
+      if (box.capExceeded) {
+        pauseReasons.push(box.sender + " sent " + box.sentLast24h + " emails in a day. Its limit is " + box.dailyCap);
+        recommendedActions.push("Send nothing more from " + box.sender + " today.");
+      } else if (box.login === "needs-login") warnings.push(box.sender + " needs a sign-in");
     }
-    const copyLintAvgScore = emailDrafts.length > 0 ? Math.round(lintTotal / emailDrafts.length) : null;
-
-    const gepaEvolved = gepaEvolveCommand(workspace, productId, { op: "evolve" });
-    const topWinner = gepaEvolved.op === "evolve" ? gepaEvolved.paretoWinners[0] ?? null : null;
-
-    const pauseReasons: string[] = [];
-    const warnings: string[] = [];
-    const recommendedActions: string[] = [];
-
-    if (funnel.sent > 0 && funnel.bounceRateBps >= DELIVERABILITY_THRESHOLDS.bounceHaltBps) {
-      pauseReasons.push(`Bounce rate ${(funnel.bounceRateBps / 100).toFixed(2)}% hit >=5.0% circuit-breaker (${funnel.bounced}/${funnel.sent} bounced).`);
-      recommendedActions.push("Pause new outbound drafts, audit sending domain DNS, and re-verify every queued address with gtm_verify_email.");
-    } else if (funnel.sent > 0 && funnel.bounceRateBps >= DELIVERABILITY_THRESHOLDS.bounceWarnBps) {
-      warnings.push(`Bounce rate ${(funnel.bounceRateBps / 100).toFixed(2)}% crossed >=2.0% warning threshold (${funnel.bounced}/${funnel.sent} bounced).`);
-      recommendedActions.push("Tighten email verification and remove catch-all/unverified recipients before next batch.");
+    for (const row of watch) if (row.watchState !== "green") {
+      (row.watchState === "burning" ? pauseReasons : warnings).push(row.regressions.at(0)?.message ?? row.domain + " scores " + row.latest.score + " of 100");
+      recommendedActions.push("Fix the mail records of " + row.domain + ", then check the domain again.");
     }
-
-    if (funnel.sent > 0 && funnel.stopRateBps >= DELIVERABILITY_THRESHOLDS.stopHaltBps) {
-      pauseReasons.push(`STOP/opt-out rate ${(funnel.stopRateBps / 100).toFixed(2)}% hit >=1.5% circuit-breaker (${funnel.stopped}/${funnel.sent} stopped).`);
-      recommendedActions.push("Pause cohort sends, audit ICP targeting & copy angle, and inspect 60-second bounce/objection feedback in GEPA.");
-    } else if (funnel.sent > 0 && funnel.stopRateBps >= DELIVERABILITY_THRESHOLDS.stopWarnBps) {
-      warnings.push(`STOP/opt-out rate ${(funnel.stopRateBps / 100).toFixed(2)}% crossed >=0.5% warning threshold (${funnel.stopped}/${funnel.sent} stopped).`);
-      recommendedActions.push("Review segment fit and run lint-copy on active variants to remove pitch friction.");
+    if (!list.verifyGatePassed) {
+      warnings.push(...list.verifyGateReasons);
+      recommendedActions.push("Clear these addresses before you approve a draft.");
     }
-
-    for (const mb of mailboxHealth) {
-      if (mb.capExceeded) {
-        pauseReasons.push(`Mailbox ${mb.handleOrEmail} (${mb.loginStatus}) sent ${mb.sentLast24h} emails in 24h, exceeding daily ramp cap (${mb.dailyCap}/day).`);
-        recommendedActions.push(`Hold further sends on ${mb.handleOrEmail} until the 24h window resets or mailbox completes warm-up.`);
-      } else if (mb.loginStatus === "needs_login") {
-        warnings.push(`Mailbox ${mb.handleOrEmail} is needs_login (daily ramp cap = 0).`);
-      }
+    if (copyLint.avgScore !== null && copyLint.avgScore < 75) {
+      warnings.push("Drafts score " + copyLint.avgScore + " of 100 on wording");
+      recommendedActions.push("Shorten the drafts. Check each one with lint-copy.");
     }
-
-    for (const dom of watchedDomains) {
-      if (dom.watchState === "burning") {
-        const regNote = dom.regressions.length > 0 ? dom.regressions[0]?.message : `${dom.domain} DNS score ${dom.latest.score}/100`;
-        pauseReasons.push(`Deliverability watch BURNING on ${dom.domain}: ${regNote}`);
-        recommendedActions.push(`Fix DNS records on ${dom.domain} (MX/SPF/DMARC/DKIM) and re-run record-domain-check before staging new email.`);
-      } else if (dom.watchState === "watch") {
-        const regNote = dom.regressions.length > 0 ? dom.regressions[0]?.message : `${dom.domain} DNS score ${dom.latest.score}/100 (${dom.latest.grade})`;
-        warnings.push(`Deliverability watch ALERT on ${dom.domain}: ${regNote}`);
-      }
-    }
-
-    if (!listQuality.verifyGatePassed) {
-      warnings.push(`Pre-send list quality verify gate blocked (${listQuality.grade}, ${listQuality.score}/100): ${listQuality.verifyGateReasons[0]}`);
-      recommendedActions.push("Clear all syntax/disposable/role/unverified issues via gtm_verify_email before approving outbound drafts.");
-    }
-    if (copyLintAvgScore !== null && copyLintAvgScore < 75) {
-      warnings.push(`Average draft copy-lint score is ${copyLintAvgScore}/100 (<75 target).`);
-      recommendedActions.push("Tighten drafts under 75 words with 1-4 word subjects and zero AI flattery via lint-copy.");
-    }
-
-    const status: ScorecardStatus = pauseReasons.length > 0
-      ? "pause_recommended"
-      : warnings.length > 0
-        ? "watch"
-        : "healthy";
-    const watchStatus: WatchState = status === "pause_recommended"
-      ? "burning"
-      : status === "watch"
-        ? "watch"
-        : "green";
-
-    if (recommendedActions.length === 0) {
-      recommendedActions.push("Deliverability and list hygiene look healthy — keep human approval enabled (armed: false) and monitor bounce/STOP rates.");
-    }
-
+    const status = pauseReasons.length ? "pause_recommended" as const : warnings.length ? "watch" as const : "healthy" as const;
     return {
-      op: "scorecard" as const,
-      ok: true as const,
-      productId,
-      productName: product.brief.name,
-      evaluatedAt: now,
-      status,
-      watchStatus,
-      thresholds: DELIVERABILITY_THRESHOLDS,
-      pauseReasons,
-      warnings,
-      recommendedActions,
-      listQuality,
-      deliverabilityWatch: {
-        watchStatus,
-        domainsTracked: watchedDomains.length,
-        regressedDomains: watchedDomains.filter(d => d.regressions.length > 0).map(d => d.domain),
-        domains: watchedDomains,
-        mailboxes: mailboxHealth,
-      },
-      funnel,
-      copyLint: {
-        auditedDrafts: emailDrafts.length,
-        avgScore: copyLintAvgScore,
-        passingCount: lintPass,
-        failingCount: lintFail,
-      },
-      gepaLeader: topWinner
-        ? {
-            variant: topWinner.variant,
-            copyStyle: topWinner.copyStyle,
-            sampleSize: topWinner.sampleSize,
-            clickRateBps: topWinner.clickRateBps,
-            replyRateBps: topWinner.replyRateBps,
-            meetingRateBps: topWinner.meetingRateBps,
-          }
-        : null,
-      armed: false as const,
-      autoSend: false as const,
-      liveSends: 0 as const,
-      sends: 0 as const,
+      op: "scorecard" as const, ...still, productId, productName: brief.name, simulated: w.simulated, evaluatedAt: w.now(), status,
+      watchStatus: status === "pause_recommended" ? "burning" as const : status === "watch" ? "watch" as const : "green" as const, thresholds: limits,
+      pauseReasons, warnings, recommendedActions: recommendedActions.length ? recommendedActions : ["Nothing needs a change."], listQuality: list,
+      deliverabilityWatch: { domainsTracked: watch.length, regressedDomains: watch.filter(row => row.regressions.length).map(row => row.domain), domains: watch, mailboxes: boxes },
+      funnel: result, copyLint,
+      gepaLeader: leader ? { variant: leader.variant, copyStyle: leader.copyStyle, sampleSize: leader.sampleSize, clickRateBps: leader.clickRateBps,
+        replyRateBps: leader.replyRateBps, meetingRateBps: leader.meetingRateBps } : null,
     };
   }
 
-  export async function outboundScorecardCommand(
-    workspace: Workspace,
-    productId: string,
-    value?: unknown,
-    options?: { resolver?: DnsResolver },
-  ) {
-    assertNoRosterSecrets(value);
-    const input = parse(outboundScorecardCommandSchema, value ?? { op: "scorecard" });
-    const tables = workspace.tables(productId);
-    const product = tables.products.get(productId);
+  // spec/engine/index.md, "Open a first email with one reviewed sentence"
+  function fourStep(w: Workspace, productId: string, contactId: string) {
+    const tables = w.tables(productId), person = tables.contacts.get(contactId), buyer = tables.prospectBuyers.find(contactId);
+    requireThat(buyer, "Review this person's buying role first");
+    const segment = tables.prospectSegments.get(tables.prospectCompanies.get(buyer.domain).segment);
+    const signal = tables.prospectSignals.list().filter(row => row.domain === buyer.domain && currentSignal(row.observedOn, w.now()) && !!publicUrl(row.source))
+      .sort((a, b) => b.observedOn.localeCompare(a.observedOn)).at(0);
+    const copy = fourStepCopy({ ...(signal ? { trigger: { text: signal.evidence, source: signal.source } } : {}), problem: segment.problem, company: person.company,
+      pitch: segment.pitch, ask: segment.ask });
+    return { op: "four-step" as const, ...still, productId, contactId, ...copy, saveWith: copy.opener && copy.source ? { op: "opener" as const, contactId, text: copy.opener, source: copy.source } : null,
+      next: copy.opener ? "Edit the opening sentence, then save it with prospecting. Without it the email stays three lines." :
+        "No recent public signal for this company. Use the three-line email." };
+  }
 
+  export async function outboundScorecardCommand(w: Workspace, productId: string, value: unknown = {}, { resolver }: { resolver?: DnsResolver } = {}) {
+    refuseSecrets(value);
+    const input = parse(request, value);
+    const { brief } = w.tables(productId).products.get(productId);
     if (input.op === "record-domain-check") {
-      return await recordDomainDeliverabilityWatch(workspace, productId, input, options);
+      if ("score" in input) {
+        const { op: _op, domain, checkedAt = w.now(), grade: given, spfQualifier = null, dmarcPolicy = null, verifiedSelectors = [], providerHint = null, fixCount = 0, ...read } = input;
+        return saveCheck(w, productId, domain, { ...read, checkedAt, grade: given ?? graded(read.score), spfQualifier, dmarcPolicy, verifiedSelectors, providerHint, fixCount });
+      }
+      const [found, at] = "report" in input ? [input.report, input.checkedAt ?? w.now()] :
+        [await checkDomainDeliverability(input.domain, { ...(input.dkimSelectors ? { dkimSelectors: input.dkimSelectors } : {}), ...(resolver ? { resolver } : {}) }), w.now()];
+      const { domain, now } = fromReport(found, at);
+      return saveCheck(w, productId, domain, now);
     }
-
     if (input.op === "watch-list") {
-      const domainFilter = input.domain ? normalizeTargetDomain(input.domain) : null;
-      const items = watchCollection(workspace, productId).list()
-        .filter(item => !domainFilter || item.domain === domainFilter)
-        .sort((a, b) => a.domain.localeCompare(b.domain));
-      return {
-        op: "watch-list" as const,
-        ok: true as const,
-        productId,
-        count: items.length,
-        regressedCount: items.filter(item => item.regressions.length > 0).length,
-        armed: false as const,
-        autoSend: false as const,
-        liveSends: 0 as const,
-        sends: 0 as const,
-        domains: items,
-      };
+      const rows = domains(w, productId, input.domain);
+      return { op: "watch-list" as const, ...still, productId, count: rows.length, regressedCount: rows.filter(row => row.regressions.length).length, domains: rows };
     }
-
-    if (input.op === "lint-copy") {
-      const guardrails = input.claimsGuardrails ?? (product.brief.exclusions ?? []);
-      const lint = lintColdEmailCopy({
-        subject: input.subject,
-        body: input.body,
-        touchKind: input.touchKind,
-        claimsGuardrails: guardrails,
-      });
-      return {
-        op: "lint-copy" as const,
-        ok: true as const,
-        productId,
-        ...lint,
-      };
-    }
-
+    if (input.op === "lint-copy") return { op: "lint-copy" as const, ...still, productId, ...lintColdEmail({ subject: input.subject, body: input.body,
+      claimsGuardrails: input.claimsGuardrails ?? brief.exclusions ?? [], touch: input.touchKind ?? "initial" }) };
     if (input.op === "reply-playbook") {
-      const guardrails = input.claimsGuardrails ?? (product.brief.exclusions ?? []);
-      const playbook = classifyOutboundReplyBucket({
-        text: input.text,
-        channel: input.channel ?? "email",
-        subject: input.subject,
-        sentSubject: input.sentSubject,
-        from: input.from,
-        senderName: input.senderName,
-        headers: input.headers,
-        productName: product.brief.name,
-        claimsGuardrails: guardrails,
-      });
-      return {
-        op: "reply-playbook" as const,
-        ok: true as const,
-        productId,
-        ...playbook,
-      };
+      const { op: _op, channel = "email", ...message } = input;
+      return { op: "reply-playbook" as const, ...still, productId, ...readReply({ ...message, channel, productName: brief.name }) };
     }
-
-    return computeOutboundScorecard(workspace, productId, input);
+    if (input.op === "four-step") return fourStep(w, productId, input.contactId);
+    return scorecard(w, productId, input.domain);
   }
 }
-
-export {
-  DELIVERABILITY_THRESHOLDS,
-  SCORECARD_STATUSES,
-  WATCH_STATES,
-  computeOutboundScorecard,
-  domainWatchRecordSchema,
-  domainWatchRegressionSchema,
-  domainWatchSnapshotSchema,
-  outboundScorecardCommand,
-  recordDomainDeliverabilityWatch,
-  type DomainWatchRecord,
-  type DomainWatchRegression,
-  type DomainWatchSnapshot,
-  type ScorecardStatus,
-  type WatchState,
-} from impl;
+export { domainWatchRecordSchema, outboundScorecardCommand } from impl;

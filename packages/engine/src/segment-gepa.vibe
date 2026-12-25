@@ -2,24 +2,16 @@
 // spec/engine/index.md, "Story: Measure acquisition"
 module impl {
   import { Schema as S } from "effect";
-  import { assertNoRosterSecrets } from "./account-roster.vibe";
+  import { copyJudged } from "../gen/engine.ts";
   import { active } from "./authority.vibe";
-  import { companyWaveSchema } from "./company-waves.vibe";
+  import { postal } from "./contacts.vibe";
+  import { earlierSends } from "./earlier-records.vibe";
   import type { Workspace } from "./engine.vibe";
-  import { decode, parse, requireThat } from "./ledger.vibe";
+  import { parse, requireThat } from "./ledger.vibe";
   import { summarizePixelIntent } from "./pixel-intent.vibe";
-  import { amount, id, label, text } from "./records.vibe";
-  import {
-    COPY_STYLES,
-    buildSegmentFirstColdEmailCopy as buildSegmentCopyBase,
-    deriveSegmentPhrase,
-    type CopyStyle as ReplyCopyStyle,
-    type SegmentColdEmailInput as ReplySegmentColdEmailInput,
-  } from "./reply-method.vibe";
-
-  export type CopyStyle = ReplyCopyStyle;
-  export type SegmentColdEmailInput = ReplySegmentColdEmailInput;
-  export const buildSegmentFirstColdEmailCopy = buildSegmentCopyBase;
+  import { refuseSecrets } from "./private-text.vibe";
+  import { amount, copyStyle, id, label, text, type Tables } from "./records.vibe";
+  import type { CopyStyle } from "./reply-method.vibe";
 
   const opt = S.optionalKey;
 
@@ -68,7 +60,7 @@ module impl {
       credentialSlot: null,
       estimatedCreditsPerLead: 0,
       estimatedCostCentsPerLead: 0,
-      description: "Direct company website /team, /about, and public contact discovery (Jawad free-first route).",
+      description: "Direct company website /team, /about, and public contact discovery.",
     },
     {
       id: "pattern_infer_mx",
@@ -178,7 +170,7 @@ module impl {
   }
 
   export function planDiscoveryAdapters(rawInput?: unknown) {
-    assertNoRosterSecrets(rawInput);
+    refuseSecrets(rawInput);
     const input = parse(adapterPlanRequestSchema, rawInput ?? {});
     const targetLeads = input.targetLeads ?? 25;
     const freeCoveragePct = input.freeCoverageEstimatePct ?? 65;
@@ -325,7 +317,7 @@ module impl {
     id,
     productId: id,
     variant: id,
-    copyStyle: opt(S.Literals(COPY_STYLES)),
+    copyStyle: opt(copyStyle),
     segment: S.NullOr(label),
     subject: S.NullOr(label),
     sent: amount,
@@ -355,7 +347,7 @@ module impl {
   const gepaRecordInputSchema = S.Struct({
     op: S.Literal("record"),
     variant: id,
-    copyStyle: opt(S.Literals(COPY_STYLES)),
+    copyStyle: opt(copyStyle),
     segment: opt(label),
     subject: opt(label),
     sentDelta: opt(amount),
@@ -379,16 +371,6 @@ module impl {
     gepaRecordInputSchema,
     gepaAdapterPlanInputSchema,
   ]);
-
-  const cuaReadSchema = S.Struct({
-    actionId: id,
-    projectId: id,
-    copyVariant: S.NullOr(id),
-    copyStyle: opt(S.Literals(COPY_STYLES)),
-    subject: S.NullOr(label),
-    status: label,
-    bounced60sReason: opt(S.NullOr(text)),
-  });
 
   function gepaVariantCollection(workspace: Workspace, productId: string) {
     return workspace.store.collection(productId, "gepa-variant", gepaVariantRecordSchema);
@@ -430,6 +412,13 @@ module impl {
     minSampleRequired: number;
   }
 
+  function segmentWords(segment: string) {
+    const clause = segment.split(/[,;(|—]/u)[0];
+    const kept = clause.replace(/\b(?:teams?|leaders?|buyers?|managers?|owners?|companies|orgs?|organizations?|decision[- ]makers?)\b/giu, " ");
+    const found = (kept.trim() || clause).replace(/[^\p{L}\p{N}&]+/gu, " ").trim().split(" ").filter(Boolean);
+    return found.slice(0, 2).join(" ") || "ops";
+  }
+
   function nextVariantLabel(existing: readonly string[]): string {
     const used = new Set(existing.map(item => item.toUpperCase()));
     for (const candidate of ["A", "B", "C", "D", "E", "F", "G", "H"]) {
@@ -454,6 +443,28 @@ module impl {
     const allAtLeast = aM >= bM && aR >= bR && aC >= bC && aS >= bS;
     const strictlyBetter = aM > bM || aR > bR || aC > bC || aS > bS;
     return allAtLeast && strictlyBetter;
+  }
+
+  export function copyUses(tables: Tables) {
+    const answers = new Map<string, Set<string>>();
+    for (const { actionId, deliveryId, type, human, review, matched } of tables.deliveryHistory()) {
+      const kind = ["stop", "report", "minor"].includes(type) ? "stop" : type === "bounce" ? "bounce" : human && !review && matched !== false ? "human" : "";
+      if (kind) for (const key of [actionId, deliveryId ?? actionId]) answers.set(key, new Set([...answers.get(key) ?? [], kind]));
+    }
+    const seen = new Map<string, number>();
+    const current = tables.actions.list().filter(({ packet, state, erased }) => !erased && packet.kind === "message" && !!packet.contactId && !!packet.prospectHash &&
+      postal.has(packet.channel) && state.phase === "Confirmed").sort((a, b) => (a.verifiedAt ?? a.created) - (b.verifiedAt ?? b.created));
+    const now = current.map(({ packet: { id: actionId, contactId = "", body, subject = null } }) => {
+      const pass = (seen.get(contactId) ?? 0) + 1;
+      seen.set(contactId, pass);
+      const segment = tables.contacts.find(contactId)?.segment ?? null;
+      const opener = tables.prospectOpeners.find(contactId)?.text;
+      const steps = pass === 1 && !!opener && body.includes(opener);
+      const heard = answers.get(actionId) ?? new Set<string>();
+      return { actionId, variant: (segment ?? "segment") + (pass > 1 ? "-followup" : steps ? "-four-step" : ""), copyStyle: steps ? "reply_method_4step" as const : "segment_3line" as const,
+        segment, subject, sent: 1, replied: heard.has("human"), stopped: heard.has("stop"), bounced: heard.has("bounce"), reason: null };
+    });
+    return [...now, ...earlierSends(tables)];
   }
 
   function aggregateVariants(workspace: Workspace, productId: string, minSample: number): AggregatedVariant[] {
@@ -499,53 +510,21 @@ module impl {
 
     const pixelSummary = summarizePixelIntent(workspace, productId);
     const pixelByAction = new Map(pixelSummary.rollups.map(rollup => [rollup.actionId, rollup]));
-    const seenActionIds = new Set<string>();
-
-    const waves = workspace.store.collection(productId, "gojiberry-company-wave", companyWaveSchema).list();
-    for (const wave of waves) {
-      for (const slot of wave.slots) {
-        if (!["sent", "replied", "stopped", "bounced"].includes(slot.status)) continue;
-        const variant = slot.copyVariant ?? "A";
-        const bucket = ensureBucket(variant);
-        bucket.sent += 1;
-        if (slot.status === "replied") bucket.replies += 1;
-        if (slot.status === "stopped") bucket.stopped += 1;
-        if (slot.status === "bounced") bucket.bounced += 1;
-        if (slot.actionId) {
-          seenActionIds.add(slot.actionId);
-          const px = pixelByAction.get(slot.actionId);
-          if (px) {
-            bucket.genuineOpens += px.genuineOpens;
-            bucket.pixelGenuineClicks += px.genuineClicks;
-            bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
-          }
-        }
-      }
-    }
-
-    const cuaRows = workspace.store
-      .collection(productId, "gojiberry-cua-action", S.Unknown)
-      .list()
-      .map(row => decode(cuaReadSchema, row));
-    for (const row of cuaRows) {
-      if (!row.copyVariant) continue;
-      const bucket = ensureBucket(row.copyVariant);
+    for (const row of copyUses(workspace.tables(productId))) {
+      const bucket = ensureBucket(row.variant);
       if (row.copyStyle) bucket.copyStyle = row.copyStyle;
-      if (!bucket.subject && row.subject) bucket.subject = row.subject;
-      if (row.bounced60sReason && row.bounced60sReason.trim()) {
-        bucket.reasons.add(row.bounced60sReason.trim());
-      }
-      if (!seenActionIds.has(row.actionId) && ["completed_by_human", "replied", "stopped", "bounced"].includes(row.status)) {
-        bucket.sent += 1;
-        if (row.status === "replied") bucket.replies += 1;
-        if (row.status === "stopped") bucket.stopped += 1;
-        if (row.status === "bounced") bucket.bounced += 1;
-        const px = pixelByAction.get(row.actionId);
-        if (px) {
-          bucket.genuineOpens += px.genuineOpens;
-          bucket.pixelGenuineClicks += px.genuineClicks;
-          bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
-        }
+      bucket.segment ??= row.segment;
+      bucket.subject ??= row.subject;
+      bucket.sent += row.sent;
+      bucket.replies += Number(row.replied);
+      bucket.stopped += Number(row.stopped);
+      bucket.bounced += Number(row.bounced);
+      if (row.reason) bucket.reasons.add(row.reason);
+      const px = pixelByAction.get(row.actionId);
+      if (px && row.sent) {
+        bucket.genuineOpens += px.genuineOpens;
+        bucket.pixelGenuineClicks += px.genuineClicks;
+        bucket.filteredBotClicks += px.filteredInstantScanners + px.filteredBotAgents;
       }
     }
 
@@ -599,7 +578,7 @@ module impl {
           meetingRateBps,
           negativeRateBps,
           safetyScoreBps,
-          eligibleForSelection: sampleSize >= minSample,
+          eligibleForSelection: copyJudged(sampleSize, minSample),
         };
       });
   }
@@ -614,9 +593,9 @@ module impl {
   ): GepaMutationBrief[] {
     const keepConstraints = [
       "Keep subject 1-4 words anchored on segment",
-      "Keep Shaw 3-line plain-English format (greeting, value prop, simple interest CTA)",
-      "Zero cheesy AI personalization openers",
-      "Always preserve STOP opt-out line and armed: false human review gate",
+      "Keep the greeting, the reviewed pitch and one simple question",
+      "No stock flattery in the opening line",
+      "Keep the sender address and the STOP line. A person reviews every version",
     ];
     const allBounceReasons = [...new Set(variants.flatMap(v => v.bounced60sReasons))].sort();
     const nextId = nextVariantLabel(variants.map(v => v.variant));
@@ -692,7 +671,7 @@ module impl {
   }
 
   export function gepaEvolveCommand(workspace: Workspace, productId: string, value?: unknown) {
-    assertNoRosterSecrets(value);
+    refuseSecrets(value);
     const input = parse(gepaCommandSchema, value ?? { op: "evolve" });
     const tables = workspace.tables(productId);
     const product = tables.products.get(productId);
@@ -764,8 +743,8 @@ module impl {
 
     const minSample = input.minSample ?? DEFAULT_GEPA_MIN_SAMPLE;
     const variants = aggregateVariants(workspace, productId, minSample);
-    const qualified = variants.filter(v => v.sampleSize >= minSample);
-    const holding = variants.filter(v => v.sampleSize < minSample);
+    const qualified = variants.filter(v => copyJudged(v.sampleSize, minSample));
+    const holding = variants.filter(v => !copyJudged(v.sampleSize, minSample));
 
     const toxicOrZero = new Map<string, string>();
     for (const v of qualified) {
@@ -831,7 +810,7 @@ module impl {
         ? ("all_underperforming" as const)
         : ("frontier_computed" as const);
 
-    const segmentLabel = deriveSegmentPhrase(input.segment ?? product.brief.audiences?.[0]?.audience ?? product.brief.audience);
+    const segmentLabel = segmentWords(input.segment ?? product.brief.audiences?.[0]?.audience ?? product.brief.audience);
     const mutationBriefs = buildMutationBriefs(variants, paretoWinners, killedLosers, holding, minSample, segmentLabel);
     const adapterPlan = planDiscoveryAdapters({
       targetLeads: input.targetLeads ?? 25,
@@ -875,16 +854,14 @@ export {
   DISCOVERY_ADAPTER_REGISTRY,
   FREE_DISCOVERY_PROVIDERS,
   adapterPlanRequestSchema,
-  buildSegmentFirstColdEmailCopy,
+  copyUses,
   gepaEvolveCommand,
   gepaVariantRecordSchema,
   planDiscoveryAdapters,
   type ByokDiscoveryProvider,
-  type CopyStyle,
   type DiscoveryAdapterSpec,
   type DiscoveryProviderId,
   type FreeDiscoveryProvider,
   type GepaMutationBrief,
   type GepaVariantRecord,
-  type SegmentColdEmailInput,
 } from impl;

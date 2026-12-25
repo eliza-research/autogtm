@@ -378,11 +378,17 @@ const prospectSegment = S.Struct({
 const threadPlatform = S.Literals(["email", "x", "discord", "telegram", "imessage", "linkedin", "reddit", "github"]);
 export const threadStatus = S.Literals(["needs_reply", "open", "waiting_on_them", "hot_update", "seen", "resolved", "closed_stop"]);
 export const threadPriority = S.Literals(["urgent", "high", "normal", "low"]);
+// spec/engine/index.md, "Read the kind of a reply without softening its stop"
+export const replyBucket = S.Literals(["positive_interest", "referral_handover", "timing_deferral", "incumbent_tool", "send_more_info", "price_objection",
+  "trust_objection", "ooo_away", "hard_decline", "stop_optout", "bounce", "neutral_other"]);
+export const copyStyle = S.Literals(["segment_3line", "reply_method_4step"]);
 export const triageThread = S.Struct({
   id, projectId: id, platform: threadPlatform, threadKey: label, senderName: label, senderHandle: label, subject: label, snippet: text,
   status: threadStatus, priority: threadPriority, lastMessageAt: amount, suggestedReply: S.NullOr(text), notes: S.NullOr(text),
   stopFenceHint: opt(S.NullOr(S.Struct({ kind: S.Literals(["email", "domain"]), target: label, domain: label, action: S.Literal("suppress_and_fence"), note: label }))),
   stop: opt(S.Struct({ reviewer: personAlias, at: amount })), updatedAt: amount,
+  replyBucket: opt(S.NullOr(replyBucket)), heard: opt(flag), oooResumeHint: opt(S.NullOr(text)), crossChannelPausedDomain: opt(S.NullOr(label)),
+  referralHint: opt(S.NullOr(S.Struct({ name: S.NullOr(label), email: S.NullOr(label) }))),
 });
 export type TriageThread = typeof triageThread.Type;
 export const accountType = S.Literals(["personal_gmail", "proton_mail", "google_workspace", "domain_email", "social"]);

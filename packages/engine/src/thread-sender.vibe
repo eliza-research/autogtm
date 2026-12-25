@@ -1,11 +1,13 @@
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module impl {
+  import { replyEffect, threadHolds } from "../gen/engine.ts";
   import { accountSenders } from "./account-profiles.vibe";
   import { address, employerDomain, employerSiteStopped, isSuppressed, linkedKeys, matchingStops, personalMail, personErased, privateEmployerHost, senderKeys } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
+  import { classifyReply } from "./inbound.vibe";
   import { headerAddress } from "./network-bridge-crypto.vibe";
-  import { product, type Contact, type Tables } from "./records.vibe";
+  import { product, type ActivityItem, type Contact, type Tables, type TriageThread } from "./records.vibe";
 
   type Sender = { person: Record<string, string>; site?: string };
 
@@ -26,6 +28,13 @@ module impl {
 
   export const senderErased = (tables: Tables, { person }: Sender) => matchingStops(tables, person).some(personErased);
 
+  // spec/engine/index.md, "Read the kind of a reply without softening its stop"
+  export const threadHeld = ({ status, heard, replyBucket, crossChannelPausedDomain }: TriageThread) => status === "closed_stop" ||
+    threadHolds(heard === false || replyBucket === "ooo_away" ? "none" : "hold", !!heard || !!crossChannelPausedDomain);
+
+  export const activityHeld = ({ channel, status, subject, bodyPreview }: ActivityItem) => threadHolds(replyEffect(classifyReply({ channel, text: bodyPreview,
+    ...(subject ? { subject } : {}) })), status === "replied" || status === "needs_reply");
+
   const keys = ({ person }: Sender) => Object.entries(person).flatMap(([channel, value]) => senderKeys(channel, value));
 
   export function ownSenders(w: Workspace) {
@@ -39,4 +48,4 @@ module impl {
     return (sender: Sender) => [...linkedKeys(tables, sender.person)].flatMap(key => owners.get(key) ?? []).at(0);
   }
 }
-export { contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadSender } from impl;
+export { activityHeld, contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadHeld, threadSender } from impl;

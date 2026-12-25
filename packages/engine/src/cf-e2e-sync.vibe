@@ -1,526 +1,150 @@
-// spec/engine/index.md, "Projects are kept outside the codebase"
-// spec/engine/index.md, "Story: Coordinate parallel agents"
+// spec/engine/index.md, "Story: Plan a launch"
+// spec/engine/index.md, "Move a project between ledgers without its people"
 module impl {
   import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
   import { Schema as S } from "effect";
-  import { assertNoRosterSecrets } from "./account-roster.vibe";
+  import { sealedCopyAllowed } from "../gen/engine.ts";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
-  import {
-    exportSharedState,
-    importSharedState,
-    sharedStateExportSchema,
-    type SharedStateSnapshot,
-  } from "./project-sync.vibe";
+  import { refuseSecrets } from "./private-text.vibe";
+  import { checkSnapshot, projects, type Snapshot } from "./project-share.vibe";
   import { amount, id } from "./records.vibe";
 
   const opt = S.optionalKey;
-
-  export const CLOUD_SYNC_ENVELOPE_FORMAT = "autogtm-cf-e2e/v1" as const;
-  export const CLOUD_SYNC_SNAPSHOT_SCHEMA = "autogtm-shared-state/v2" as const;
-  export const MAX_CLOUD_SYNC_ENVELOPE_BYTES = 2 * 1024 * 1024;
-  const SECRET_KEY_BYTES = 32;
-  const IV_BYTES = 12;
-  const AUTH_TAG_BYTES = 16;
-
-  const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/u;
-  const FORBIDDEN_PERSONAL_PROJECT_PATTERN = /^nubs[-_.]?personal$/iu;
-  const PERSONAL_PROJECT_MENTION_PATTERN = /\bnubs[-_.]?personal\b/iu;
-  const PERSONAL_ACCOUNT_TYPE_SET = new Set(["personal_gmail", "proton_mail"]);
-  const PERSONAL_PLATFORM_SET = new Set(["personal_gmail", "proton", "protonmail", "proton_mail"]);
-  const PERSONAL_EMAIL_DOMAIN_PATTERN = /@(?:proton\.me|protonmail\.com|protonmail\.ch|pm\.me)$/iu;
-  const PERSONAL_TOKEN_PATTERN = /\b(?:personal_gmail|proton_mail)\b/iu;
-  const EXTRA_SECRET_PATTERN = /(?:-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+)?PRIVATE\s+KEY-----|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|\b(?:ct0|set-cookie|client_secret|session_token|auth_token|secret_key)\s*[:=]\s*\S+)/iu;
-
-  const positiveVersion = S.Int.check(S.isBetween({ minimum: 1, maximum: 2_147_483_647 }));
-  const base64UrlField = S.String.check(S.isBetweenLength(1, 4_000_000)).check(S.isPattern(BASE64URL_PATTERN));
-  const secretKeyField = S.String.check(S.isBetweenLength(43, 44)).check(S.isPattern(BASE64URL_PATTERN));
-
-  export const cloudSyncEnvelopeSchema = S.Struct({
-    format: S.Literal(CLOUD_SYNC_ENVELOPE_FORMAT),
-    projectId: id,
-    schemaVersion: S.Literal(CLOUD_SYNC_SNAPSHOT_SCHEMA),
-    version: positiveVersion,
-    iv: S.String.check(S.isBetweenLength(16, 16)).check(S.isPattern(BASE64URL_PATTERN)),
-    ciphertext: base64UrlField,
-    tag: S.String.check(S.isBetweenLength(22, 22)).check(S.isPattern(BASE64URL_PATTERN)),
-    sealedAt: amount,
-    envelopeSha256: sha256Hex,
+  export const envelopeFormat = "autogtm-cf-e2e/v1";
+  const envelopeLimit = 2 * 1024 * 1024, tagBytes = 16;
+  const encoded = S.String.check(S.isPattern(/^[A-Za-z0-9_-]+$/u));
+  const version = S.Int.check(S.isBetween({ minimum: 1, maximum: 2_147_483_647 }));
+  const secretKey = encoded.check(S.isBetweenLength(43, 44));
+  const envelopeSchema = S.Struct({
+    format: S.Literal(envelopeFormat), projectId: id, schemaVersion: S.Literals(["autogtm-shared-state/v2", "autogtm-shared-state/v3"]), version,
+    iv: encoded.check(S.isBetweenLength(16, 16)), ciphertext: encoded.check(S.isMaxLength(4_000_000)), tag: encoded.check(S.isBetweenLength(22, 22)),
+    sealedAt: amount, envelopeSha256: sha256Hex,
   });
-
-  export type CloudSyncEnvelope = typeof cloudSyncEnvelopeSchema.Type;
-
-  const initSyncSchema = S.Struct({
-    op: S.Literal("init"),
-    projectId: opt(id),
-  });
-
-  const sealSyncSchema = S.Struct({
-    op: S.Literal("seal"),
-    projectId: id,
-    secretKey: secretKeyField,
-    version: opt(positiveVersion),
-  });
-
-  const openSyncSchema = S.Struct({
-    op: S.Literal("open"),
-    secretKey: secretKeyField,
-    envelope: S.Unknown,
-    projectId: opt(id),
-    expectedProjectId: opt(id),
-    dryRun: opt(S.Boolean),
-  });
-
-  const verifySyncSchema = S.Struct({
-    op: S.Literal("verify"),
-    secretKey: secretKeyField,
-    envelope: S.Unknown,
-    projectId: opt(id),
-    expectedProjectId: opt(id),
-  });
-
-  export const cloudSyncCommandSchema = S.Union([
-    initSyncSchema,
-    sealSyncSchema,
-    openSyncSchema,
-    verifySyncSchema,
+  export type CloudSyncEnvelope = typeof envelopeSchema.Type;
+  const received = { secretKey, envelope: S.Unknown, projectId: opt(id), expectedProjectId: opt(id) };
+  const request = S.Union([
+    S.Struct({ op: S.Literal("init"), projectId: opt(id) }),
+    S.Struct({ op: S.Literal("seal"), projectId: id, secretKey, version: opt(version) }),
+    S.Struct({ op: S.Literal("open"), ...received, dryRun: opt(S.Boolean) }),
+    S.Struct({ op: S.Literal("verify"), ...received }),
   ]);
+  type Received = Pick<Extract<typeof request.Type, { op: "verify" }>, "secretKey"|"envelope"|"projectId"|"expectedProjectId">;
+  const still = { ok: true, armed: false, autoSend: false, liveSends: 0, sends: 0, zeroKnowledgeVerified: true, zeroSecretsVerified: true, personalExcluded: true } as const;
 
-  export function isForbiddenPersonalProjectId(projectId: string): boolean {
-    return FORBIDDEN_PERSONAL_PROJECT_PATTERN.test(projectId.trim());
+  const personalProject = (name: string) => /(?:^|[-_.])personal$/iu.test(name.trim());
+  const personalMailbox = /^(?:personal_gmail|proton(?:_?mail)?)$/iu, personalAddress = /@(?:proton\.me|protonmail\.(?:com|ch)|pm\.me)$/iu;
+  function personal(value: unknown): boolean {
+    if (!value || typeof value !== "object") return false;
+    return Object.entries(value).some(([key, nested]) => typeof nested !== "string" ? personal(nested) :
+      /^(?:accountType|platform|channel)$/u.test(key) && personalMailbox.test(nested.trim()) ||
+      /^(?:handleOrEmail|sender)$/u.test(key) && personalAddress.test(nested.trim()) || /^(?:projectId|productId)$/u.test(key) && personalProject(nested));
   }
 
-  export function assertNonPersonalProjectId(projectId: string): void {
-    requireThat(
-      !isForbiddenPersonalProjectId(projectId),
-      "Refused personal project \"nubs-personal\": personal projects and accounts are permanently excluded from cloud sync",
-    );
+  function shared(projectId: string) {
+    requireThat(!personalProject(projectId), "Refused a personal project. Personal projects and mailboxes stay on this computer");
+    return projectId;
   }
 
-  function decodeStrictBase64Url(value: string, expectedBytes: number | null, fieldName: string): Buffer {
-    requireThat(BASE64URL_PATTERN.test(value), `Invalid base64url encoding for ${fieldName}`);
-    const decoded = Buffer.from(value, "base64url");
-    requireThat(decoded.byteLength > 0, `Empty ${fieldName}`);
-    if (expectedBytes !== null) {
-      requireThat(decoded.byteLength === expectedBytes, `Invalid byte length for ${fieldName}`);
-    }
-    requireThat(decoded.toString("base64url") === value, `Non-canonical base64url encoding for ${fieldName}`);
-    return decoded;
+  function bytes(value: string, length: number | undefined, name: string) {
+    const raw = Buffer.from(value, "base64url");
+    requireThat(raw.byteLength > 0 && raw.toString("base64url") === value && (length === undefined || raw.byteLength === length), "Invalid " + name);
+    return raw;
   }
 
-  export function deriveCloudSyncKeys(projectId: string, secretKey: string): {
-    readonly authToken: string;
-    readonly authTokenHash: string;
-    readonly encKey: Buffer;
-  } {
-    const cleanProjectId = parse(id, projectId);
-    assertNonPersonalProjectId(cleanProjectId);
-    const keyBytes = decodeStrictBase64Url(secretKey, SECRET_KEY_BYTES, "secretKey");
-    const salt = Buffer.from(`${CLOUD_SYNC_ENVELOPE_FORMAT}:${cleanProjectId}`, "utf8");
-    const authTokenBytes = Buffer.from(
-      hkdfSync("sha256", keyBytes, salt, Buffer.from("auth-token", "utf8"), 32),
-    );
-    const encKey = Buffer.from(
-      hkdfSync("sha256", keyBytes, salt, Buffer.from("aes-256-gcm-enc-key", "utf8"), 32),
-    );
-    const authToken = authTokenBytes.toString("base64url");
-    const authTokenHash = createHash("sha256").update(authToken, "utf8").digest("hex");
-    return { authToken, authTokenHash, encKey };
+  export function deriveCloudSyncKeys(projectId: string, key: string) {
+    const secret = bytes(key, 32, "secretKey"), salt = envelopeFormat + ":" + shared(projectId);
+    const derive = (use: string) => Buffer.from(hkdfSync("sha256", secret, salt, use, 32));
+    const authToken = derive("auth-token").toString("base64url");
+    return { authToken, authTokenHash: createHash("sha256").update(authToken).digest("hex"), encKey: derive("aes-256-gcm-enc-key") };
   }
 
-  function buildEnvelopeAad(projectId: string, schemaVersion: string, version: number): Buffer {
-    return Buffer.from(`${CLOUD_SYNC_ENVELOPE_FORMAT}|${projectId}|${schemaVersion}|${version}`, "utf8");
+  const bound = (projectId: string, schemaVersion: string, revision: number) => Buffer.from([envelopeFormat, projectId, schemaVersion, revision].join("|"));
+
+  function checkContents(value: Snapshot, projectId: string) {
+    refuseSecrets(value);
+    const [project] = value.projects;
+    requireThat(sealedCopyAllowed(value.projects.length, personal(value), false), "Refused a personal mailbox, or more than one project. Seal one shared project");
+    requireThat(project.productId === projectId && project.brief.id === projectId, "This copy holds another project");
   }
 
-  function assertNoPersonalOrSecretValue(value: unknown, path: string): void {
-    if (typeof value === "string") {
-      requireThat(
-        !EXTRA_SECRET_PATTERN.test(value),
-        `Refused raw credential or private key pattern at ${path}`,
-      );
-      requireThat(
-        !PERSONAL_PROJECT_MENTION_PATTERN.test(value) && !PERSONAL_TOKEN_PATTERN.test(value),
-        `Refused personal project or personal mailbox data at ${path}`,
-      );
-      return;
-    }
-    if (!value || typeof value !== "object") return;
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i += 1) {
-        assertNoPersonalOrSecretValue(value[i], `${path}[${i}]`);
-      }
-      return;
-    }
-    for (const [key, nested] of Object.entries(value)) {
-      const nextPath = `${path}.${key}`;
-      if ((key === "projectId" || key === "productId") && typeof nested === "string") {
-        assertNonPersonalProjectId(nested);
-      }
-      if (key === "accountType" && typeof nested === "string" && PERSONAL_ACCOUNT_TYPE_SET.has(nested.trim().toLowerCase())) {
-        requireThat(false, `Refused personal accountType "${nested}" at ${nextPath}`);
-      }
-      if (key === "platform" && typeof nested === "string" && PERSONAL_PLATFORM_SET.has(nested.trim().toLowerCase())) {
-        requireThat(false, `Refused personal email platform "${nested}" at ${nextPath}`);
-      }
-      if (key === "handleOrEmail" && typeof nested === "string" && PERSONAL_EMAIL_DOMAIN_PATTERN.test(nested.trim())) {
-        requireThat(false, `Refused personal Proton mailbox "${nested}" at ${nextPath}`);
-      }
-      assertNoPersonalOrSecretValue(nested, nextPath);
-    }
+  function summary({ projects: [project], suppressionDigests }: Snapshot) {
+    return { projectName: project.brief.name, suppressionsCount: suppressionDigests.length, accountsCount: ("accounts" in project ? project.accounts : project.accountRoster ?? []).length,
+      ...("history" in project ? { peopleWrittenTo: project.history.people.length } : { signalsCount: project.signals.length, enrichmentsCount: project.enrichments.length, wavesCount: project.waves.length }) };
   }
 
-  export function assertCloudSyncSnapshotSafe(snapshot: SharedStateSnapshot, expectedProjectId: string): void {
-    assertNonPersonalProjectId(expectedProjectId);
-    assertNoRosterSecrets(snapshot);
-    requireThat(snapshot.armed === false, "Cloud sync refuses armed snapshots");
-    requireThat(snapshot.autoSend === false, "Cloud sync refuses autoSend snapshots");
-    requireThat(snapshot.zeroSecretsVerified === true, "Cloud sync requires zeroSecretsVerified snapshot");
-    requireThat(
-      snapshot.projects.length === 1 && snapshot.projects[0]?.productId === expectedProjectId && snapshot.projects[0]?.brief.id === expectedProjectId,
-      "Cloud sync envelope must contain exactly one matching shared business project",
-    );
-    for (const project of snapshot.projects) {
-      assertNonPersonalProjectId(project.productId);
-      assertNonPersonalProjectId(project.brief.id);
-      for (const entry of project.accountRoster ?? []) {
-        assertNonPersonalProjectId(entry.projectId);
-        requireThat(
-          entry.accountType !== "personal_gmail" && entry.accountType !== "proton_mail",
-          `Refused personal accountType "${String(entry.accountType)}" in accountRoster`,
-        );
-      }
-    }
-    assertNoPersonalOrSecretValue(snapshot, "snapshot");
+  export function initCloudSync(wanted?: string) {
+    const projectId = shared(wanted ?? "prj-" + randomBytes(8).toString("hex")), key = randomBytes(32).toString("base64url");
+    const { authToken, authTokenHash } = deriveCloudSyncKeys(projectId, key);
+    return { op: "init" as const, ...still, format: envelopeFormat, projectId, secretKey: key, authToken, authTokenHash,
+      warning: "Share the project ID and the key through your password manager. The key is shown once and is not saved here." };
   }
 
-  function summarizeSnapshot(snapshot: SharedStateSnapshot) {
-    const project = snapshot.projects[0];
-    return {
-      projectsTotal: snapshot.projects.length,
-      projectName: project ? project.brief.name : "",
-      signalsCount: project ? project.signals.length : 0,
-      enrichmentsCount: project ? project.enrichments.length : 0,
-      wavesCount: project ? project.waves.length : 0,
-      warmTouchesCount: project ? project.warmTouches.length : 0,
-      contentQueueCount: project ? project.contentQueue.length : 0,
-      accountRosterCount: project ? (project.accountRoster ?? []).length : 0,
-      suppressionsCount: snapshot.suppressionDigests.length,
-    };
+  function seal(w: Workspace, projectId: string, key: string, revision = 1) {
+    const { authToken, authTokenHash, encKey } = deriveCloudSyncKeys(projectId, key);
+    const result = projects(w, { op: "export", productIds: [projectId] });
+    requireThat("snapshotDigest" in result && "projects" in result, "Export the project first");
+    const snapshot = checkSnapshot(result, w.simulated);
+    checkContents(snapshot, projectId);
+    const { schemaVersion, snapshotDigest, simulated } = snapshot;
+    const iv = randomBytes(12), plain = Buffer.from(JSON.stringify(snapshot));
+    const cipher = createCipheriv("aes-256-gcm", encKey, iv, { authTagLength: tagBytes }).setAAD(bound(projectId, schemaVersion, revision));
+    const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]).toString("base64url");
+    const core = { format: envelopeFormat, projectId, schemaVersion, version: revision, iv: iv.toString("base64url"), ciphertext, tag: cipher.getAuthTag().toString("base64url"), sealedAt: w.now() } as const;
+    const envelope: CloudSyncEnvelope = { ...core, envelopeSha256: fingerprint(core) };
+    const envelopeBytes = Buffer.byteLength(JSON.stringify(envelope));
+    requireThat(envelopeBytes <= envelopeLimit, "This sealed copy is over 2 MiB");
+    return { op: "seal" as const, ...still, format: envelopeFormat, projectId, version: revision, simulated, authToken, authTokenHash, snapshotDigest,
+      plaintextBytes: plain.byteLength, envelopeBytes, envelope };
   }
 
-  export function initCloudSync(projectId?: string) {
-    const resolvedProjectId = projectId !== undefined
-      ? parse(id, projectId)
-      : `prj-${randomBytes(8).toString("hex")}`;
-    assertNonPersonalProjectId(resolvedProjectId);
-    const secretKey = randomBytes(SECRET_KEY_BYTES).toString("base64url");
-    const { authToken, authTokenHash } = deriveCloudSyncKeys(resolvedProjectId, secretKey);
-    return {
-      op: "init" as const,
-      ok: true as const,
-      format: CLOUD_SYNC_ENVELOPE_FORMAT,
-      projectId: resolvedProjectId,
-      secretKey,
-      authToken,
-      authTokenHash,
-      armed: false as const,
-      autoSend: false as const,
-      liveSends: 0 as const,
-      sends: 0 as const,
-      zeroKnowledgeVerified: true as const,
-      zeroSecretsVerified: true as const,
-      nubsPersonalExcluded: true as const,
-      warning: "Share projectId and secretKey via 1Password or encrypted messaging. Never commit secretKey to SQLite or git.",
-    };
+  function unseal({ secretKey: key, envelope: raw, projectId, expectedProjectId }: Received) {
+    const envelope = parse(envelopeSchema, raw);
+    requireThat([projectId, expectedProjectId].every(name => name === undefined || shared(name) === envelope.projectId), "This sealed copy holds another project");
+    const { envelopeSha256, ...core } = envelope;
+    requireThat(fingerprint(core) === envelopeSha256, "This sealed copy was changed (SHA-256 mismatch)");
+    const { authTokenHash, encKey } = deriveCloudSyncKeys(envelope.projectId, key);
+    const decipher = createDecipheriv("aes-256-gcm", encKey, bytes(envelope.iv, 12, "iv"), { authTagLength: tagBytes })
+      .setAAD(bound(envelope.projectId, envelope.schemaVersion, envelope.version)).setAuthTag(bytes(envelope.tag, tagBytes, "tag"));
+    const ciphertext = bytes(envelope.ciphertext, undefined, "ciphertext");
+    let plain = "";
+    try { plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8"); }
+    catch { throw new Error("The key is wrong or the sealed copy was changed (authentication failed)"); }
+    const value: unknown = JSON.parse(plain);
+    const { simulated: mode } = parse(S.StructWithRest(S.Struct({ simulated: S.Boolean }), [S.Record(S.String, S.Unknown)]), value);
+    const snapshot = checkSnapshot(value, mode);
+    requireThat(snapshot.schemaVersion === envelope.schemaVersion, "The sealed copy and its contents name different formats");
+    checkContents(snapshot, envelope.projectId);
+    const { schemaVersion, exportedAt, simulated, snapshotDigest } = snapshot;
+    return { value, simulated, seen: { ...still, format: envelopeFormat, projectId: envelope.projectId, schemaVersion, version: envelope.version, sealedAt: envelope.sealedAt, exportedAt,
+      simulated, envelopeSha256, snapshotDigest, authTokenHash, summary: summary(snapshot) } };
   }
 
-  export function sealCloudSyncSnapshot(
-    snapshot: SharedStateSnapshot,
-    options: { projectId: string; secretKey: string; version?: number; sealedAt?: number },
-  ) {
-    const projectId = parse(id, options.projectId);
-    const version = parse(positiveVersion, options.version ?? 1);
-    const sealedAt = parse(amount, options.sealedAt ?? snapshot.exportedAt);
-    assertNonPersonalProjectId(projectId);
-    const checkedSnapshot = parse(sharedStateExportSchema, snapshot);
-    const { snapshotDigest, ...withoutDigest } = checkedSnapshot;
-    requireThat(fingerprint(withoutDigest) === snapshotDigest, "Snapshot digest mismatch before sealing");
-    assertCloudSyncSnapshotSafe(checkedSnapshot, projectId);
+  const sameMode = (copy: boolean, ledger: boolean) => { requireThat(copy === ledger, "Mode mismatch. A practice copy stays in practice and a live copy stays live"); };
 
-    const { authToken, authTokenHash, encKey } = deriveCloudSyncKeys(projectId, options.secretKey);
-    const plaintext = Buffer.from(JSON.stringify(checkedSnapshot), "utf8");
-    const iv = randomBytes(IV_BYTES);
-    const aad = buildEnvelopeAad(projectId, checkedSnapshot.schemaVersion, version);
-    const cipher = createCipheriv("aes-256-gcm", encKey, iv, { authTagLength: AUTH_TAG_BYTES });
-    cipher.setAAD(aad);
-    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-    const tag = cipher.getAuthTag();
-
-    const envelopeCore = {
-      format: CLOUD_SYNC_ENVELOPE_FORMAT,
-      projectId,
-      schemaVersion: checkedSnapshot.schemaVersion,
-      version,
-      iv: iv.toString("base64url"),
-      ciphertext: ciphertext.toString("base64url"),
-      tag: tag.toString("base64url"),
-      sealedAt,
-    };
-    const envelopeSha256 = fingerprint(envelopeCore);
-    const envelope: CloudSyncEnvelope = { ...envelopeCore, envelopeSha256 };
-    const envelopeBytes = Buffer.byteLength(JSON.stringify(envelope), "utf8");
-    requireThat(envelopeBytes <= MAX_CLOUD_SYNC_ENVELOPE_BYTES, "Encrypted envelope exceeds 2 MiB Cloudflare Worker limit");
-
-    return {
-      op: "seal" as const,
-      ok: true as const,
-      format: CLOUD_SYNC_ENVELOPE_FORMAT,
-      projectId,
-      version,
-      simulated: checkedSnapshot.simulated,
-      armed: false as const,
-      autoSend: false as const,
-      liveSends: 0 as const,
-      sends: 0 as const,
-      zeroKnowledgeVerified: true as const,
-      zeroSecretsVerified: true as const,
-      nubsPersonalExcluded: true as const,
-      authToken,
-      authTokenHash,
-      snapshotDigest,
-      plaintextBytes: plaintext.byteLength,
-      envelopeBytes,
-      envelope,
-    };
-  }
-
-  function decryptAndValidateEnvelope(
-    rawEnvelope: unknown,
-    secretKey: string,
-    expectedProjectId?: string,
-  ): {
-    readonly envelope: CloudSyncEnvelope;
-    readonly snapshot: SharedStateSnapshot;
-    readonly authTokenHash: string;
-  } {
-    const envelope = parse(cloudSyncEnvelopeSchema, rawEnvelope);
-    assertNonPersonalProjectId(envelope.projectId);
-    if (expectedProjectId !== undefined) {
-      const checkedExpected = parse(id, expectedProjectId);
-      assertNonPersonalProjectId(checkedExpected);
-      requireThat(envelope.projectId === checkedExpected, "Envelope projectId does not match expectedProjectId");
-    }
-    const { envelopeSha256, ...envelopeCore } = envelope;
-    requireThat(fingerprint(envelopeCore) === envelopeSha256, "Encrypted envelope SHA-256 integrity mismatch");
-
-    const iv = decodeStrictBase64Url(envelope.iv, IV_BYTES, "iv");
-    const tag = decodeStrictBase64Url(envelope.tag, AUTH_TAG_BYTES, "tag");
-    const ciphertext = decodeStrictBase64Url(envelope.ciphertext, null, "ciphertext");
-    const { authTokenHash, encKey } = deriveCloudSyncKeys(envelope.projectId, secretKey);
-    const aad = buildEnvelopeAad(envelope.projectId, envelope.schemaVersion, envelope.version);
-
-    let plaintextBytes: Buffer;
-    try {
-      const decipher = createDecipheriv("aes-256-gcm", encKey, iv, { authTagLength: AUTH_TAG_BYTES });
-      decipher.setAAD(aad);
-      decipher.setAuthTag(tag);
-      plaintextBytes = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-    } catch {
-      throw new Error("Encrypted envelope authentication failed (wrong secretKey, tampered ciphertext, or mismatched AAD)");
-    }
-
-    let parsedPayload: unknown;
-    try {
-      parsedPayload = JSON.parse(plaintextBytes.toString("utf8"));
-    } catch {
-      throw new Error("Decrypted envelope payload is not valid JSON");
-    }
-
-    assertNoRosterSecrets(parsedPayload);
-    const snapshot = parse(sharedStateExportSchema, parsedPayload);
-    const { snapshotDigest, ...withoutDigest } = snapshot;
-    requireThat(snapshot.schemaVersion === envelope.schemaVersion, "Decrypted snapshot schemaVersion mismatch");
-    requireThat(fingerprint(withoutDigest) === snapshotDigest, "Decrypted snapshotDigest integrity mismatch");
-    assertCloudSyncSnapshotSafe(snapshot, envelope.projectId);
-    return { envelope, snapshot, authTokenHash };
-  }
-
-  export function verifyCloudSyncEnvelope(
-    rawEnvelope: unknown,
-    secretKey: string,
-    expectedProjectId?: string,
-  ) {
-    const { envelope, snapshot, authTokenHash } = decryptAndValidateEnvelope(rawEnvelope, secretKey, expectedProjectId);
-    return {
-      op: "verify" as const,
-      ok: true as const,
-      valid: true as const,
-      mutated: false as const,
-      format: envelope.format,
-      projectId: envelope.projectId,
-      schemaVersion: snapshot.schemaVersion,
-      version: envelope.version,
-      sealedAt: envelope.sealedAt,
-      exportedAt: snapshot.exportedAt,
-      simulated: snapshot.simulated,
-      envelopeSha256: envelope.envelopeSha256,
-      snapshotDigest: snapshot.snapshotDigest,
-      authTokenHash,
-      armed: false as const,
-      autoSend: false as const,
-      liveSends: 0 as const,
-      sends: 0 as const,
-      zeroKnowledgeVerified: true as const,
-      zeroSecretsVerified: true as const,
-      nubsPersonalExcluded: true as const,
-      summary: summarizeSnapshot(snapshot),
-    };
-  }
-
-  export function dryRunOpenCloudSyncEnvelope(
-    rawEnvelope: unknown,
-    secretKey: string,
-    expectedSimulated: boolean,
-    expectedProjectId?: string,
-  ) {
-    const { envelope, snapshot, authTokenHash } = decryptAndValidateEnvelope(rawEnvelope, secretKey, expectedProjectId);
-    requireThat(
-      snapshot.simulated === expectedSimulated,
-      "Encrypted snapshot mode mismatch (simulation vs live)",
-    );
-    return {
-      op: "open" as const,
-      ok: true as const,
-      dryRun: true as const,
-      imported: false as const,
-      format: envelope.format,
-      projectId: envelope.projectId,
-      schemaVersion: snapshot.schemaVersion,
-      version: envelope.version,
-      sealedAt: envelope.sealedAt,
-      exportedAt: snapshot.exportedAt,
-      simulated: snapshot.simulated,
-      envelopeSha256: envelope.envelopeSha256,
-      snapshotDigest: snapshot.snapshotDigest,
-      authTokenHash,
-      armed: false as const,
-      autoSend: false as const,
-      liveSends: 0 as const,
-      sends: 0 as const,
-      zeroKnowledgeVerified: true as const,
-      zeroSecretsVerified: true as const,
-      nubsPersonalExcluded: true as const,
-      summary: summarizeSnapshot(snapshot),
-    };
-  }
-
-  function resolveExpectedProjectId(projectId?: string, expectedProjectId?: string): string | undefined {
-    requireThat(
-      projectId === undefined || expectedProjectId === undefined || projectId === expectedProjectId,
-      "Conflicting projectId and expectedProjectId",
-    );
-    return expectedProjectId ?? projectId;
-  }
-
-  export function cloudSyncOfflineCommand(value: unknown, expectedSimulated?: boolean) {
-    const input = parse(cloudSyncCommandSchema, value);
+  export function cloudSyncOffline(value: unknown, simulated: boolean) {
+    const input = parse(request, value);
     if (input.op === "init") return initCloudSync(input.projectId);
-    if (input.op === "verify") {
-      return verifyCloudSyncEnvelope(
-        input.envelope,
-        input.secretKey,
-        resolveExpectedProjectId(input.projectId, input.expectedProjectId),
-      );
-    }
-    if (input.op === "open" && input.dryRun === true) {
-      requireThat(expectedSimulated !== undefined, "Missing expected ledger mode for dry-run open");
-      return dryRunOpenCloudSyncEnvelope(
-        input.envelope,
-        input.secretKey,
-        expectedSimulated,
-        resolveExpectedProjectId(input.projectId, input.expectedProjectId),
-      );
-    }
-    requireThat(false, `Cloud sync op "${input.op}" requires a local workspace ledger`);
+    if (input.op === "seal" || input.op === "open" && !input.dryRun) return;
+    const { seen } = unseal(input);
+    if (input.op === "verify") return { op: "verify" as const, valid: true as const, mutated: false as const, ...seen };
+    sameMode(seen.simulated, simulated);
+    return { op: "open" as const, dryRun: true as const, imported: false as const, ...seen };
   }
 
-  export function cloudSyncCommand(workspace: Workspace, value: unknown) {
-    const input = parse(cloudSyncCommandSchema, value);
-    if (input.op === "init") return initCloudSync(input.projectId);
-    if (input.op === "verify") {
-      return verifyCloudSyncEnvelope(
-        input.envelope,
-        input.secretKey,
-        resolveExpectedProjectId(input.projectId, input.expectedProjectId),
-      );
+  export function cloudSyncCommand(w: Workspace, value: unknown, pinned?: string) {
+    const input = parse(request, value);
+    requireThat(!pinned || input.op === "init" || input.op === "verify" || input.op === "open" && input.dryRun || input.op === "seal" && input.projectId === pinned,
+      "This session is pinned to one project");
+    if (input.op === "seal") return seal(w, input.projectId, input.secretKey, input.version);
+    if (input.op !== "open" || input.dryRun) {
+      const result = cloudSyncOffline(input, w.simulated);
+      requireThat(result, "Choose init, seal, open or verify");
+      return result;
     }
-    if (input.op === "seal") {
-      assertNonPersonalProjectId(input.projectId);
-      const snapshot = exportSharedState(workspace, [input.projectId]);
-      return sealCloudSyncSnapshot(snapshot, {
-        projectId: input.projectId,
-        secretKey: input.secretKey,
-        version: input.version,
-        sealedAt: workspace.now(),
-      });
-    }
-    const expectedId = resolveExpectedProjectId(input.projectId, input.expectedProjectId);
-    if (input.dryRun === true) {
-      return dryRunOpenCloudSyncEnvelope(input.envelope, input.secretKey, workspace.simulated, expectedId);
-    }
-    const { envelope, snapshot, authTokenHash } = decryptAndValidateEnvelope(
-      input.envelope,
-      input.secretKey,
-      expectedId,
-    );
-    requireThat(
-      snapshot.simulated === workspace.simulated,
-      "Encrypted snapshot mode mismatch (simulation vs live)",
-    );
-    const importResult = importSharedState(workspace, snapshot);
-    return {
-      op: "open" as const,
-      ok: true as const,
-      dryRun: false as const,
-      imported: true as const,
-      format: envelope.format,
-      projectId: envelope.projectId,
-      schemaVersion: snapshot.schemaVersion,
-      version: envelope.version,
-      sealedAt: envelope.sealedAt,
-      exportedAt: snapshot.exportedAt,
-      simulated: snapshot.simulated,
-      envelopeSha256: envelope.envelopeSha256,
-      snapshotDigest: snapshot.snapshotDigest,
-      authTokenHash,
-      armed: false as const,
-      autoSend: false as const,
-      liveSends: 0 as const,
-      sends: 0 as const,
-      zeroKnowledgeVerified: true as const,
-      zeroSecretsVerified: true as const,
-      nubsPersonalExcluded: true as const,
-      summary: summarizeSnapshot(snapshot),
-      importResult,
-    };
+    const opened = unseal(input);
+    sameMode(opened.simulated, w.simulated);
+    return { op: "open" as const, dryRun: false as const, imported: true as const, ...opened.seen, importResult: projects(w, { op: "import", snapshot: opened.value }) };
   }
 }
-
-export {
-  CLOUD_SYNC_ENVELOPE_FORMAT,
-  CLOUD_SYNC_SNAPSHOT_SCHEMA,
-  MAX_CLOUD_SYNC_ENVELOPE_BYTES,
-  assertCloudSyncSnapshotSafe,
-  assertNonPersonalProjectId,
-  cloudSyncCommand,
-  cloudSyncCommandSchema,
-  cloudSyncEnvelopeSchema,
-  cloudSyncOfflineCommand,
-  deriveCloudSyncKeys,
-  dryRunOpenCloudSyncEnvelope,
-  initCloudSync,
-  isForbiddenPersonalProjectId,
-  sealCloudSyncSnapshot,
-  verifyCloudSyncEnvelope,
-  type CloudSyncEnvelope,
-} from impl;
+export { cloudSyncCommand, cloudSyncOffline, deriveCloudSyncKeys, envelopeFormat, initCloudSync, type CloudSyncEnvelope } from impl;

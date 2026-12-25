@@ -8,7 +8,8 @@ module impl {
 
   const retired = ["gojiberry-enrichment", "gojiberry-company-wave", "gojiberry-warm-touch", "gojiberry-cua-action", "gojiberry-signal",
     "gojiberry-content", "gojiberry-wow", "gojiberry-account-roster", "account-dossier", "hq-import-receipt", "gojiberry-inbox-triage",
-    "gojiberry-live-activity"] as const;
+    "gojiberry-live-activity", "demand-validation", "aeo-audit", "gepa-variant", "deliverability-watch"] as const;
+  const results = new Set<string>(["demand-validation", "aeo-audit", "gepa-variant", "deliverability-watch"]);
   const stored = S.decodeUnknownSync(S.Array(S.Struct({ scope: S.String, collection: S.String, key: S.String, data: S.String })));
   const plain = (value: string) => value.normalize("NFKC").toLowerCase().trim();
 
@@ -34,6 +35,12 @@ module impl {
     return top.companyDomain === null ? undefined : { ...top, slots: kept };
   }
 
+  function redacted(value: unknown, names: (value: string) => boolean): unknown {
+    if (typeof value === "string") return names(value) ? "erased" : value;
+    if (Array.isArray(value)) return value.map(item => redacted(item, names));
+    return value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redacted(item, names)])) : value;
+  }
+
   export function forgetRetired(store: Ledger, contact: Pick<Contact, "id"|"name"|"profiles">, at: number) {
     const rows = stored(store.db.prepare("SELECT scope,collection,key,data FROM documents WHERE collection IN (" +
       retired.map(() => "?").join(",") + ")").all(...retired));
@@ -49,7 +56,8 @@ module impl {
       found = false;
       for (const row of open.splice(0)) {
         if (!row.values.some(names)) { open.push(row); continue; }
-        const rest = row.collection === "gojiberry-company-wave" ? withoutPerson(JSON.parse(row.data), names) : undefined;
+        const rest = row.collection === "gojiberry-company-wave" ? withoutPerson(JSON.parse(row.data), names) :
+          results.has(row.collection) && !names(row.key) ? redacted(JSON.parse(row.data), names) : undefined;
         const saved = store.collection(row.scope, row.collection, S.Unknown);
         if (rest) saved.put(row.key, rest, at, "erased person");
         else saved.erase(row.key, at);

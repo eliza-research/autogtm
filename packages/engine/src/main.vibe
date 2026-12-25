@@ -14,6 +14,7 @@ module impl {
   import { dashboard, demo } from "./demo.vibe";
   import { editVideo, makeVideo, renderVideo } from "./effectcraft.vibe";
   import { previewOpportunity, reviewedChange, Workspace } from "./engine.vibe";
+  import { movedCommand } from "./former-names.vibe";
   import { parse, requireThat } from "./ledger.vibe";
   import { OpeningRefusal } from "./opening-store.vibe";
   import { playsFor } from "./plays.vibe";
@@ -38,7 +39,7 @@ module impl {
     "            create",
     "  Setup     agent-skill  connect  auth-status  connections  channels  interfaces  plan-tools  plan-tools-http",
     "            policy  policy-examples  portfolio  verify-email  check-domain  infer-pattern",
-    "            projects (list, export and import)  triage  activity",
+    "            projects (list, export and import)  cloud-sync  triage  activity",
     "  Targets   plays  qualify  target-test  examples  board  jobs  social-examples",
     "  Creative  creative  video-create  video-edit  video-render  video-mix  video-montage",
     "            video-transcode  video-versions",
@@ -46,7 +47,8 @@ module impl {
     "With PRODUCT",
     "  Owner     setup  answers",
     "  Prospects prospecting [--tools]  enrich  roster  apollo-companies  prospect-social  instantly  prospect-sync",
-    "            triage  activity  earlier  crm-summary",
+    "            triage  activity  earlier  crm-summary  research-account  outbound-scorecard  gepa-evolve",
+    "            demand-check  aeo-audit",
     "  Plan      record-plan  audiences  plan  replan  cycle  agenda  outcomes  experiment  allocation",
     "            paid-close  economics  growth",
     "  Research  research  research-history  research-review  discovery  market-map  market-run",
@@ -295,13 +297,56 @@ module impl {
     const request: { op?: unknown; projectId?: unknown } = value;
     requireThat(!live || typeof request.op !== "string" || !request.op.startsWith("seed"), command + " " + String(request.op) + " runs only in simulation mode (never --live)");
     requireThat(!project || request.projectId === undefined || request.projectId === project, "Conflicting project. Name one project");
-    const file = ledgerFile(db, live);
-    requireThat(existsSync(file), "No ledger at " + resolve(file) + ". Check --db, --live and the folder, or start one with create");
-    const w = new Workspace(file, !live, undefined, "review");
+    const w = new Workspace(existingLedger(db, live), !live, undefined, "review");
     try {
       if (project) w.tables(project);
       return await sharedCommands[command](w, { ...request, ...(project ? { projectId: project } : {}) });
     } finally { w.close(); }
+  }
+
+  const reviewCommands: Readonly<Record<string, (w: Workspace, key: string, value: unknown) => Promise<unknown>>> = {
+    "research-account": async (w, key, value) => (await import("./account-research.vibe")).researchAccount(w, key, value),
+    "outbound-scorecard": async (w, key, value) => (await import("./deliverability-watch.vibe")).outboundScorecardCommand(w, key, value),
+    "demand-check": async (w, key, value) => (await import("./demand-aeo.vibe")).demandCheckCommand(w, key, value),
+    "aeo-audit": async (w, key, value) => (await import("./demand-aeo.vibe")).aeoAuditCommand(w, key, value),
+    "gepa-evolve": async (w, key, value) => (await import("./segment-gepa.vibe")).gepaEvolveCommand(w, key, value),
+  };
+
+  function existingLedger(db: string | undefined, live: boolean) {
+    const file = ledgerFile(db, live);
+    requireThat(existsSync(file), "No ledger at " + resolve(file) + ". Check --db, --live and the folder, or start one with create");
+    return file;
+  }
+
+  const printed = (result: unknown, out?: string) => out ? save(output(out, ".json"), JSON.stringify(result, null, 2)) : result;
+
+  // spec/engine/index.md, "Judge sending health before the next wave"
+  // spec/engine/index.md, "Compare versions of the copy after enough sends"
+  async function reviewCommand(command: string, first: string | undefined, second: string | undefined, db: string | undefined, out: string | undefined, live = false) {
+    const key = productOf(command, first), value = second === undefined ? {} : json(second);
+    const w = new Workspace(existingLedger(db, live), !live, undefined, "review");
+    try {
+      w.tables(key).products.get(key);
+      return printed(await reviewCommands[command](w, key, value), out);
+    } finally { w.close(); }
+  }
+
+  // spec/engine/index.md, "Move a project between ledgers without its people"
+  async function cloudSync(first: string | undefined, second: string | undefined, db: string | undefined, out: string | undefined, live = false) {
+    const named = first !== undefined && !/^[{@-]/u.test(first), projectId = named ? productOf("cloud-sync", first) : undefined;
+    requireThat(named || second === undefined, "Use cloud-sync [PRODUCT] [JSON | @file | -]");
+    const raw = named ? second : first;
+    const input = { ...parse(S.Record(S.String, S.Unknown), raw === undefined ? {} : json(raw)) };
+    requireThat(!projectId || input.projectId === undefined || input.projectId === projectId, "Conflicting project. Name one project");
+    const request = projectId ? { ...input, projectId } : input;
+    const { cloudSyncCommand, cloudSyncOffline } = await import("./cf-e2e-sync.vibe");
+    const answer = cloudSyncOffline(request, !live);
+    if (answer) return printed(answer, out);
+    const opening = input.op === "open";
+    if (opening) cloudSyncOffline({ ...request, dryRun: true }, !live);
+    const w = new Workspace(opening ? ledgerFile(db, live) : existingLedger(db, live), !live, undefined, opening ? undefined : "review");
+    try { return printed(cloudSyncCommand(w, request), out); }
+    finally { w.close(); }
   }
 
   // spec/engine/index.md, "Move a project between ledgers without its people"
@@ -349,6 +394,9 @@ module impl {
       case "triage": case "activity": return inboxCommand(command, first, second, db, out, live);
       // spec/engine/index.md, "Move a project between ledgers without its people"
       case "projects": return projectsCommand(first, second, db, out, live);
+      case "cloud-sync": return cloudSync(first, second, db, out, live);
+      case "research-account": case "outbound-scorecard": case "demand-check": case "aeo-audit": case "gepa-evolve":
+        return reviewCommand(command, first, second, db, out, live);
       // spec/engine/index.md, "Story: Run a local prospecting pipeline"
       case "earlier": case "crm-summary": case "prospecting": case "enrich": case "apollo-companies":
       case "prospect-social": case "instantly": case "prospect-sync": {
@@ -414,8 +462,12 @@ module impl {
         return playsFor(adapter);
       }
       // spec/engine/index.md, "Story: Coordinate parallel agents"
+      case "connect": {
+        requireThat(out === undefined && second === undefined, "Use connect [JSON | @file | -] without --out");
+        const { connectCommand } = await import("./connect.vibe");
+        return connectCommand(first === undefined ? {} : json(first), { dbPath: db, live });
+      }
       // spec/engine/index.md, "Offline commands open no ledger and grant nothing"
-      case "connect": return connectCliCommand(first, second, db, out, live);
       case "connections": {
         const { connections } = await import("./connections.vibe");
         return connections(positionals.slice(1), db !== undefined, !!live, out !== undefined);
@@ -914,7 +966,7 @@ module impl {
         return setupCommand(w, key, value);
       }
     }
-    throw new Error("Unknown command " + command);
+    throw new Error(movedCommand(command));
   }
 
   // spec/engine/index.md, "Story: Publish social posts"

@@ -2,14 +2,15 @@
 // spec/engine/index.md, "Keep copied threads and activity in one inbox"
 module impl {
   import { Schema as S } from "effect";
-  import { stopStays, threadKept, threadStop, threadWaits } from "../gen/engine.ts";
+  import { stopStays, threadHolds, threadKept, threadStop, threadWaits } from "../gen/engine.ts";
   import { block, sameRecipient, stopContact } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
   import { prospectKeys } from "./prospect-wave.vibe";
+  import { readReply } from "./reply-method.vibe";
   import { amount, id, personAlias, product, threadPriority, threadStatus, triageThread, type Tables, type TriageThread } from "./records.vibe";
-  import { contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadSender } from "./thread-sender.vibe";
+  import { contactOwners, ownSenders, senderErased, senderReachable, senderStopped, threadHeld, threadSender } from "./thread-sender.vibe";
 
   const opt = S.optionalKey;
   const line = S.Trim.check(S.isBetweenLength(1, 320), S.isPattern(/^[^\p{Cc}]+$/u));
@@ -92,6 +93,14 @@ module impl {
     if (sender.site) block(tables, { website: sender.site }, at, "stop");
   }
 
+  // spec/engine/index.md, "Read the kind of a reply without softening its stop"
+  function read(w: Workspace, row: Pick<TriageThread, "projectId"|"platform"|"subject"|"snippet"|"senderName"|"senderHandle">, heard: boolean) {
+    const { projectId, platform: channel, subject, snippet, senderName, senderHandle } = row;
+    const { effect, bucket, referralHint, oooResumeHint, suggestedReply, playbookNotes } = readReply({ channel, subject, text: snippet, senderName,
+      from: senderHandle, productName: w.tables(projectId).products.get(projectId).brief.name });
+    return { effect, suggestedReply, playbookNotes, kept: { replyBucket: bucket, referralHint, oooResumeHint, heard: threadHolds(effect, heard) } };
+  }
+
   function save(w: Workspace, base: TriageThread, change: Change, reason: string) {
     const at = w.now(), tables = w.tables(base.projectId);
     const { confirmStop, reviewer, ...fields } = change;
@@ -132,10 +141,13 @@ module impl {
       threadKey, senderName: fields.senderName, senderHandle: fields.senderHandle, subject: fields.subject, snippet: fields.snippet,
       status: "needs_reply", priority: "normal", lastMessageAt: w.now(), suggestedReply: null, notes: null, updatedAt: w.now() };
     const kept = existing && !fields.confirmStop && threadKept(existing.status, (lastMessageAt ?? 0) > existing.lastMessageAt);
-    const saved = save(w, { ...base, platform: channel, threadKey }, given({ ...fields, ...(kept ? {} : { status, priority }),
+    const reply = read(w, { ...base, ...fields, platform: channel }, !!existing && threadHeld(existing));
+    const chosen = reply.effect === "stop" ? "closed_stop" as const : status ?? (reply.effect === "none" && !existing ? "seen" as const : undefined);
+    const saved = save(w, { ...base, platform: channel, threadKey }, given({ ...fields, ...reply.kept, ...(kept ? {} : { status: chosen, priority }),
       lastMessageAt: existing ? Math.max(existing.lastMessageAt, lastMessageAt ?? 0) : lastMessageAt,
-      suggestedReply: suggestedReply || undefined, notes: notes || undefined }), reason);
-    return { op: "upsert" as const, ...still, projectId, created: !existing, deduped: !!matched, stopFenceHint: saved.item.stopFenceHint, ...saved };
+      suggestedReply: suggestedReply || base.suggestedReply || reply.suggestedReply || undefined, notes: notes || undefined }), reason);
+    return { op: "upsert" as const, ...still, projectId, created: !existing, deduped: !!matched, stopFenceHint: saved.item.stopFenceHint,
+      playbookNotes: reply.playbookNotes, ...saved };
   }
 
   function update(w: Workspace, { op: _op, id: key, projectId, suggestedReply, notes, ...fields }: Extract<Input, { op: "update" }>) {
@@ -143,7 +155,8 @@ module impl {
     requireThat(Object.keys(change).length, "Provide at least one field to update on the triage thread");
     const existing = projects(w, projectId).flatMap(project => w.tables(project).triage.find(key) ?? []).at(0);
     requireThat(existing, "No thread with this ID. List the inbox again");
-    const saved = save(w, existing, change, "inbox thread updated");
+    const reply = fields.snippet || fields.subject ? read(w, { ...existing, ...given(fields) }, threadHeld(existing)) : undefined;
+    const saved = save(w, existing, { ...change, ...reply?.kept, ...(reply?.effect === "stop" ? { status: "closed_stop" as const } : {}) }, "inbox thread updated");
     return { op: "update" as const, ...still, projectId: existing.projectId, previousStatus: existing.status, status: saved.item.status,
       transitionedToStop: existing.status !== "closed_stop" && saved.item.status === "closed_stop", stopFenceHint: saved.item.stopFenceHint, ...saved };
   }

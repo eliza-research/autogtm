@@ -1,0 +1,22 @@
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
+module impl {
+  const moved: Readonly<Record<string, readonly [command: string, tool: string]>> = {
+    signals: ["prospecting PRODUCT to save a signal, or earlier PRODUCT to read old ones", "gtm_review with op signal, or gtm_earlier to read old ones"],
+    waves: ["prospecting PRODUCT, or earlier PRODUCT to read old waves", "gtm_status, or gtm_earlier to read old waves"],
+    "approval-queue": ["prospecting PRODUCT for the drafts, then approve", "gtm_status for the drafts. A person approves them"],
+    "next-action": ["prospect-social PRODUCT", "gtm_next"],
+    "record-outcome": ["prospect-social PRODUCT", "gtm_report_done"],
+    "simulate-e2e": ["mcp on a practice ledger, then its gtm_simulate tool", "gtm_simulate on a practice ledger"],
+  };
+
+  export function movedCommand(name: string) {
+    const place = Object.hasOwn(moved, name) ? moved[name] : undefined;
+    return "Unknown command " + name + (place ? ". It was replaced. Use " + place[0] : "");
+  }
+
+  export function movedTool(name: string) {
+    const former = name.replace(/^gtm_/u, "").replaceAll("_", "-"), place = Object.hasOwn(moved, former) ? moved[former] : undefined;
+    return place && name + " was replaced. Use " + place[1];
+  }
+}
+export { movedCommand, movedTool } from impl;

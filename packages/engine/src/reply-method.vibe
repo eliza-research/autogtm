@@ -1,937 +1,148 @@
-// spec/engine/index.md, "Story: Prepare campaign drafts"
 // spec/engine/index.md, "Story: Attribute replies and honor opt-outs"
+// spec/engine/index.md, "Read the kind of a reply without softening its stop"
 module impl {
+  import { replyDrafted, replyEffect } from "../gen/engine.ts";
   import { classifyReply } from "./inbound.vibe";
+  import { copyStyle as copyStyles, replyBucket } from "./records.vibe";
 
-  export type InboundReplyKind = ReturnType<typeof classifyReply>;
+  export type CopyStyle = typeof copyStyles.Type;
+  export type ReplyBucket = typeof replyBucket.Type;
+  type Touch = "initial" | "followup";
+  type Severity = "critical" | "high" | "medium" | "info";
+  type Issue = { code: string; severity: Severity; penalty: number; message: string };
+  type Phrase = readonly [RegExp, string];
 
-  export const COPY_STYLES = ["segment_3line", "reply_method_4step"] as const;
-  export type CopyStyle = (typeof COPY_STYLES)[number];
-
-  export const KISS_TOUCH_KINDS = [
-    "initial",
-    "nudge_bump",
-    "proof_value_bump",
-    "breakup",
-  ] as const;
-  export type KissTouchKind = (typeof KISS_TOUCH_KINDS)[number];
-
-  export const LINE_LEVELS = ["atl", "btl"] as const;
-  export type LineLevel = (typeof LINE_LEVELS)[number];
-
-  export const OUTBOUND_REPLY_BUCKETS = [
-    "positive_interest",
-    "referral_handover",
-    "timing_deferral",
-    "incumbent_tool",
-    "send_more_info",
-    "price_objection",
-    "trust_objection",
-    "ooo_away",
-    "hard_decline",
-    "stop_optout",
-    "bounce",
-    "neutral_other",
-  ] as const;
-  export type OutboundReplyBucket = (typeof OUTBOUND_REPLY_BUCKETS)[number];
-
-  export interface SegmentColdEmailInput {
-    projectName: string;
-    projectUrl: string;
-    companyName: string;
-    contactName: string;
-    segment?: string | null;
-    valueProp?: string | null;
-    postalAddress?: string;
-    copyVariant: string;
-  }
-
-  export interface CopyLintIssue {
-    code: string;
-    severity: "critical" | "high" | "medium" | "info";
-    penalty: number;
-    message: string;
-  }
-
-  export interface CopyLintResult {
-    score: number;
-    grade: "A" | "B" | "C" | "D" | "F";
-    passed: boolean;
-    wordCount: number;
-    subjectWordCount: number;
-    hasStopFooter: boolean;
-    issues: CopyLintIssue[];
-    summary: string;
-    armed: false;
-    autoSend: false;
-    liveSends: 0;
-    sends: 0;
-  }
-
-  export interface ReplyMethodEmailInput extends SegmentColdEmailInput {
-    triggerSummary?: string | null;
-    triggerKind?: string | null;
-    painProblem?: string | null;
-    peerProof?: string | null;
-    lineLevel?: LineLevel | null;
-    claimsGuardrails?: readonly string[];
-  }
-
-  export interface KissFollowUpInput {
-    threadSubject: string;
-    contactName: string;
-    companyName: string;
-    projectName: string;
-    projectUrl?: string | null;
-    touchKind: Exclude<KissTouchKind, "initial">;
-    segment?: string | null;
-    peerProof?: string | null;
-    painProblem?: string | null;
-    postalAddress?: string;
-    claimsGuardrails?: readonly string[];
-  }
-
-  export interface OutboundReplyClassification {
-    inboundKind: InboundReplyKind;
-    bucket: OutboundReplyBucket;
-    shouldPauseWave: boolean;
-    shouldFenceStop: boolean;
-    shouldFenceBounce: boolean;
-    oooResumeHint: string | null;
-    referralHint: {
-      name: string | null;
-      email: string | null;
-    } | null;
-    suggestedReply: string | null;
-    playbookNotes: string;
-    armed: false;
-    autoSend: false;
-    liveSends: 0;
-    sends: 0;
-  }
-
-  export function cleanCopyWords(raw: string): string[] {
-    return raw
-      .replace(/[_/-]+/gu, " ")
-      .replace(/[^a-zA-Z0-9&\s]+/gu, " ")
-      .split(/\s+/u)
-      .map(word => word.trim())
-      .filter(Boolean);
-  }
-
-  export function deriveSegmentPhrase(segment?: string | null): string {
-    const raw = (segment ?? "").trim();
-    if (!raw) return "ops";
-    const firstClause = raw.split(/[,;(|—]/u)[0] ?? raw;
-    const stripped = firstClause
-      .replace(/\b(?:teams?|leaders?|buyers?|managers?|owners?|companies|orgs?|organizations?|decision[- ]makers?)\b/giu, " ")
-      .trim();
-    const words = cleanCopyWords(stripped || firstClause);
-    if (words.length === 0) return "ops";
-    return words.slice(0, 2).join(" ");
-  }
-
-  function sanitizeClaimsText(raw: string, claimsGuardrails?: readonly string[]): string {
-    let out = raw.replace(/\boffline\s+agent\b/giu, "on-device agent");
-    for (const rule of claimsGuardrails ?? []) {
-      const m = /\bnever\s+['"]([^'"]{3,60})['"]/iu.exec(rule);
-      if (m && m[1]) {
-        const needle = m[1].trim();
-        if (needle.toLowerCase() === "offline agent") {
-          out = out.replace(/\boffline\s+agent\b/giu, "on-device agent");
-        }
-      }
-    }
-    return out;
-  }
-
-  function clampWords(raw: string, maxWords: number): string {
-    const tokens = raw.replace(/\s+/gu, " ").trim().split(" ").filter(Boolean);
-    if (tokens.length <= maxWords) return tokens.join(" ");
-    return tokens.slice(0, maxWords).join(" ").replace(/[,:;—–-]+$/u, "");
-  }
-
-  function deriveValueProp(projectName: string, rawValueProp?: string | null): string {
-    const trimmed = (rawValueProp ?? "").trim();
-    if (!trimmed) {
-      return `${projectName} replaces manual workflows with a fast local-first setup`;
-    }
-    const firstSentence = trimmed.split(/(?<=[.!?])\s+/u)[0] ?? trimmed;
-    const compact = firstSentence.replace(/[.!?]+$/u, "").replace(/\s+/gu, " ").trim();
-    if (compact.length <= 135) return compact;
-    const sliced = compact.slice(0, 132);
-    const space = sliced.lastIndexOf(" ");
-    return (space > 60 ? sliced.slice(0, space) : sliced).replace(/[,:;\-\s]+$/u, "");
-  }
-
-  function clampSubjectWords(words: readonly string[], maxWords = 4): string {
-    const filtered = words.filter(Boolean).slice(0, maxWords);
-    return filtered.length > 0 ? filtered.join(" ") : "Quick question";
-  }
-
-  export function buildSegmentFirstColdEmailCopy(params: SegmentColdEmailInput): {
-    subject: string;
-    exactCopy: string;
-    segmentLabel: string;
-    subjectWordCount: number;
-  } {
-    const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
-    const segmentLabel = deriveSegmentPhrase(params.segment);
-    const segWords = cleanCopyWords(segmentLabel).slice(0, 2);
-    const projWords = cleanCopyWords(params.projectName).slice(0, 2);
-    const variant = params.copyVariant.trim().toUpperCase();
-
-    let subject: string;
-    if (variant === "B") {
-      subject = clampSubjectWords([...segWords, "workflow"]);
-    } else if (variant === "C") {
-      subject = clampSubjectWords([...segWords, "pilot"]);
-    } else if (projWords.length + segWords.length + 1 <= 4) {
-      subject = clampSubjectWords([...projWords, "for", ...segWords]);
-    } else {
-      subject = clampSubjectWords([projWords[0] ?? params.projectName, "for", ...segWords.slice(0, 2)]);
-    }
-
-    const valueProp = deriveValueProp(params.projectName, params.valueProp);
-    const valueLine = variant === "B"
-      ? `${params.projectName} (${params.projectUrl}) is built for ${segmentLabel} teams: ${valueProp}.`
-      : variant === "C"
-        ? `Built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`
-        : `We built ${params.projectName} (${params.projectUrl}) for ${segmentLabel} teams — ${valueProp}.`;
-
-    const ctaLine = variant === "B"
-      ? `Interested in seeing how it fits ${params.companyName}?`
-      : variant === "C"
-        ? `Open to a 2-minute look for ${params.companyName}?`
-        : `Worth a quick look for ${params.companyName}?`;
-
-    const exactCopy = [
-      `Hi ${firstName},`,
-      valueLine,
-      ctaLine,
-      "",
-      ...(params.postalAddress ? [params.postalAddress] : []),
-      "Reply STOP to opt out.",
-    ].join("\n");
-
-    const subjectWordCount = subject.trim().split(/\s+/u).filter(Boolean).length;
-    return { subject, exactCopy, segmentLabel, subjectWordCount };
-  }
-
-  const BANNED_AI_FLATTERY_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
-    { pattern: /\bhope\s+this\s+(?:email\s+)?finds\s+you\s+well\b/iu, label: "hope this finds you well" },
-    { pattern: /\bhope\s+you(?:'re|\s+are)\s+(?:doing|having)\s+(?:well|a\s+great)\b/iu, label: "hope you're doing well" },
-    { pattern: /\bsaw\s+you\s+worked\s+on\b/iu, label: "saw you worked on" },
-    { pattern: /\bnoticed\s+(?:you|your|that\s+you)\b/iu, label: "noticed you/your" },
-    { pattern: /\bimpressed\s+by\s+your\b/iu, label: "impressed by your" },
-    { pattern: /\breaching\s+out\s+(?:regarding|because|to\s+see)\b/iu, label: "reaching out regarding" },
-    { pattern: /\bjust\s+checking\s+in\b/iu, label: "just checking in" },
-    { pattern: /\btouching\s+base\b/iu, label: "touching base" },
-    { pattern: /\bcircling\s+back\b/iu, label: "circling back" },
-    { pattern: /\bbumping\s+this\s+to\s+the\s+top\b/iu, label: "bumping this to the top" },
-    { pattern: /\bquick\s+workflow\s+question\b/iu, label: "quick workflow question" },
-    { pattern: /\bbe\s+relevant\s+to\s+your\s+team\b/iu, label: "be relevant to your team" },
+  const flattery: readonly Phrase[] = [
+    [/\bhope\s+this\s+(?:email\s+)?finds\s+you\s+well\b/iu, "hope this finds you well"],
+    [/\bhope\s+you(?:'re|\s+are)\s+(?:doing|having)\s+(?:well|a\s+great)\b/iu, "hope you're doing well"],
+    [/\bsaw\s+you\s+worked\s+on\b/iu, "saw you worked on"], [/\bnoticed\s+(?:you|your|that\s+you)\b/iu, "noticed you"],
+    [/\bimpressed\s+by\s+your\b/iu, "impressed by your"], [/\breaching\s+out\s+(?:regarding|because|to\s+see)\b/iu, "reaching out regarding"],
+    [/\bjust\s+checking\s+in\b/iu, "just checking in"], [/\btouching\s+base\b/iu, "touching base"], [/\bcircling\s+back\b/iu, "circling back"],
+    [/\bbumping\s+this\s+to\s+the\s+top\b/iu, "bumping this to the top"], [/\bquick\s+workflow\s+question\b/iu, "quick workflow question"],
+    [/\bbe\s+relevant\s+to\s+your\s+team\b/iu, "be relevant to your team"],
   ];
-
-  const BUZZWORD_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
-    { pattern: /\bsynergy\b/iu, label: "synergy" },
-    { pattern: /\bsingle\s+source\s+of\s+truth\b/iu, label: "single source of truth" },
-    { pattern: /\brevolutioniz(?:e|ing)\b/iu, label: "revolutionize" },
-    { pattern: /\bgame[- ]changing\b/iu, label: "game-changing" },
-    { pattern: /\bdisruptive\b/iu, label: "disruptive" },
-    { pattern: /\bworld[- ]class\b/iu, label: "world-class" },
-    { pattern: /\bcutting[- ]edge\b/iu, label: "cutting-edge" },
-    { pattern: /\bbest[- ]in[- ]class\b/iu, label: "best-in-class" },
-    { pattern: /\bparadigm\b/iu, label: "paradigm" },
-    { pattern: /\bholistic\b/iu, label: "holistic" },
-    { pattern: /\bend[- ]to[- ]end\s+solution\b/iu, label: "end-to-end solution" },
-    { pattern: /\bsupercharge\b/iu, label: "supercharge" },
-    { pattern: /\bunlock\s+value\b/iu, label: "unlock value" },
-    { pattern: /\bleverage\s+our\s+platform\b/iu, label: "leverage our platform" },
+  const buzzwords: readonly Phrase[] = [
+    [/\bsynergy\b/iu, "synergy"], [/\bsingle\s+source\s+of\s+truth\b/iu, "single source of truth"], [/\brevolutioniz(?:e|ing)\b/iu, "revolutionize"],
+    [/\bgame[- ]changing\b/iu, "game-changing"], [/\bdisruptive\b/iu, "disruptive"], [/\bworld[- ]class\b/iu, "world-class"],
+    [/\bcutting[- ]edge\b/iu, "cutting-edge"], [/\bbest[- ]in[- ]class\b/iu, "best-in-class"], [/\bparadigm\b/iu, "paradigm"],
+    [/\bholistic\b/iu, "holistic"], [/\bend[- ]to[- ]end\s+solution\b/iu, "end-to-end solution"], [/\bsupercharge\b/iu, "supercharge"],
+    [/\bunlock\s+value\b/iu, "unlock value"], [/\bleverage\s+our\s+platform\b/iu, "leverage our platform"],
   ];
-
-  const TOUCH1_CALENDAR_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
-    { pattern: /\bcalendly\b/iu, label: "Calendly link" },
-    { pattern: /\bcal\.com\b/iu, label: "cal.com link" },
-    { pattern: /\bsavvycal\b/iu, label: "SavvyCal link" },
-    { pattern: /\bchilipiper\b|\bchili\s+piper\b/iu, label: "Chili Piper link" },
-    { pattern: /\bmeetings\.hubspot\b|\bhubspot\.com\/meetings\b/iu, label: "HubSpot meetings link" },
-    { pattern: /\b(?:book|grab|pick)\s+(?:a\s+)?(?:time|slot)\s+on\s+my\s+calendar\b/iu, label: "calendar booking push" },
-    { pattern: /\b(?:15|30)[- ]?min(?:ute)?s?\s+(?:on\s+my\s+calendar|call\s+next\s+week)\b/iu, label: "rigid meeting duration push" },
-    { pattern: /\b10[- ]minute\s+look\s+next\s+week\b/iu, label: "legacy 10-minute calendar ask" },
+  const calendars: readonly Phrase[] = [
+    [/\b(?:calendly|cal\.com|savvycal|chilipiper|chili\s+piper|meetings\.hubspot|hubspot\.com\/meetings)\b/iu, "a booking link"],
+    [/\b(?:book|grab|pick)\s+(?:a\s+)?(?:time|slot)\s+on\s+my\s+calendar\b/iu, "a push to book a time"],
+    [/\b(?:15|30)[- ]?min(?:ute)?s?\s+(?:on\s+my\s+calendar|call\s+next\s+week)\b|\b10[- ]minute\s+look\s+next\s+week\b/iu, "a fixed meeting length"],
   ];
+  const pitchy = /!|\bfree\s+trial\b|\blimited\s+time\b|\bguaranteed\b|\bsynergy\b|\b\d+%\s*off\b|\s+x\s+/iu;
+  const words = (value: string) => value.split(/\s+/u).filter(Boolean);
+  const sameThread = (subject: string) => subject.trim().replace(/^(?:re:\s*)+/iu, "").trim();
 
-  const SUBJECT_PITCH_RE = /!|\bfree\s+trial\b|\blimited\s+time\b|\bguaranteed\b|\bsynergy\b|\b\d+%\s*off\b|\s+x\s+/iu;
+  // spec/engine/index.md, "Follow up once after the list is exhausted"
+  export const followupSubject = (first: string) => "Re: " + sameThread(first);
 
-  function extractGuardrailBannedPhrases(claimsGuardrails?: readonly string[]): string[] {
-    const banned = new Set<string>();
-    for (const rawRule of claimsGuardrails ?? []) {
-      const rule = rawRule.trim();
-      if (!rule) continue;
-      if (/\boffline\s+agent\b/iu.test(rule)) {
-        banned.add("offline agent");
-      }
-      const quotedNever = /\bnever\s+(?:say\s+|use\s+|claim\s+)?['"]([^'"]{3,80})['"]/giu;
-      for (const m of rule.matchAll(quotedNever)) {
-        if (m[1]?.trim()) banned.add(m[1].trim().toLowerCase());
-      }
-      const avoidMatch = /\bavoid\s+([^.;]{3,60})/iu.exec(rule);
-      if (avoidMatch?.[1]) {
-        const phrase = avoidMatch[1].trim().replace(/^['"]|['"]$/gu, "").toLowerCase();
-        if (phrase.length >= 3 && !/^(?:generic|vague|hype)/u.test(phrase)) {
-          banned.add(phrase);
-        }
-      }
-      if (rule.length <= 40 && !rule.includes(":") && !/\b(?:always|honor|zero|adults|keep|prefer)\b/iu.test(rule)) {
-        banned.add(rule.toLowerCase());
-      }
-    }
-    return [...banned];
+  export function guardedPhrases(rules: readonly string[]) {
+    return [...new Set(rules.flatMap(rule => {
+      const quoted = [...rule.matchAll(/\bnever\s+(?:say\s+|use\s+|claim\s+)?['"]([^'"]{3,80})['"]/giu)].map(found => found[1]);
+      const avoided = /\bavoid\s+['"]?([^.;'"]{3,60})/iu.exec(rule)?.[1] ?? "";
+      return [...quoted, ...(/^(?:generic|vague|hype)/iu.test(avoided) ? [] : [avoided])].map(value => value.trim().toLowerCase()).filter(value => value.length > 2);
+    }))];
   }
 
-  function stripOptOutFooter(body: string): { prose: string; hasStopFooter: boolean } {
-    const hasStopFooter = /\breply\s+stop\b|\bunsubscribe\b|\bopt[- ]?out\b/iu.test(body);
+  function prose(body: string) {
     const lines = body.split(/\r?\n/u);
-    const kept: string[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (/^(?:reply\s+stop\b|unsubscribe\b|to\s+opt[- ]?out\b)/iu.test(line)) {
-        break;
-      }
-      if (/^\d{1,6}\s+[a-z0-9.\s]+,\s*[a-z\s]+,\s*[a-z]{2}\b/iu.test(line) && i >= lines.length - 3) {
-        continue;
-      }
-      kept.push(lines[i]);
-    }
-    return { prose: kept.join("\n").trim(), hasStopFooter };
+    const footer = lines.findIndex(line => /^\s*(?:reply\s+stop\b|unsubscribe\b|to\s+opt[- ]?out\b)/iu.test(line));
+    const kept = footer < 0 ? lines : lines.slice(0, footer);
+    if (footer > 0 && /\s·\s|\d.*,/u.test(kept.at(-1) ?? "")) kept.pop();
+    return kept.join("\n").trim();
   }
 
-  function gradeFromLintScore(score: number, hasCritical: boolean): "A" | "B" | "C" | "D" | "F" {
-    if (hasCritical) return score >= 60 ? "D" : "F";
-    if (score >= 90) return "A";
-    if (score >= 80) return "B";
-    if (score >= 70) return "C";
-    if (score >= 55) return "D";
-    return "F";
+  // spec/engine/index.md, "Story: Prepare campaign drafts"
+  export function lintColdEmail({ subject, body, claimsGuardrails = [], touch = "initial" }: {
+    subject: string; body: string; claimsGuardrails?: readonly string[]; touch?: Touch }) {
+    const issues: Issue[] = [];
+    const flag = (code: string, severity: Severity, penalty: number, message: string) => { issues.push({ code, severity, penalty, message }); };
+    const title = touch === "initial" ? subject.trim() : sameThread(subject);
+    const subjectWordCount = words(title).length;
+    if (subjectWordCount < 1 || subjectWordCount > 4) flag("subject_word_count", "high", 15, "Use one to four words in the subject. It has " + subjectWordCount);
+    if (pitchy.test(title)) flag("subject_pitchy", "medium", 10, "The subject reads like an advert");
+    const text = prose(body), wordCount = words(text).length;
+    const hasStopFooter = /\breply\s+stop\b|\bunsubscribe\b|\bopt[- ]?out\b/iu.test(body);
+    if (!wordCount) flag("empty_body", "critical", 40, "The email has no text");
+    else if (wordCount > 100) flag("mobile_word_limit_exceeded", "high", wordCount > 140 ? 30 : 20, "Cut the text to 75 words or fewer. It has " + wordCount);
+    else if (wordCount > 75) flag("mobile_word_count_soft", "info", 6, "Under 75 words reads better on a phone. It has " + wordCount);
+    for (const [pattern, name] of flattery) if (pattern.test(text)) flag("banned_flattery_opener", "high", 20, "Remove the stock phrase \"" + name + "\"");
+    for (const [pattern, name] of buzzwords) if (pattern.test(text) || pattern.test(title)) flag("corporate_buzzword", "medium", 12, "Say \"" + name + "\" in plain words");
+    if (touch === "initial") for (const [pattern, name] of calendars) if (pattern.test(text)) flag("touch1_calendar_link", "high", 20, "Ask for interest first. The first email has " + name);
+    if (!hasStopFooter) flag("missing_stop_footer", "critical", 18, "Add the line that says how to opt out");
+    const all = (subject + "\n" + body).toLowerCase();
+    for (const phrase of guardedPhrases(claimsGuardrails)) if (all.includes(phrase)) flag("claims_guardrail_violation", "critical", 35, "The brief does not allow \"" + phrase + "\"");
+    const score = Math.max(0, 100 - issues.reduce((sum, item) => sum + item.penalty, 0));
+    const critical = issues.some(item => item.severity === "critical");
+    const grade = critical ? score >= 60 ? "D" : "F" : score >= 90 ? "A" : score >= 80 ? "B" : score >= 70 ? "C" : score >= 55 ? "D" : "F";
+    return { score, grade, passed: score >= 75 && !critical, wordCount, subjectWordCount, hasStopFooter, issues };
   }
 
-  export function lintColdEmailCopy(input: {
-    subject: string;
-    body: string;
-    claimsGuardrails?: readonly string[];
-    touchKind?: KissTouchKind;
-  }): CopyLintResult {
-    const issues: CopyLintIssue[] = [];
-    const touchKind = input.touchKind ?? "initial";
-    const rawSubject = input.subject.trim();
-    const effectiveSubject = touchKind === "initial"
-      ? rawSubject
-      : rawSubject.replace(/^(?:re:\s*)+/iu, "").trim();
-    const subjectWords = effectiveSubject.split(/\s+/u).filter(Boolean);
-    const subjectWordCount = subjectWords.length;
-
-    if (subjectWordCount === 0 || subjectWordCount > 4) {
-      issues.push({
-        code: "subject_word_count",
-        severity: "high",
-        penalty: 15,
-        message: `Subject must be 1-4 words for mobile preview (got ${subjectWordCount}: "${effectiveSubject}").`,
-      });
-    }
-    if (SUBJECT_PITCH_RE.test(effectiveSubject)) {
-      issues.push({
-        code: "subject_pitchy",
-        severity: "medium",
-        penalty: 10,
-        message: `Subject "${effectiveSubject}" contains pitch punctuation or legacy "A x B" pattern.`,
-      });
-    }
-
-    const { prose, hasStopFooter } = stripOptOutFooter(input.body);
-    const wordCount = prose ? prose.split(/\s+/u).filter(Boolean).length : 0;
-
-    if (wordCount === 0) {
-      issues.push({
-        code: "empty_body",
-        severity: "critical",
-        penalty: 40,
-        message: "Email body is empty.",
-      });
-    } else if (wordCount > 100) {
-      const extra = wordCount > 140 ? 10 : 0;
-      issues.push({
-        code: "mobile_word_limit_exceeded",
-        severity: "high",
-        penalty: 20 + extra,
-        message: `Body has ${wordCount} words — exceeds 100-word mobile ceiling (target <=75 words).`,
-      });
-    } else if (wordCount > 75) {
-      issues.push({
-        code: "mobile_word_count_soft",
-        severity: "info",
-        penalty: 6,
-        message: `Body has ${wordCount} words — passes <=100w ceiling, but trimming under 75 words boosts mobile reply rates.`,
-      });
-    }
-
-    for (const { pattern, label } of BANNED_AI_FLATTERY_PATTERNS) {
-      if (pattern.test(prose)) {
-        issues.push({
-          code: "banned_flattery_opener",
-          severity: "high",
-          penalty: 20,
-          message: `Remove cliché/AI flattery phrase "${label}".`,
-        });
-      }
-    }
-
-    for (const { pattern, label } of BUZZWORD_PATTERNS) {
-      if (pattern.test(prose) || pattern.test(effectiveSubject)) {
-        issues.push({
-          code: "corporate_buzzword",
-          severity: "medium",
-          penalty: 12,
-          message: `Replace corporate buzzword "${label}" with plain buyer language.`,
-        });
-      }
-    }
-
-    if (touchKind === "initial") {
-      for (const { pattern, label } of TOUCH1_CALENDAR_PATTERNS) {
-        if (pattern.test(prose)) {
-          issues.push({
-            code: "touch1_calendar_link",
-            severity: "high",
-            penalty: 20,
-            message: `Avoid touch-1 scheduling friction (${label}); use a low-friction interest CTA first.`,
-          });
-        }
-      }
-    }
-
-    if (!hasStopFooter) {
-      issues.push({
-        code: "missing_stop_footer",
-        severity: "critical",
-        penalty: 18,
-        message: "Missing STOP / opt-out line in email footer.",
-      });
-    }
-
-    const fullLower = `${rawSubject}\n${input.body}`.toLowerCase();
-    const bannedPhrases = extractGuardrailBannedPhrases(input.claimsGuardrails);
-    for (const phrase of bannedPhrases) {
-      if (fullLower.includes(phrase)) {
-        issues.push({
-          code: "claims_guardrail_violation",
-          severity: "critical",
-          penalty: 35,
-          message: `Claims guardrail violation: forbidden phrase "${phrase}" detected.`,
-        });
-      }
-    }
-
-    const totalPenalty = issues.reduce((sum, item) => sum + item.penalty, 0);
-    const score = Math.max(0, Math.min(100, 100 - totalPenalty));
-    const hasCritical = issues.some(item => item.severity === "critical");
-    const grade = gradeFromLintScore(score, hasCritical);
-    const passed = score >= 75 && !hasCritical;
-
-    const summary = passed
-      ? `Pass (${grade}, ${score}/100): ${wordCount}w body, ${subjectWordCount}w subject, STOP footer verified.`
-      : `Needs edits (${grade}, ${score}/100): ${issues.slice(0, 3).map(i => i.code).join(", ")}.`;
-
-    return {
-      score,
-      grade,
-      passed,
-      wordCount,
-      subjectWordCount,
-      hasStopFooter,
-      issues,
-      summary,
-      armed: false,
-      autoSend: false,
-      liveSends: 0,
-      sends: 0,
-    };
+  // spec/engine/index.md, "Open a first email with one reviewed sentence"
+  export function fourStepCopy({ trigger, problem, company, pitch, ask }: { trigger?: { text: string; source: string }; problem: string; company: string; pitch: string; ask: string }) {
+    const clean = (value: string) => value.replace(/\s+/gu, " ").replace(/[.!?]+$/u, "").trim();
+    const news = clean(trigger?.text ?? "").replace(/^(?:noticed|saw|heard|observed)\s+(?:that\s+)?/iu, "");
+    const steps = { trigger: news || null, problem: clean(problem), proof: pitch, ask };
+    const opener = news ? "At " + company + ": " + news + ", and " + steps.problem.charAt(0).toLowerCase() + steps.problem.slice(1) + " can get in the way." : null;
+    const fits = !!opener && [...opener].length <= 240;
+    return { copyStyle: fits ? "reply_method_4step" as const : "segment_3line" as const, usedFallback: !fits, steps, opener: fits ? opener : null, source: fits ? trigger?.source ?? null : null };
   }
 
-  function cleanTriggerClause(raw: string): string {
-    const cleaned = raw
-      .replace(/^(?:noticed|saw|heard|observed)\s+(?:that\s+)?/iu, "")
-      .replace(/[.!?]+$/u, "")
-      .replace(/\s+/gu, " ")
-      .trim();
-    return clampWords(cleaned, 12);
-  }
+  const referral = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|email|ping|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is|person\s+(?:to\s+talk\s+to|who\s+(?:handles|owns|manages|runs))\s+is)\b|\b[A-Z][a-z]+\s+(?:handles|owns|manages|leads|runs)\s+(?:this|that|our|field|ops|procurement|it|security)\b/u;
+  const handed = /\b(?:wrong\s+(?:person|contact)|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?|point\s+of\s+contact)\b/iu;
+  const kinds: readonly (readonly [ReplyBucket, RegExp])[] = [
+    ["timing_deferral", /\b(?:next\s+quarter|q[1-4](?:\s+20\d\d)?|next\s+month|next\s+year|check\s+back\s+in|circle\s+back|reach\s+back\s+out|revisit\s+(?:in|next|after)|not\s+right\s+now|bad\s+timing|busy\s+right\s+now|few\s+months|later\s+this\s+year|after\s+(?:the\s+)?(?:launch|freeze|budget|holiday|new\s+year)|swamped\s+(?:right\s+now|this\s+(?:week|month|quarter)))\b/iu],
+    ["incumbent_tool", /\b(?:already\s+us(?:e|ing)|currently\s+us(?:e|ing)|we\s+use|locked\s+into|under\s+contract\s+with|happy\s+with\s+our\s+(?:current|existing)|built\s+(?:it\s+|this\s+)?in[- ]house|sticking\s+with)\b/iu],
+    ["send_more_info", /\b(?:send\s+(?:me\s+|over\s+|us\s+)?(?:more\s+)?(?:info|information|details|a\s+deck|deck|one[- ]?pager|overview|docs|documentation|case\s+study|breakdown|summary)|share\s+(?:more\s+)?(?:details|info|docs|a\s+deck|a\s+link|the\s+link)|how\s+does\s+(?:it|this)\s+work|what\s+does\s+(?:it|this)\s+do)\b/iu],
+    ["price_objection", /\b(?:too\s+expensive|no\s+budget|budget\s+(?:freeze|tight|is\s+locked)|how\s+much|what(?:'s|\s+is)\s+the\s+(?:cost|price|pricing)|pricing|cost|subscription\s+fee|is\s+(?:it|this)\s+free)\b/iu],
+    ["trust_objection", /\b(?:are\s+you\s+(?:an?\s+)?(?:ai|bot|automated)|how\s+did\s+you\s+(?:find|get)\s+(?:me|my)|where\s+did\s+you\s+get|privacy|security|soc\s?2|gdpr|legit|spam|scam)\b/iu],
+  ];
 
-  function subjectFromTrigger(triggerKind: string | null | undefined, segmentLabel: string, variant: string): string {
-    const segWords = cleanCopyWords(segmentLabel).slice(0, 2);
-    const kind = (triggerKind ?? "").trim().toLowerCase();
-    if (kind === "hiring_spike") return clampSubjectWords([...segWords, "hiring", "ramp"]);
-    if (kind === "funding_event") return clampSubjectWords([...segWords, "rollout"]);
-    if (kind === "job_change") return clampSubjectWords([...segWords, "roadmap"]);
-    if (kind === "competitor_engagement") return clampSubjectWords([...segWords, "alternative"]);
-    if (kind === "pixel_repeat") return clampSubjectWords([...segWords, "walkthrough"]);
-    if (variant === "B") return clampSubjectWords([...segWords, "workflow"]);
-    return clampSubjectWords([...segWords, "setup"]);
-  }
-
-  export function buildReplyMethodEmailCopy(params: ReplyMethodEmailInput): {
-    subject: string;
-    exactCopy: string;
-    copyStyle: CopyStyle;
-    usedFallback: boolean;
-    segmentLabel: string;
-    subjectWordCount: number;
-    lint: CopyLintResult;
-  } {
-    const triggerRaw = (params.triggerSummary ?? "").trim();
-    const segmentLabel = deriveSegmentPhrase(params.segment);
-
-    if (!triggerRaw) {
-      const fallback = buildSegmentFirstColdEmailCopy({
-        ...params,
-        valueProp: params.valueProp ? sanitizeClaimsText(params.valueProp, params.claimsGuardrails) : params.valueProp,
-      });
-      const lint = lintColdEmailCopy({
-        subject: fallback.subject,
-        body: fallback.exactCopy,
-        claimsGuardrails: params.claimsGuardrails,
-        touchKind: "initial",
-      });
-      return {
-        subject: fallback.subject,
-        exactCopy: fallback.exactCopy,
-        copyStyle: "segment_3line",
-        usedFallback: true,
-        segmentLabel: fallback.segmentLabel,
-        subjectWordCount: fallback.subjectWordCount,
-        lint,
-      };
-    }
-
-    const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
-    const variant = params.copyVariant.trim().toUpperCase();
-    const subject = subjectFromTrigger(params.triggerKind, segmentLabel, variant);
-    const triggerClause = sanitizeClaimsText(cleanTriggerClause(triggerRaw), params.claimsGuardrails);
-
-    const defaultProblem = params.lineLevel === "btl"
-      ? `keeping ${segmentLabel} workflows reliable without manual overhead gets hard fast`
-      : `scaling ${segmentLabel} operations without adding manual overhead usually stalls execution`;
-    const problemClause = clampWords(
-      sanitizeClaimsText((params.painProblem ?? "").trim() || defaultProblem, params.claimsGuardrails).replace(/[.!?]+$/u, ""),
-      16,
-    );
-
-    const rawProof = (params.peerProof ?? "").trim() || deriveValueProp(params.projectName, params.valueProp);
-    const proofClause = clampWords(
-      sanitizeClaimsText(rawProof, params.claimsGuardrails).replace(/[.!?]+$/u, ""),
-      18,
-    );
-
-    const triggerLine = `With ${triggerClause}, ${problemClause}.`;
-    const proofLine = `${params.projectName} (${params.projectUrl}) helps ${segmentLabel} teams with ${proofClause}.`;
-    const ctaLine = variant === "B"
-      ? `Open to a 2-minute test-drive for ${params.companyName}?`
-      : `Worth a quick look to see if this fits ${params.companyName}?`;
-
-    const exactCopy = [
-      `Hi ${firstName},`,
-      triggerLine,
-      proofLine,
-      ctaLine,
-      "",
-      ...(params.postalAddress ? [params.postalAddress] : []),
-      "Reply STOP to opt out.",
-    ].join("\n");
-
-    const lint = lintColdEmailCopy({
-      subject,
-      body: exactCopy,
-      claimsGuardrails: params.claimsGuardrails,
-      touchKind: "initial",
-    });
-
-    return {
-      subject,
-      exactCopy,
-      copyStyle: "reply_method_4step",
-      usedFallback: false,
-      segmentLabel,
-      subjectWordCount: subject.trim().split(/\s+/u).filter(Boolean).length,
-      lint,
-    };
-  }
-
-  export function buildKissFollowUpCopy(params: KissFollowUpInput): {
-    subject: string;
-    exactCopy: string;
-    touchKind: Exclude<KissTouchKind, "initial">;
-    lint: CopyLintResult;
-  } {
-    const firstName = params.contactName.trim().split(/\s+/u)[0] || "there";
-    const cleanSubject = params.threadSubject.trim().replace(/^(?:re:\s*)+/iu, "").trim() || `${deriveSegmentPhrase(params.segment)} workflow`;
-    const subject = `Re: ${cleanSubject}`;
-    const topic = deriveSegmentPhrase(params.segment);
-    const proof = clampWords(
-      sanitizeClaimsText(
-        (params.peerProof ?? "").trim() || `${params.projectName} trims manual ${topic} bottlenecks with a quick local pilot`,
-        params.claimsGuardrails,
-      ).replace(/[.!?]+$/u, ""),
-      18,
-    );
-    const urlPart = params.projectUrl ? ` (${params.projectUrl})` : "";
-
-    let lines: string[];
-    if (params.touchKind === "nudge_bump") {
-      lines = [
-        `Hi ${firstName},`,
-        `Any thoughts on testing ${params.projectName} for ${params.companyName}, or is ${topic} off the list right now?`,
-      ];
-    } else if (params.touchKind === "proof_value_bump") {
-      lines = [
-        `Hi ${firstName},`,
-        `${proof}${urlPart}.`,
-        `Open to seeing a 2-minute teardown tailored to ${params.companyName}?`,
-      ];
-    } else {
-      lines = [
-        `Hi ${firstName},`,
-        `Closing the loop on ${params.projectName} for ${params.companyName} so I do not crowd your inbox — reply anytime if ${topic} priorities shift.`,
-      ];
-    }
-
-    const exactCopy = [
-      ...lines,
-      "",
-      ...(params.postalAddress ? [params.postalAddress] : []),
-      "Reply STOP to opt out.",
-    ].join("\n");
-
-    const lint = lintColdEmailCopy({
-      subject,
-      body: exactCopy,
-      claimsGuardrails: params.claimsGuardrails,
-      touchKind: params.touchKind,
-    });
-
-    return {
-      subject,
-      exactCopy,
-      touchKind: params.touchKind,
-      lint,
-    };
-  }
-
-  const REFERRAL_RE = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|email|ping|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is|person\s+(?:to\s+talk\s+to|who\s+(?:handles|owns|manages|runs))\s+is)\b|\b[A-Z][a-z]+\s+(?:handles|owns|manages|leads|runs)\s+(?:this|that|our|field|ops|procurement|it|security)\b/u;
-  const TIMING_DEFERRAL_RE = /\b(?:next\s+quarter|q[1-4](?:\s+20\d\d)?|next\s+month|next\s+year|check\s+back\s+in|circle\s+back|reach\s+back\s+out|revisit\s+(?:in|next|after)|not\s+right\s+now|bad\s+timing|busy\s+right\s+now|few\s+months|later\s+this\s+year|after\s+(?:the\s+)?(?:launch|freeze|budget|holiday|new\s+year)|swamped\s+(?:right\s+now|this\s+(?:week|month|quarter)))\b/iu;
-  const INCUMBENT_TOOL_RE = /\b(?:already\s+us(?:e|ing)|currently\s+us(?:e|ing)|we\s+use|locked\s+into|under\s+contract\s+with|happy\s+with\s+our\s+(?:current|existing)|built\s+(?:it\s+|this\s+)?in[- ]house|sticking\s+with)\b/iu;
-  const SEND_MORE_INFO_RE = /\b(?:send\s+(?:me\s+|over\s+|us\s+)?(?:more\s+)?(?:info|information|details|a\s+deck|deck|one[- ]?pager|overview|docs|documentation|case\s+study|breakdown|summary)|share\s+(?:more\s+)?(?:details|info|docs|a\s+deck|a\s+link|the\s+link)|how\s+does\s+(?:it|this)\s+work|what\s+does\s+(?:it|this)\s+do)\b/iu;
-  const PRICE_OBJECTION_RE = /\b(?:too\s+expensive|no\s+budget|budget\s+(?:freeze|tight|is\s+locked)|how\s+much|what(?:'s|\s+is)\s+the\s+(?:cost|price|pricing)|pricing\b|cost\b|subscription\s+fee|is\s+(?:it|this)\s+free)\b/iu;
-  const TRUST_OBJECTION_RE = /\b(?:are\s+you\s+(?:an?\s+)?(?:ai|bot|automated)|how\s+did\s+you\s+(?:find|get)\s+(?:me|my)|where\s+did\s+you\s+get|privacy|security|soc\s?2|gdpr|legit|spam|scam)\b/iu;
-
-  function extractOooResumeHint(text: string): string {
-    const returnMatch = /\b(?:back|returning|return(?:ing)?\s+to\s+(?:the\s+)?office|out\s+until|away\s+until|through)\s+(?:on\s+)?([A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:next\s+)?(?:monday|tuesday|wednesday|thursday|friday|week|month))\b/iu.exec(text);
-    if (returnMatch?.[1]) {
-      return `OOO auto-reply detected — resume follow-up after ${returnMatch[1].trim()} (wave left active).`;
-    }
-    return "OOO auto-reply detected — do not pause company wave; resume after sender returns.";
-  }
-
-  function extractReferralHint(text: string): { name: string | null; email: string | null } {
-    const emailMatch = /\b([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63})\b/iu.exec(text);
-    const email = emailMatch?.[1]?.toLowerCase() ?? null;
-    const nameMatch = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/u.exec(text)
+  function referred(text: string) {
+    const email = /\b([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,63})\b/iu.exec(text)?.[1]?.toLowerCase() ?? null;
+    const found = /\b(?:talk\s+to|reach\s+out\s+to|contact|speak\s+with|ask|try|connect\s+with|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?\s+(?:this\s+)?to|hand(?:ing)?\s+(?:this\s+)?(?:off|over)\s+to|point\s+of\s+contact\s+is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/u.exec(text)
       ?? /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:handles|owns|manages|leads|runs)\b/u.exec(text);
-    const rawName = nameMatch?.[1]?.trim() ?? null;
-    const stopWords = new Set(["Our", "The", "My", "Her", "His", "Their", "Someone", "Anyone"]);
-    const name = rawName && !stopWords.has(rawName) ? rawName : null;
+    const name = found && !/^(?:Our|The|My|Her|His|Their|Someone|Anyone)$/u.test(found[1]) ? found[1] : null;
     return { name, email };
   }
 
-  function buildSuggestedPlaybookReply(params: {
-    bucket: OutboundReplyBucket;
-    senderName?: string | null;
-    productName?: string | null;
-    referralHint: { name: string | null; email: string | null } | null;
-    claimsGuardrails?: readonly string[];
-  }): { suggestedReply: string | null; playbookNotes: string } {
-    const firstName = params.senderName?.trim().split(/\s+/u)[0] || "there";
-    const product = (params.productName ?? "our product").trim();
-
-    switch (params.bucket) {
-      case "stop_optout":
-        return {
-          suggestedReply: null,
-          playbookNotes: "STOP/opt-out detected: suppress contact & fence company domain permanently; zero reply.",
-        };
-      case "bounce":
-        return {
-          suggestedReply: null,
-          playbookNotes: "Delivery bounce detected: fence domain/mailbox and re-verify before any retry.",
-        };
-      case "ooo_away":
-        return {
-          suggestedReply: null,
-          playbookNotes: "OOO auto-reply: leave company wave active and schedule follow-up after return date.",
-        };
-      case "hard_decline":
-        return {
-          suggestedReply: null,
-          playbookNotes: "Clear decline: respect decision and close thread without pushy follow-up.",
-        };
-      case "referral_handover": {
-        const target = params.referralHint?.name ?? params.referralHint?.email ?? "them";
-        const reply = sanitizeClaimsText(
-          `Thanks ${firstName} — appreciate the pointer. I will reach out to ${target} directly and keep you out of the thread.`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: `Referral handover (${target}): thank sender briefly and pivot warm intro to referred owner after human review.`,
-        };
-      }
-      case "timing_deferral": {
-        const reply = sanitizeClaimsText(
-          `Makes total sense, ${firstName} — thanks for letting me know. Would it help if I send a 3-bullet summary now and check back when your window opens?`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: "Timing deferral: confirm timeline respectfully and set a calendar follow-up without pushing.",
-        };
-      }
-      case "incumbent_tool": {
-        const reply = sanitizeClaimsText(
-          `Totally fair, ${firstName} — most teams we talk to already have a stack in place. Curious what the one gap is with your current setup that still takes manual work?`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: "Incumbent tool reply: validate existing tool, ask one narrow gap question, zero competitor bashing.",
-        };
-      }
-      case "send_more_info": {
-        const reply = sanitizeClaimsText(
-          `Happy to share a short overview of ${product}, ${firstName}. To keep it focused, which workflow matters most on your side right now?`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: "Send-more-info request: share concise brief-backed facts plus one scoping question.",
-        };
-      }
-      case "price_objection": {
-        const reply = sanitizeClaimsText(
-          `Fair question, ${firstName} — ${product} starts with a scoped pilot so teams validate real ROI before committing. Happy to share exact numbers for your team size.`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: "Pricing question/objection: answer transparently using approved brief pricing only.",
-        };
-      }
-      case "trust_objection": {
-        const reply = sanitizeClaimsText(
-          `Good question, ${firstName} — I found your public profile while researching teams in your space, and every note is human-reviewed before sending. Happy to share our privacy and security details or remove your contact immediately if you prefer.`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: "Trust/privacy question: answer candidly, disclose process accurately, and offer easy opt-out.",
-        };
-      }
-      case "positive_interest": {
-        const reply = sanitizeClaimsText(
-          `Glad this resonates, ${firstName} — happy to walk through ${product} live and keep it under 15 minutes. Do Tuesday or Thursday mornings work better on your end?`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: "Positive interest: move straight to two concrete time options and track deal in CRM.",
-        };
-      }
-      default: {
-        const reply = sanitizeClaimsText(
-          `Thanks for the reply, ${firstName} — happy to share a brief walkthrough of ${product} whenever helpful.`,
-          params.claimsGuardrails,
-        );
-        return {
-          suggestedReply: reply,
-          playbookNotes: "Neutral human reply: review thread context before responding.",
-        };
-      }
-    }
+  function answer(bucket: ReplyBucket, name: string, product: string, target: string): readonly [string | null, string] {
+    const hello = name ? "Hi " + name + ", " : "";
+    if (bucket === "stop_optout") return [null, "They asked to stop. Record the stop and do not answer."];
+    if (bucket === "bounce") return [null, "The address does not work. Check it before you write to anyone there."];
+    if (bucket === "ooo_away") return [null, "They are away. Nothing is held. Wait until they are back."];
+    if (bucket === "hard_decline") return [null, "They said no. Close the thread and do not push."];
+    if (bucket === "referral_handover") return [hello + "thank you. I will ask " + target + " and leave you out of it.", "Thank them. Review " + target + " as a new person before you write to them."];
+    if (bucket === "timing_deferral") return [hello + "thanks for telling me. When would be a good time to ask again?", "Agree on a date and save it as a follow-up."];
+    if (bucket === "incumbent_tool") return [hello + "that makes sense. Is there one thing your current setup still leaves you to do by hand?", "Ask about one gap. Do not criticize the tool they use."];
+    if (bucket === "send_more_info") return [hello + "happy to send a short overview of " + product + ". Which part matters most to you?", "Send only facts from the approved brief."];
+    if (bucket === "price_objection") return [hello + "fair question. How many people would use " + product + "? I will send you the price for that.", "Use only the prices in the approved brief."];
+    if (bucket === "trust_objection") return [hello + "good question. I can tell you where I found your address, or take you off the list now. Which would you like?", "Answer truthfully, and offer to stop."];
+    if (bucket === "positive_interest") return [hello + "glad to hear it. Would Tuesday or Thursday suit you for a short call?", "Offer two times and record the opportunity."];
+    return [hello + "thanks for the reply. What would you most like to see in " + product + "?", "Read the whole thread before you answer."];
   }
 
-  export function classifyOutboundReplyBucket(input: {
-    text: string;
-    channel: string;
-    subject?: string;
-    sentSubject?: string;
-    from?: string;
-    headers?: Record<string, string>;
-    productName?: string | null;
-    senderName?: string | null;
-    claimsGuardrails?: readonly string[];
-  }): OutboundReplyClassification {
-    const inboundKind = classifyReply({
-      text: input.text,
-      channel: input.channel,
-      subject: input.subject,
-      sentSubject: input.sentSubject,
-      from: input.from,
-      headers: input.headers,
-    });
-
-    const combined = `${input.subject ?? ""}\n${input.text}`.trim();
-
-    if (inboundKind === "stop" || inboundKind === "minor" || inboundKind === "report") {
-      const playbook = buildSuggestedPlaybookReply({
-        bucket: "stop_optout",
-        senderName: input.senderName,
-        productName: input.productName,
-        referralHint: null,
-        claimsGuardrails: input.claimsGuardrails,
-      });
-      return {
-        inboundKind,
-        bucket: "stop_optout",
-        shouldPauseWave: false,
-        shouldFenceStop: true,
-        shouldFenceBounce: false,
-        oooResumeHint: null,
-        referralHint: null,
-        ...playbook,
-        armed: false,
-        autoSend: false,
-        liveSends: 0,
-        sends: 0,
-      };
-    }
-
-    if (inboundKind === "bounce") {
-      const playbook = buildSuggestedPlaybookReply({
-        bucket: "bounce",
-        senderName: input.senderName,
-        productName: input.productName,
-        referralHint: null,
-        claimsGuardrails: input.claimsGuardrails,
-      });
-      return {
-        inboundKind,
-        bucket: "bounce",
-        shouldPauseWave: false,
-        shouldFenceStop: false,
-        shouldFenceBounce: true,
-        oooResumeHint: null,
-        referralHint: null,
-        ...playbook,
-        armed: false,
-        autoSend: false,
-        liveSends: 0,
-        sends: 0,
-      };
-    }
-
-    if (inboundKind === "away") {
-      const playbook = buildSuggestedPlaybookReply({
-        bucket: "ooo_away",
-        senderName: input.senderName,
-        productName: input.productName,
-        referralHint: null,
-        claimsGuardrails: input.claimsGuardrails,
-      });
-      return {
-        inboundKind,
-        bucket: "ooo_away",
-        shouldPauseWave: false,
-        shouldFenceStop: false,
-        shouldFenceBounce: false,
-        oooResumeHint: extractOooResumeHint(combined),
-        referralHint: null,
-        ...playbook,
-        armed: false,
-        autoSend: false,
-        liveSends: 0,
-        sends: 0,
-      };
-    }
-
-    let bucket: OutboundReplyBucket;
-    let referralHint: { name: string | null; email: string | null } | null = null;
-
-    const extractedReferral = extractReferralHint(input.text);
-    const hasReferralSignal = REFERRAL_RE.test(input.text) && (extractedReferral.name !== null || extractedReferral.email !== null || /\b(?:wrong\s+(?:person|contact)|loop(?:ing)?\s+in|cc(?:'?ing|'?d)?|forward(?:ed|ing)?|point\s+of\s+contact)\b/iu.test(input.text));
-
-    if (hasReferralSignal) {
-      bucket = "referral_handover";
-      referralHint = extractedReferral;
-    } else if (TIMING_DEFERRAL_RE.test(input.text) || inboundKind === "delay") {
-      bucket = "timing_deferral";
-    } else if (INCUMBENT_TOOL_RE.test(input.text)) {
-      bucket = "incumbent_tool";
-    } else if (SEND_MORE_INFO_RE.test(input.text)) {
-      bucket = "send_more_info";
-    } else if (PRICE_OBJECTION_RE.test(input.text)) {
-      bucket = "price_objection";
-    } else if (TRUST_OBJECTION_RE.test(input.text)) {
-      bucket = "trust_objection";
-    } else if (inboundKind === "positive") {
-      bucket = "positive_interest";
-    } else if (inboundKind === "decline") {
-      bucket = "hard_decline";
-    } else {
-      bucket = "neutral_other";
-    }
-
-    const playbook = buildSuggestedPlaybookReply({
-      bucket,
-      senderName: input.senderName,
-      productName: input.productName,
-      referralHint,
-      claimsGuardrails: input.claimsGuardrails,
-    });
-
+  export function readReply(input: Parameters<typeof classifyReply>[0] & { senderName?: string; productName?: string }) {
+    const { senderName, productName, ...message } = input;
+    const { text } = message;
+    const inboundKind = classifyReply(message), effect = replyEffect(inboundKind);
+    const pointer = referred(text);
+    const passed = referral.test(text) && (!!pointer.name || !!pointer.email || handed.test(text));
+    const bucket: ReplyBucket = effect === "stop" ? "stop_optout" : effect === "bounce" ? "bounce" : inboundKind === "away" ? "ooo_away" :
+      effect === "none" ? "neutral_other" : passed ? "referral_handover" : kinds.find(([, pattern]) => pattern.test(text))?.[0] ??
+        (inboundKind === "positive" ? "positive_interest" : inboundKind === "decline" ? "hard_decline" : "neutral_other");
+    const referralHint = bucket === "referral_handover" ? pointer : null;
+    const first = /^\p{L}[\p{L}\p{M}'’-]*$/u.exec(senderName?.trim().split(/\s+/u)[0] ?? "")?.[0] ?? "";
+    const [draft, playbookNotes] = inboundKind === "delay" ? [null, "The mail is late, not refused. Wait for the next notice."] as const : answer(bucket, first, productName?.trim() || "our product", pointer.name ?? pointer.email ?? "them");
+    const back = /\b(?:back|returning|return(?:ing)?\s+to\s+(?:the\s+)?office|out\s+until|away\s+until|office\s+until|through)\s+(?:on\s+)?([A-Za-z]{3,9}\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:next\s+)?(?:monday|tuesday|wednesday|thursday|friday|week|month))\b/iu.exec((message.subject ?? "") + "\n" + text)?.[1];
     return {
-      inboundKind,
-      bucket,
-      shouldPauseWave: true,
-      shouldFenceStop: false,
-      shouldFenceBounce: false,
-      oooResumeHint: null,
-      referralHint,
-      ...playbook,
-      armed: false,
-      autoSend: false,
-      liveSends: 0,
-      sends: 0,
+      inboundKind, effect, bucket, referralHint, playbookNotes, suggestedReply: replyDrafted(effect, bucket === "hard_decline") ? draft : null,
+      oooResumeHint: bucket === "ooo_away" ? back ? "Away until " + back : "Away. No return date given" : null,
     };
   }
 }
-
-export {
-  COPY_STYLES,
-  KISS_TOUCH_KINDS,
-  LINE_LEVELS,
-  OUTBOUND_REPLY_BUCKETS,
-  buildKissFollowUpCopy,
-  buildReplyMethodEmailCopy,
-  buildSegmentFirstColdEmailCopy,
-  classifyOutboundReplyBucket,
-  cleanCopyWords,
-  deriveSegmentPhrase,
-  lintColdEmailCopy,
-  type CopyLintIssue,
-  type CopyLintResult,
-  type CopyStyle,
-  type KissFollowUpInput,
-  type KissTouchKind,
-  type LineLevel,
-  type OutboundReplyBucket,
-  type OutboundReplyClassification,
-  type ReplyMethodEmailInput,
-  type SegmentColdEmailInput,
-} from impl;
+export { followupSubject, fourStepCopy, guardedPhrases, lintColdEmail, readReply, type CopyStyle, type ReplyBucket } from impl;

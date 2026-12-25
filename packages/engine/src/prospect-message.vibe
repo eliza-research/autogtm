@@ -10,6 +10,7 @@ module impl {
   import { prospectingEnabled } from "./prospecting-gates.vibe";
   import { prospectStanding } from "./prospect-wave.vibe";
   import { id, label, type Action, type Contact, type openerFields, type Tables } from "./records.vibe";
+  import { followupSubject, lintColdEmail } from "./reply-method.vibe";
   import { publicUrl } from "./research.vibe";
 
   type Segment = ReturnType<Tables["prospectSegments"]["get"]>;
@@ -96,12 +97,15 @@ module impl {
         const hello = greeting(person);
         const body = [...(hello ? [hello] : []), ...(row.pass === 1 && row.opener ? [row.opener] : []), reviewedCopy(segment, row.pass),
           account.sender + " · " + account.postalAddress + "\nReply STOP to opt out."].join("\n\n");
+        const first = attempts.filter(action => action.packet.contactId === contactId && action.packet.kind === "message" && action.state.phase === "Confirmed" &&
+          postal.has(action.packet.channel)).at(0)?.packet.subject;
+        const subject = input.subject ?? (row.pass === 2 && first ? followupSubject(first) : brief.name + " for " + person.company);
         const prior = attempts.filter(action => action.packet.contactId === contactId).length;
         const packet = {
           id: "prospect-" + fingerprint([productId, contactId, row.pass, prior]), accountId: account.id, channel: account.channel,
           kind: "message" as const, contactId, source: brief.url, body,
           campaign: audience?.campaign ?? person.scope?.campaign ?? segment.id,
-          subject: input.subject ?? brief.name + " for " + person.company,
+          subject,
         };
         previewAction(tables, productId, packet, at, w.simulated);
         return { packet, target: targetFor(person, account.channel), name: person.name, company: person.company, pass: row.pass };
@@ -115,7 +119,8 @@ module impl {
       requireThat(!expected || expected === preview && eligible.length > 0, "These emails changed. Review a fresh preview");
       const drafts = expected ? eligible.map(item => propose(tables, productId, item.packet, at, w.simulated).packet.id) : [];
       return { preview, held, drafts, emails: eligible.map(({ packet, ...item }) => ({ ...item, actionId: packet.id,
-        contactId: packet.contactId, accountId: packet.accountId, channel: packet.channel, subject: packet.subject, body: packet.body })) };
+        contactId: packet.contactId, accountId: packet.accountId, channel: packet.channel, subject: packet.subject, body: packet.body,
+        lint: lintColdEmail({ subject: packet.subject, body: packet.body, claimsGuardrails: brief.exclusions, touch: item.pass === 1 ? "initial" : "followup" }) })) };
     };
     return w.store.db.isTransaction ? run() : w.store.transaction(run);
   }

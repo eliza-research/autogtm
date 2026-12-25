@@ -1,0 +1,58 @@
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
+// spec/engine/index.md, "Rank titles by who can decide"
+module impl {
+  import { Schema as S } from "effect";
+  import { demandValidationRecordSchema } from "./demand-aeo.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { requireThat } from "./ledger.vibe";
+  import { refuseSecrets } from "./private-text.vibe";
+  import { prospecting } from "./prospecting.vibe";
+  import { currentSignal, firmDomain, firmName } from "./prospecting-gates.vibe";
+  import { label } from "./records.vibe";
+  import { rankTitle } from "./titles.vibe";
+
+  const company = { domain: S.optionalKey(label), companyDomain: S.optionalKey(label), company: S.optionalKey(label) };
+  const decode = S.decodeUnknownOption(S.Union([
+    S.Struct({ op: S.optionalKey(S.Literals(["research", "get"])), ...company }),
+    S.Struct({ op: S.Literal("list") }),
+  ]), { onExcessProperty: "error" });
+
+  // spec/engine/index.md, "Give every person and company a stage"
+  export function researchAccount(w: Workspace, productId: string, value: unknown = {}) {
+    refuseSecrets(value);
+    const input = decode(value);
+    requireThat(input._tag === "Some", "Use research-account with a domain or a saved company, or op list. Save a new fact with prospecting op signal");
+    const tables = w.tables(productId), view = prospecting(w, productId);
+    const { value: asked } = input;
+    if (asked.op === "list") return { op: "list" as const, productId, simulated: w.simulated,
+      companies: view.companies.map(({ domain, name, stage, held, value: worth, urgency }) => ({ domain, name, stage, held, value: worth, urgency })) };
+    const named = asked.domain ?? asked.companyDomain;
+    const domain = named ? firmDomain(named) : view.companies.find(row => !!asked.company && firmName(row.name) === firmName(asked.company))?.domain;
+    requireThat(domain, "Give the company's domain, or the name of a saved company");
+    const firm = view.companies.find(row => row.domain === domain);
+    const segment = firm && tables.prospectSegments.find(firm.segment);
+    const people = view.people.filter(row => row.domain === domain).map(person => {
+      const ranked = rankTitle(person.title, null, segment?.roles), authority = tables.prospectBuyers.find(person.contactId)?.authority ?? null;
+      return { contactId: person.contactId, name: person.name, title: person.title || null, stage: person.stage, reason: person.reason, routes: person.routes, authority, rank: ranked.rank,
+        line: authority === null ? null : authority === "buyer" || authority === "approver" ? "above" as const : "below" as const };
+    }).sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
+    const signals = tables.prospectSignals.list().filter(row => row.domain === domain).sort((a, b) => b.observedOn.localeCompare(a.observedOn))
+      .map(row => ({ kind: row.kind, evidence: row.evidence, source: row.source, observedOn: row.observedOn, current: currentSignal(row.observedOn, w.now()) }));
+    const demand = w.store.collection(productId, "demand-validation", demandValidationRecordSchema).list().sort((a, b) => b.evaluatedAt - a.evaluatedAt).at(0);
+    const missing = [
+      ...(firm ? [] : ["Save this company with prospecting. Give it a segment and evidence."]),
+      ...(people.length ? [] : ["Nobody is on record. Run enrich with the domain, or read the company's team page."]),
+      ...(people.some(row => row.line === "above") ? [] : ["Nobody who can decide is reviewed yet."]),
+      ...(signals.some(row => row.current) ? [] : ["No recent public signal. Read the company's news and jobs pages."]),
+    ];
+    return {
+      op: "research" as const, productId, simulated: w.simulated, domain, company: firm ? { name: firm.name, segment: firm.segment, status: firm.status, stage: firm.stage,
+        held: firm.held, nextAt: firm.nextAt, value: firm.value, urgency: firm.urgency, evidence: firm.evidence } : null,
+      problem: segment?.problem ?? null, people, signals, avoid: tables.products.get(productId).brief.exclusions ?? [],
+      demand: demand ? { hypothesis: demand.hypothesis, verdict: demand.verdict, score: demand.demandScore } : null,
+      earlier: tables.earlier("account-dossier").list().filter(row => S.is(S.Struct({ domain: S.Literal(domain) }))(row)),
+      missing, next: firm?.held ?? missing.at(0) ?? "This company is ready for a wave review.", sends: 0 as const,
+    };
+  }
+}
+export { researchAccount } from impl;

@@ -56,14 +56,20 @@ Check lawNamedLedgerOpens(live of boolean, liveLeftInCheckout of boolean) when l
 
 ### Move a project between ledgers without its people
 
-An export holds a project's brief, its account names and its contact history as digests. It leaves out people,
+An export holds a project's brief, its account names, its demand checks, site audits, sending checks and copy
+results, and its contact history as digests. It leaves out people,
 threads, activity and limits, and counts the first three. A person can name the projects to export or the ones to
 keep out. Every export carries every stop in the ledger as a digest, whichever projects it covers. An import needs
 the exact, unchanged file and a ledger in the same mode. It adds the project paused, with every account signed out
 and nothing allowed to send. It never replaces a project that is already there, and importing the same file twice
 changes nothing.
 
+An export can be sealed with a key only the team holds, so a shared store keeps ciphertext it cannot read. A
+sealed copy holds one project. It is refused when it names a personal mailbox account or carries a password or key.
+
 ```rules
+Check sealedCopyAllowed(projects of integer, personal of boolean, secrets of boolean) when projects is 1 and not(personal) and not(secrets).
+Check lawPersonalMailboxIsNeverSealed(projects of integer, secrets of boolean) when not(sealedCopyAllowed(projects, true, secrets)).
 Check projectMoveReady(sameMode of boolean, exact of boolean, unlocked of boolean, absent of boolean) when sameMode and exact and unlocked and absent.
 Check lawPracticeNeverEntersLive(exact of boolean, unlocked of boolean, absent of boolean) when not(projectMoveReady(false, exact, unlocked, absent)).
 Check lawImportNeverReplaces(sameMode of boolean, exact of boolean, unlocked of boolean) when not(projectMoveReady(sameMode, exact, unlocked, false)).
@@ -7127,7 +7133,8 @@ Check lawProspectEmployerWait(elapsed of integer, pending of boolean, replied of
 A follow-up opens only when every eligible buyer in the active segments has had a first email. It
 goes to a person whose single first email was confirmed at least 14 days ago, with the follow-up
 pitch and ask reviewed for that segment. The 48-hour company wait still applies. A reply, bounce,
-STOP, open conversation or set-aside company ends the sequence. Nobody receives a third email.
+STOP, open conversation or set-aside company ends the sequence. An out-of-office note does not. The follow-up
+answers the first email's subject. Nobody receives a third email.
 
 ```rules
 Value prospectFollowupWait of integer equals 1209600000.
@@ -7214,8 +7221,9 @@ Check lawProspectCommentNeedsConsent(basis of string) when
 order. When none has it, the address follows the pattern shared by every checked address at that domain, from
 at least two of them. That is a guess, and no draft or send can use it until a verifier accepts it or a person
 confirms it from a page. A rejected address stays closed. A paid lookup needs a named reviewer and room in the
-credit budget. Titles, time zones, phone numbers and fit stay unknown unless a source gives them. When no
-provider is connected, say which to connect and what to search by hand.
+credit budget. Free sources come first, and a limit of no credits uses only those. A lookup fills an empty
+title and never replaces one a person saved. Titles, time zones, phone numbers and fit stay unknown unless a
+source gives them. When no provider is connected, say which to connect and what to search by hand.
 
 ```rules
 Check emailConvention(matching of integer, checked of integer) when matching is at least 2 and matching is checked.
@@ -7224,6 +7232,10 @@ Check lookupReady(connected of boolean, paid of boolean, reviewed of boolean, ro
   connected and (not(paid) or (reviewed and room)).
 Check lawOneAddressShowsNoPattern(checked of integer) when not(emailConvention(1, checked)).
 Check lawGuessIsNeverSent(status of string) when status is "guess" implies not(routeSendable(status)).
+Check lookupWithinLimit(paid of boolean, used of integer, limit of integer) when not(paid) or used is less than limit.
+Check fieldFilled(saved of boolean, found of boolean) when found and not(saved).
+Check lawSavedFieldStays(found of boolean) when not(fieldFilled(true, found)).
+Check lawNoCreditsMeansFreeOnly(used of integer) when used is at least 0 implies not(lookupWithinLimit(true, used, 0)).
 Check lawPaidLookupIsReviewed(connected of boolean, room of boolean) when not(lookupReady(connected, true, false, room)).
 ```
 
@@ -7244,6 +7256,54 @@ Check earlierAnswered(slot of string, wave of string) when
 Check followupOpen(email of boolean, copied of boolean) when email and not(copied).
 Check lawEarlierSendIsContact(dated of boolean) when earlierContact(dated, "sent").
 Check lawEarlierContactGetsNoFollowup(email of boolean) when not(followupOpen(email, true)).
+```
+
+### Read the kind of a reply without softening its stop
+
+One reader decides what a reply means for safety. A STOP, a report or someone under age ends outreach, and a
+bounce closes the address. A finer kind, such as a referral or a question about price, only helps a person
+answer, and the suggested answer is a draft. An out-of-office note or a delivery delay holds nobody, unless the
+person already answered in that thread. Any other reply, on any channel, holds new outreach to the company.
+
+```rules
+Compute replyEffect(kind of string) returning string using
+  if (kind is "stop" or kind is "report" or kind is "minor") "stop" else if (kind is "bounce") "bounce"
+  else if (kind is "away" or kind is "delay") "none" else "hold".
+Check threadHolds(effect of string, heard of boolean) when heard or not(effect is "none").
+Check replyDrafted(effect of string, declined of boolean) when effect is "hold" and not(declined).
+Check lawAwayNoteLiftsNoHold(kind of string) when threadHolds(replyEffect(kind), true).
+Check lawStoppedReplyGetsNoAnswer(kind of string, declined of boolean) when
+  replyEffect(kind) is "stop" implies not(replyDrafted(replyEffect(kind), declined)).
+```
+
+### Judge sending health before the next wave
+
+The scorecard advises a pause when five in a hundred emails bounced, when three in two hundred people asked to
+stop, when a mailbox sent more in a day than its stage allows, or when a sending domain lost a record it had. It
+warns earlier, at two in a hundred and one in two hundred. It is advice for a person. It never sends, changes a
+limit or lifts a hold. A failed lookup is never saved as a worse result.
+
+```rules
+Compute sendingBrake(count of integer, sent of integer, warning of integer, halt of integer) returning string using
+  if (sent is at most 0) "clear" else if (count times 10000 is at least halt times sent) "pause"
+  else if (count times 10000 is at least warning times sent) "warn" else "clear".
+Compute mailboxRamp(login of string) returning integer using
+  if (login is "ready") 40 else if (login is "warming") 15 else 0.
+Check lawNoSendsNoVerdict(count of integer) when sendingBrake(count, 0, 200, 500) is "clear".
+Check lawPauseComesAfterWarning(count of integer, sent of integer) when
+  sendingBrake(count, sent, 200, 500) is "pause" and count is at least 0 implies count times 10000 is at least 200 times sent.
+```
+
+### Compare versions of the copy after enough sends
+
+A version is kept or retired only after enough confirmed sends, ten unless the person asks for another number.
+Until then it stays on hold and the next step is to collect more. Clicks from scanners never count. The
+comparison proposes one change to test. A person reviews it before anyone receives it.
+
+```rules
+Check copyJudged(sent of integer, minimum of integer) when sent is at least 1 and sent is at least minimum.
+Check lawSmallSampleDecidesNothing(sent of integer, minimum of integer) when
+  sent is less than minimum implies not(copyJudged(sent, minimum)).
 ```
 
 ### Rank titles by who can decide

@@ -57,7 +57,7 @@ Check lawNamedLedgerOpens(live of boolean, liveLeftInCheckout of boolean) when l
 ### Move a project between ledgers without its people
 
 An export holds a project's brief, its account names, its demand checks, site audits, sending checks and copy
-results, and its contact history as digests. It leaves out people,
+results, and its contact history and closed addresses as digests. It leaves out people,
 threads, activity and limits, and counts the first three. A person can name the projects to export or the ones to
 keep out. Every export carries every stop in the ledger as a digest, whichever projects it covers. An import needs
 the exact, unchanged file and a ledger in the same mode. It adds the project paused, with every account signed out
@@ -7220,7 +7220,9 @@ Check lawProspectCommentNeedsConsent(basis of string) when
 `enrich` looks for one person's work address in the project's own records, then in each connected provider in
 order. When none has it, the address follows the pattern shared by every checked address at that domain, from
 at least two of them. That is a guess, and no draft or send can use it until a verifier accepts it or a person
-confirms it from a page. A rejected address stays closed. A paid lookup needs a named reviewer and room in the
+confirms it from a page. A rejected address stays closed. A lookup that belongs to no saved contact is erased after
+30 days, and one that names a forgotten person at once. An address that was still a guess or was rejected leaves a
+mark without its name or text, so it stays closed until a verifier or a person accepts it. A paid lookup needs a named reviewer and room in the
 credit budget. Free sources come first, and a limit of no credits uses only those. A lookup fills an empty
 title and never replaces one a person saved. Titles, time zones, phone numbers and fit stay unknown unless a
 source gives them. When no provider is connected, say which to connect and what to search by hand.
@@ -7228,6 +7230,10 @@ source gives them. When no provider is connected, say which to connect and what 
 ```rules
 Check emailConvention(matching of integer, checked of integer) when matching is at least 2 and matching is checked.
 Check routeSendable(status of string) when not(status is "guess" or status is "rejected").
+Check routeKept(linked of boolean, fresh of boolean) when linked or fresh.
+Compute routeStanding(saved of string, mark of string) returning string using if (saved is "") mark else saved.
+Check lawClosedRouteOutlivesItsLookup(mark of string) when not(routeSendable(mark)) implies not(routeSendable(routeStanding("", mark))).
+Check lawAcceptedRouteStaysOpen(mark of string) when routeSendable(routeStanding("confirmed", mark)) and routeSendable(routeStanding("verified", mark)).
 Check lookupReady(connected of boolean, paid of boolean, reviewed of boolean, room of boolean) when
   connected and (not(paid) or (reviewed and room)).
 Check lawOneAddressShowsNoPattern(checked of integer) when not(emailConvention(1, checked)).

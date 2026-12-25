@@ -3,7 +3,7 @@
 // spec/engine/index.md, "Rank titles by who can decide"
 module impl {
   import { Schema as S } from "effect";
-  import { fieldFilled, freshObservation, lookupReady, lookupWithinLimit, matchAllowed } from "../gen/engine.ts";
+  import { fieldFilled, lookupReady, lookupWithinLimit, matchAllowed } from "../gen/engine.ts";
   import { guessAddress } from "./address-pattern.vibe";
   import { active } from "./authority.vibe";
   import { address, day, employerSiteStopped, excluded, isSuppressed, matchingContact } from "./contacts.vibe";
@@ -13,7 +13,7 @@ module impl {
   import { fingerprint, requireThat } from "./ledger.vibe";
   import { connected, findPerson, finders, service, verifiers, verifyMailbox, type Service } from "./lookup-providers.vibe";
   import { restrictedPerson } from "./prospect-wave.vibe";
-  import { addressUsable, routeKey } from "./prospect-routes.vibe";
+  import { addressUsable, expireRoutes, routeKey, routeStatus, saveRoute } from "./prospect-routes.vibe";
   import { contactCompany, firmDomain, firmName, prospectingEnabled } from "./prospecting-gates.vibe";
   import { amount, id, label, personAlias, type Contact, type prospectRoute, type Tables } from "./records.vibe";
   import { publicUrl } from "./research.vibe";
@@ -54,10 +54,9 @@ module impl {
     const found = new Map<string, { name: string; email: string }>();
     for (const person of tables.contacts.list()) {
       const { email } = person.profiles;
-      if (email && address.test(email) && (person.apolloOrigin || person.csvOrigin || replied.has(routeKey(email)))) found.set(routeKey(email), { name: person.name, email });
+      if (email && address.test(email) && addressUsable(tables, email) && (person.apolloOrigin || person.csvOrigin || replied.has(routeKey(email)))) found.set(routeKey(email), { name: person.name, email });
     }
     for (const row of tables.prospectRoutes.list()) if (row.status === "verified" || row.status === "confirmed") found.set(routeKey(row.email), row);
-    for (const row of tables.prospectRoutes.list()) if (row.status === "guess" || row.status === "rejected") found.delete(routeKey(row.email));
     return [...found].filter(([key, row]) => !bounced.has(key) && row.email.toLowerCase().endsWith("@" + domain)).map(([, row]) => row);
   }
 
@@ -143,7 +142,7 @@ module impl {
     const take = (email: string, status: Route["status"], source: string) => {
       const clean = email.toLowerCase();
       const owner = matchingContact(tables, { email: clean });
-      const usable = address.test(clean) && clean.endsWith("@" + domain) && tables.prospectRoutes.find(routeKey(clean))?.status !== "rejected" &&
+      const usable = address.test(clean) && clean.endsWith("@" + domain) && routeStatus(tables, clean) !== "rejected" &&
         !isSuppressed(tables, { email: clean }) && (!owner || owner.id === contact?.id);
       if (usable) found = { email: clean, status, source };
       return usable;
@@ -231,15 +230,18 @@ module impl {
     return w.store.transaction(() => {
       const tables = w.tables(productId);
       const at = w.now(), { op, email, reviewer, source } = input;
-      const route = tables.prospectRoutes.get(routeKey(email));
+      const owner = matchingContact(tables, { email });
+      const route = tables.prospectRoutes.find(routeKey(email)) ??
+        (owner && routeStatus(tables, email) ? { email, name: owner.name, domain: contactCompany(tables, owner) ?? firmDomain(email.split("@")[1] ?? "") } : undefined);
+      requireThat(route, "No saved lookup for this address. Run enrich for this person first");
       openCompany(tables, productId, route.domain);
       const page = publicUrl(source);
       requireThat(page || source.startsWith("record:"), "Name the public page or the record: note that shows this address");
       requireThat(!isSuppressed(tables, { email }), "This person asked not to be contacted");
       const status = op === "confirm" ? "confirmed" as const : "rejected" as const;
-      tables.prospectRoutes.put(routeKey(email), { ...route, status, source, reviewer, at }, at, "reviewed address");
+      saveRoute(tables, { contactId: owner?.id ?? null, ...route, status, source, reviewer, at }, "reviewed address");
       return { productId, simulated: w.simulated, route: { email: route.email, status, source },
-        next: describe(status, matchingContact(tables, { email }), route.email, []) };
+        next: describe(status, owner, route.email, []) };
     });
   }
 
@@ -261,11 +263,8 @@ module impl {
     return w.store.transaction(() => {
       const at = w.now();
       openCompany(tables, productId, domain);
-      for (const row of tables.prospectRoutes.list()) {
-        if (!row.contactId && !freshObservation(row.at, at, 30 * day)) tables.prospectRoutes.erase(routeKey(row.email), at);
-      }
-      if (found) tables.prospectRoutes.put(routeKey(found.email), { ...found, name: person.name, domain, contactId: contact?.id ?? null,
-        reviewer: input.reviewer ?? null, at }, at, "address " + found.status);
+      expireRoutes(tables, at);
+      if (found) saveRoute(tables, { ...found, name: person.name, domain, contactId: contact?.id ?? null, reviewer: input.reviewer ?? null, at }, "address " + found.status);
       const current = contact && tables.contacts.find(contact.id);
       if (current && title && fieldFilled(!!current.title, true)) tables.contacts.put(current.id, { ...current, title }, at, "title from a lookup");
       const known = current?.title ?? title;

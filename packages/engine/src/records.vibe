@@ -370,6 +370,7 @@ export const prospectRoute = S.Struct({
   email: label, name: label, domain: label, contactId: S.NullOr(id), status: S.Literals(["guess", "verified", "confirmed", "rejected"]),
   source: label, reviewer: S.NullOr(personAlias), at: amount,
 });
+export const closedRoute = S.Struct({ key: digest, status: S.Literals(["guess", "rejected"]), at: amount });
 const prospectSegment = S.Struct({
   ...segmentFields, ...reviewed, status: S.Union([S.Literal("proposed"), segmentDecision]), briefHash: digest, revision: amount,
 });
@@ -424,6 +425,7 @@ export function collections(store: Ledger, scope: string) {
     prospectFollowups: store.collection(scope, "prospect-followup", S.Struct({ ...followupFields, ...reviewed })),
     prospectOpeners: store.collection(scope, "prospect-opener", S.Struct({ ...openerFields, ...reviewed })),
     prospectRoutes: store.collection(scope, "prospect-route", prospectRoute),
+    closedRoutes: store.collection(scope, "prospect-route-closed", closedRoute),
     prospectTesters: store.collection(scope, "prospect-tester", S.Struct({ ...testerFields, ...reviewed })),
     prospectReplies: store.collection(scope, "prospect-reply", S.Struct({ id, actionId: id, contactId: id, text })),
     mode: store.collection("workspace", "mode", clock),

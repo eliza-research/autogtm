@@ -16,6 +16,7 @@ module t {
   import { activityCommand } from "../src/live-activity.vibe";
   import { fingerprint } from "../src/ledger.vibe";
   import { projects } from "../src/project-share.vibe";
+  import { addressUsable, saveRoute } from "../src/prospect-routes.vibe";
   import { prospecting } from "../src/prospecting.vibe";
   import { gepaEvolveCommand } from "../src/segment-gepa.vibe";
   import { testUrl } from "./cli-paths.vibe";
@@ -157,6 +158,8 @@ module t {
 
   test("a practice project that moved refuses a second first email from its contact history alone", () => {
     const { w } = pipeline(true), other = ledger(true, false);
+    w.store.transaction(() => { saveRoute(w.tables(product), { email: "guess@fresh.example", name: "Guide Guess", domain: "fresh.example", contactId: null, status: "guess", source: "pattern",
+      reviewer: null, at: w.now() }, "looked up"); });
     projects(other, { op: "import", snapshot: projects(w, { op: "export" }) });
     other.run(product, "resume", { reason: "Moved here" });
     other.run(product, "limits", { turns: 50, sends: 50, perTask: 0, daily: 0, monthly: 0, armed: false });
@@ -168,6 +171,7 @@ module t {
     const wave = Object.fromEntries(view().wave.map(row => [row.contactId, row]));
     expect(wave.ada).toMatchObject({ ready: false, reason: "Already contacted in this project" });
     expect(wave.new).toMatchObject({ ready: true });
+    expect(["guess@fresh.example", "new@fresh.example"].map(email => addressUsable(other.tables(product), email))).toEqual([false, true]);
   });
 
   function results(w: Workspace) {

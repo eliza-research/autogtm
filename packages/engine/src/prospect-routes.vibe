@@ -1,14 +1,42 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 // spec/engine/index.md, "Find an address and never write to a guess"
-import { routeSendable } from "../gen/engine.ts";
-import { address, canonical, linkedKeys, postal } from "./contacts.vibe";
+import { freshObservation, routeKept, routeSendable, routeStanding } from "../gen/engine.ts";
+import { address, canonical, day, linkedKeys, postal } from "./contacts.vibe";
 import { fingerprint, requireThat } from "./ledger.vibe";
-import type { Contact, Tables } from "./records.vibe";
+import type { Contact, prospectRoute, Tables } from "./records.vibe";
 
 export const routeKey = (email: string) => fingerprint(canonical("email", email));
 
+export const routeStatus = (tables: Tables, email: string) => {
+  const key = routeKey(email);
+  return routeStanding(tables.prospectRoutes.find(key)?.status ?? "", tables.closedRoutes.find(key)?.status ?? "");
+};
+
 export function addressUsable(tables: Tables, target: string) {
-  return routeSendable(address.test(target) ? tables.prospectRoutes.find(routeKey(target))?.status ?? "" : "");
+  return routeSendable(address.test(target) ? routeStatus(tables, target) : "");
+}
+
+export function saveRoute(tables: Tables, route: typeof prospectRoute.Type, reason: string) {
+  const key = routeKey(route.email);
+  tables.prospectRoutes.put(key, route, route.at, reason);
+  if (routeSendable(route.status) && tables.closedRoutes.find(key)) tables.closedRoutes.erase(key, route.at);
+}
+
+function dropRoute(tables: Tables, { email, status }: typeof prospectRoute.Type, at: number) {
+  const key = routeKey(email);
+  tables.prospectRoutes.erase(key, at);
+  if (status === "guess" || status === "rejected") tables.closedRoutes.put(key, { key, status, at }, at, "address stays closed");
+}
+
+export function expireRoutes(tables: Tables, at: number) {
+  for (const row of tables.prospectRoutes.list()) if (!routeKept(!!row.contactId, freshObservation(row.at, at, 30 * day))) dropRoute(tables, row, at);
+}
+
+// spec/engine/index.md, "Move a project between ledgers without its people"
+export function closedAddresses(tables: Tables) {
+  const saved = new Map(tables.closedRoutes.list().map(({ key, status }) => [key, status]));
+  for (const { email, status } of tables.prospectRoutes.list()) if (status === "guess" || status === "rejected") saved.set(routeKey(email), status);
+  return [...saved].map(([key, status]) => ({ key, status }));
 }
 
 export function requireAddress(tables: Tables, contact: Contact, channel: string) {
@@ -20,6 +48,6 @@ export function forgetRoutes(tables: Tables, contact: Pick<Contact, "name"|"prof
   const keys = linkedKeys(tables, contact.profiles);
   const named = (value: string) => value.normalize("NFKC").toLowerCase().trim();
   for (const row of tables.prospectRoutes.list()) {
-    if (named(row.name) === named(contact.name) || keys.has(routeKey(row.email))) tables.prospectRoutes.erase(routeKey(row.email), at);
+    if (named(row.name) === named(contact.name) || keys.has(routeKey(row.email))) dropRoute(tables, row, at);
   }
 }

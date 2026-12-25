@@ -13,7 +13,7 @@ module impl {
   import { socialTriage, forgetSocialTriage } from "./social-triage.vibe";
   import { forgetAnalytics } from "./analytics.vibe";
   import { forgetPixelEvents } from "./pixel-intent.vibe";
-  import { forgetRoutes } from "./prospect-routes.vibe";
+  import { expireRoutes, forgetRoutes } from "./prospect-routes.vibe";
   import { forgetRetired } from "./retired-pipeline.vibe";
   import { forgetCoverage } from "./coverage.vibe";
   import { forgetInquiries, inquiryCandidate } from "./inquiries.vibe";
@@ -201,6 +201,7 @@ module impl {
     purge(at: number, forgotten?: { productId: string; segment: string }) {
       for (const product of this.store.collection("workspace", "product", productRecord).list()) {
         this.apollo(product.brief.id).purge(at);
+        expireRoutes(this.tables(product.brief.id), at);
         purgeReviewSelections(this, product.brief.id, at, forgotten?.productId === product.brief.id ? forgotten.segment : undefined);
       }
     }

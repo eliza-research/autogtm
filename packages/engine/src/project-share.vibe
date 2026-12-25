@@ -11,8 +11,9 @@ module impl {
   import type { Workspace } from "./engine.vibe";
   import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
   import { refuseSecrets } from "./private-text.vibe";
+  import { closedAddresses } from "./prospect-routes.vibe";
   import { prospectHistory } from "./prospect-wave.vibe";
-  import { accountType, amount, brief, collections, id, label, movedHistory, product, text } from "./records.vibe";
+  import { accountType, amount, brief, closedRoute, collections, id, label, movedHistory, product, text } from "./records.vibe";
   import { withoutPeople } from "./retired-pipeline.vibe";
   import { gepaVariantRecordSchema } from "./segment-gepa.vibe";
 
@@ -26,7 +27,7 @@ module impl {
     copy: S.Array(gepaVariantRecordSchema) });
   const current = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v3"), ...common, projects: S.NonEmptyArray(S.Struct({
     productId: id, brief, accounts: S.Array(account), history: movedHistory, leftOut: S.Struct({ contacts: amount, threads: amount, activity: amount }),
-    results: opt(resultRows) })) });
+    results: opt(resultRows), closedAddresses: opt(S.Array(S.Struct({ key: closedRoute.fields.key, status: closedRoute.fields.status }))) })) });
   const earlier = S.Struct({ schemaVersion: S.Literal("autogtm-shared-state/v2"), ...common, projects: S.NonEmptyArray(S.Struct({
     productId: id, brief, limits: S.Unknown, signals: old, enrichments: old, waves: old, warmTouches: old, contentQueue: old, accountRoster: opt(old),
     wow: S.NullOr(row), pixelSummary: S.Unknown })) });
@@ -87,7 +88,7 @@ module impl {
           accounts: accountProfiles(w, info.id).accounts.map(({ health: _health, login: _login, ...kept }) => kept), history: history(w, info.id),
           leftOut: { contacts: tables.contacts.list().length, threads: tables.triage.list().length, activity: tables.activity.list().length },
           results: parse(resultRows, withoutPeople({ demand: kept.demand.list(), visibility: kept.visibility.list(), sending: kept.sending.list(), copy: kept.copy.list() },
-            [...tables.contacts.list(), ...earlierPeople(tables)])) };
+            [...tables.contacts.list(), ...earlierPeople(tables)])), closedAddresses: closedAddresses(tables) };
       }),
     };
     refuseSecrets(base);
@@ -148,6 +149,7 @@ module impl {
         w.tables(productId).movedHistory.put(read.snapshotDigest, project.history, at, "imported contact history");
         for (const kept of project.accounts) saveProfile(w, productId, { ...kept, login: "needs-login" } satisfies AccountProfile, at);
         importResults(w, productId, project.results, at);
+        for (const { key, status } of project.closedAddresses ?? []) w.tables(productId).closedRoutes.put(key, { key, status, at }, at, "imported closed address");
       } else importEarlier(w, project, at);
     }
     const fresh = read.suppressionDigests.filter(digest => !suppressed.find(digest));

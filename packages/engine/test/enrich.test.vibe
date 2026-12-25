@@ -10,7 +10,7 @@ module t {
   import { startApolloEmulator } from "../src/apollo.vibe";
   import { enrich } from "../src/enrich.vibe";
   import { Workspace } from "../src/engine.vibe";
-  import { routeKey } from "../src/prospect-routes.vibe";
+  import { addressUsable, routeKey } from "../src/prospect-routes.vibe";
   import { defaults } from "../src/records.vibe";
   import { rankTitle } from "../src/titles.vibe";
   import { attach, brief, firm, page, product, reviewer } from "./outreach-fixture.vibe";
@@ -86,6 +86,45 @@ module t {
     w.run(product, "forget", { id: "cleo" });
     for (const id of [product, "second"]) expect(JSON.stringify(w.tables(id).prospectRoutes.list())).not.toMatch(/cleo/iu);
     expect(await find({ name: "Cleo Marsh", domain })).toMatchObject({ route: null });
+  });
+
+  // spec/engine/index.md, "Find an address and never write to a guess"
+  test("a guess or a rejected address stays closed after its lookup expires or a namesake is forgotten", async () => {
+    await apollo();
+    const { w, run, person, find, change, permit, view, advance } = pipeline();
+    for (const [id, name] of [["ada", "Ada Reed"], ["bo", "Bo Lane"]]) { person(id, name, id + "." + name.split(" ")[1].toLowerCase() + "@" + domain); await find({ contactId: id }); }
+    const mails = { guess: "cleo.marsh@" + domain, rejected: "dana.pike@" + domain, confirmed: "evan.moss@" + domain, forgotten: "finn.lowe@" + domain };
+    for (const name of ["Cleo Marsh", "Dana Pike", "Evan Moss", "Finn Lowe"]) expect(await find({ name, domain })).toMatchObject({ route: { status: "guess" } });
+    await find({ op: "reject", email: mails.rejected, reviewer, source: page(domain) });
+    await find({ op: "confirm", email: mails.confirmed, reviewer, source: page(domain) });
+    const usable = (email: string) => addressUsable(w.tables(product), email);
+    expect(Object.values(mails).map(usable)).toEqual([false, false, true, false]);
+    person("other-finn", "Finn Lowe");
+    run("forget", { id: "other-finn" });
+    expect(JSON.stringify(w.tables(product).prospectRoutes.list())).not.toMatch(/finn/iu);
+    expect(usable(mails.forgotten)).toBe(false);
+
+    advance(31);
+    const reopened = w.tables(product);
+    expect(reopened.prospectRoutes.list().filter(row => row.contactId === null)).toEqual([]);
+    expect(JSON.stringify(reopened.closedRoutes.list())).not.toMatch(/cleo|dana|evan|finn|marsh|pike|@/iu);
+    expect(Object.values(mails).map(usable)).toEqual([false, false, true, false]);
+
+    person("cleo", "Cleo Marsh", mails.guess);
+    person("dana", "Dana Pike", mails.rejected);
+    person("evan", "Evan Moss", mails.confirmed);
+    for (const contactId of ["cleo", "dana", "evan"]) {
+      change({ op: "buyer", contactId, domain, authority: "buyer", evidence: "Named on the team page" });
+      permit(contactId, domain);
+    }
+    const wave = () => Object.fromEntries(view().wave.map(row => [row.contactId, row.reason]));
+    expect(wave()).toMatchObject({ cleo: expect.stringContaining("guess"), dana: expect.stringContaining("rejected"), evan: expect.not.stringContaining("guess") });
+    expect(await find({ contactId: "cleo" })).toMatchObject({ route: { status: "guess" }, usable: false });
+    expect(await find({ contactId: "dana" })).toMatchObject({ route: null, usable: false });
+    await find({ op: "confirm", email: mails.rejected, reviewer, source: page(domain) });
+    expect(wave().dana).not.toContain("rejected");
+    advance(40);
+    expect(usable(mails.rejected)).toBe(true);
   });
 
   test("addresses that disagree or belong to a set-aside company produce no guess", async () => {

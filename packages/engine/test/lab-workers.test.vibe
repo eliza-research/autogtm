@@ -233,13 +233,13 @@ module t {
       });
       const { results } = S.decodeUnknownSync(S.Struct({ synthetic: S.Literal(true), results: S.Array(S.JsonObject) }))(JSON.parse(stdout));
       const step = (id: string) => results.find(row => row.id === id)?.observations;
-      expect(results.filter(row => row.command === "deliver").map(row => row.id)).toEqual(["first-avery-sent", "first-keiko-sent", "second-sam-sent", "last-avery-sent"]);
+      expect(results.filter(row => row.command === "deliver").map(row => row.id)).toEqual(["first-anselm-sent", "first-keiko-sent", "second-edda-sent", "last-anselm-sent"]);
       expect(step("held")).toEqual({ "wave.0.ready": false, "wave.0.reason": "Daily outreach cap reached" });
       expect(step("too-soon")).toEqual({ "emails.length": 0, "held.0.reason": "Wait 48 hours after the last company attempt" });
       expect(step("stopped")).toMatchObject({ "held.0.reason": "Suppressed or restricted contact" });
       expect(step("conversation")).toMatchObject({ "emails.length": 0, "held.length": 2 });
       expect(step("final")).toMatchObject({ "actions.length": 4, "totals.sent": 4 });
-      expect(stdout).not.toMatch(/@|Avery Rowan|Keiko Norwick|two-minute sample|[a-f0-9]{64}/iu);
+      expect(stdout).not.toMatch(/@|Anselm Everhart|Keiko Norwick|two-minute sample|[a-f0-9]{64}/iu);
     }, 300000);
 
     // spec/engine/index.md, "Story: Rehearse the plan offline"

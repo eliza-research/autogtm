@@ -2,9 +2,10 @@
 // spec/engine/index.md, "Suppression follows the recipient across products and channels"
 module impl {
   import { Schema as S } from "effect";
+  import { forgottenRow } from "../gen/engine.ts";
   import { canonical, senderKeys } from "./contacts.vibe";
-  import type { Ledger } from "./ledger.vibe";
-  import type { Contact } from "./records.vibe";
+  import { fingerprint, type Ledger } from "./ledger.vibe";
+  import { activityItem, triageThread, type Contact } from "./records.vibe";
 
   const retired = ["gojiberry-enrichment", "gojiberry-company-wave", "gojiberry-warm-touch", "gojiberry-cua-action", "gojiberry-signal",
     "gojiberry-content", "gojiberry-wow", "gojiberry-account-roster", "account-dossier", "hq-import-receipt", "gojiberry-inbox-triage",
@@ -37,11 +38,20 @@ module impl {
 
   type Person = Pick<Contact, "name"|"profiles">;
 
+  const joined = /[\p{Script=Latin}\p{N}_]/u;
+  function mentions(text: string, word: string) {
+    for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) {
+      if (!joined.test(text.charAt(at - 1)) && !joined.test(text.charAt(at + word.length))) return true;
+    }
+    return false;
+  }
+
   function namesOf({ name, profiles }: Person) {
     const routes = Object.entries(profiles);
     const keys = new Set(routes.flatMap(([channel, value]) => senderKeys(channel, value)));
-    const words = [name, ...routes.map(([, value]) => value)].map(plain).filter(value => value.length > 3);
-    return (value: string) => words.some(word => plain(value).includes(word)) || routes.some(([channel]) => keys.has(canonical(channel, value)));
+    const called = plain(name), full = /\s/u.test(called);
+    const words = [...(full ? [name] : []), ...routes.map(([, value]) => value)].map(plain).filter(value => value.length > 3);
+    return (value: string) => called.length > 1 && plain(value) === called || words.some(word => mentions(plain(value), word)) || routes.some(([channel]) => keys.has(canonical(channel, value)));
   }
 
   // spec/engine/index.md, "Move a project between ledgers without its people"
@@ -54,6 +64,23 @@ module impl {
     if (typeof value === "string") return names(value) ? "erased" : value;
     if (Array.isArray(value)) return value.map(item => redacted(item, names));
     return value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redacted(item, names)])) : value;
+  }
+
+  // spec/engine/index.md, "Erase a person from every saved record"
+  const isThread = S.is(triageThread), isActivity = S.is(activityItem);
+  function copied(collection: string, raw: unknown, names: (value: string) => boolean) {
+    if (collection === "gojiberry-inbox-triage" && isThread(raw)) {
+      const theirs = [raw.id, raw.threadKey, raw.senderName, raw.senderHandle].some(names);
+      const rest = { ...raw, ...Object(redacted(raw, names)), projectId: raw.projectId };
+      return forgottenRow(true, theirs) === "redact" && isThread(rest) ? rest : undefined;
+    }
+    if (collection !== "gojiberry-live-activity" || !isActivity(raw)) return;
+    const to = raw.toAddr?.split(/[,;]/u).map(item => item.trim()).filter(Boolean) ?? [], others = to.filter(item => !names(item));
+    const theirs = names(raw.id) || names(raw.fromAddr) || to.length > 0 && !others.length;
+    const rest = { ...raw, ...Object(redacted(raw, names)), projectId: raw.projectId, toAddr: others.join(", ") || null,
+      externalKey: names(raw.externalKey) ? "erased-" + fingerprint(raw.externalKey) : raw.externalKey,
+      permalink: raw.permalink && names(raw.permalink) ? null : raw.permalink };
+    return forgottenRow(true, theirs) === "redact" && isActivity(rest) ? rest : undefined;
   }
 
   export function forgetRetired(store: Ledger, contact: Pick<Contact, "id"|"name"|"profiles">, at: number) {
@@ -69,7 +96,7 @@ module impl {
       for (const row of open.splice(0)) {
         if (!row.values.some(names)) { open.push(row); continue; }
         const rest = row.collection === "gojiberry-company-wave" ? withoutPerson(JSON.parse(row.data), names) :
-          results.has(row.collection) && !names(row.key) ? redacted(JSON.parse(row.data), names) : undefined;
+          results.has(row.collection) && !names(row.key) ? redacted(JSON.parse(row.data), names) : copied(row.collection, JSON.parse(row.data), names);
         const saved = store.collection(row.scope, row.collection, S.Unknown);
         if (rest) saved.put(row.key, rest, at, "erased person");
         else saved.erase(row.key, at);

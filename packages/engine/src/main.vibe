@@ -374,7 +374,7 @@ module impl {
     const [command, first, second] = positionals;
     if (!command || values.help || command === "help") return help;
     requireThat(positionals.length <= 3, "Too many arguments. Pass one JSON object or @file.");
-    const served = command === "mcp" || command === "prospecting-tools" || command === "prospecting" && values.tools;
+    const served = command === "mcp" || command === "prospecting" && values.tools;
     requireThat(served || !values.tools && values.project === undefined, "Use --tools with prospecting PRODUCT and --project with mcp");
     if (served) {
       requireThat(second === undefined && !values.out && (command === "mcp" ? first === undefined && !values.tools : values.project === undefined),

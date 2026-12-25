@@ -6,7 +6,12 @@ module t {
   import { join } from "node:path";
   import { Schema as S } from "effect";
   import { expect, onTestFinished, test } from "vitest";
+  import { acquisitionCommand, networkContacts } from "../src/brand-acquisition.vibe";
+  import { isSuppressed } from "../src/contacts.vibe";
   import { Workspace } from "../src/engine.vibe";
+  import { triageCommand } from "../src/inbox-triage.vibe";
+  import { activityCommand } from "../src/live-activity.vibe";
+  import { saveRoute } from "../src/prospect-routes.vibe";
   import { attach, brief, desk, outreach, product } from "./outreach-fixture.vibe";
   import { testUrl } from "./cli-paths.vibe";
 
@@ -49,6 +54,75 @@ module t {
       expect(w.store.verify()).toBeTruthy();
     } finally { w.close(); }
     expect(readFileSync(file).includes("Guide Ada")).toBe(false);
+  });
+
+  function twoProjects() {
+    const kit = outreach();
+    onTestFinished(() => { kit.w.close(); });
+    kit.w.create({ brief: { ...brief, id: "second", name: "Second", url: "https://second.example/" } });
+    kit.open();
+    const text = () => JSON.stringify(kit.w.store.db.prepare("SELECT collection,key,data FROM documents").all()) +
+      JSON.stringify(kit.w.store.db.prepare("SELECT * FROM events").all());
+    return { ...kit, text };
+  }
+  const mail = { platform: "email", subject: "Trial", snippet: "Can we see it?" };
+  const sent = { channel: "email", accountLabel: "Desk", accountType: "domain_email", direction: "outbound", status: "sent", fromAddr: desk.sender } as const;
+
+  // spec/engine/index.md, "Erase a person from every saved record"
+  test("a person known only from copied threads, activity and earlier rows is erased by route, and nobody else loses their contact record", () => {
+    const { w, run, text } = twoProjects();
+    const [own, second] = [w.tables(product), w.tables("second")];
+    for (const projectId of [product, "second"]) {
+      triageCommand(w, { op: "upsert", projectId, ...mail, threadKey: "t-ada", senderName: "Guide Ada", senderHandle: "ada@" + domain });
+      triageCommand(w, { op: "upsert", projectId, ...mail, threadKey: "t-bo", senderName: "Guide Bo", senderHandle: "bo@" + domain, snippet: "Guide Ada is away. Stop writing to me.",
+        status: "closed_stop", confirmStop: true, reviewer: "robin" });
+      activityCommand(w, { op: "upsert", projectId, ...sent, externalKey: "m-both", toAddr: "Guide Ada <ada@" + domain + ">, bo@" + domain, bodyPreview: "Hello Guide Ada and Bo" });
+      activityCommand(w, { op: "upsert", projectId, ...sent, externalKey: "m-ada", toAddr: "ada@" + domain, bodyPreview: "Hello again" });
+      activityCommand(w, { op: "upsert", projectId, ...sent, externalKey: "m-other", toAddr: "guide-adam@" + domain, bodyPreview: "Hello Guide Adam" });
+      for (const [name, key, value] of old) w.store.transaction(() => w.store.collection(projectId, name, S.Unknown).put(key, value, w.now(), "earlier version"));
+    }
+    expect(() => run("forget", { profiles: { email: desk.sender } })).toThrow(/own account/u);
+    expect(() => run("forget", { profiles: {} })).toThrow(/address or handle/u);
+    expect(() => run("forget", { name: "Ada", profiles: { email: "ada@" + domain } })).toThrow(/full name/u);
+    expect(run("forget", { name: "Guide Ada", profiles: { email: "ADA@" + domain } })).toEqual({ erased: true });
+    for (const tables of [own, second]) {
+      expect(tables.triage.list()).toMatchObject([{ senderHandle: "bo@" + domain, status: "closed_stop", snippet: "erased", threadKey: "t-bo" }]);
+      expect(tables.activity.list().map(row => [row.toAddr, row.bodyPreview]).sort()).toEqual([["bo@" + domain, "erased"], ["guide-adam@" + domain, "Hello Guide Adam"]]);
+      expect(isSuppressed(tables, { email: "ada@" + domain })).toBe(true);
+      expect(tables.earlier("gojiberry-signal").list()).toEqual([old[6][2]]);
+    }
+    expect(text()).not.toMatch(/ada@north|Guide Ada\b/iu);
+    expect(w.store.verify()).toBeTruthy();
+    expect(() => triageCommand(w, { op: "upsert", projectId: product, ...mail, threadKey: "t-new", senderName: "Guide Ada", senderHandle: "ada@" + domain })).toThrow(/erased/u);
+  });
+
+  // spec/engine/index.md, "Erase a person from every saved record"
+  test("a saved contact is named instead of being half erased by route", () => {
+    const { w, run, change, add } = twoProjects();
+    change({ op: "company", domain, name: "north hall", segment: "guides", status: "prospect", value: 60, urgency: 50, evidence: "Public visitor plan" });
+    add({ id: "ada", domain, authority: "buyer" });
+    const { email } = w.tables(product).contacts.get("ada").profiles;
+    expect(() => run("forget", { profiles: { email } })).toThrow(/each id in its project: ada in field-trial/u);
+    expect(w.tables(product).contacts.find("ada")).toBeDefined();
+  });
+
+  // spec/engine/index.md, "Erase a person from every saved record"
+  test("erasing someone known only as a network contact also clears their looked-up address and earlier rows", () => {
+    const { w, run, text } = twoProjects();
+    acquisitionCommand(w, product, { op: "import", by: "owner", rows: [{ firstName: "Guide", lastName: "Ada", email: "ada@" + domain }] }, "terminal");
+    const id = networkContacts(w, product, { email: "ada@" + domain })[0].id;
+    w.store.transaction(() => {
+      for (const projectId of [product, "second"]) {
+        for (const [name, key, value] of old) w.store.collection(projectId, name, S.Unknown).put(key, value, w.now(), "earlier version");
+        saveRoute(w.tables(projectId), { name: "Guide Ada", domain, email: "ada@" + domain, status: "verified", source: "Public page", contactId: null, reviewer: null, at: w.now() }, "looked up");
+      }
+    });
+    expect(run("forget", { id })).toEqual({ erased: true });
+    for (const projectId of [product, "second"]) {
+      expect(w.tables(projectId).prospectRoutes.list()).toEqual([]);
+      expect(w.tables(projectId).earlier("gojiberry-enrichment").list()).toEqual([]);
+    }
+    expect(text()).not.toMatch(/ada@north|Guide Ada\b/iu);
   });
 
   test("the command line and the surviving pipeline load no practice service at start", () => {

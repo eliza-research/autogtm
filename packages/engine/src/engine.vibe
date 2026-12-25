@@ -15,11 +15,12 @@ module impl {
   import { forgetPixelEvents } from "./pixel-intent.vibe";
   import { expireRoutes, forgetRoutes } from "./prospect-routes.vibe";
   import { forgetRetired } from "./retired-pipeline.vibe";
+  import { ownSenders, threadSender } from "./thread-sender.vibe";
   import { forgetCoverage } from "./coverage.vibe";
   import { forgetInquiries, inquiryCandidate } from "./inquiries.vibe";
   import { forgetCandidates } from "./candidate-review.vibe";
   import { forgetMeetings } from "./meeting-review.vibe";
-  import { forgetNetworkContact, networkContacts, networkProfiles } from "./brand-acquisition.vibe";
+  import { forgetNetworkContact, networkContacts, networkPerson } from "./brand-acquisition.vibe";
   import { forgetCuaRecords } from "./cua-runner.vibe";
   import { forgetEventAttributions } from "./events-bridge.vibe";
   import { forgetInstantReplies } from "./instantly.vibe";
@@ -64,6 +65,36 @@ module impl {
         tables.results.put(outcome.id, { ...outcome, evidence:"withheld" }, at, "erased attribution evidence");
       }
     }
+  }
+
+  // spec/engine/index.md, "Erase a person from every saved record"
+  function forgetByRoute(w: Workspace, { name = "", profiles }: { name?: string; profiles: Record<string, string> }, at: number) {
+    requireThat(Object.values(profiles).some(value => value.trim()), "Give at least one address or handle of this person under profiles");
+    requireThat(!name || /\S\s+\S/u.test(name.trim()), "Give the full name, or leave it out. One name alone would erase other people");
+    const own = ownSenders(w);
+    requireThat(!Object.entries(profiles).some(([channel, value]) => own(threadSender(channel, value))), "This is a project's own account, not a person to forget");
+    const projects = w.store.collection("workspace", "product", productRecord).list().map(row => row.brief.id);
+    const saved = projects.flatMap(project => [...sameRecipient(w.tables(project), profiles), ...networkContacts(w, project, profiles)].map(row => `${row.id} in ${project}`));
+    requireThat(!saved.length, "This person is a saved contact. Run forget with each id in its project: " + saved.join(", "));
+    const related = projects.map(project => {
+      const tables = w.tables(project), keys = linkedKeys(tables, profiles);
+      return { project, actions: tables.actions.list().filter(row => !row.erased && !row.packet.contactId &&
+        [...linkedKeys(tables, metaReplyRoute(project, row.packet.id))].some(route => keys.has(route))) };
+    });
+    requireThat(!related.some(({ actions }) => actions.some(reserved)), "Reconcile pending actions before erasing");
+    forgetRetired(w.store, { id: "", name, profiles }, at);
+    block(w.tables(projects[0]), profiles, at, "erased");
+    for (const { project, actions } of related) {
+      const tables = w.tables(project), actionIds = new Set(actions.map(row => row.packet.id));
+      forgetRoutes(tables, { name, profiles }, at);
+      forgetEventAttributions(w, project, "", actionIds, at);
+      forgetCuaRecords(w, project, actionIds, at);
+      forgetMetaTriage(w, project, { id: "", profiles }, actionIds, at);
+      forgetActions(tables, project, "", actions, at);
+      forgetInstantReplies(tables, at);
+    }
+    w.purge(at);
+    return { erased: true };
   }
 
   // spec/engine/index.md, "Story: Plan a launch"
@@ -350,8 +381,11 @@ module impl {
               .map(row => ({ ...row, suppressed: isSuppressed(tables, row.profiles) })).sort((a,b) => b.score - a.score);
           }
           case "forget": {
-            const { id: contactId } = parse(key, value);
-            const network = tables.contacts.find(contactId) ? undefined : networkProfiles(this, productId, contactId);
+            const input = parse(S.Union([key, S.Struct({ name: S.optionalKey(label), profiles: S.Record(id, label) })]), value);
+            if ("profiles" in input) return forgetByRoute(this, input, at);
+            const contactId = input.id;
+            const imported = tables.contacts.find(contactId) ? undefined : networkPerson(this, productId, contactId);
+            const network = imported?.profiles;
             const profiles = network ?? tables.contacts.get(contactId).profiles;
             const remaining = this.store.collection("workspace", "product", productRecord).list().flatMap(({ brief: { id: other } }) => [
               ...sameRecipient(this.tables(other), profiles).filter(row => network || other !== productId || row.id !== contactId)
@@ -364,7 +398,7 @@ module impl {
               !erased && [...linkedKeys(tables, metaReplyRoute(productId, packet.id))].some(route => keys.has(route)));
             requireThat(!related.some(reserved), "Reconcile pending actions before erasing");
             const actionIds = new Set(related.map(row => row.packet.id));
-            const person = network ? { id: contactId, name: "", profiles: network } : tables.contacts.get(contactId);
+            const person = imported ? { id: contactId, ...imported } : tables.contacts.get(contactId);
             forgetRetired(this.store, person, at);
             for (const { brief: { id: other } } of this.store.collection("workspace", "product", productRecord).list()) forgetRoutes(this.tables(other), person, at);
             if (network) {

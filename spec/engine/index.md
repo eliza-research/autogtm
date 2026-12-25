@@ -1834,6 +1834,31 @@ Check lawNewerMessageReopensAThread(status of string) when threadKept(status, tr
 Check lawCopiedMessageCountsOnce(outgoing of boolean, draft of boolean) when not(copiedContact(outgoing, draft, true)).
 ```
 
+### Erase a person from every saved record
+
+Forgetting a person takes a contact ID, or an address or handle when the person was never saved as a contact. It covers
+every project and stops all of that person's known routes for good.
+
+| What the ledger keeps about people | How long | After the person is forgotten |
+| --- | --- | --- |
+| Contacts, buyers, permissions, qualification, next steps, comments, meetings | Until forgotten | Erased |
+| Messages written or sent to them | Until forgotten | Text and address withheld, the count and date stay |
+| Looked-up addresses | 30 days without a saved contact, else until forgotten | Erased, a closed address keeps an unnamed mark |
+| Copied inbox threads and account activity | Until removed or forgotten | Theirs erased, other people's kept without the name |
+| Demand, answer-engine, copy and sending results | Until forgotten | Kept without the name |
+| Rows from an earlier version: enrichment, company waves, warm touches, site actions, signals, content, wins, the account list, company dossiers, import receipts | Until forgotten | Erased, a company wave keeps other people's slots |
+| Stops | For good | Kept as digests |
+
+A row about someone else is never erased, because it can be the only proof of contact with them or of their stop. The
+project's own accounts are not people to forget. One first name is not enough, since it would erase other people.
+
+```rules
+Compute forgottenRow(mentioned of boolean, theirs of boolean) returning string using
+  if (not(mentioned)) "keep" else if (theirs) "erase" else "redact".
+Check lawNoRowKeepsAForgottenName(theirs of boolean) when forgottenRow(true, theirs) is not "keep".
+Check lawAnotherPersonsRowStays(mentioned of boolean) when forgottenRow(mentioned, false) is not "erase".
+```
+
 ### Honor prior opt-outs before importing contacts
 
 Before a list comes into a workspace, an owner can map existing refusals to individual email addresses,

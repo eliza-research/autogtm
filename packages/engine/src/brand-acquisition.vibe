@@ -187,10 +187,10 @@ const sourceRoute = (productId: string, sourceId: string): Record<string, string
   sourceId ? { "$network": fingerprint([productId, sourceId]) } : {};
 
 // spec/engine/index.md, "Suppression follows the recipient across products and channels"
-export function networkProfiles(w: Workspace, productId: string, contactId: string): Record<string, string> | undefined {
+export function networkPerson(w: Workspace, productId: string, contactId: string): { name: string; profiles: Record<string, string> } | undefined {
   const r = records(w, productId, false);
   const c = r.contacts.find(contactId);
-  return c && { ...r.profiles(c), ...sourceRoute(productId, c.sourceId) };
+  return c && { name: (c.firstName + " " + c.lastName).trim(), profiles: { ...r.profiles(c), ...sourceRoute(productId, c.sourceId) } };
 }
 
 // spec/engine/index.md, "Suppression follows the recipient across products and channels"

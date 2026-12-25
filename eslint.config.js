@@ -16,47 +16,34 @@ const config = vibestackConfig({
 
 const project = config.find(entry => entry.settings?.["boundaries/elements"]);
 const [severity, dependencies] = project.rules["boundaries/dependencies"];
+
 export default [
   ...config,
-  { ignores: ["packages/emulators/.shared/**"] },
   {
-    files: ["packages/engine/fixtures/forms/*.js"],
-    languageOptions: { globals: { URLSearchParams: "readonly", document: "readonly", fetch: "readonly", location: "readonly" } },
-  },
-  {
-    files: ["packages/emulators/**/*.mjs"],
-    languageOptions: {
-      globals: {
-        AbortSignal: "readonly", Buffer: "readonly", TextDecoder: "readonly", URL: "readonly",
-        URLSearchParams: "readonly", crypto: "readonly", fetch: "readonly", process: "readonly",
-      },
-    },
-  },
-  {
-    files: ["packages/engine/**/*.{ts,vibe}", "packages/emulators/**/*.mjs"],
-    settings: {
-      "boundaries/elements": [
-        ...project.settings["boundaries/elements"],
-        { type: "shared-qa", pattern: ["packages/emulators/.shared/qa", "packages/emulators/.shared/src"] },
-        { type: "gtm-emulators", pattern: ["packages/emulators/.shared/emulators/gtm", "packages/emulators/.shared/emulators/data"] },
-      ],
-    },
+    files: ["apps/**/*.{ts,tsx,vibe}", "packages/**/*.{ts,tsx,vibe}"],
     rules: {
       "boundaries/dependencies": [severity, {
         ...dependencies,
         policies: [
           ...dependencies.policies,
           {
-            from: { element: { type: "package", captured: { name: "emulators" } } },
+            from: { element: { type: "package", captured: { name: "app" } } },
             allow: [
               { to: { element: { type: "package", captured: { name: "engine" } } } },
-              { to: { element: { type: "gtm-emulators" } } },
-              { to: { element: { type: "shared-qa" } } },
+              { to: { element: { type: "package", captured: { name: "design-system" } } } },
             ],
           },
           {
-            from: { element: { type: "package", captured: { name: "engine" } } },
-            allow: { to: { element: { type: "gtm-emulators" } } },
+            from: { element: { type: "package", captured: { name: "cli" } } },
+            allow: [
+              { to: { element: { type: "package", captured: { name: "engine" } } } },
+            ],
+          },
+          {
+            from: { element: { type: "package", captured: { name: "sync-worker" } } },
+            allow: [
+              { to: { element: { type: "package", captured: { name: "engine" } } } },
+            ],
           },
         ],
       }],

@@ -1,4 +1,0 @@
-interface:
-  display_name: "AutoGTM"
-  short_description: "Run a local sales pipeline and review outcomes"
-  default_prompt: "Use $autogtm to review this project's daily priorities and prepare a private handoff without contacting anyone."

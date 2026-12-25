@@ -1,8 +1,0 @@
-{
-  "op": "scan",
-  "id": "engineering-eu",
-  "boards": [
-    { "employer": "Sample Test Lab", "provider": "lever", "board": "example", "region": "eu" }
-  ],
-  "roles": ["Engineer"]
-}

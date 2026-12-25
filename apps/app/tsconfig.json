@@ -24,8 +24,7 @@
     "test",
     "gen/*.ts",
     "gen/*.vibe",
-    "*.config.ts",
-    "workspace.ts"
+    "*.config.ts"
   ],
   "vibe": {
     "sidecarDir": ".vibe/declarations"

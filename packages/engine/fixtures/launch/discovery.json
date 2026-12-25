@@ -1,9 +1,0 @@
-{
-  "url": "https://field-notes.example/pilot",
-  "topics": [
-    "venue pilot",
-    "market walk"
-  ],
-  "previousHtml": "<!doctype html><html lang=\"en\"><head>\n<meta name=\"robots\" content=\"noindex\">\n<link rel=\"canonical\" href=\"/old\">\n<script type=\"application/ld+json\">{\"@type\":\"WebPage\",}</script>\n</head><body><main><h2>Venue pilot</h2>\n<h4>How does it work?</h4><p>We provide an audio tour.</p>\n<a href=\"#visits\"></a></main></body></html>",
-  "html": "<!doctype html><html lang=\"en\"><head>\n<title>Venue pilot for a self-guided market walk | Field Notes</title>\n<meta name=\"description\" content=\"Learn how a host venue can test a self-guided market walk with Field Notes.\">\n<link rel=\"canonical\" href=\"https://field-notes.example/pilot\">\n<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@graph\":[{\"@type\":\"WebPage\",\"name\":\"Field Notes venue pilot\"}]}</script>\n</head><body><main><h1>Field Notes venue pilot</h1>\n<h2>What does the venue pilot include?</h2>\n<p>Visitors play a self-guided market walk on their own phone. Hosts can review the stops in the <a href=\"/visits\">pilot itinerary</a>.</p>\n</main></body></html>"
-}

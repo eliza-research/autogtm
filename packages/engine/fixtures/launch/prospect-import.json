@@ -1,8 +1,0 @@
-{
-  "productId": "field-notes",
-  "csvFile": "packages/engine/fixtures/launch/prospects.csv",
-  "observedOn": "2026-12-12",
-  "professionalAdults": true,
-  "defaults": { "timeZone": "America/New_York" },
-  "filters": { "roles": ["buyer", "recruiter", "candidate"] }
-}

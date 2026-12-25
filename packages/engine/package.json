@@ -1,30 +1,19 @@
 {
   "name": "@autogtm/engine",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": {
-    ".": {
-      "types": "./.vibe/declarations/engine/src/engine.d.vibe.ts",
-      "default": "./src/engine.vibe"
-    }
+    ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "vibelang --noEmit -p .",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vibelang": "catalog:",
-    "vibelang-vite": "catalog:",
     "vibestack": "https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz",
     "vitest": "catalog:"
-  },
-  "dependencies": {
-    "@autogtm/design-system": "workspace:*",
-    "playwright": "catalog:",
-    "effect": "catalog:",
-    "vibelang-runtime": "catalog:"
   }
 }

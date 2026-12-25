@@ -1,102 +1,116 @@
-import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
-import { createServer } from "vite";
-import { resolveConsoleDbPath } from "./console-bridge.ts";
-import { consolePlugin } from "./console-plugin.ts";
-import { readWorkspaceMeta } from "./ledger-reader.ts";
+// spec/app/index.md, "Story: Navigate and operate the unified workspace"
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { createEngine, defaultDbPath, openDatabase, seedDemoWorkspace } from "@autogtm/engine";
+import { createApiHandler } from "./api.ts";
 
-const USAGE = [
-  "AutoGTM Local Operator Web Console (loopback 127.0.0.1 only, 0 external sends)",
-  "",
-  "Usage: pnpm console [--live] [--db PATH] [--port PORT] [--media-dir PATH]",
-  "",
-  "Options:",
-  "  --live            Require a live ledger even when selecting a database explicitly",
-  "  --db PATH         Select a ledger (defaults to AUTOGTM_DB or ~/.autogtm/live.sqlite)",
-  "  --port PORT       Loopback port on 127.0.0.1 (defaults to AUTOGTM_CONSOLE_PORT or 4173)",
-  "  --media-dir PATH  Optional media directory for digest-verified MP4 playback",
-  "  -h, --help        Show this message",
-  "",
-].join("\n");
+const MIME_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+};
 
-function parsePort(raw: string | undefined): number {
-  const candidate = raw ?? process.env.AUTOGTM_CONSOLE_PORT ?? "4173";
-  const parsed = Number(candidate);
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
-    throw new Error(`Invalid port: ${candidate}`);
-  }
-  return parsed;
+export interface ConsoleServerOptions {
+  readonly dbPath?: string;
+  readonly port?: number;
+  readonly seedDemo?: boolean;
+  readonly distDir?: string;
 }
 
-async function run() {
-  const { values } = parseArgs({
-    args: process.argv.slice(2),
-    options: {
-      live: { type: "boolean" },
-      db: { type: "string" },
-      port: { type: "string" },
-      "media-dir": { type: "string" },
-      help: { type: "boolean", short: "h" },
-    },
-    allowPositionals: false,
-  });
+function parseCliArgs(argv: readonly string[]): ConsoleServerOptions {
+  let dbPath: string | undefined;
+  let port = 4310;
+  let seedDemo = false;
 
-  if (values.help) {
-    process.stdout.write(USAGE);
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--db" && argv[i + 1]) {
+      dbPath = argv[i + 1];
+      i += 1;
+    } else if (arg === "--port" && argv[i + 1]) {
+      const parsed = Number.parseInt(argv[i + 1] ?? "", 10);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535) port = parsed;
+      i += 1;
+    } else if (arg === "--seed-demo") {
+      seedDemo = true;
+    }
+  }
+
+  return { dbPath, port, seedDemo };
+}
+
+function serveStaticAsset(distDir: string, reqPath: string, res: http.ServerResponse): void {
+  const safePath = path.normalize(reqPath === "/" ? "/index.html" : reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
+  const candidate = path.join(distDir, safePath);
+  const resolved = candidate.startsWith(distDir) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+    ? candidate
+    : path.join(distDir, "index.html");
+
+  if (!fs.existsSync(resolved)) {
+    res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+    res.end("Build apps/app first with pnpm --filter @autogtm/app build");
     return;
   }
 
-  const dbPath = resolveConsoleDbPath(values.db, Boolean(values.live));
-  const port = parsePort(values.port);
-  const meta = readWorkspaceMeta(dbPath);
+  const ext = path.extname(resolved).toLowerCase();
+  res.writeHead(200, {
+    "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "cache-control": ext === ".html" ? "must-revalidate" : "public, max-age=31536000, immutable",
+  });
+  fs.createReadStream(resolved).pipe(res);
+}
 
-  process.env.AUTOGTM_CONSOLE = "1";
-  process.env.AUTOGTM_DB = dbPath;
-  if (values["media-dir"]) process.env.AUTOGTM_MEDIA_DIR = values["media-dir"];
+export function startConsoleServer(options: ConsoleServerOptions = {}) {
+  const dbFile = options.dbPath ?? defaultDbPath();
+  const port = options.port ?? 4310;
+  const distDir = path.resolve(options.distDir ?? path.resolve(import.meta.dirname, "../dist"));
+  const db = openDatabase(dbFile);
+  if (options.seedDemo) {
+    seedDemoWorkspace(db);
+  }
+  const engine = createEngine(db);
+  const handleApi = createApiHandler(engine);
 
-  const configFile = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
-  const root = fileURLToPath(new URL("..", import.meta.url));
-  const server = await createServer({
-    root,
-    configFile,
-    plugins: [consolePlugin()],
-    clearScreen: false,
-    logLevel: "warn",
-    server: {
-      host: "127.0.0.1",
-      port,
-      strictPort: Boolean(values.port),
-    },
+  const server = http.createServer((req, res) => {
+    void handleApi(req, res).then((handled) => {
+      if (handled) return;
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      serveStaticAsset(distDir, url.pathname, res);
+    });
   });
 
-  await server.listen();
-  const resolvedAddress = server.httpServer?.address();
-  const actualPort = typeof resolvedAddress === "object" && resolvedAddress ? resolvedAddress.port : port;
-  const modeBanner = meta.mode.simulated ? "SIMULATION — 0 LIVE SENDS" : "LIVE WORKSPACE — ZERO MOCK · 0 AUTO-SENDS";
+  server.on("close", () => {
+    engine.close();
+  });
 
-  process.stdout.write(
-    [
-      "",
-      `AutoGTM Operator Console ready at http://127.0.0.1:${actualPort}/`,
-      `  Mode:     ${modeBanner}`,
-      `  Ledger:   ${dbPath}`,
-      `  Products: ${meta.productIds.length} (${meta.productIds.join(", ") || "none"})`,
-      `  Safety:   Loopback 127.0.0.1 only · Local approval/hold controls only · 0 external sends`,
-      "",
-    ].join("\n"),
-  );
-
-  await new Promise<void>((resolveStop) => {
-    const stop = () => {
-      void server.close().finally(resolveStop);
-    };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+  return new Promise<{ readonly server: http.Server; readonly port: number; readonly url: string }>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      const addr = server.address();
+      const boundPort = typeof addr === "object" && addr ? addr.port : port;
+      resolve({ server, port: boundPort, url: `http://127.0.0.1:${boundPort}` });
+    });
   });
 }
 
-run().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`AutoGTM console error: ${message}\n`);
-  process.exitCode = 1;
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+if (isMain) {
+  const opts = parseCliArgs(process.argv.slice(2));
+  void startConsoleServer(opts).then(
+    ({ url }) => {
+      process.stdout.write(`AutoGTM v2 console listening on ${url}\n`);
+    },
+    (err: unknown) => {
+      process.stderr.write(`AutoGTM v2 console failed: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 1;
+    },
+  );
+}

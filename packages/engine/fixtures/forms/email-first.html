@@ -1,5 +1,0 @@
-<!doctype html>
-<html><head><meta charset="utf-8"><title>Local look-alike: a sign-in that asks for the email first</title></head>
-<body><main><h1>Continue to your application (local look-alike)</h1>
-<form><div><label for="u">Email Address *</label><input id="u" type="email" required></div><div><input id="k" type="checkbox"><label for="k">Remember me</label></div><button type="button">Next</button></form>
-</main><script>const asks = new URL(location).searchParams.get("asks"); if (asks) document.querySelector("label").textContent = asks;</script></body></html>

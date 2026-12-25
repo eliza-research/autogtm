@@ -1,9 +1,0 @@
-{
-  "productId": "alpha-phone",
-  "campaign": "alpha-enthusiasts",
-  "goal": "signup",
-  "currency": "USD",
-  "reviewed": true,
-  "unitContributionCents": 25000,
-  "conversionBps": 400
-}

@@ -1,9 +1,0 @@
-{
-  "period": "month",
-  "window": 7,
-  "goal": {
-    "metric": "retained",
-    "minimumSample": 100,
-    "rateBps": 3000
-  }
-}

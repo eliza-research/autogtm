@@ -1,9 +1,0 @@
-{
-  "organization": {
-    "name": "Fictional Market",
-    "domain": "market.example"
-  },
-  "url": "https://market.example/contact",
-  "reviewer": "source-reviewer",
-  "html": "<!doctype html><html lang=\"en\"><head><title>Contact | Fictional Market</title><link rel=\"canonical\" href=\"https://market.example/contact\"></head><body><main><h1>Fictional Market</h1><p>Our independent venue in Brooklyn offers guided walks.</p><a href=\"/newsroom\">Newsroom</a><a href=\"/partnerships\">Partnerships</a><a href=\"mailto:press@market.example\">Press desk</a><form method=\"post\" action=\"/contact\"><label>Work email <input type=\"email\" name=\"email\"></label><label>Question <textarea name=\"message\"></textarea></label><button type=\"submit\">Send inquiry</button></form></main><footer><a href=\"https://www.linkedin.com/company/fictional-market/\">LinkedIn</a><a href=\"https://x.com/FictionalMarket\">X</a><a href=\"https://www.instagram.com/fictional.market/\">Instagram</a><a href=\"https://www.youtube.com/@FictionalMarket\">YouTube</a></footer></body></html>"
-}

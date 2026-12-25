@@ -1,6 +1,6 @@
 {
   "name": "@autogtm/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,6 +10,9 @@
     "cli": "node src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@autogtm/engine": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

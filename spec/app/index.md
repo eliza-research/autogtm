@@ -1,95 +1,115 @@
-# App
+# Workspace app
 
-The app in `apps/app`, the prototype in `prototype/index.html` and the files that `gtm demo` writes
-share one workspace. Its overview lists five products. Field Notes links to a dashboard, growth,
-research, buyers and drafts. Paper Trail links to roles. The other three products appear only
-in the overview.
+The React workspace in `apps/app` and the standalone prototype in `prototype/index.html` share
+one unified five-surface AutoGTM v2 shell (`today`, `markets`, `signals`, `inbox`, `content`),
+per-project composable module toggles, and a human-gated approval queue that never auto-sends.
 
-`productValues` supplies sample names for model exploration. The app gets its links from the pages
-available in the workspace and remembers the last page. The standalone HTML files use ordinary links.
+## Story: Navigate and operate the unified workspace
 
-## Story: Browse the workspace
+> As an operator, I want to switch between the five workspace surfaces, change projects,
+> toggle optional project modules, and approve queued drafts safely without ever arming
+> autonomous sends.
 
-> As an operator, I want to open any product's pages from the workspace overview and return to it.
+### The workspace opens on Today with safe defaults
 
-Every product has the same four views in `prototype/workspace.html` and the local dashboard,
-including new projects with no file import or search index. The project picker includes them all.
-Use the selected project's brief, segments, research, companies and follow-ups when a curated
-library is unavailable. Show missing evidence and empty steps explicitly. A missing or stale
-index must never remove steps, create research or use another project's information.
-Open market fit to compare audiences, supporting evidence, gaps and proposed repeat-use tests.
-Every market shows as a card on one page. Choose a card to jump to its evidence below.
-Switch markets there with a dropdown to compare the proposed tests.
-Carry the chosen segment by project and segment ID through the step links, customer research,
-outreach and the return from HQ. Reloading keeps the selection. Search, paging and clearing
-local filters stay inside it. The segment dropdown switches segments or returns to all segments.
-Switching projects resets the selection. All files still searches the project. An unknown segment
-must never silently show the wider market as its results.
-
-Find customers shows the segment's target list and linked prospect records. Distinguish
-research matches from recorded relationships. Open outreach for this segment's plans, drafts,
-replies and next steps, including owners, dates, dependencies and holds where recorded.
-Use explicit segment assignments and stable project-local links to targets, companies,
-contacts and messages. A shared market or a text match alone cannot assign outreach to a
-segment. Keep unlinked work in the project view. Show empty groups honestly. Separate source
-templates and suggestions from saved drafts, received replies and recorded follow-ups.
-Research records and planned outreach are separate from qualified customers and deliveries.
-Each step links to its working material. All files searches the project's collections, text,
-structured records and history, with the original source available. Long lists of choices use
-dropdowns, including collections, inbox folders and triage filters. HQ and the dashboard link
-back to the same project. An unknown project must never open a different project's records.
-These read-only pages use the existing `open` action. They cannot change outreach permissions.
-
-### The app shows the overview or one of a product's pages
-
-It opens on the overview, and a reload shows the page it showed last, or the overview if that page is gone.
-A product with several pages links them as tabs on each of its pages; `open` names the page, and a product's
-first page carries the product's own name.
+The app opens on the `today` surface for the active project with `armed = false`. Optional
+surfaces (`signals` and `content`) are reachable only while their module is enabled.
 
 ```rules
-Record View has open of string.
+Record View has surface of string, project of string, signalsOn of boolean, contentOn of boolean, claimsOn of boolean, syncOn of boolean, pendingApprovals of integer, approvedDrafts of integer, armed of boolean.
+
 Record Moved has state of View, out of List[string].
 
-Value initial of View equals { open set to "" }.
-Value productValues equals Set("", "field-notes", "summit-compute").
+Value initial of View equals { surface set to "today", project set to "autogtm", signalsOn set to true, contentOn set to true, claimsOn set to true, syncOn set to false, pendingApprovals set to 1, approvedDrafts set to 0, armed set to false }.
+
+Value surfaceValues equals Set("today", "markets", "signals", "inbox", "content").
+Value projectValues equals Set("", "autogtm", "northstar-ai").
+Value moduleNameValues equals Set("markets", "signals", "content", "claims", "sync").
+
+Check surfaceAvailable(v of View, surface of string) when
+  surface is "today"
+    or surface is "markets"
+    or surface is "inbox"
+    or (surface is "signals" and v.signalsOn)
+    or (surface is "content" and v.contentOn).
 ```
 
-### A product opens only when it is named and not already shown
+### Opening a surface switches only to an enabled, different surface
 
 ```rules
-Check canOpen(v of View, product of string) when product is not "" and product is not v.open.
+Check canOpen(v of View, surface of string) when
+  surface is not v.surface and surfaceAvailable(v, surface).
 
-Compute open(v of View, product of string) returning Moved using { state set to { open set to product }, out set to List(product) }.
+Compute open(v of View, surface of string) returning Moved using
+  { state set to { copy of v, surface set to surface }, out set to List(surface) }.
 ```
 
-### The overview returns only from a product
+### Returning home goes back to Today
 
 ```rules
-Check canHome(v of View) when v.open is not "".
+Check canHome(v of View) when v.surface is not "today".
 
-Compute home(v of View) returning Moved using { state set to { open set to "" }, out set to List("") }.
+Compute home(v of View) returning Moved using
+  { state set to { copy of v, surface set to "today" }, out set to List("today") }.
 ```
 
-### Every step shows another page
+### Switching projects resets to Today and stays unarmed
 
 ```rules
-Check stepShowsAnotherPage(before of View, after of View) when after.open is not before.open.
+Check canSelectProject(v of View, project of string) when
+  project is not "" and project is not v.project.
+
+Compute selectProject(v of View, project of string) returning Moved using
+  { state set to { copy of v, project set to project, surface set to "today", armed set to false }, out set to List(project) }.
 ```
 
-### Every step announces the page it shows, once
+### Toggling an optional module keeps the active surface valid
+
+Disabling `signals` or `content` while viewing that surface returns the operator cleanly to
+`today`.
 
 ```rules
-Check stepAnnouncesThePage(before of View, after of View, out of List[string]) when out is List(after.open).
+Check canToggleModule(v of View, moduleName of string) when
+  moduleName is "signals" or moduleName is "content" or moduleName is "claims" or moduleName is "sync".
+
+Compute toggleModule(v of View, moduleName of string) returning Moved using
+  if (moduleName is "signals")
+    { state set to { copy of v, signalsOn set to not(v.signalsOn), surface set to if (v.signalsOn and v.surface is "signals") "today" else v.surface }, out set to List("signals") }
+  else if (moduleName is "content")
+    { state set to { copy of v, contentOn set to not(v.contentOn), surface set to if (v.contentOn and v.surface is "content") "today" else v.surface }, out set to List("content") }
+  else if (moduleName is "claims")
+    { state set to { copy of v, claimsOn set to not(v.claimsOn) }, out set to List("claims") }
+  else
+    { state set to { copy of v, syncOn set to not(v.syncOn) }, out set to List("sync") }.
 ```
 
-### Opening shows the product given
+### Approving a draft moves one pending item without arming auto-send
 
 ```rules
-Check lawOpensTheProductGiven(v of View, product of string) when open(v, product).state.open is product.
+Check canApproveDraft(v of View) when v.pendingApprovals is greater than 0.
+
+Compute approveDraft(v of View) returning Moved using
+  { state set to { copy of v, pendingApprovals set to v.pendingApprovals minus 1, approvedDrafts set to v.approvedDrafts plus 1 }, out set to List("approved") }.
 ```
 
-### The app can show a product
+### Workspace invariants hold on every reachable state
 
 ```rules
-Check sometimesProductShown(v of View) when v.open is not "".
+Check alwaysValidSurface(v of View) when surfaceAvailable(v, v.surface).
+
+Check alwaysSafeApprovalState(v of View) when
+  not(v.armed) and v.pendingApprovals is at least 0 and v.approvedDrafts is at least 0.
+
+Check lawOpenShowsSurface(v of View, surface of string) when
+  open(v, surface).state.surface is surface.
+
+Check lawHomeReturnsToday(v of View) when
+  home(v).state.surface is "today".
+
+Check lawApproveMovesOneDraft(v of View) when
+  approveDraft(v).state.approvedDrafts is v.approvedDrafts plus 1.
+
+Check sometimesNonHomeSurface(v of View) when v.surface is not "today".
+
+Check sometimesDraftApproved(v of View) when v.approvedDrafts is greater than 0.
 ```

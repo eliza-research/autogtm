@@ -1,4 +1,4 @@
-// spec/app/index.md, "Story: Browse the workspace"
+// spec/app/index.md, "Story: Navigate and operate the unified workspace"
 import { Machine, stored } from "../gen/app.effect.vibe"
 
 export const view = stored("view")

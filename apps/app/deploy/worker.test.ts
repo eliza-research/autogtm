@@ -42,8 +42,8 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
 const stack = beforeAll(deploy(AppStack));
 afterAll(destroy(AppStack));
 
-// spec/app/index.md, "Story: Browse the workspace"
-test("serves the built app and its SPA fallback inside local workerd", Effect.gen(function* () {
+// spec/app/index.md, "Story: Navigate and operate the unified workspace"
+test("serves the built v2 app and its SPA fallback inside local workerd", Effect.gen(function* () {
   const outputs = yield* stack;
   expect(outputs?.url).toMatch(/^http:\/\/(?:localhost|127\.0\.0\.1):/);
   const url = outputs?.url;
@@ -54,7 +54,7 @@ test("serves the built app and its SPA fallback inside local workerd", Effect.ge
       url,
       [
         { path: "/", expectedStatus: 200, expectedHeaders: headers, bodyIncludes: ['id="root"'] },
-        { path: "/deep-link/product", expectedStatus: 200, expectedHeaders: headers, bodyIncludes: ['id="root"'] },
+        { path: "/deep-link/markets", expectedStatus: 200, expectedHeaders: headers, bodyIncludes: ['id="root"'] },
       ],
       { assetHash: outputs.assetHash },
     ),
@@ -63,8 +63,8 @@ test("serves the built app and its SPA fallback inside local workerd", Effect.ge
   expect(receipt.probes).toHaveLength(2);
 }));
 
-// spec/app/index.md, "Story: Browse the workspace"
-test("opens a product from the overview, keeps it across a reload and returns home", Effect.gen(function* () {
+// spec/app/index.md, "Story: Navigate and operate the unified workspace"
+test("navigates surfaces, persists state across reload, approves safely, and returns home", Effect.gen(function* () {
   const url = (yield* stack)?.url;
   if (!url) throw new Error("Missing local workerd URL");
   yield* Effect.promise(async () => {
@@ -72,21 +72,18 @@ test("opens a product from the overview, keeps it across a reload and returns ho
     try {
       const page = await browser.newPage();
       await page.goto(url);
-      await page.getByRole("main", { name: "Workspace overview" }).waitFor();
-      const queue = page.getByRole("main", { name: "Workspace overview" }).locator(".queue");
-      expect(await queue.locator(":scope > li > b").allTextContents()).toEqual(["Field Notes", "Summit Compute", "Fieldwork Seed", "Paper Trail", "Civic Lab"]);
-      await queue.getByRole("link", { name: "Field Notes" }).click();
-      await page.getByRole("heading", { level: 1, name: "Field Notes" }).waitFor();
-      expect(await page.locator("dt", { hasText: /^Reached$/u }).locator("+ dd").textContent()).toBe("1,248");
-      await page.getByRole("status").filter({ hasText: "Field Notes" }).waitFor({ state: "attached" });
-      expect(await page.evaluate(() => [document.activeElement?.textContent, document.title])).toEqual(["Field Notes", "Field Notes · AutoGTM"]);
-      expect(await page.evaluate(() => localStorage.getItem("view"))).toBe(JSON.stringify({ open: "field-notes" }));
+      await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+      await page.getByRole("button", { name: /^Markets/u }).click();
+      await page.getByRole("heading", { level: 1, name: "Markets" }).waitFor();
       await page.reload();
-      await page.getByRole("heading", { level: 1, name: "Field Notes" }).waitFor();
-      await page.getByRole("banner").getByRole("link", { name: "AutoGTM", exact: true }).click();
-      await page.getByRole("main", { name: "Workspace overview" }).waitFor();
-      await page.getByRole("status").filter({ hasText: "3 of 5 products need you" }).waitFor({ state: "attached" });
-      expect(await page.evaluate(() => localStorage.getItem("view"))).toBe(JSON.stringify({ open: "" }));
+      await page.getByRole("heading", { level: 1, name: "Markets" }).waitFor();
+      await page.getByRole("button", { name: "AutoGTM", exact: true }).click();
+      await page.getByRole("heading", { level: 1, name: "Today" }).waitFor();
+      await page.getByRole("button", { name: "Approve", exact: true }).first().click();
+      expect(await page.evaluate(() => JSON.parse(localStorage.getItem("view") ?? "{}") as { approvedDrafts?: number; armed?: boolean })).toMatchObject({
+        approvedDrafts: 1,
+        armed: false,
+      });
     } finally {
       await browser.close();
     }

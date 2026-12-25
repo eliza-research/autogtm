@@ -227,6 +227,9 @@ importers:
       '@autogtm/design-system':
         specifier: workspace:*
         version: link:../../packages/design-system
+      '@autogtm/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
       effect:
         specifier: 'catalog:'
         version: 4.1.6
@@ -299,6 +302,10 @@ importers:
         version: 5.1.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(happy-dom@21.0.4)(vite@8.3.8(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   apps/cli:
+    dependencies:
+      '@autogtm/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -354,19 +361,6 @@ importers:
         version: https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.6(effect@4.1.6)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.6)(playwright@1.65.0)(vibelang-vite@0.0.16(patch_hash=f94271622d3960627bc021d49a332bd146d2710f20bf1c3ac2d0d21ad5c2d542)(vibelang@0.0.16(@babel/core@7.29.17)(effect@4.1.6)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.16(@babel/core@7.29.17)(effect@4.1.6)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
 
   packages/engine:
-    dependencies:
-      '@autogtm/design-system':
-        specifier: workspace:*
-        version: link:../design-system
-      effect:
-        specifier: 'catalog:'
-        version: 4.1.6
-      playwright:
-        specifier: 'catalog:'
-        version: 1.65.0
-      vibelang-runtime:
-        specifier: 'catalog:'
-        version: 0.0.16(@effect/platform-bun@4.1.6(effect@4.1.6))(@effect/platform-node@4.1.6(effect@4.1.6)(redis@6.4.0(@opentelemetry/api@1.10.0)))(effect@4.1.6)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -374,12 +368,6 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-      vibelang:
-        specifier: 'catalog:'
-        version: 0.0.16(@babel/core@7.29.17)(effect@4.1.6)(typescript@6.0.3)
-      vibelang-vite:
-        specifier: 'catalog:'
-        version: 0.0.16(patch_hash=f94271622d3960627bc021d49a332bd146d2710f20bf1c3ac2d0d21ad5c2d542)(vibelang@0.0.16(@babel/core@7.29.17)(effect@4.1.6)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       vibestack:
         specifier: https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz
         version: https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz(@antithesishq/bombadil@0.7.10)(@effect/vitest@4.1.6(effect@4.1.6)(vitest@5.1.0))(@vitest/browser-playwright@5.1.0)(effect@4.1.6)(playwright@1.65.0)(vibelang-vite@0.0.16(patch_hash=f94271622d3960627bc021d49a332bd146d2710f20bf1c3ac2d0d21ad5c2d542)(vibelang@0.0.16(@babel/core@7.29.17)(effect@4.1.6)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vibelang@0.0.16(@babel/core@7.29.17)(effect@4.1.6)(typescript@6.0.3))(vite@8.3.8(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)

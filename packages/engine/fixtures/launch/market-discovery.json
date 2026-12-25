@@ -1,9 +1,0 @@
-{
-  "op": "discover",
-  "id": "brooklyn-venues",
-  "productId": "field-notes",
-  "market": "Brooklyn",
-  "goal": "Book a venue pilot",
-  "titles": ["Director", "Head of Partnerships"],
-  "matchTerms": ["independent venue", "guided walks"]
-}

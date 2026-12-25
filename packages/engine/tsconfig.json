@@ -1,27 +1,16 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "allowArbitraryExtensions": true,
-    "rewriteRelativeImportExtensions": true,
-    "rootDirs": [
-      ".",
-      ".vibe/declarations",
-      ".vibe/declarations/engine"
-    ],
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "types": [
       "node"
     ]
   },
-  "vibe": {
-    "sidecarDir": ".vibe/declarations"
-  },
   "include": [
     "src",
     "test",
     "gen/*.ts",
-    "gen/*.vibe",
     "vitest.config.ts"
   ]
 }

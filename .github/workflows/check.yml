@@ -12,96 +12,11 @@ permissions:
   contents: read
 
 jobs:
-  simulation:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - id: playwright-cache
-        continue-on-error: true
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
-          restore-keys: playwright-${{ runner.os }}-${{ runner.arch }}-
-      - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
-      - run: node packages/emulators/shared.mjs --check
-      - name: Read the offline campaign plan immediately after installation
-        run: pnpm --silent qa:plan > /dev/null
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium
-      - run: sh packages/emulators/provision.sh
-      - run: pnpm qa:full
-      - run: pnpm qa:social
-      - run: pnpm qa:contracts
-      - run: node packages/emulators/contract-check.mjs
-      - name: Rehearse planning, buyer review, interviews, hiring, tenders and video attribution offline
-        run: |
-          node --input-type=module -e '
-            import { spawn } from "node:child_process";
-            import { availableParallelism } from "node:os";
-            const pilots = ["candidates", "placements", "buyers", "interviews", "onboarding", "tenders"];
-            const limit = Math.min(3, Math.max(2, availableParallelism()));
-            let next = 0;
-            const results = [];
-            async function worker() {
-              while (next < pilots.length) {
-                const name = pilots[next++];
-                await new Promise((resolve) => {
-                  const child = spawn("pnpm", ["-s", "qa:pilot", name], { stdio: ["ignore", "pipe", "pipe"] });
-                  let stdout = "", stderr = "";
-                  child.stdout.on("data", (d) => { stdout += d; });
-                  child.stderr.on("data", (d) => { stderr += d; });
-                  child.on("close", (code) => { results.push({ name, code: code ?? 1, stdout, stderr }); resolve(); });
-                });
-              }
-            }
-            await Promise.all(Array.from({ length: limit }, worker));
-            let failed = false;
-            for (const name of pilots) {
-              const r = results.find((entry) => entry.name === name);
-              if (r.stdout) process.stdout.write(r.stdout);
-              if (r.stderr) process.stderr.write(r.stderr);
-              if (r.code !== 0) failed = true;
-            }
-            if (failed) process.exit(1);
-          '
-
   static:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: Check for unreviewed site and provider listeners
-        run: |
-          export LC_ALL=C
-          git grep --no-line-number -E '(^|[^[:alnum:]_])(createServer|createSecureServer|new (http\.|https\.)?Server|Bun\.serve|Deno\.serve)[[:space:]]*\(|\.listen[[:space:]]*\(' -- \
-            'packages/emulators/*.*js' 'packages/emulators/*.ts' 'packages/engine/src/*.vibe' 'packages/engine/test/*.vibe' 'packages/engine/*.ts' 'packages/engine/*.*js' \
-            > "$RUNNER_TEMP/listeners" || test "$?" = 1
-          sort -o "$RUNNER_TEMP/listeners" "$RUNNER_TEMP/listeners"
-          unexpected=$(comm -13 - "$RUNNER_TEMP/listeners" <<'REVIEWED'
-          packages/engine/src/analytics-http.vibe:    const server = createServer({
-          packages/engine/src/analytics-http.vibe:    server.listen(port, "127.0.0.1");
-          packages/engine/src/assistant-http.vibe:    const server = createServer({
-          packages/engine/src/assistant-http.vibe:    server.listen(config.port, "127.0.0.1");
-          packages/engine/test/browser.test.vibe:      const sink = createServer((_req, res) => { leaked = true; res.end(); });
-          packages/engine/test/browser.test.vibe:      sink.listen(0, "127.0.0.1");
-          packages/engine/test/dashboard.test.vibe:      const server = createServer((_req, res) => {
-          packages/engine/test/dashboard.test.vibe:      server.listen(0, "127.0.0.1");
-          REVIEWED
-          )
-          if [[ -n "$unexpected" ]]; then
-            echo "$unexpected"
-            echo 'Move provider fixtures to SlopDotCash/vibestack-emulators. Review any new AutoGTM-owned listener separately.'
-            exit 1
-          fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -117,13 +32,9 @@ jobs:
             .turbo/cache
           key: static-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'eslint.config.js', 'stylelint.config.js', 'packages/design-system/tokens.json') }}-${{ github.sha }}
           restore-keys: static-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'eslint.config.js', 'stylelint.config.js', 'packages/design-system/tokens.json') }}-
-      - run: pnpm install --frozen-lockfile --strict-peer-dependencies --ignore-scripts --prefer-offline
-      - run: node packages/emulators/shared.mjs
-      - run: pnpm run --if-present lint
+      - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
+      - run: pnpm lint
       - run: pnpm exec spec tasks @autogtm/design-system#check
-        if: hashFiles('packages/design-system/package.json') != ''
-      - run: pnpm exec vibestack emulate status --manifest packages/emulators/manifest.json
-      - run: pnpm exec vibestack emulate audit --manifest packages/emulators/manifest.json
       - run: pnpm exec vibestack qa status --summary
       - if: >-
           success() && steps.static-cache.outputs.cache-primary-key != '' && steps.static-cache.outputs.cache-hit != 'true' &&
@@ -137,6 +48,8 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      ALCHEMY_FAST_DISTILLED: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -146,33 +59,22 @@ jobs:
           cache: pnpm
       - id: playwright-cache
         continue-on-error: true
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
           restore-keys: playwright-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
-      - run: node packages/emulators/shared.mjs --check
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install chromium
-      - name: Install the video export tools
-        run: |
-          if ! command -v ffmpeg || ! ffmpeg -hide_banner -filters 2>/dev/null | grep 'drawtext'; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg fonts-dejavu-core
-          fi
-          ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264'
-          ffprobe -version
-      - name: Run typechecks and every suite except the engine's, which the simulation job runs without a network
+      - name: Run build, typecheck, unit, browser, and Cloudflare workerd deploy tests
         env:
           VITEST_MAX_WORKERS: "3"
-        run: |
-          mapfile -t suites < <(jq -r 'select(.scripts.test and .name != "@autogtm/engine") | .name + "#test"' apps/*/package.json packages/*/package.json)
-          pnpm exec spec tasks typecheck //#test "${suites[@]}" test:browser test:deploy
+        run: pnpm exec spec tasks build typecheck test test:browser @autogtm/app#test:deploy
 
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -183,13 +85,12 @@ jobs:
       - uses: actions/cache@v6
         continue-on-error: true
         with:
-          path: |
-            ~/.cache/vibestack
+          path: ~/.cache/vibestack
           key: vibestack-formal-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
           restore-keys: vibestack-formal-${{ runner.os }}-${{ runner.arch }}-
       - id: playwright-cache
         continue-on-error: true
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
@@ -199,41 +100,13 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: &check-paths |
-            .spec-cache/*.json.zst
-            .spec-cache/*.json.gz
-            apps/*/.spec-cache/*.json.zst
-            apps/*/.spec-cache/*.json.gz
-            apps/*/*/.spec-cache/*.json.zst
-            apps/*/*/.spec-cache/*.json.gz
-            packages/*/.spec-cache/*.json.zst
-            packages/*/.spec-cache/*.json.gz
-            .cache/tsbuildinfo
-            apps/*/.cache/tsbuildinfo
-            apps/*/*/.cache/tsbuildinfo
-            packages/*/.cache/tsbuildinfo
+            .spec-cache
             .turbo/cache
-          key: spec-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.nvmrc') }}-${{ github.sha }}
-          restore-keys: |
-            spec-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.nvmrc') }}-
-            spec-cache-${{ runner.os }}-${{ runner.arch }}-
+          key: spec-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'spec/**') }}-${{ github.sha }}
+          restore-keys: spec-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'spec/**') }}-
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
-      - run: node packages/emulators/shared.mjs --check
-      - run: pnpm exec vibestack ci cache pull
-        env:
-          TURBO_API: ${{ vars.TURBO_API }}
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
-      - run: pnpm exec vibestack doctor --install
-        env:
-          VIBESTACK_CHROMIUM_CACHE_HIT: ${{ steps.playwright-cache.outputs.cache-hit }}
-      - name: Install the video export tools
-        run: |
-          if ! command -v ffmpeg || ! ffmpeg -hide_banner -filters 2>/dev/null | grep 'drawtext'; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg fonts-dejavu-core
-          fi
-          ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264'
-          ffprobe -version
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install chromium
       - name: Verify formal specs, proofs, citations, Bombadil explore, and frozen review lock
         run: pnpm check --frozen --skip-tests
       - if: >-
@@ -244,33 +117,16 @@ jobs:
         with:
           path: *check-paths
           key: ${{ steps.spec-cache.outputs.cache-primary-key }}
-      - if: >-
-          success() && github.event_name == 'push' &&
-          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        run: pnpm exec vibestack ci cache push
-        env:
-          TURBO_API: ${{ vars.TURBO_API }}
-          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-          TURBO_TEAM: ${{ vars.TURBO_TEAM }}
 
   qa:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
-      VIBESTACK_QA_TIMEOUT_MS: "2100000"
       ALCHEMY_FAST_DISTILLED: "1"
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Fetch pull request base ref for QA diff detection
-        if: github.event_name == 'pull_request' && github.base_ref != ''
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if ! git rev-parse --verify "refs/remotes/origin/$BASE_REF" >/dev/null 2>&1; then
-            git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
-          fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -278,40 +134,15 @@ jobs:
           cache: pnpm
       - id: playwright-cache
         continue-on-error: true
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
           restore-keys: playwright-${{ runner.os }}-${{ runner.arch }}-
-      - id: qa-cache
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: &qa-paths |
-            .cache/qa/receipts.json
-            .cache/qa/index.json
-          key: qa-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.nvmrc') }}-${{ github.sha }}
-          restore-keys: |
-            qa-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', '.nvmrc') }}-
-            qa-cache-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
-      - run: node packages/emulators/shared.mjs --check
       - if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: pnpm exec playwright install chromium
-      - name: Install the video export tools
-        run: |
-          if ! command -v ffmpeg || ! ffmpeg -hide_banner -filters 2>/dev/null | grep 'drawtext'; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg fonts-dejavu-core
-          fi
-          ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264'
-          ffprobe -version
-      - name: Pre-build @autogtm/app and run browser/deploy QA story before engine suite
-        run: |
-          pnpm --filter @autogtm/app build
-          pnpm exec vibestack qa run --story "Browse the workspace" --summary
-        env:
-          VITEST_MAX_WORKERS: "1"
+      - run: pnpm --filter @autogtm/app build
       - run: pnpm exec vibestack qa run --summary
         env:
           VITEST_MAX_WORKERS: "2"
@@ -325,11 +156,3 @@ jobs:
               and all(.stories[]; (.id | type == "string" and length > 0)
                 and .links == "linked" and .qa.status == "cached"
                 and .qa.receipt.status == "pass" and .qa.receipt.manual == false)'
-      - if: >-
-          success() && steps.qa-cache.outputs.cache-primary-key != '' && steps.qa-cache.outputs.cache-hit != 'true' &&
-          (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: *qa-paths
-          key: ${{ steps.qa-cache.outputs.cache-primary-key }}

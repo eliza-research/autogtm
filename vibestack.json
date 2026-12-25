@@ -1,16 +1,16 @@
 {
   "remote": {
     "include": [],
-    "setupInputs": ["pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/vibelang-vite@0.0.16.patch", "package.json", ".npmrc", "pnpmfile.cjs", "packages/emulators/shared.lock.json", "packages/emulators/shared.mjs", "packages/emulators/manifest.json"],
-    "setup": ["pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline", "node packages/emulators/shared.mjs", "pnpm --silent gen", "pnpm --silent qa:plan > /dev/null"],
+    "setupInputs": ["pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/vibelang-vite@0.0.16.patch", "package.json", ".npmrc", "pnpmfile.cjs"],
+    "setup": ["pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline", "pnpm --silent gen"],
     "env": ["VIBESTACK_QA_TIMEOUT_MS=1800000", "VITEST_MAX_WORKERS=1", "TURBO_CONCURRENCY=1"],
-    "commands": { "*": { "local": true }, "check": { "memoryGb": 12 }, "exec": { "memoryGb": 12 }, "qa:sites": { "watch": true }, "qa:twins": { "watch": true } },
-    "provision": ["pnpm exec vibestack doctor --install", "sh packages/emulators/provision.sh"],
-    "provisionInputs": ["packages/emulators/provision.sh"]
+    "commands": { "*": { "local": true }, "check": { "memoryGb": 12 }, "exec": { "memoryGb": 12 } },
+    "provision": ["pnpm exec vibestack doctor --install"],
+    "provisionInputs": []
   },
   "spec": {
     "owners": {
-      "engine": { "dir": "packages/engine", "lang": "ts", "runtime": "plain", "stages": { "types": "vibelang" } }
+      "engine": { "dir": "packages/engine", "lang": "ts", "runtime": "plain", "stages": { "types": "tsc" } }
     }
   }
 }

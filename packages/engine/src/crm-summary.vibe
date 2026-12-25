@@ -4,7 +4,7 @@ module impl {
   import { Schema as S } from "effect";
   import { agenda } from "./agenda.vibe";
   import { companyWaveSchema } from "./company-waves.vibe";
-  import { isSuppressed } from "./contacts.vibe";
+  import { excluded, isSuppressed } from "./contacts.vibe";
   import type { Workspace } from "./engine.vibe";
   import { computeTriageSummary, listTriageItems } from "./inbox-triage.vibe";
   import { parse } from "./ledger.vibe";
@@ -14,6 +14,8 @@ module impl {
   import { approvalQueueCommand } from "./project-sync.vibe";
   import { prospectingEnabled } from "./prospecting-gates.vibe";
   import { id } from "./records.vibe";
+  import { terminal } from "./targets.vibe";
+  import { opportunityDetails } from "./vertical.vibe";
 
   const opt = S.optionalKey;
 
@@ -41,11 +43,13 @@ module impl {
         company: contact.company,
         role: contact.role,
         basis: contact.basis,
-        suppressed,
+        suppressed: suppressed || contact.minor || contact.banned || excluded(tables, productId, contact),
         nextOn: contact.nextOn ?? null,
       };
     });
 
+    const people = new Map(contactItems.map(contact => [contact.id, contact]));
+    const ranked = contactsList.toSorted((a, b) => b.score - a.score);
     const oppList = listOpportunities(tables, productId, now);
     const pipe = pipeline(workspace, productId, {});
     const agendaSnap = agenda(workspace, productId, { limit });
@@ -92,16 +96,23 @@ module impl {
         readyOpen: pipe.readyOpen,
         achieved: pipe.achieved,
         lost: pipe.lost,
-        items: oppList.slice(0, limit).map(opp => ({
-          id: opp.id,
-          stage: opp.stage,
-          motion: opp.motion,
-          cents: opp.cents,
-          contactId: opp.contactId ?? null,
-          campaign: opp.campaign ?? null,
-          ready: opp.ready,
-          updated: opp.updated,
-        })),
+        items: oppList.slice(0, limit).map(opp => {
+          const details = opportunityDetails(opp.details);
+          const contact = opp.contactId ? people.get(opp.contactId) : undefined;
+          return {
+            id: opp.id,
+            stage: opp.stage,
+            closed: terminal(opp.stage, product.brief.target),
+            motion: opp.motion,
+            cents: opp.cents,
+            contactId: opp.contactId ?? null,
+            suppressed: contact?.suppressed ?? false,
+            campaign: opp.campaign ?? null,
+            ready: opp.ready,
+            nextOn: ("followUpOn" in details ? details.followUpOn : undefined) ?? contact?.nextOn ?? null,
+            updated: opp.updated,
+          };
+        }),
       },
       pipeline: {
         motion: pipe.motion,
@@ -123,6 +134,8 @@ module impl {
         groups: agendaSnap.groups,
         blockers: agendaSnap.blockers,
         items: agendaSnap.items.map(item => ({
+          contactId: item.next.command === "contacts" ? ranked[Number(item.next.pointer.slice(1))]?.id ?? null : null,
+          opportunityId: item.next.command === "opportunities" ? oppList[Number(item.next.pointer.slice(1))]?.id ?? null : null,
           reason: item.reason,
           group: item.group,
           summary: item.summary,

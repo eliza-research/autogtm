@@ -367,6 +367,8 @@ async function reviewAudience(page: Page) {
   await said(page, "Opening sentence saved.");
 }
 
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
+// spec/app/index.md, "Story: Approve messages and answer replies"
 it("takes a project from a segment to approved, edited and skipped emails, and the ledger agrees after a reload", async () => {
   await withConsole(async (origin, path) => {
     const browser = await chromium.launch();

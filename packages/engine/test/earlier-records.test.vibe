@@ -5,18 +5,20 @@ module t {
   import { tmpdir } from "node:os";
   import { join } from "node:path";
   import { Schema as S } from "effect";
-  import { expect, onTestFinished, test } from "vitest";
+  import { expect, onTestFinished, test, vi } from "vitest";
   import { accountProfiles } from "../src/account-profiles.vibe";
   import { crmSummary } from "../src/crm-summary.vibe";
   import { domainWatchRecordSchema, outboundScorecardCommand } from "../src/deliverability-watch.vibe";
   import { aeoAuditCommand, demandCheckCommand } from "../src/demand-aeo.vibe";
-  import { earlierCommand, earlierRecords } from "../src/earlier-records.vibe";
+  import { earlierCommand } from "../src/earlier-import.vibe";
+  import { earlierRecords } from "../src/earlier-records.vibe";
   import { Workspace } from "../src/engine.vibe";
+  import { enrich } from "../src/enrich.vibe";
   import { triageCommand } from "../src/inbox-triage.vibe";
   import { activityCommand } from "../src/live-activity.vibe";
   import { fingerprint } from "../src/ledger.vibe";
   import { projects } from "../src/project-share.vibe";
-  import { addressUsable, saveRoute } from "../src/prospect-routes.vibe";
+  import { addressUsable, routeKey, saveRoute } from "../src/prospect-routes.vibe";
   import { prospecting } from "../src/prospecting.vibe";
   import { gepaEvolveCommand } from "../src/segment-gepa.vibe";
   import { testUrl } from "./cli-paths.vibe";
@@ -95,6 +97,63 @@ module t {
       expect(asked()).toEqual(Array.from({ length: 6 }));
     }
     expect(w.now()).toBeGreaterThan(1_798_110_000_000 + 40 * dayMs);
+  });
+
+  const guessLead = { ...rows["gojiberry-enrichment"][0], id: "guessed", company: "pier hall", companyDomain: "pier.example", name: "Gale Guessed", email: "gale.guessed@pier.example",
+    sourceStages: ["public-bundle", "pattern-mx"], provenance: { email: "pattern-inferred" }, contactId: "guessed" };
+  const guesses = { ...rows, "gojiberry-enrichment": [...rows["gojiberry-enrichment"], guessLead,
+    { ...guessLead, id: "domain-checked", name: "Mo Marsh", email: "mo.marsh@pier.example", provenance: { email: "pattern-mx-verified" }, contactId: null }] };
+  const offline = () => { for (const key of ["APOLLO_API_KEY", "PDL_API_KEY", "INSTANTLY_API_KEY", "HUNTER_API_KEY", "ZEROBOUNCE_API_KEY"]) vi.stubEnv(key, ""); onTestFinished(() => { vi.unstubAllEnvs(); }); };
+
+  // spec/engine/index.md, "Find an address and never write to a guess"
+  test("an address the earlier version worked out from a pattern stays a guess in every project until a person confirms it", async () => {
+    offline();
+    const w = ledger(false, true, guesses), { open, change, add, permit, view, draft } = attach(w);
+    w.run(product, "resume", { reason: "Go on" });
+    open();
+    change({ op: "company", ...firm("pier.example") });
+    add({ id: "guessed", domain: "pier.example", authority: "buyer", email: "gale.guessed@pier.example" });
+    permit("guessed", "pier.example");
+    w.create({ brief: { ...brief, id: "second", name: "Second", url: "https://second.example/" } });
+    const usable = (email: string) => [product, "second"].map(key => addressUsable(w.tables(key), email));
+    expect(["gale.guessed", "gale.guessed+calendar", "mo.marsh", "ada"].map(name => usable(name + "@pier.example"))).toEqual([[false, false], [false, false], [false, false], [true, true]]);
+    expect(view().wave).toMatchObject([{ contactId: "guessed", ready: false, reason: expect.stringContaining("guess") }]);
+    expect(draft("guessed")).toBeUndefined();
+    expect(await enrich(w, product, { contactId: "guessed" })).toMatchObject({ usable: false, route: { status: "guess", email: "gale.guessed@pier.example" } });
+    expect(await enrich(w, product, { op: "confirm", email: "gale.guessed@pier.example", reviewer: "robin", source: "https://pier.example/team" })).toMatchObject({ route: { status: "confirmed" } });
+    expect(usable("gale.guessed@pier.example")).toEqual([true, true]);
+    await enrich(w, "second", { op: "reject", email: "nobody@pier.example", reviewer: "robin", source: "record: no such mailbox" });
+    expect(usable("nobody@pier.example")).toEqual([false, false]);
+  });
+
+  test("leads and targets an earlier version saved are the first free source, never count as checked, and move over after a review", async () => {
+    offline();
+    const target = { id: "tgt-1", angle: "halls", sourceFile: "halls.csv", section: "Halls", rowKind: "person", name: "Tess Target", type: "Curator", link: "https://harbor.example/people/tess", reach: "", date: "",
+      location: "", why: "", engage: "", cost: "", priority: "P1", priorityTier: "P1", verified: false, unverified: "", extra: "", importedAt: 1, sourceDigest: "a".repeat(64) };
+    const w = ledger(false, true, { ...guesses, "target-list": [target] }), { open, change, view, run } = attach(w);
+    run("resume", { reason: "Go on" });
+    open();
+    change({ op: "company", ...firm("harbor.example") });
+    expect(await enrich(w, product, { domain: "harbor.example" })).toMatchObject({ people: expect.arrayContaining([
+      expect.objectContaining({ name: "Guide ada", contactId: null, source: "Earlier records, not reviewed" }), expect.objectContaining({ name: "Tess Target", title: "Curator", source: "Target list, not reviewed" })]) });
+    expect(await enrich(w, product, { name: "Guide ada", domain: "harbor.example" })).toMatchObject({ usable: false, creditsUsed: 0, person: { title: "Director" },
+      route: { email: "ada@harbor.example", status: "guess", source: "earlier record, not reviewed" }, steps: [{ provider: "This project", status: "empty" }, { provider: "Earlier records", status: "found", note: expect.stringContaining("https://harbor.example/team") }, {}, {}] });
+    expect(await enrich(w, product, { name: "Tess Target", domain: "harbor.example" })).toMatchObject({ route: null,
+      steps: expect.arrayContaining([{ provider: "Earlier records", status: "empty", note: expect.stringContaining(target.link) }, { provider: "Address pattern", status: "empty", note: expect.stringContaining("two checked addresses") }]) });
+
+    const ask = { op: "import", segment: "guides", timeZone: "Europe/Paris" };
+    const before = w.store.verify(), plan = S.decodeUnknownSync(S.Struct({ preview: S.String }))(earlierCommand(w, product, ask));
+    expect(earlierCommand(w, product, ask)).toMatchObject({ saved: 0, companies: expect.arrayContaining([expect.objectContaining({ domain: "pier.example" })]),
+      people: expect.arrayContaining([expect.objectContaining({ name: "Gale Guessed", guess: true })]), left: expect.any(Array) });
+    expect(w.store.verify()).toEqual(before);
+    expect(() => earlierCommand(w, product, { ...ask, ...plan })).toThrow(/reviewer/u);
+    expect(() => earlierCommand(w, product, { ...ask, timeZone: "UTC", ...plan, reviewer: "robin", adultConfirmed: true })).toThrow(/changed/u);
+    earlierCommand(w, product, { ...ask, ...plan, reviewer: "robin", adultConfirmed: true });
+    const people = w.tables(product).contacts.list();
+    expect(people).toEqual(expect.arrayContaining([expect.objectContaining({ name: "Guide ada", basis: "research", timeZone: "Europe/Paris", profiles: { email: "ada@harbor.example" } })]));
+    expect(view().people.find(row => row.name === "Guide ada")).toMatchObject({ stage: "Emailed" });
+    expect(earlierCommand(w, product, ask)).toMatchObject({ people: [], companies: [], left: expect.arrayContaining([expect.objectContaining({ reason: "Already a contact here" })]) });
+    expect(routeKey("ada+x@harbor.example")).toBe(routeKey("ada@harbor.example"));
   });
 
   test("a project without segments refuses a new message to someone an earlier wave reached", () => {

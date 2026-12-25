@@ -430,6 +430,10 @@ export function collections(store: Ledger, scope: string) {
     prospectOpeners: store.collection(scope, "prospect-opener", S.Struct({ ...openerFields, ...reviewed })),
     prospectRoutes: store.collection(scope, "prospect-route", prospectRoute),
     closedRoutes: store.collection(scope, "prospect-route-closed", closedRoute),
+    // spec/engine/index.md, "Find an address and never write to a guess"
+    addressBook: () => store.collection("workspace", "product", product).list().map(({ brief }) => ({
+      routes: store.collection(brief.id, "prospect-route", prospectRoute).list(), closed: store.collection(brief.id, "prospect-route-closed", closedRoute).list(),
+      leads: store.collection(brief.id, "gojiberry-enrichment", S.Unknown).list() })),
     prospectTesters: store.collection(scope, "prospect-tester", S.Struct({ ...testerFields, ...reviewed })),
     prospectReplies: store.collection(scope, "prospect-reply", S.Struct({ id, actionId: id, contactId: id, text })),
     mode: store.collection("workspace", "mode", clock),

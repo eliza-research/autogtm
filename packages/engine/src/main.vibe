@@ -270,7 +270,7 @@ module impl {
     const workspace = new Workspace(file, !live, undefined, "review");
     try {
       workspace.tables(key);
-      if (command === "earlier") return (await import("./earlier-records.vibe")).earlierCommand(workspace, key, value);
+      if (command === "earlier") return (await import("./earlier-import.vibe")).earlierCommand(workspace, key, value);
       if (command === "crm-summary") return (await import("./crm-summary.vibe")).crmSummary(workspace, key, value);
       if (command === "enrich") return await (await import("./enrich.vibe")).enrich(workspace, key, value);
       if (command === "prospect-sync") return (await import("./prospect-sync.vibe")).prospectSync(workspace, key, value);

@@ -13,7 +13,7 @@ module impl {
   import { refuseSecrets } from "./private-text.vibe";
   import { addressUsable } from "./prospect-routes.vibe";
   import { restrictedPerson } from "./prospect-wave.vibe";
-  import { currentSignal } from "./prospecting-gates.vibe";
+  import { currentSignal, readOnce } from "./prospecting-gates.vibe";
   import { amount, id, label, text, type Tables } from "./records.vibe";
   import { fourStepCopy, lintColdEmail, readReply } from "./reply-method.vibe";
   import { publicUrl } from "./research.vibe";
@@ -195,7 +195,7 @@ module impl {
 
   function scorecard(w: Workspace, productId: string, wanted?: string) {
     const tables = w.tables(productId), { brief } = tables.products.get(productId);
-    const result = funnel(w, productId), list = listQuality(tables, w.now()), boxes = mailboxes(w, productId), watch = domains(w, productId, wanted);
+    const result = funnel(w, productId), list = listQuality(readOnce(tables), w.now()), boxes = mailboxes(w, productId), watch = domains(w, productId, wanted);
     const copyLint = drafts(tables, brief.exclusions ?? []);
     const evolved = gepaEvolveCommand(w, productId, { op: "evolve" });
     const leader = evolved.op === "evolve" ? evolved.paretoWinners.at(0) : undefined;

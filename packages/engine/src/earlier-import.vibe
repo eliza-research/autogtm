@@ -1,0 +1,71 @@
+// spec/engine/index.md, "Story: Run a local prospecting pipeline"
+// spec/engine/index.md, "Count contact an earlier version recorded"
+module impl {
+  import { Schema as S } from "effect";
+  import { requireOwnWork } from "./authority.vibe";
+  import { addContact, address, excluded, isSuppressed, matchingContact } from "./contacts.vibe";
+  import { earlierCommand as readEarlier, earlierLeads } from "./earlier-records.vibe";
+  import type { Workspace } from "./engine.vibe";
+  import { fingerprint, parse, requireThat, sha256Hex } from "./ledger.vibe";
+  import { prospecting } from "./prospecting.vibe";
+  import { firmDomain, firmName } from "./prospecting-gates.vibe";
+  import { routeStatus } from "./prospect-routes.vibe";
+  import { companyFields, id, label, personAlias } from "./records.vibe";
+
+  const chosen = { op: S.Literal("import"), segment: id, timeZone: label, domains: S.optionalKey(S.Array(label).check(S.isBetweenLength(1, 50))),
+    value: S.optionalKey(companyFields.value), urgency: S.optionalKey(companyFields.urgency) };
+  const request = S.Struct({ ...chosen, preview: S.optionalKey(sha256Hex), reviewer: S.optionalKey(personAlias), adultConfirmed: S.optionalKey(S.Literal(true)) });
+  type Left = { name: string; domain: string; reason: string };
+
+  function plan(w: Workspace, productId: string, input: typeof request.Type) {
+    const tables = w.tables(productId), left: Left[] = [], used = new Set<string>();
+    const wanted = input.domains?.map(firmDomain), names = new Map<string, string>(), saved = new Map(tables.prospectCompanies.list().map(row => [row.domain, row]));
+    const people = earlierLeads(tables).flatMap(row => {
+      const { name, title, email, linkedin, x, page } = row;
+      let domain = row.domain;
+      const skip = (reason: string) => { left.push({ name, domain, reason }); return []; };
+      if (wanted && !wanted.includes(domain)) return [];
+      try { domain = firmDomain(domain); } catch { return skip("No company domain of its own"); }
+      if (saved.get(domain)?.status !== undefined && saved.get(domain)?.status !== "prospect") return skip("This company is set aside");
+      const company = names.get(domain) ?? saved.get(domain)?.name ?? row.company;
+      const profiles = { ...(email && address.test(email) ? { email } : {}), ...(linkedin ? { linkedin } : {}), ...(x ? { x } : {}) };
+      if (!name || !company) return skip("No name or company name");
+      if (!Object.keys(profiles).length) return skip("No address or profile");
+      if (row.held) return skip("Set aside by the earlier version");
+      if (isSuppressed(tables, profiles) || excluded(tables, productId, { name, company, profiles, domain, segment: input.segment })) return skip("Excluded or asked not to be contacted");
+      const key = "earlier-" + fingerprint([productId, domain, firmName(name)]).slice(0, 24);
+      if (matchingContact(tables, profiles) || tables.contacts.find(key) || used.has(key)) return skip("Already a contact here");
+      if (tables.forgotten(key)) return skip("Forgotten in this project");
+      used.add(key);
+      names.set(domain, company);
+      return [{ id: key, name, title, domain, company, profiles, source: page ?? "https://" + domain, guess: !!email && ["guess", "rejected"].includes(routeStatus(tables, email)) }];
+    });
+    const companies = [...names].filter(([domain]) => !saved.has(domain)).map(([domain, name]) => ({ domain, name }));
+    return { companies, people, left };
+  }
+
+  function importEarlier(w: Workspace, productId: string, input: typeof request.Type) {
+    const tables = w.tables(productId), { preview, reviewer, adultConfirmed, ...choice } = input;
+    requireOwnWork(tables, "imports earlier records");
+    tables.prospectSegments.get(input.segment);
+    const rows = plan(w, productId, input), digest = fingerprint([productId, choice, rows]);
+    const shown = { productId, simulated: w.simulated, ...rows, preview: digest };
+    if (!preview) return { ...shown, saved: 0, next: rows.people.length ?
+      "Nothing is saved yet. Read every row, then repeat with preview, reviewer and adultConfirmed." : "Nobody is left to import." };
+    requireThat(preview === digest, "These rows changed. Review them again");
+    requireThat(reviewer && adultConfirmed, "Name the reviewer and confirm that each person is an adult");
+    for (let start = 0; start < rows.companies.length; start += 50) prospecting(w, productId, { op: "companies", reviewer, revision: prospecting(w, productId).revision,
+      rows: rows.companies.slice(start, start + 50).map(({ domain, name }) => ({ domain, name, segment: input.segment, status: "prospect", value: input.value ?? 50, urgency: input.urgency ?? 50,
+        evidence: "Saved by an earlier version and reviewed by " + reviewer })) });
+    for (const { id: key, name, title, company, profiles, source } of rows.people) addContact(tables, productId, { id: key, name, company, segment: input.segment, role: "buyer",
+      ...(title ? { title } : {}), profiles, sources: [source], timeZone: input.timeZone, basis: "research", minor: false, banned: false,
+      fit: { audience: false, market: false, stage: false, size: false } }, w.now());
+    return { ...shown, saved: rows.people.length, next: "Run enrich for each person whose address is a guess. Then review the buying role and the permission." };
+  }
+
+  export function earlierCommand(w: Workspace, productId: string, value: unknown = {}) {
+    if (!S.is(S.Struct({ op: S.Literal("import") }))(value)) return readEarlier(w, productId, value);
+    return w.store.transaction(() => importEarlier(w, productId, parse(request, value)));
+  }
+}
+export { earlierCommand } from impl;

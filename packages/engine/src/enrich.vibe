@@ -6,6 +6,7 @@ module impl {
   import { fieldFilled, lookupReady, lookupWithinLimit, matchAllowed } from "../gen/engine.ts";
   import { guessAddress } from "./address-pattern.vibe";
   import { active, requireOwnWork, requireSendingCopy } from "./authority.vibe";
+  import { earlierLeads, targetPeople } from "./earlier-records.vibe";
   import { address, day, employerSiteStopped, excluded, isSuppressed, matchingContact } from "./contacts.vibe";
   import { isRoleAddress } from "./deliverability.vibe";
   import type { Workspace } from "./engine.vibe";
@@ -51,10 +52,10 @@ module impl {
     }));
     const answered = new Set(tables.deliveryHistory().filter(row => row.human && !row.review && row.matched !== false).map(row => row.actionId));
     const replied = new Set(tables.actions.list().filter(row => answered.has(row.packet.id) && !row.erased).map(row => routeKey(row.packet.target)));
-    const found = new Map<string, { name: string; email: string }>();
+    const found = new Map<string, { name: string; email: string }>(), book = tables.addressBook(), known = { ...tables, addressBook: () => book };
     for (const person of tables.contacts.list()) {
       const { email } = person.profiles;
-      if (email && address.test(email) && addressUsable(tables, email) && (person.apolloOrigin || person.csvOrigin || replied.has(routeKey(email)))) found.set(routeKey(email), { name: person.name, email });
+      if (email && address.test(email) && addressUsable(known, email) && (person.apolloOrigin || person.csvOrigin || replied.has(routeKey(email)))) found.set(routeKey(email), { name: person.name, email });
     }
     for (const row of tables.prospectRoutes.list()) if (row.status === "verified" || row.status === "confirmed") found.set(routeKey(row.email), row);
     return [...found].filter(([key, row]) => !bounced.has(key) && row.email.toLowerCase().endsWith("@" + domain)).map(([, row]) => row);
@@ -150,6 +151,15 @@ module impl {
       if (usable) found = { email: clean, status, source };
       return usable;
     };
+    const kept = found ? [] : earlierLeads(tables).filter(row => row.domain === domain && firmName(row.name) === firmName(name) && !row.held);
+    if (!found) {
+      const listed = targetPeople(w, productId, domain, person.company).filter(row => firmName(row.name) === firmName(name));
+      const usable = kept.some(row => !!row.email && routeStatus(tables, row.email) === "" && take(row.email, "guess", "earlier record, not reviewed"));
+      title ??= kept.find(row => row.title)?.title ?? undefined;
+      const links = [...new Set([...kept.flatMap(row => [row.linkedin, row.page]), ...listed.map(row => row.link)].filter(link => !!link))];
+      if (kept.length || listed.length) steps.push({ provider: "Earlier records", status: usable ? "found" : "empty",
+        note: [usable ? "Nobody has reviewed this address" : "No address to use", ...links].join(". ") });
+    }
     for (const id of finders) {
       if (found) break;
       if (id === "apollo") {
@@ -169,6 +179,7 @@ module impl {
         steps.push({ provider, status: usable ? "found" : "empty", ...(usable && !row.checked ? { note: "Nobody has checked this address yet" } : {}) });
       } catch (error) { steps.push({ provider, status: costs && (!spend.reviewer || reason(error) === limitReached) ? "held" : "failed", note: reason(error) }); }
     }
+    if (!found) [own, ...kept.map(row => row.email)].some(email => !!email && routeStatus(tables, email) === "guess" && take(email, "guess", "a pattern, not reviewed"));
     if (!found) {
       const checked = checkedAddresses(tables, domain);
       const known = checked.map(row => ({ name: row.name, local: row.email.toLowerCase().split("@")[0] })).filter(row => !isRoleAddress(row.local));
@@ -222,7 +233,15 @@ module impl {
         step = { provider: "Apollo", status: rows.length ? "found" : "empty" };
       } catch (error) { step = { provider: "Apollo", status: "failed", note: reason(error) }; }
     }
-    const ranked = [...known, ...found].map(person => ({ ...person, ...rankTitle(person.title, size, roles) }))
+    const names = new Set([...known, ...found].map(person => firmName(person.name)));
+    const earlier = [...earlierLeads(tables).filter(row => row.domain === domain && !row.held).map(row => ({ name: row.name, title: row.title, source: "Earlier records, not reviewed" })),
+      ...targetPeople(w, productId, domain, company?.name ?? domain).map(row => ({ name: row.name, title: row.title, source: "Target list, not reviewed" }))].flatMap(row => {
+      const key = firmName(row.name);
+      if (!key || names.has(key)) return [];
+      names.add(key);
+      return [{ ...row, contactId: null }];
+    });
+    const ranked = [...known, ...found, ...earlier].map(person => ({ ...person, ...rankTitle(person.title, size, roles) }))
       .sort((a, b) => b.rank - a.rank || a.name.localeCompare(b.name));
     return { productId, simulated: w.simulated, domain, employees: size, people: ranked, steps: [step],
       next: ranked.length ? "Check who decides on the company's own pages, then run enrich with a name and domain." :
@@ -234,10 +253,12 @@ module impl {
       const tables = w.tables(productId);
       const at = w.now(), { op, email, reviewer, source } = input;
       const owner = matchingContact(tables, { email });
+      requireThat(address.test(email), "Enter one email address");
       const route = tables.prospectRoutes.find(routeKey(email)) ??
-        (owner && routeStatus(tables, email) ? { email, name: owner.name, domain: contactCompany(tables, owner) ?? firmDomain(email.split("@")[1] ?? "") } : undefined);
+        (owner && routeStatus(tables, email) ? { email, name: owner.name, domain: contactCompany(tables, owner) ?? firmDomain(email.split("@")[1] ?? "") } : undefined) ??
+        (op === "reject" ? { email, name: owner?.name ?? "Unknown", domain: email.toLowerCase().split("@")[1] } : undefined);
       requireThat(route, "No saved lookup for this address. Run enrich for this person first");
-      openCompany(tables, productId, route.domain);
+      if (op === "confirm") openCompany(tables, productId, route.domain);
       const page = publicUrl(source);
       requireThat(page || source.startsWith("record:"), "Name the public page or the record: note that shows this address");
       requireThat(!isSuppressed(tables, { email }), "This person asked not to be contacted");

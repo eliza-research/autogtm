@@ -1,15 +1,35 @@
 // spec/engine/index.md, "Story: Run a local prospecting pipeline"
 // spec/engine/index.md, "Find an address and never write to a guess"
-import { freshObservation, routeKept, routeSendable, routeStanding } from "../gen/engine.ts";
+import { Schema as S } from "effect";
+import { earlierGuess, freshObservation, routeElsewhere, routeKept, routeSendable, routeStanding } from "../gen/engine.ts";
 import { address, canonical, day, linkedKeys, postal } from "./contacts.vibe";
 import { fingerprint, requireThat } from "./ledger.vibe";
 import type { Contact, prospectRoute, Tables } from "./records.vibe";
 
-export const routeKey = (email: string) => fingerprint(canonical("email", email));
+export const routeKey = (email: string) => fingerprint(canonical("email", email).replace(/\+[^@]*@/u, "@"));
+
+const inferred = S.is(S.Struct({ email: S.String, provenance: S.Struct({ email: S.String.check(S.makeFilter(earlierGuess)) }) }));
+type Book = ReturnType<Tables["addressBook"]>;
+const standings = new WeakMap<Book, Map<string, Set<string>>>();
+
+function elsewhere(book: Book) {
+  const saved = standings.get(book);
+  if (saved) return saved;
+  const found = new Map<string, Set<string>>();
+  const note = (key: string, status: string) => { found.set(key, (found.get(key) ?? new Set()).add(status)); };
+  for (const { routes, closed, leads } of book) {
+    for (const { email, status } of routes) note(routeKey(email), status);
+    for (const { key, status } of closed) note(key, status);
+    for (const lead of leads) if (inferred(lead)) note(routeKey(lead.email), "guess");
+  }
+  standings.set(book, found);
+  return found;
+}
 
 export const routeStatus = (tables: Tables, email: string) => {
-  const key = routeKey(email);
-  return routeStanding(tables.prospectRoutes.find(key)?.status ?? "", tables.closedRoutes.find(key)?.status ?? "");
+  const key = routeKey(email), all = elsewhere(tables.addressBook()).get(key);
+  return routeStanding(tables.prospectRoutes.find(key)?.status ?? "", tables.closedRoutes.find(key)?.status ?? "",
+    routeElsewhere(!!all && (all.has("confirmed") || all.has("verified")), !!all?.has("rejected"), !!all?.has("guess")));
 };
 
 export function addressUsable(tables: Tables, target: string) {
@@ -34,9 +54,8 @@ export function expireRoutes(tables: Tables, at: number) {
 
 // spec/engine/index.md, "Move a project between ledgers without its people"
 export function closedAddresses(tables: Tables) {
-  const saved = new Map(tables.closedRoutes.list().map(({ key, status }) => [key, status]));
-  for (const { email, status } of tables.prospectRoutes.list()) if (status === "guess" || status === "rejected") saved.set(routeKey(email), status);
-  return [...saved].map(([key, status]) => ({ key, status }));
+  return [...elsewhere(tables.addressBook())].flatMap(([key, all]) => all.has("confirmed") || all.has("verified") ? [] :
+    [{ key, status: all.has("rejected") ? "rejected" as const : "guess" as const }]);
 }
 
 export function requireAddress(tables: Tables, contact: Contact, channel: string) {

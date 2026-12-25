@@ -15,6 +15,8 @@ module impl {
     slots: S.Array(S.Unknown) });
   const lead = S.Struct({ id: S.String, name: S.String, company: word, companyDomain: word, title: word, segment: word, email: word, phone: word,
     linkedin: word, xHandle: word, timeZone: word, sourceStages: words, contactId: word, suppressed: S.optionalKey(S.Boolean), excluded: S.optionalKey(S.Boolean), enrichedAt: number });
+  const origin = S.Struct({ provenance: S.optionalKey(S.Struct({ email: word })), minor: S.optionalKey(S.Boolean) });
+  const listed = S.Struct({ name: S.NonEmptyString, type: S.String, link: S.String });
   const signal = S.Struct({ id: S.String, kind: word, company: word, companyDomain: word, personName: word, personTitle: word, email: word, linkedin: word,
     summary: word, sourceUrl: word, observedAt: number, tier: word, excluded: S.optionalKey(S.Boolean) });
 
@@ -82,6 +84,30 @@ module impl {
       .map(row => ({ name: row.name ?? "", profiles: routes(row) }));
   }
 
+  // spec/engine/index.md, "Find an address and never write to a guess"
+  export function earlierLeads(tables: Tables) {
+    const { rows } = readable(tables, "gojiberry-enrichment", lead), saved = new Map(tables.earlier("gojiberry-enrichment").list().flatMap(row => {
+      const key = S.decodeUnknownOption(S.Struct({ id: S.String }))(row), found = S.decodeUnknownOption(origin)(row);
+      return key._tag === "Some" && found._tag === "Some" ? [[key.value.id, found.value] as const] : [];
+    }));
+    const person = (row: typeof lead.Type | typeof slot.Type, domain: string, company: string, from?: string | null, held = false) => ({ name: row.name ?? "", title: row.title ?? null,
+      domain: domain.toLowerCase(), company, email: row.email?.toLowerCase() ?? null, linkedin: row.linkedin ?? null, x: row.xHandle ?? null, page: from?.startsWith("https://") ? from : null, held });
+    return [...rows.map(row => person(row, row.companyDomain ?? "", row.company ?? "", saved.get(row.id)?.provenance?.email,
+      !!row.suppressed || !!row.excluded || !!saved.get(row.id)?.minor)),
+    ...waves(tables).firms.flatMap(firm => firm.people.map(row => person(row, firm.companyDomain, firm.companyName ?? "", null, row.status === "stopped" || row.status === "bounced")))]
+      .toSorted((a, b) => Number(b.held) - Number(a.held) || Number(!!b.email) - Number(!!a.email));
+  }
+
+  export function targetPeople(w: Workspace, productId: string, domain: string, company: string) {
+    return w.store.collection(productId, "target-list", S.Unknown).list().flatMap(row => {
+      const found = S.decodeUnknownOption(listed)(row);
+      if (found._tag === "None") return [];
+      const { name, type, link } = found.value, host = URL.parse(link)?.hostname ?? "";
+      const same = name.toLowerCase().trim() === company.toLowerCase().trim() || !(host === domain || host.endsWith("." + domain));
+      return same ? [] : [{ name, title: type || null, link }];
+    });
+  }
+
   // spec/engine/index.md, "Compare versions of the copy after enough sends"
   export function earlierSends(tables: Tables) {
     const done = (status?: string | null) => ["sent", "completed_by_human", "replied", "stopped", "bounced"].includes(status ?? "");
@@ -125,9 +151,9 @@ module impl {
       leads: leads.rows, signals: signals.rows, posts: posts.rows, siteActions: sites.rows,
       unread: unread + leads.unread + signals.unread + posts.unread + sites.unread,
       next: [firms, leads.rows, signals.rows, posts.rows, sites.rows].some(rows => rows.length) ?
-        "Contact in these records already counts. To work on a company again, save it with prospecting, then add each person with contact and choose the buying role. To use an approved post, save its words with draft." :
+        "Contact in these records already counts. To bring companies and people over, run earlier with op import, or save them with prospecting and contact. Then choose the buying role. To use an approved post, save its words with draft." :
         "This project has no records from an earlier version.",
     };
   }
 }
-export { earlierCommand, earlierCounts, earlierPeople, earlierRecords, earlierSends, earlierTouches } from impl;
+export { earlierCommand, earlierCounts, earlierLeads, earlierPeople, earlierRecords, earlierSends, earlierTouches, targetPeople } from impl;

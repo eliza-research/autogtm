@@ -94,7 +94,7 @@ For a trusted local MCP client, start `pnpm -s gtm --db "$DB" mcp --project "$PR
 | `prospect-sync PRODUCT` | Inspect the last shared checkpoint. Follow the [private handoff procedure](#share-progress-through-a-private-project-repository) to exchange redacted progress. |
 | `triage PRODUCT` | Save and list threads copied from email and seven social platforms. A known person's thread joins their conversation. `resolved` archives a thread. A STOP is recorded once a named person confirms it. |
 | `activity PRODUCT` | Save and list mail and posts already sent, received or published on the project's own accounts. |
-| `earlier PRODUCT` | Read company waves, leads, signals, posts and site actions saved by an earlier version. |
+| `earlier PRODUCT` | Read company waves, leads, signals, posts and site actions saved by an earlier version. `{"op":"import","segment":"guides","timeZone":"Europe/Paris"}` previews its companies and people, and saves them once you repeat it with `preview`, `reviewer` and `adultConfirmed`. |
 | `crm-summary PRODUCT` | Read contacts, opportunities, pipeline, agenda, outcomes, stops and threads in one snapshot. |
 | `research-account PRODUCT` | Read what the ledger knows about one company: people by who decides, signals, demand checks and what is missing. |
 | `demand-check PRODUCT`, `aeo-audit PRODUCT` | Score saved evidence that people want this, and whether search engines and assistants can find the page. |

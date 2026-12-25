@@ -5,8 +5,10 @@ export const SYNC_WORKER_SERVICE = "autogtm-sync-worker" as const;
 export const ENVELOPE_FORMAT = "autogtm-cf-e2e/v1" as const;
 export const SNAPSHOT_SCHEMA_VERSION = "autogtm-shared-state/v2" as const;
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
+export const D1_MAX_RECORD_BYTES = 1_999_000;
+const PUT_ATTEMPTS = 3;
 
-const PROJECT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/u;
+const PROJECT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/u;
 const FORBIDDEN_PERSONAL_PROJECT_PATTERN = /^nubs[-_.]?personal$/iu;
 const BEARER_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/u;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/u;
@@ -65,8 +67,9 @@ export interface StoredProjectRecord {
 }
 
 export interface StorageAdapter {
+  readonly maxRecordBytes?: number;
   get(projectId: string): Promise<StoredProjectRecord | null>;
-  put(projectId: string, record: StoredProjectRecord): Promise<void>;
+  put(projectId: string, record: StoredProjectRecord, previous: StoredProjectRecord | null): Promise<boolean>;
 }
 
 export interface KvNamespaceLike {
@@ -75,18 +78,19 @@ export interface KvNamespaceLike {
 }
 
 export interface R2ObjectBodyLike {
+  readonly etag: string;
   text(): Promise<string>;
 }
 
 export interface R2BucketLike {
   get(key: string): Promise<R2ObjectBodyLike | null>;
-  put(key: string, value: string): Promise<unknown>;
+  put(key: string, value: string, options: { onlyIf: { etagMatches: string } | Headers }): Promise<unknown>;
 }
 
 export interface D1PreparedStatementLike {
   bind(...values: unknown[]): D1PreparedStatementLike;
   first<T = Record<string, unknown>>(): Promise<T | null>;
-  run(): Promise<unknown>;
+  run(): Promise<{ readonly meta: { readonly changes: number } }>;
 }
 
 export interface D1DatabaseLike {
@@ -391,9 +395,10 @@ export function createMemoryStorageAdapter(): StorageAdapter & {
     get(projectId) {
       return Promise.resolve(store.get(projectId) ?? null);
     },
-    put(projectId, record) {
+    put(projectId, record, previous) {
+      if ((store.get(projectId) ?? null) !== previous) return Promise.resolve(false);
       store.set(projectId, record);
-      return Promise.resolve();
+      return Promise.resolve(true);
     },
     dump: () => store,
   };
@@ -408,26 +413,33 @@ export function createKvStorageAdapter(kv: KvNamespaceLike): StorageAdapter {
     },
     async put(projectId, record) {
       await kv.put(keyFor(projectId), JSON.stringify(record));
+      return true;
     },
   };
 }
 
 export function createR2StorageAdapter(bucket: R2BucketLike): StorageAdapter {
   const keyFor = (projectId: string) => `v1/projects/${projectId}/snapshot.json`;
+  const etags = new WeakMap<StoredProjectRecord, string>();
   return {
     async get(projectId) {
       const obj = await bucket.get(keyFor(projectId));
       if (!obj) return null;
-      return parseStoredRecord(await obj.text());
+      const record = parseStoredRecord(await obj.text());
+      if (record) etags.set(record, obj.etag);
+      return record;
     },
-    async put(projectId, record) {
-      await bucket.put(keyFor(projectId), JSON.stringify(record));
+    async put(projectId, record, previous) {
+      const etag = previous && etags.get(previous);
+      const onlyIf = etag ? { etagMatches: etag } : new Headers({ "If-None-Match": "*" });
+      return await bucket.put(keyFor(projectId), JSON.stringify(record), { onlyIf }) !== null;
     },
   };
 }
 
 export function createD1StorageAdapter(db: D1DatabaseLike): StorageAdapter {
   return {
+    maxRecordBytes: D1_MAX_RECORD_BYTES,
     async get(projectId) {
       const row = await db
         .prepare("SELECT record_json FROM sync_snapshots WHERE project_id = ?")
@@ -436,13 +448,19 @@ export function createD1StorageAdapter(db: D1DatabaseLike): StorageAdapter {
       if (!row || typeof row.record_json !== "string") return null;
       return parseStoredRecord(row.record_json);
     },
-    async put(projectId, record) {
-      await db
-        .prepare(
-          "INSERT INTO sync_snapshots (project_id, record_json) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET record_json = excluded.record_json",
-        )
-        .bind(projectId, JSON.stringify(record))
-        .run();
+    async put(projectId, record, previous) {
+      const raw = JSON.stringify(record);
+      const { meta } = await (previous
+        ? db
+          .prepare(
+            "UPDATE sync_snapshots SET record_json = ? WHERE project_id = ? AND json_extract(record_json, '$.authTokenHash') = ? AND json_extract(record_json, '$.envelope.envelopeSha256') = ?",
+          )
+          .bind(raw, projectId, previous.authTokenHash, previous.envelope.envelopeSha256)
+        : db
+          .prepare("INSERT INTO sync_snapshots (project_id, record_json) VALUES (?, ?) ON CONFLICT(project_id) DO NOTHING")
+          .bind(projectId, raw)
+      ).run();
+      return meta.changes > 0;
     },
   };
 }
@@ -563,82 +581,88 @@ export function createSyncWorker(storage: StorageAdapter, options: SyncWorkerOpt
         return reply(request, 400, { ok: false, error: expectedCheck.error });
       }
       const expectedVersion = expectedCheck.value;
-      const existing = await storage.get(projectId);
+      for (let attempt = 0; attempt < PUT_ATTEMPTS; attempt += 1) {
+        const existing = await storage.get(projectId);
 
-      if (existing) {
-        if (!constantTimeEqual(existing.authTokenHash, incomingHash)) {
-          return reply(request, 401, { ok: false, error: "Unauthorized" }, { "WWW-Authenticate": "Bearer" });
-        }
-        if (expectedVersion !== undefined && existing.version !== expectedVersion) {
+        if (existing) {
+          if (!constantTimeEqual(existing.authTokenHash, incomingHash)) {
+            return reply(request, 401, { ok: false, error: "Unauthorized" }, { "WWW-Authenticate": "Bearer" });
+          }
+          if (expectedVersion !== undefined && existing.version !== expectedVersion) {
+            return reply(request, 409, {
+              ok: false,
+              error: "Optimistic concurrency version conflict",
+              currentVersion: existing.version,
+              expectedVersion,
+            });
+          }
+          if (validated.envelope.version < existing.version) {
+            return reply(request, 409, {
+              ok: false,
+              error: "Stale envelope version",
+              currentVersion: existing.version,
+              receivedVersion: validated.envelope.version,
+            });
+          }
+          if (validated.envelope.version === existing.version) {
+            if (constantTimeEqual(existing.envelope.envelopeSha256, validated.envelope.envelopeSha256)) {
+              return reply(
+                request,
+                200,
+                {
+                  ok: true,
+                  created: false,
+                  idempotent: true,
+                  zeroKnowledge: true,
+                  projectId,
+                  version: existing.version,
+                  envelopeSha256: existing.envelope.envelopeSha256,
+                },
+                { ETag: `"${existing.version}"` },
+              );
+            }
+            return reply(request, 409, {
+              ok: false,
+              error: "Version already exists with different ciphertext; increment version",
+              currentVersion: existing.version,
+            });
+          }
+        } else if (expectedVersion !== undefined && expectedVersion !== 0) {
           return reply(request, 409, {
             ok: false,
-            error: "Optimistic concurrency version conflict",
-            currentVersion: existing.version,
+            error: "Optimistic concurrency version conflict: project does not exist yet",
+            currentVersion: 0,
             expectedVersion,
           });
         }
-        if (validated.envelope.version < existing.version) {
-          return reply(request, 409, {
-            ok: false,
-            error: "Stale envelope version",
-            currentVersion: existing.version,
-            receivedVersion: validated.envelope.version,
-          });
-        }
-        if (validated.envelope.version === existing.version) {
-          if (constantTimeEqual(existing.envelope.envelopeSha256, validated.envelope.envelopeSha256)) {
-            return reply(
-              request,
-              200,
-              {
-                ok: true,
-                created: false,
-                idempotent: true,
-                zeroKnowledge: true,
-                projectId,
-                version: existing.version,
-                envelopeSha256: existing.envelope.envelopeSha256,
-              },
-              { ETag: `"${existing.version}"` },
-            );
-          }
-          return reply(request, 409, {
-            ok: false,
-            error: "Version already exists with different ciphertext; increment version",
-            currentVersion: existing.version,
-          });
-        }
-      } else if (expectedVersion !== undefined && expectedVersion !== 0) {
-        return reply(request, 409, {
-          ok: false,
-          error: "Optimistic concurrency version conflict: project does not exist yet",
-          currentVersion: 0,
-          expectedVersion,
-        });
-      }
 
-      const record: StoredProjectRecord = {
-        projectId,
-        authTokenHash: existing ? existing.authTokenHash : incomingHash,
-        version: validated.envelope.version,
-        updatedAt: now(),
-        envelope: validated.envelope,
-      };
-      await storage.put(projectId, record);
-
-      return reply(
-        request,
-        existing ? 200 : 201,
-        {
-          ok: true,
-          created: !existing,
-          zeroKnowledge: true,
+        const record: StoredProjectRecord = {
           projectId,
-          version: record.version,
-          envelopeSha256: record.envelope.envelopeSha256,
-        },
-        { ETag: `"${record.version}"` },
-      );
+          authTokenHash: existing ? existing.authTokenHash : incomingHash,
+          version: validated.envelope.version,
+          updatedAt: now(),
+          envelope: validated.envelope,
+        };
+        if (storage.maxRecordBytes !== undefined && new TextEncoder().encode(JSON.stringify(record)).byteLength > storage.maxRecordBytes) {
+          return reply(request, 413, { ok: false, error: `Payload exceeds the ${storage.maxRecordBytes}-byte limit of this Worker's storage` });
+        }
+        if (!await storage.put(projectId, record, existing)) continue;
+
+        return reply(
+          request,
+          existing ? 200 : 201,
+          {
+            ok: true,
+            created: !existing,
+            zeroKnowledge: true,
+            projectId,
+            version: record.version,
+            envelopeSha256: record.envelope.envelopeSha256,
+          },
+          { ETag: `"${record.version}"` },
+        );
+      }
+      return reply(request, 409, { ok: false, error: "Another push is in progress; pull the latest version and try again" });
     },
   };
 }

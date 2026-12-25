@@ -8,9 +8,9 @@ Minimal, zero-dependency, self-hostable Cloudflare Worker for permissionless E2E
   1. `authToken`: sent as `Authorization: Bearer <authToken>`. The Worker stores **only** `SHA-256(authToken)` and checks it in constant time.
   2. `encKey`: never leaves the client. Encrypts `autogtm-shared-state/v2` snapshots with **AES-256-GCM** (96-bit random IV + AAD binding `format | projectId | schemaVersion | version`).
 - **Permissionless TOFU Binding:** The first valid `PUT /v1/projects/:projectId/snapshot` binds `SHA-256(authToken)` for that `projectId`. Subsequent reads and writes must present the matching `authToken`.
-- **Ciphertext Only:** Plaintext JSON snapshots and secret-bearing payloads are rejected with `400`. Max payload size is `2 MiB` (`413`).
+- **Ciphertext Only:** Plaintext JSON snapshots and secret-bearing payloads are rejected with `400`. Max payload size is `2 MiB` (`413`), or 1,999,000 bytes for the stored record with D1, whose rows hold at most 2,000,000 bytes.
 - **Double-Enforced Privacy Lock:** `nubs-personal` is physically rejected with `403` at the Worker edge as well as on the client before encryption.
-- **Optimistic Concurrency:** Clients may pass `expectedVersion` via `X-Expected-Version`, `If-Match`, `?expectedVersion=N`, or the JSON body to get `409 Conflict` protection on concurrent edits.
+- **Optimistic Concurrency:** Clients may pass `expectedVersion` via `X-Expected-Version`, `If-Match`, `?expectedVersion=N`, or the JSON body to get `409 Conflict` protection on concurrent edits. R2 and D1 write only when the stored record has not changed since it was read, so one of two simultaneous pushes gets `409`, or `401` if another key bound the project first. KV has no conditional write: simultaneous pushes to KV can both succeed and keep only the last one.
 
 ## Endpoints
 

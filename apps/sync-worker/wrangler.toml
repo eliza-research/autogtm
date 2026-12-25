@@ -9,7 +9,7 @@ compatibility_date = "2026-01-01"
 
 # Configure ONE of the storage bindings below (KV, R2, or D1):
 
-# 1) Cloudflare KV (simplest for <= 2 MiB encrypted snapshots)
+# 1) Cloudflare KV (simplest; two simultaneous pushes can overwrite each other)
 # [[kv_namespaces]]
 # binding = "SYNC_KV"
 # id = "REPLACE_WITH_KV_NAMESPACE_ID"
@@ -19,7 +19,7 @@ compatibility_date = "2026-01-01"
 # binding = "SYNC_R2"
 # bucket_name = "autogtm-sync-envelopes"
 
-# 3) Cloudflare D1 (SQLite table: project_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)
+# 3) Cloudflare D1 (SQLite table: project_id TEXT PRIMARY KEY, record_json TEXT NOT NULL; records up to 1,999,000 bytes)
 # [[d1_databases]]
 # binding = "SYNC_D1"
 # database_name = "autogtm-sync"

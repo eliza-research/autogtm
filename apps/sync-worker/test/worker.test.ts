@@ -1,10 +1,12 @@
 // spec/engine/index.md, "Projects are kept outside the codebase"
 // spec/engine/index.md, "Story: Coordinate parallel agents"
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import workerDefault, {
@@ -19,6 +21,7 @@ import workerDefault, {
   type D1DatabaseLike,
   type KvNamespaceLike,
   type R2BucketLike,
+  type StorageAdapter,
   type WorkerCiphertextEnvelope,
 } from "../src/index.ts";
 
@@ -179,7 +182,114 @@ async function runEngineCli(args: readonly string[]): Promise<Record<string, unk
   return engineWorker.run(args);
 }
 
+function makeR2(): R2BucketLike {
+  const objects = new Map<string, { value: string; etag: string }>();
+  return {
+    get: (key) => {
+      const found = objects.get(key);
+      return Promise.resolve(found ? { etag: found.etag, text: () => Promise.resolve(found.value) } : null);
+    },
+    put: (key, value, { onlyIf }) => {
+      const found = objects.get(key);
+      const applies = onlyIf instanceof Headers ? !(onlyIf.get("If-None-Match") === "*" && found) : found?.etag === onlyIf.etagMatches;
+      if (!applies) return Promise.resolve(null);
+      const etag = createHash("md5").update(value).digest("hex");
+      objects.set(key, { value, etag });
+      return Promise.resolve({ etag });
+    },
+  };
+}
+
+function makeD1(): D1DatabaseLike {
+  const db = new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE sync_snapshots (project_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)");
+  return {
+    prepare(query) {
+      const statement = db.prepare(query);
+      let bound: SQLInputValue[] = [];
+      return {
+        bind(...values) {
+          bound = values as SQLInputValue[];
+          return this;
+        },
+        first: <T,>() => Promise.resolve((statement.get(...bound) ?? null) as T | null),
+        run: () => Promise.resolve({ meta: { changes: Number(statement.run(...bound).changes) } }),
+      };
+    },
+  };
+}
+
+function makeEnvelope(projectId: string, version: number, cipherBytes = 24): WorkerCiphertextEnvelope {
+  const core = {
+    ciphertext: randomBytes(cipherBytes).toString("base64url"),
+    format: ENVELOPE_FORMAT,
+    iv: randomBytes(12).toString("base64url"),
+    projectId,
+    schemaVersion: "autogtm-shared-state/v2" as const,
+    sealedAt: 1,
+    tag: randomBytes(16).toString("base64url"),
+    version,
+  };
+  return { ...core, envelopeSha256: createHash("sha256").update(JSON.stringify(core)).digest("hex") };
+}
+
+function clientFor(storage: StorageAdapter) {
+  const worker = createSyncWorker(storage);
+  const url = (projectId: string) => `${WORKER_ORIGIN}/v1/projects/${projectId}/snapshot`;
+  return {
+    push: async (token: string, envelope: WorkerCiphertextEnvelope, expected?: number) =>
+      (await worker.fetch(new Request(url(envelope.projectId), {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, ...(expected === undefined ? {} : { "X-Expected-Version": String(expected) }) },
+        body: JSON.stringify(envelope),
+      }))).status,
+    pull: async (token: string, projectId: string) => {
+      const response = await worker.fetch(new Request(url(projectId), { headers: { Authorization: `Bearer ${token}` } }));
+      return { status: response.status, sha: ((await response.json()) as { envelope?: WorkerCiphertextEnvelope }).envelope?.envelopeSha256 };
+    },
+  };
+}
+
 describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
+  test("stores one of two simultaneous pushes and refuses the other", async () => {
+    const [mine, theirs] = ["A".repeat(43), "B".repeat(43)];
+    for (const make of [createMemoryStorageAdapter, () => createR2StorageAdapter(makeR2()), () => createD1StorageAdapter(makeD1())]) {
+      const { push, pull } = clientFor(make());
+      const first = [makeEnvelope("shared", 1), makeEnvelope("shared", 1)];
+      const bound = await Promise.all([push(mine, first[0], 0), push(theirs, first[1], 0)]);
+      expect(bound.toSorted()).toEqual([201, 401]);
+      const owner = bound[0] === 201 ? mine : theirs;
+      expect(await pull(owner, "shared")).toEqual({ status: 200, sha: first[bound.indexOf(201)].envelopeSha256 });
+
+      const second = [makeEnvelope("shared", 2), makeEnvelope("shared", 2)];
+      const guarded = await Promise.all(second.map((envelope) => push(owner, envelope, 1)));
+      expect(guarded.toSorted()).toEqual([200, 409]);
+      expect((await pull(owner, "shared")).sha).toBe(second[guarded.indexOf(200)].envelopeSha256);
+
+      const loose = [makeEnvelope("shared", 3), makeEnvelope("shared", 3)];
+      const open = await Promise.all(loose.map((envelope) => push(owner, envelope)));
+      expect(open.toSorted()).toEqual([200, 409]);
+      expect((await pull(owner, "shared")).sha).toBe(loose[open.indexOf(200)].envelopeSha256);
+      expect(await push(owner, makeEnvelope("shared", 4), 3)).toBe(200);
+    }
+    const stuck = clientFor({ get: () => Promise.resolve(null), put: () => Promise.resolve(false) });
+    expect(await stuck.push(mine, makeEnvelope("shared", 1))).toBe(409);
+  });
+
+  test("accepts every project ID the engine accepts and refuses records too large for D1", async () => {
+    const token = "A".repeat(43);
+    const memory = clientFor(createMemoryStorageAdapter());
+    const d1 = clientFor(createD1StorageAdapter(makeD1()));
+    expect(await memory.push(token, makeEnvelope("p".repeat(100), 1))).toBe(201);
+    expect(await memory.push(token, makeEnvelope("p".repeat(101), 1))).toBe(400);
+    const large = makeEnvelope("shared", 1, 1_500_000);
+    expect(JSON.stringify(large).length).toBeLessThan(MAX_BODY_BYTES);
+    expect(await memory.push(token, large)).toBe(201);
+    expect(await d1.push(token, large)).toBe(413);
+    expect((await d1.pull(token, "shared")).status).toBe(404);
+    expect(await d1.push(token, makeEnvelope("shared", 1, 1_490_000))).toBe(201);
+  }, 60_000);
+
   test("GET /health reports zeroKnowledge service metadata and handles loopback CORS preflight", async () => {
     const worker = createSyncWorker(createMemoryStorageAdapter());
     const res = await worker.fetch(new Request(`${WORKER_ORIGIN}/health`, { method: "GET" }));
@@ -541,42 +651,8 @@ describe("Cloudflare Zero-Knowledge E2E Sync Worker", () => {
         return Promise.resolve();
       },
     };
-    const r2Map = new Map<string, string>();
-    const r2: R2BucketLike = {
-      get: (key) => {
-        const val = r2Map.get(key);
-        return Promise.resolve(val === undefined ? null : { text: () => Promise.resolve(val) });
-      },
-      put: (key, value) => {
-        r2Map.set(key, value);
-        return Promise.resolve();
-      },
-    };
-    const d1Map = new Map<string, string>();
-    const d1: D1DatabaseLike = {
-      prepare(query) {
-        let bound: unknown[] = [];
-        return {
-          bind(...values) {
-            bound = values;
-            return this;
-          },
-          first<T>() {
-            const key = typeof bound[0] === "string" ? bound[0] : "";
-            const val = d1Map.get(key);
-            return Promise.resolve((val === undefined ? null : { record_json: val }) as T | null);
-          },
-          run() {
-            if (query.startsWith("INSERT")) {
-              const key = typeof bound[0] === "string" ? bound[0] : "";
-              const val = typeof bound[1] === "string" ? bound[1] : "";
-              d1Map.set(key, val);
-            }
-            return Promise.resolve({ success: true });
-          },
-        };
-      },
-    };
+    const r2 = makeR2();
+    const d1 = makeD1();
 
     for (const [label, adapter, env] of [
       ["kv", createKvStorageAdapter(kv), { SYNC_KV: kv }],

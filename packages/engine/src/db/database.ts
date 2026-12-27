@@ -11,7 +11,6 @@ import type {
   OptionalModule,
   PipelineDefinition,
   SafetyConfig,
-  SuppressionRow,
   WorkspaceModulesConfig,
   WorkspaceRow,
 } from "../core/types.ts";
@@ -102,6 +101,13 @@ export function ensureSchemaMigrations(db: DatabaseSync): void {
     if (!hasColumn(db, "outreach_drafts", "recipient_handle")) {
       db.exec("ALTER TABLE outreach_drafts ADD COLUMN recipient_handle TEXT;");
     }
+  }
+  if (hasTable(db, "outreach_drafts") && !hasColumn(db, "outreach_drafts", "homou_approval_url")) {
+    db.exec("ALTER TABLE outreach_drafts ADD COLUMN homou_approval_url TEXT;");
+  }
+  if (hasTable(db, "suppressions") && !hasColumn(db, "suppressions", "delivered_to_json")) {
+    db.exec("ALTER TABLE suppressions ADD COLUMN delivered_to_json TEXT NOT NULL DEFAULT '[]';");
+    db.exec("ALTER TABLE suppressions ADD COLUMN alias_of TEXT;");
   }
   if (hasTable(db, "content_items") && !hasColumn(db, "content_items", "pipeline_slug")) {
     db.exec("ALTER TABLE content_items ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
@@ -206,30 +212,6 @@ export function requireWorkspace(db: DatabaseSync, id: string): WorkspaceRow {
   const row = queryOne<WorkspaceRow>(db, "SELECT * FROM workspaces WHERE id = ?", id);
   if (!row) throw new Error(`Workspace ${id} not found`);
   return row;
-}
-
-export function insertSuppression(
-  db: DatabaseSync,
-  row: Pick<SuppressionRow, "digest" | "kind" | "reason" | "source_workspace_id" | "created_by"> &
-    Partial<Pick<SuppressionRow, "scope" | "value_hint" | "created_at">>,
-): boolean {
-  const result = db
-    .prepare(
-      `INSERT OR IGNORE INTO suppressions (
-        digest, scope, kind, reason, value_hint, source_workspace_id, created_by, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      row.digest,
-      row.scope ?? "global",
-      row.kind,
-      row.reason,
-      row.value_hint ?? null,
-      row.source_workspace_id,
-      row.created_by,
-      row.created_at ?? Date.now(),
-    );
-  return Number(result.changes) > 0;
 }
 
 export function indexFtsGtm(
@@ -360,9 +342,11 @@ export function findContact(db: DatabaseSync, workspaceId: string, ref: string):
       `SELECT * FROM entity_links
        WHERE workspace_id = ? AND local_kind = 'contact'
          AND (lower(json_extract(metadata_json, '$.email')) = lower(?)
-           OR ltrim(lower(json_extract(metadata_json, '$.x_handle')), '@') = ltrim(lower(?), '@'))
+           OR ltrim(lower(json_extract(metadata_json, '$.x_handle')), '@') = ltrim(lower(?), '@')
+           OR json_extract(metadata_json, '$.phone') = ?)
        LIMIT 1`,
       workspaceId,
+      ref,
       ref,
       ref,
     )

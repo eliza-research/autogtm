@@ -9,16 +9,17 @@ import type { MarketStatus, MigrateToHomouOptions, MigrateToHomouReport, Pipelin
 import { createHomouBridge } from "../homou/bridge.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { ensureHomouProject } from "../homou/launcher.ts";
-import { homouStageId, mapHomouBlocklistReason, mirrorPipelines, mirrorSegments, splitName } from "../homou/mirror.ts";
+import { homouStageId, mirrorPipelines, mirrorSegments, splitName } from "../homou/mirror.ts";
+import { deliverStops } from "../homou/stops.ts";
 import {
   defaultDbPath,
   indexFtsGtm,
-  insertSuppression,
   openDatabase,
   parseWorkspaceModules,
   queryAll,
   upsertEntityLink,
 } from "./database.ts";
+import { insertSuppression } from "./suppressions.ts";
 
 const UUIDV5_NAMESPACE = Buffer.from("6ba7b8109dad11d180b400c04fd430c8", "hex");
 
@@ -270,10 +271,6 @@ export function shouldPromoteEntryToHomou(entry: {
   return isActiveOpenDeal(entry) || entry.deadline_at !== null;
 }
 
-function isSha256Hex(value: string): boolean {
-  return /^[a-f0-9]{64}$/i.test(value);
-}
-
 function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): WorkspaceSourceBundle {
   const segments = queryAll<SourceSegmentRow>(srcDb, "SELECT * FROM segments WHERE workspace_id = ? AND deleted_at IS NULL", ws.id);
   const claims = queryAll<SourceClaimRow>(srcDb, "SELECT * FROM claims WHERE workspace_id = ? AND deleted_at IS NULL", ws.id);
@@ -510,6 +507,10 @@ function writeWorkspaceToSidecar(
           email: safeEmail,
           inferred_email: inferredEmail,
           email_status: contact.email_status,
+          title: contact.title,
+          x_handle: contact.x_handle,
+          linkedin_url: contact.linkedin_url,
+          additionalPhones: readStringArray({ ...contact }, "phones_json"),
           readiness: contact.readiness,
           restriction: contact.restriction,
         },
@@ -543,38 +544,6 @@ function writeWorkspaceToSidecar(
     dstDb.exec("ROLLBACK");
     throw err;
   }
-}
-
-async function pushSuppressionsToHomou(
-  bridge: HomouBridge,
-  suppressions: readonly SuppressionRow[],
-): Promise<number> {
-  let pushed = 0;
-  const byReason = new Map<"unsubscribed" | "bounced" | "manual" | "competitor_conflict", { digests: string[]; values: string[] }>();
-  for (const sup of suppressions) {
-    const mapped = mapHomouBlocklistReason(sup.reason);
-    const bucket = byReason.get(mapped) ?? { digests: [], values: [] };
-    if (isSha256Hex(sup.digest)) {
-      bucket.digests.push(sup.digest.toLowerCase());
-    }
-    if ((sup.kind === "domain" || sup.kind === "email") && sup.value_hint && !sup.value_hint.includes("***")) {
-      bucket.values.push(sup.value_hint.trim().toLowerCase());
-    }
-    byReason.set(mapped, bucket);
-  }
-  for (const [reason, bucket] of byReason.entries()) {
-    if (bucket.digests.length === 0 && bucket.values.length === 0) continue;
-    const blRes = await bridge.addBlocklist({
-      ...(bucket.values.length > 0 ? { values: bucket.values } : {}),
-      ...(bucket.digests.length > 0 ? { digests: bucket.digests } : {}),
-      reason,
-      sticky: true,
-    });
-    if (blRes.ok) {
-      pushed += Math.max(bucket.digests.length, bucket.values.length);
-    }
-  }
-  return pushed;
 }
 
 async function pushWorkspaceToHomou(
@@ -816,7 +785,6 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
           })
         : null;
     const homouReachable = sharedBridge ? (await sharedBridge.ping()).ok : false;
-    let blocklistPushedOnce = false;
 
     for (let idx = 0; idx < workspaces.length; idx += 1) {
       const ws = workspaces[idx];
@@ -846,11 +814,6 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
               homouBlocklistPushed: 0,
             };
 
-      if (sharedBridge && homouReachable && !blocklistPushedOnce) {
-        homouPush.homouBlocklistPushed = await pushSuppressionsToHomou(sharedBridge, suppressions);
-        blocklistPushedOnce = true;
-      }
-
       workspaceReports.push({
         slug: ws.slug,
         workspaceId: ws.id,
@@ -875,6 +838,11 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
         promotedDealsDeduplicated: bundle.promotedEntries.length,
         ...homouPush,
       });
+    }
+
+    const [first] = workspaceReports;
+    if (dstDb && sharedBridge && homouReachable && first) {
+      first.homouBlocklistPushed = (await deliverStops(dstDb, sharedBridge)).delivered;
     }
 
     return {

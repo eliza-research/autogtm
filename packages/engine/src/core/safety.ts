@@ -1,65 +1,119 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, hash, hkdfSync, randomBytes } from "node:crypto";
 import { claimsLintPassed, resolveSyncUrl } from "../../gen/engine.ts";
 import { normalizeDomain } from "./json.ts";
 import type { ClaimRow, ClaimsLintFinding, ClaimsLintResult, SuppressionKind, SyncKeys } from "./types.ts";
 
-function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
+export interface OutreachTarget {
+  value: string;
+  kind: SuppressionKind;
+}
+
+const ADDRESS = /[^\s@<>()[\]{},;:"'`|\\/?=&][^\s@<>()[\]{},;:"`|\\/?=&]*@(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]{2,}/gu;
+const PROFILE_LINK = /^(?:https?:\/\/)?(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}\/([^?#]+)/u;
+const SOCIAL_SITE =
+  /^(?:https?:\/\/)?(?:[\w-]+\.)?(?:x|twitter|linkedin|instagram|tiktok|reddit|facebook|threads|github|youtube|medium|bsky|t)\.(?:com|net|app|me)\/./;
+const PROFILE_FOLDER = /^\/?(?:in|pub|u|user|users|profile|people|channel|c|company|add)\//;
+const HANDLE = /^(?:[^\s@,;<>]+@[^\s@,;<>]+|[^@,;<>]+)$/;
+const PHONE_EXTENSION = /(?:ext\.?|x|#|;|,)\s*\d*$/;
+const PHONE_ENDING = 8;
+const OLD_LABELS = ["", "email:", "domain:", "handle:", "phone:"];
+
+export function sha256Hex(text: string): string {
+  return hash("sha256", text, "hex");
 }
 
 export function computeCopySha256(subject: string | null | undefined, body: string): string {
   return sha256Hex(`${(subject ?? "").trim()}\n${body.trim()}`);
 }
 
+function plainText(text: string): string {
+  return text.normalize("NFKC").replaceAll(/\p{Cf}/gu, "").trim().toLowerCase();
+}
+
+function phoneNumber(text: string): string | null {
+  const dialled = text.replace("(0)", "").replace(PHONE_EXTENSION, "");
+  const digits = dialled.replaceAll(/\D/g, "");
+  if (digits.length < 7) return null;
+  if (/^\D*\+/.test(dialled)) return `+${digits}`;
+  if (digits.startsWith("00")) return `+${digits.slice(2)}`;
+  return digits.length === 10 ? `+1${digits}` : `+${digits}`;
+}
+
+function handleName(text: string): string | null {
+  const path = (PROFILE_LINK.exec(text)?.[1] ?? text).replace(PROFILE_FOLDER, "");
+  const name = (PROFILE_LINK.test(text) ? (path.split("/")[0] ?? "") : path)
+    .replace(/^@/, "")
+    .replaceAll(/\s+/g, " ")
+    .replace(/[\s,;:!?.)]+$/, "");
+  return HANDLE.test(name) ? name : null;
+}
+
+export function emailAddressesIn(text: string): string[] {
+  const plain = plainText(text);
+  const found = plain.match(ADDRESS) ?? [];
+  return plain.split("@").length === found.length + 1 ? [...new Set(found)] : [];
+}
+
 export function normalizeSuppressionTarget(target: string, kind: SuppressionKind): string | null {
-  const cleaned = target.trim().toLowerCase();
+  const text = plainText(target);
   if (kind === "email") {
-    const address = (/<([^<>]+)>/.exec(cleaned)?.[1] ?? cleaned).replace(/^mailto:/, "").trim();
-    return /^[^\s@<>]+@[^\s@<>]+$/.test(address) ? address : null;
+    const [address, ...others] = emailAddressesIn(text);
+    return address && others.length === 0 ? address : null;
   }
   if (kind === "domain") {
-    const host = normalizeDomain(cleaned.replace(/^@/, ""));
+    const host = normalizeDomain(text.replace(/^@/, ""))?.replace(/(?::\d+)?[.,;]*$/, "");
     return host && /^[^\s@]+\.[^\s@]+$/.test(host) ? host : null;
   }
-  if (kind === "phone") {
-    const digits = cleaned.replaceAll(/\D/g, "");
-    if (digits.length < 7) return null;
-    return /^\D*\+/.test(cleaned) ? `+${digits}` : digits;
-  }
-  const handle = cleaned.replace(/^@/, "").replaceAll(/\s+/g, " ");
-  return /^[^@]+$/.test(handle) ? handle : null;
+  return kind === "phone" ? phoneNumber(text) : handleName(text);
+}
+
+export function guessTargetKind(target: string): SuppressionKind | undefined {
+  const text = plainText(target);
+  if (/^@[^\s,;]+$/.test(text) || SOCIAL_SITE.test(text)) return "handle";
+  if (normalizeSuppressionTarget(target, "email")) return "email";
+  if (/^(?:tel:|sms:)?[+\d\s().-]+$/.test(text.replace(PHONE_EXTENSION, "")) && phoneNumber(text)) return "phone";
+  return undefined;
 }
 
 export function hashSuppressionTarget(target: string, kind: SuppressionKind): string {
-  return sha256Hex(normalizeSuppressionTarget(target, kind) ?? target.trim().toLowerCase());
+  return sha256Hex(normalizeSuppressionTarget(target, kind) ?? plainText(target));
 }
 
-export function suppressionDigests(target: string, kind: SuppressionKind): readonly [string, string] {
-  const prefixed = `${kind}:${normalizeSuppressionTarget(target, kind) ?? target.trim().toLowerCase()}`;
-  return [hashSuppressionTarget(target, kind), sha256Hex(prefixed)];
+export function recordedDigests(target: string, kind: SuppressionKind): string[] {
+  const clean = normalizeSuppressionTarget(target, kind) ?? plainText(target);
+  const others = {
+    email: [],
+    domain: [`domain:${clean}`],
+    handle: [`@${clean}`],
+    phone: [`phone-ending:${clean.slice(-PHONE_ENDING)}`],
+  }[kind];
+  return [clean, ...others].map(sha256Hex);
 }
 
-export function signApprovalToken(draftId: string, bodyHash: string, secret: string): string {
-  return createHmac("sha256", secret).update(`${draftId}:${bodyHash}`, "utf8").digest("hex");
-}
-
-export function verifyApprovalToken(
-  draftId: string,
-  bodyHash: string,
-  secret: string,
-  token: string | null | undefined,
-): boolean {
-  if (!token) {
-    return false;
+function oldSpellings(clean: string, kind: SuppressionKind): string[] {
+  if (kind === "email") return [clean, `<${clean}>`, `mailto:${clean}`];
+  if (kind === "domain") return ["", "@", "www.", "http://", "https://", "https://www."].map((start) => `${start}${clean}`);
+  if (kind === "handle") {
+    const sites = ["x.com/", "twitter.com/", "www.linkedin.com/in/", "linkedin.com/in/"].map((site) => `${site}${clean}`);
+    return [clean, `@${clean}`, ...sites, ...sites.map((site) => `https://${site}`)];
   }
-  const expected = signApprovalToken(draftId, bodyHash, secret);
-  const actualBuf = Buffer.from(token, "utf8");
-  const expectedBuf = Buffer.from(expected, "utf8");
-  if (actualBuf.length !== expectedBuf.length) {
-    return false;
-  }
-  return timingSafeEqual(actualBuf, expectedBuf);
+  const digits = clean.slice(1);
+  const [, area, exchange, line] = /^1(\d{3})(\d{3})(\d{4})$/.exec(digits) ?? [];
+  if (!area) return [clean, digits];
+  const national = [`${area}${exchange}${line}`, `(${area}) ${exchange}-${line}`, `${area}-${exchange}-${line}`, `${area} ${exchange} ${line}`, `${area}.${exchange}.${line}`];
+  return [clean, digits, ...national, ...national.flatMap((number) => [`+1 ${number}`, `+1-${number}`, `1-${number}`])];
+}
+
+export function suppressionDigests(target: string, kind: SuppressionKind): string[] {
+  const clean = normalizeSuppressionTarget(target, kind);
+  const domains = kind === "email" && clean ? clean.replace(/^.*@/, "").split(".") : [];
+  const spellings = new Set([target.trim().toLowerCase(), ...(clean ? oldSpellings(clean, kind) : [])]);
+  return [
+    ...(clean ? recordedDigests(clean, kind) : []),
+    ...[...spellings].flatMap((spelling) => OLD_LABELS.map((label) => sha256Hex(`${label}${spelling}`))),
+    ...domains.slice(0, -1).flatMap((_, i) => suppressionDigests(domains.slice(i).join("."), "domain")),
+  ];
 }
 
 export function normalizeSyncUrl(url?: string | null): string {
@@ -72,7 +126,7 @@ export function deriveSyncKeys(projectId: string, secretKey: string): SyncKeys {
   const e2eDerived = hkdfSync("sha256", Buffer.from(secretKey, "utf8"), Buffer.from(projectId, "utf8"), Buffer.from("autogtm-v2-e2e", "utf8"), 32);
   const edgeDerived = hkdfSync("sha256", Buffer.from(secretKey, "utf8"), Buffer.from(projectId, "utf8"), Buffer.from("autogtm-v2-edge", "utf8"), 32);
   const edgeToken = Buffer.from(edgeDerived).toString("hex");
-  const edgeAuthHash = createHash("sha256").update(edgeToken, "utf8").digest("hex");
+  const edgeAuthHash = sha256Hex(edgeToken);
   return {
     authToken: Buffer.from(authDerived).toString("hex"),
     e2eKey: new Uint8Array(e2eDerived),

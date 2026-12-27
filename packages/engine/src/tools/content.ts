@@ -5,9 +5,12 @@ import { lintCopyAgainstClaims } from "../core/safety.ts";
 import type { ClaimRow, ContentItemRow, SignalRow, ToolResponse } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { isTargetSuppressed } from "../db/suppressions.ts";
 import type { EngineContext } from "./context.ts";
-import { disabledModule, errResponse, getWorkspaceClaims, isTargetSuppressed, okResponse, resolveWorkspace } from "./context.ts";
+import { disabledModule, errResponse, getWorkspaceClaims, okResponse, resolveWorkspace } from "./context.ts";
 import { saveClaim } from "./markets.ts";
+
+const POST_STATUSES: readonly string[] = ["idea", "draft", "pending_approval", "scheduled", "published", "archived"] satisfies ContentItemRow["status"][];
 
 export function runContentTool(ctx: EngineContext, args: JsonObject): ToolResponse {
   const op = readNonEmptyString(args, "op") ?? "list";
@@ -38,6 +41,9 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     const claims = getWorkspaceClaims(ctx.db, ws.id);
     const lint = lintCopyAgainstClaims(`${title ?? ""}\n${bodyMd}\n${firstReplyMd ?? ""}`, claims, modules.enabled.claims);
     const requestedStatus = readNonEmptyString(args, "status") ?? "draft";
+    if (!POST_STATUSES.includes(requestedStatus)) {
+      return errResponse("gtm_content", op, `A post cannot be set to "${requestedStatus}", only to ${POST_STATUSES.join(", ")}. AutoGTM approves nothing: a person publishes the post by hand, then record it as published`);
+    }
     const status = lint.status === "blocked" ? "draft" : requestedStatus;
 
     const pipelineSlug = readNonEmptyString(args, "pipeline_slug") ?? existing?.pipeline_slug ?? "default";
@@ -149,7 +155,7 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     if (!handle) {
       return errResponse("gtm_content", op, "engager.promote requires handle");
     }
-    if (isTargetSuppressed(ctx.db, ws.id, [{ value: handle, kind: "handle" }])) {
+    if (isTargetSuppressed(ctx.db, [{ value: handle, kind: "handle" }])) {
       return errResponse("gtm_content", op, `${handle} is under sticky global STOP suppression`);
     }
     const summary =

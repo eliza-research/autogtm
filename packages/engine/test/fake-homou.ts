@@ -1,6 +1,8 @@
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readString } from "../src/core/json.ts";
 import { createEngine, createInMemoryDatabase } from "../src/index.ts";
 import type { AutoGtmEngine } from "../src/index.ts";
 
@@ -14,52 +16,127 @@ export interface HomouCall {
   body: Row;
 }
 
-export interface EngineWithHomou {
-  engine: AutoGtmEngine;
+export interface FakeHomou {
   calls: HomouCall[];
+  contacts: Map<string, Row>;
+  approvals: Map<string, Row>;
+  neverEmail: Row[];
+  sent: Row[];
+  fetchImpl: typeof fetch;
+  addContact: (contact: Row) => Row;
+  sayYes: (approvalId: unknown) => void;
   setOnline: (online: boolean) => void;
+}
+
+export interface EngineWithHomou extends FakeHomou {
+  engine: AutoGtmEngine;
   run: (tool: Parameters<AutoGtmEngine["execute"]>[0], args: Row) => Promise<Row>;
   close: () => void;
 }
 
 const PIPELINE = { id: "pipe-sales", name: "sales", stages: ["research", "meeting", "won"].map((name) => ({ id: `stage-${name}`, name })) };
 
-export async function engineWithHomou(options: { modules?: readonly string[] } = {}): Promise<EngineWithHomou> {
-  const dir = mkdtempSync(join(tmpdir(), "autogtm-fake-homou-"));
+export function createFakeHomou(newId: (made: number) => string = () => randomUUID()): FakeHomou {
   const calls: HomouCall[] = [];
+  const contacts = new Map<string, Row>();
   const records = new Map<string, Row>();
+  const approvals = new Map<string, Row>();
+  const neverEmail: Row[] = [];
+  const sent: Row[] = [];
+  const digest = (value: string) => createHash("sha256").update(value).digest("hex");
   let online = true;
+  let made = 0;
 
-  const fetchImpl: typeof fetch = (input, init) => {
-    if (!online) return Promise.reject(new Error("connection refused"));
-    const url = new URL(input instanceof Request ? input.url : input);
-    const path = url.pathname.replace(/^\/api/, "");
-    const method = init?.method ?? "GET";
-    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Row) : {};
-    calls.push({ method, url: url.toString(), path, authorized: new Headers(init?.headers).has("authorization"), body });
-    const json = (value: unknown, status = 200) =>
-      Promise.resolve(new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } }));
-    if (method === "GET" && path === "/pipelines") return json([PIPELINE]);
-    const [, denied] = /^\/ai\/approvals\/([^/]+)\/deny$/.exec(path) ?? [];
-    if (denied) return json({ id: denied, status: records.get(denied)?.["status"] === "approved" ? "approved" : "denied" });
-    if (method === "PATCH") {
-      const record = records.get(path.split("/").at(-1) ?? "");
-      return record ? json(Object.assign(record, body)) : json({ error: "Not found" }, 404);
-    }
-    if (method === "POST") {
-      const id = `homou-${records.size + 1}`;
-      records.set(id, { id, ...body });
-      return json(records.get(id), 201);
-    }
-    return json({ ok: true });
+  const addContact: FakeHomou["addContact"] = (contact) => {
+    made += 1;
+    const { firstName = "", lastName = "" } = contact as { firstName?: string; lastName?: string };
+    const row = { id: newId(made), name: `${firstName} ${lastName}`.trim(), dnd: {}, custom: {}, additionalEmails: [], additionalPhones: [], ...contact };
+    contacts.set(row.id, row);
+    return row;
   };
 
-  const engine = createEngine(createInMemoryDatabase(), {
-    approvalSecret: "test-approval-secret",
-    actorId: "alice",
-    secretsPath: join(dir, "secrets.enc"),
-    fetchImpl,
-  });
+  const answer = (method: string, path: string, body: Row): [unknown, number?] => {
+    const [, table = "", id = "", action = ""] = /^\/([^/]+)(?:\/([^/]+))?(?:\/(.+))?$/.exec(path) ?? [];
+    if (path === "/pipelines" && method === "GET") return [[PIPELINE]];
+    if (path === "/contacts/query") {
+      const offset = Number(body["offset"] ?? 0);
+      return [{ total: contacts.size, rows: [...contacts.values()].slice(offset, offset + Number(body["limit"] ?? 50)) }];
+    }
+    if (table === "blocklist" && method === "POST") {
+      const { values = [], digests = [] } = body as { values?: string[]; digests?: string[] };
+      const listed = [...values.map((value) => ({ value, digest: digest(value) })), ...digests.map((item) => ({ value: `sha256:${item}`, digest: item }))];
+      neverEmail.push(...listed.filter((entry) => !neverEmail.some((known) => known["digest"] === entry.digest)));
+      return [neverEmail];
+    }
+    if (path === "/ai/approvals" && method === "POST") {
+      const input = { ...((body["args"] ?? body["input"]) as Row) };
+      const contactId = readString(input, "contactId") ?? readString(body, "contactId") ?? "";
+      if (contactId && !contacts.has(contactId)) return [{ error: "Contact not found" }, 404];
+      made += 1;
+      const approval = { id: newId(made), tool: body["tool"], args: { ...input, contactId }, status: "pending" };
+      approvals.set(approval.id, approval);
+      return [approval, 201];
+    }
+    if (table === "ai") {
+      const approval = approvals.get(action.replace("/deny", ""));
+      if (!approval) return [{ error: "Approval not found" }, 404];
+      if (action.endsWith("/deny") && approval["status"] === "pending") approval["status"] = "denied";
+      return [approval];
+    }
+    const store = table === "contacts" ? contacts : records;
+    if (method === "POST" && !id) {
+      if (table === "contacts") return [addContact(body), 201];
+      made += 1;
+      const record = { id: newId(made), ...body };
+      records.set(record.id, record);
+      return [record, 201];
+    }
+    if (table === "contacts" || method === "PATCH") {
+      const record = store.get(id);
+      if (!record) return id ? [{ error: "Not found" }, 404] : [{ total: contacts.size, rows: [...contacts.values()] }];
+      return [method === "PATCH" ? Object.assign(record, body) : record];
+    }
+    return [{ ok: true }];
+  };
+
+  return {
+    calls,
+    contacts,
+    approvals,
+    neverEmail,
+    sent,
+    addContact,
+    sayYes: (approvalId) => {
+      const approval = approvals.get(String(approvalId));
+      if (approval?.["status"] !== "pending") return;
+      const args = approval["args"] as Row;
+      const contact = contacts.get(String(args["contactId"]));
+      const email = readString(contact ?? {}, "email") ?? "";
+      const names = [email, email.replace(/^.*@/, "")].map(digest);
+      const refused = (contact?.["dnd"] as Row | undefined)?.["all"] === true || neverEmail.some((entry) => names.includes(String(entry["digest"])));
+      approval["status"] = refused ? "failed" : "approved";
+      if (!refused) sent.push({ to: email || contact?.["phone"], body: args["body"] });
+    },
+    setOnline: (next) => {
+      online = next;
+    },
+    fetchImpl: (input, init) => {
+      if (!online) return Promise.reject(new Error("connection refused"));
+      const url = new URL(input instanceof Request ? input.url : input);
+      const path = url.pathname.replace(/^\/api/, "");
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Row) : {};
+      calls.push({ method, url: url.toString(), path, authorized: new Headers(init?.headers).has("authorization"), body });
+      const [value, status = 200] = answer(method, path, body);
+      return Promise.resolve(new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } }));
+    },
+  };
+}
+
+export async function engineWithHomou(options: { modules?: readonly string[] } = {}): Promise<EngineWithHomou> {
+  const dir = mkdtempSync(join(tmpdir(), "autogtm-fake-homou-"));
+  const homou = createFakeHomou((made) => `homou-${made}`);
+  const engine = createEngine(createInMemoryDatabase(), { actorId: "alice", secretsPath: join(dir, "secrets.enc"), fetchImpl: homou.fetchImpl });
   const run: EngineWithHomou["run"] = async (tool, args) => {
     const res = await engine.execute(tool, args);
     if (!res.ok) throw new Error(res.error);
@@ -72,13 +149,10 @@ export async function engineWithHomou(options: { modules?: readonly string[] } =
       "INSERT INTO entity_links (id, workspace_id, local_kind, local_key, homou_table, homou_id, updated_at) SELECT 'pipeline-link', id, 'pipeline', 'sales', 'pipelines', 'pipe-sales', 1 FROM workspaces",
     )
     .run();
-  calls.length = 0;
+  homou.calls.length = 0;
   return {
+    ...homou,
     engine,
-    calls,
-    setOnline: (next) => {
-      online = next;
-    },
     run,
     close: () => {
       engine.close();

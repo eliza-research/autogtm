@@ -4,7 +4,8 @@ import { isJsonObject, parseJsonObject, readNonEmptyString, readNumber, readStri
 import type { JsonObject } from "../core/json.ts";
 import type { SuppressionRow, SyncPullApplyReport } from "../core/types.ts";
 import { createUlid, isUlid } from "../core/ulid.ts";
-import { insertSuppression, queryOne, replaceHomouId } from "../db/database.ts";
+import { queryOne, replaceHomouId } from "../db/database.ts";
+import { insertSuppression } from "../db/suppressions.ts";
 import { getFieldClock, isSyncedTable, markStopKnown, setFieldClock, setJsonField, splitJsonColumn, SYNCED_COLUMNS } from "./outbox.ts";
 import type { SyncedTable } from "./outbox.ts";
 

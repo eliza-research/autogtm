@@ -7,7 +7,7 @@ import { queueChanges } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse } from "./context.ts";
 import { runContentTool } from "./content.ts";
-import { runCrmTool } from "./crm.ts";
+import { IMPORT_FIELDS, runCrmTool } from "./crm.ts";
 import { runEnrichTool } from "./enrich.ts";
 import { runHomouCallTool } from "./homou.ts";
 import { runInboxTool } from "./inbox.ts";
@@ -172,7 +172,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         value_cents: NUMBER,
         deadline_at: NUMBER,
         overwrite: FLAG,
-        items: { type: "array", items: { type: "object" } },
+        items: { type: "array", description: `Rows for import.json. Each may have ${IMPORT_FIELDS.join(", ")}`, items: { type: "object" } },
         page: NUMBER,
         limit: NUMBER,
       },
@@ -230,7 +230,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_outreach",
     noun: "outreach",
-    description: "Stage, edit and lint drafts against the Claims Register, stage email and sms drafts into Homou /api/ai/approvals for a person to approve (guarded by canStageToHomou), record a local sign-off a person gave you (draft.approve), and dispatch-check drafts.",
+    description: "Stage, edit and lint drafts against the Claims Register, stage email and sms drafts into Homou /api/ai/approvals for a person to approve there under For review (guarded by canStageToHomou), and dispatch-check drafts. It has no approval of its own.",
     inputSchema: {
       type: "object",
       properties: {
@@ -240,7 +240,6 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "draft.stage",
             "draft.stage_homou",
             "draft.edit",
-            "draft.approve",
             "draft.hold",
             "draft.skip",
             "draft.list",
@@ -249,10 +248,8 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         },
         ...PROJECT,
         ...DRAFT_INPUTS,
-        ...texts("id", "draft_id", "pipeline_slug", "owner_id", "approved_by", "status"),
+        ...texts("id", "draft_id", "pipeline_slug", "owner_id", "status"),
         stage_homou: FLAG,
-        armed: FLAG,
-        auto_send: FLAG,
       },
       required: ["op"],
       additionalProperties: false,
@@ -266,7 +263,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
-        op: { type: "string", enum: ["ingest", "list", "reply.stage", "stop.add"] },
+        op: { type: "string", enum: ["ingest", "list", "reply.read", "reply.stage", "stop.add"] },
         ...PROJECT,
         ...texts("from_addr", "from", "to_addr", "channel", "subject", "body_text", "body", "thread_key", "thread_status", "reply_kind"),
         ...texts("contact_id", "homou_contact_id", "org_id", "homou_company_id", "draft_id", "pipeline_slug", "triage_bucket", "ooo_resume_on"),
@@ -346,7 +343,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         path: { type: "string" },
         body: { type: "object" },
         ...PROJECT,
-        ...texts("segment_id", "contact_id", "email", "handle", "owner_id"),
+        ...texts("segment_id", "contact_id", "email", "owner_id"),
       },
       required: ["path"],
       additionalProperties: false,

@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import type { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -182,9 +183,9 @@ describe("Story: Configure composable project modules", () => {
       expect((await run(...signal)).data["duplicate"]).toBe(true);
 
       const draft = (await run("outreach", "draft.stage", "--email", "a@b.example", "--body", "hi")).data["draft"] as { id: string };
-      await run("outreach", "draft.approve", "--id", draft.id);
-      const check = await run("outreach", "dispatch.check", `--id=${draft.id}`, "--armed", "true");
-      expect(check.data["checks"]).toMatchObject({ armed: true, approvalOk: true });
+      expect((await run("outreach", "dispatch.check", `--id=${draft.id}`)).data).toMatchObject({ draft_id: draft.id });
+      const preview = ["enrich", "preview", "--tier", "ByokApi", "--provider", "hunter", "--free-exhausted", "true"];
+      expect((await run(...preview)).data).toMatchObject({ permitted: true, estimatedCents: 12 });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -351,7 +352,7 @@ describe("Story: Configure composable project modules", () => {
         INSERT INTO segments VALUES ('seg_1', 'ws_1', 'gpu-sales', 'ai-infra', 'AI Infra', 'active', NULL, 'validated', '{}', '{}', '[]', 90, 80, NULL, 1, NULL);
         INSERT INTO claims VALUES ('clm_1', 'ws_1', 'D1', 'dont_say', 'product', 'verified', 'guaranteed 10x', NULL, NULL, 'A', 'none', NULL, 1, NULL);
         INSERT INTO orgs VALUES ('org_1', 'ws_1', 'helix.ai', 'Helix AI', '[]', 'company', 'https://helix.ai', 'SF', '50-200', '{}', '[]', '# Helix Dossier', '{}', 1, NULL);
-        INSERT INTO contacts VALUES ('cnt_1', 'ws_1', 'org_1', 'Maya Verified', 'CTO', 'buyer', 'atl', 'maya@helix.ai', 'vendor_verified', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_1', 'ws_1', 'org_1', 'Maya Verified', 'CTO', 'buyer', 'atl', 'maya@helix.ai', 'vendor_verified', NULL, 0, '["+1 555 010 2222"]', NULL, '@mayav', '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
         INSERT INTO contacts VALUES ('cnt_2', 'ws_1', 'org_1', 'Inferred Person', 'VP', 'buyer', 'atl', 'guess@helix.ai', 'inferred_only', 'guess@helix.ai', 0, '[]', NULL, NULL, '{}', NULL, 'needs_email', '[]', 'none', '{}', 1, NULL);
         INSERT INTO pipeline_entries VALUES ('ent_1', 'ws_1', 'gpu-sales', 'seg_1', 'org_1', NULL, 'Helix Research', 'researching', 'open', 'P2', 50, 0, 'USD', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '{}', 1, NULL);
         INSERT INTO pipeline_entries VALUES ('ent_2', 'ws_1', 'gpu-sales', 'seg_1', 'org_1', NULL, 'Helix Active Deal', 'dataroom_dd', 'open', 'P0', 95, 5000000, 'USD', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '{}', 1, NULL);
@@ -391,6 +392,15 @@ describe("Story: Configure composable project modules", () => {
         reason: "competitor_conflict",
         sticky: true,
       });
+
+      const moved = createEngine(openDatabase(dstPath), { fetchImpl: fakeFetch });
+      const draft = { op: "draft.stage", contact_id: pushedContacts.find((c) => c["firstName"] === "Maya")?.["id"], body: "hello" };
+      expect((await moved.execute("gtm_outreach", draft)).ok).toBe(true);
+      moved.db
+        .prepare("INSERT INTO suppressions (digest, scope, kind, reason, created_by, created_at) VALUES (?, 'global', 'handle', 'stop', 'older version', 1)")
+        .run(createHash("sha256").update("handle:@mayav").digest("hex"));
+      expect((await moved.execute("gtm_outreach", draft)).error).toContain("STOP");
+      moved.close();
 
       const cliRes = await runCli(["migrate-homou", "--source", srcPath, "--target", dstPath, "--dry-run"], {
         stdout: () => {},

@@ -37,15 +37,18 @@ export interface HomouBridge {
   createCompany: (body: Body) => Promise<HomouApiResponse>;
   updateCompany: (id: string, body: Body) => Promise<HomouApiResponse>;
   listContacts: (query: { projectId?: string; segmentId?: string; limit: number }) => Promise<HomouApiResponse>;
+  queryContacts: (body: { cold: "last"; limit: number; offset: number }) => Promise<HomouApiResponse>;
   getContact: (id: string) => Promise<HomouApiResponse>;
   createContact: (body: Body) => Promise<HomouApiResponse>;
   updateContact: (id: string, body: Body) => Promise<HomouApiResponse>;
   listPipelines: (query: { projectId?: string }) => Promise<HomouApiResponse>;
   createPipeline: (body: Body) => Promise<HomouApiResponse>;
+  getOpportunity: (id: string) => Promise<HomouApiResponse>;
   createOpportunity: (body: Body) => Promise<HomouApiResponse>;
   updateOpportunity: (id: string, body: Body) => Promise<HomouApiResponse>;
   listConversations: (query: { limit: number }) => Promise<HomouApiResponse>;
   stageApproval: (body: Body) => Promise<HomouApiResponse>;
+  getApproval: (id: string) => Promise<HomouApiResponse>;
   denyApproval: (id: string) => Promise<HomouApiResponse>;
   addBlocklist: (body: { values?: readonly string[]; digests?: readonly string[]; reason: string; sticky: true }) => Promise<HomouApiResponse>;
   createTask: (body: Body) => Promise<HomouApiResponse>;
@@ -60,7 +63,7 @@ export interface HomouBridge {
   createToken: (body: { name: string; outboundMode: "always_ask" }) => Promise<HomouApiResponse>;
 }
 
-function normalizeHomouBaseUrl(raw: string): string {
+export function normalizeHomouBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   return trimmed.endsWith("/api") ? trimmed.slice(0, -4) : trimmed;
 }
@@ -129,15 +132,18 @@ export function createHomouBridge(config: { baseUrl: string; token?: string; fet
     createCompany: (body) => request({ method: "POST", path: "/companies", body }),
     updateCompany: (id, body) => request({ method: "PATCH", path: `/companies/${encodeURIComponent(id)}`, body }),
     listContacts: (query) => request({ method: "GET", path: "/contacts", query }),
+    queryContacts: (body) => request({ method: "POST", path: "/contacts/query", body }),
     getContact: (id) => request({ method: "GET", path: `/contacts/${encodeURIComponent(id)}` }),
     createContact: (body) => request({ method: "POST", path: "/contacts", body }),
     updateContact: (id, body) => request({ method: "PATCH", path: `/contacts/${encodeURIComponent(id)}`, body }),
     listPipelines: (query) => request({ method: "GET", path: "/pipelines", query }),
     createPipeline: (body) => request({ method: "POST", path: "/pipelines", body }),
+    getOpportunity: (id) => request({ method: "GET", path: `/opportunities/${encodeURIComponent(id)}` }),
     createOpportunity: (body) => request({ method: "POST", path: "/opportunities", body }),
     updateOpportunity: (id, body) => request({ method: "PATCH", path: `/opportunities/${encodeURIComponent(id)}`, body }),
     listConversations: (query) => request({ method: "GET", path: "/conversations", query }),
     stageApproval: (body) => request({ method: "POST", path: "/ai/approvals", body }),
+    getApproval: (id) => request({ method: "GET", path: `/ai/approvals/${encodeURIComponent(id)}` }),
     denyApproval: (id) => request({ method: "POST", path: `/ai/approvals/${encodeURIComponent(id)}/deny` }),
     addBlocklist: (body) => request({ method: "POST", path: "/blocklist", body }),
     createTask: (body) => request({ method: "POST", path: "/tasks", body }),

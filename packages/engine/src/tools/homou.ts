@@ -1,13 +1,18 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
-import { readNonEmptyString, readObject, readString } from "../core/json.ts";
+import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import type { ToolResponse, WorkspaceRow } from "../core/types.ts";
+import { emailAddressesIn, normalizeSuppressionTarget } from "../core/safety.ts";
+import type { OutreachTarget } from "../core/safety.ts";
+import type { ToolResponse } from "../core/types.ts";
 import type { HttpMethod } from "../homou/bridge.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { checkSendGates } from "./gates.ts";
+import { checkStagingGates, handleTargets } from "./gates.ts";
+import type { OutgoingMessage } from "./gates.ts";
+import { catchUpWithHomou } from "./stops.ts";
 
 const RECORDS = "projects|segments|pipelines|companies|contacts|opportunities|tasks|notes|tags|fields|values|lists|knowledge|blocklist";
+const ADDRESS_FIELDS = ["to", "email", "phone", "handle", "cc", "bcc"];
 const ALLOWED_ROUTES: Readonly<Record<HttpMethod, RegExp>> = {
   GET: /^\//,
   POST: new RegExp(`^/(?:(?:${RECORDS})|locks/(?:acquire|renew|release)|ai/approvals|ai/approvals/[^/]+/deny)$`),
@@ -28,25 +33,51 @@ function parseApiPath(path: string): { route: string; target: string } | null {
   }
 }
 
-function checkApprovalGates(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, body: JsonObject) {
-  const input = "input" in body ? readObject(body, "input") : readObject(body, "args");
-  return checkSendGates(
-    ctx,
-    ws,
-    {
-      segmentId: readNonEmptyString(args, "segment_id") ?? readNonEmptyString(body, "segment_id") ?? null,
-      contactId:
-        readNonEmptyString(args, "contact_id") ??
-        readNonEmptyString(body, "contactId") ??
-        readNonEmptyString(input, "contactId") ??
-        null,
-      email: readNonEmptyString(input, "to") ?? readNonEmptyString(input, "email") ?? readNonEmptyString(args, "email") ?? null,
-      handle: readNonEmptyString(input, "handle") ?? readNonEmptyString(args, "handle") ?? null,
-      subject: readString(input, "subject") ?? null,
-      body: [readString(input, "body"), readString(input, "html")].filter(Boolean).join("\n"),
-    },
-    readNonEmptyString(args, "owner_id"),
+function textsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(textsIn);
+  return isJsonObject(value) ? Object.values(value).flatMap(textsIn) : [];
+}
+
+function readAddresses(field: string, value: unknown): OutreachTarget[] | { error: string } {
+  const targets: OutreachTarget[] = [];
+  for (const text of textsIn(value).filter((item) => item.trim().length > 0)) {
+    const emails = emailAddressesIn(text);
+    if (field === "handle") targets.push(...handleTargets(text));
+    else if (field !== "phone" && emails.length > 0) targets.push(...emails.map((email) => ({ value: email, kind: "email" as const })));
+    else if (!text.includes("@") && normalizeSuppressionTarget(text, "phone")) targets.push({ value: text, kind: "phone" });
+    else return { error: `${field} "${text}" is not an address` };
+  }
+  return targets;
+}
+
+function readApproval(args: JsonObject, body: JsonObject): { message: OutgoingMessage; body: JsonObject } | { error: string } {
+  if ("args" in body && "input" in body) return { error: "Send either args or input. Homou uses only one of them, so the other would go unchecked" };
+  const key = "input" in body ? "input" : "args";
+  const input = readObject(body, key);
+  const contactIds = new Set(
+    [args["contact_id"], body["contactId"], input["contactId"], input["contactIds"]].flatMap(textsIn).map((id) => id.trim()).filter(Boolean),
   );
+  if (contactIds.size > 1) return { error: `One request writes to one contact, but this names ${[...contactIds].join(" and ")}` };
+  const targets: OutreachTarget[] = [];
+  for (const source of [input, { email: args["email"] }]) {
+    for (const field of ADDRESS_FIELDS) {
+      const found = readAddresses(field, source[field]);
+      if ("error" in found) return found;
+      targets.push(...found);
+    }
+  }
+  return {
+    message: {
+      segmentId: readNonEmptyString(args, "segment_id") ?? readNonEmptyString(body, "segment_id") ?? null,
+      contactId: [...contactIds][0] ?? null,
+      to: readNonEmptyString(input, "to") ?? readNonEmptyString(input, "email") ?? null,
+      targets,
+      subject: null,
+      body: textsIn(input).join("\n"),
+    },
+    body: { ...body, [key]: input },
+  };
 }
 
 export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -75,9 +106,16 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
     );
   }
 
-  const body = readObject(args, "body");
+  let body = readObject(args, "body");
+  if (/^\/contacts\/[^/]+$/.test(parsed.route) && Object.values(readObject(body, "dnd")).some((on) => on !== true)) {
+    return errResponse("homou_call", op, "Do not disturb can be switched on here, never off. A person switches it off in Homou.");
+  }
   if (method === "POST" && parsed.route === "/ai/approvals") {
-    const gates = checkApprovalGates(ctx, ws, args, body);
+    const approval = readApproval(args, body);
+    if ("error" in approval) return errResponse("homou_call", op, `Blocked before Homou approval staging: ${approval.error}`);
+    body = approval.body;
+    await catchUpWithHomou(ctx, [bridge]);
+    const gates = await checkStagingGates(ctx, ws, bridge, approval.message, readNonEmptyString(args, "owner_id"));
     if (!gates.stageAllowed) {
       const { marketStatus, suppressed, claimsBlocked, leaseOwned, lint } = gates;
       return errResponse("homou_call", op, `Blocked before Homou approval staging: ${gates.reasons.join("; ")}`, {

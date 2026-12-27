@@ -213,6 +213,7 @@ export interface OutreachDraftRow {
   homou_company_id: string | null;
   homou_contact_id: string | null;
   homou_approval_id: string | null;
+  homou_approval_url: string | null;
   recipient_email: string | null;
   recipient_handle: string | null;
   signal_id: string | null;
@@ -279,6 +280,8 @@ export interface SuppressionRow {
   source_workspace_id: string | null;
   created_by: string;
   created_at: number;
+  delivered_to_json: string;
+  alias_of: string | null;
 }
 
 export interface EntityLinkRow {

@@ -3,119 +3,31 @@ import { classifyReply } from "../../gen/engine.ts";
 import type { ReplyKind } from "../../gen/engine.ts";
 import { parseJsonObject, readNonEmptyString, readNumber } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { hashSuppressionTarget, normalizeSuppressionTarget } from "../core/safety.ts";
-import type { SuppressionKind, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import { guessTargetKind, normalizeSuppressionTarget } from "../core/safety.ts";
+import type { OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { findContact, findEntityLink, insertSuppression, listEntityLinks, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
-import type { HomouBridge } from "../homou/bridge.ts";
-import { mapHomouBlocklistReason } from "../homou/mirror.ts";
+import { findContact, findEntityLink, listEntityLinks, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { createDraft, pauseDrafts } from "./outreach.ts";
+import { ownWords, readOptOut } from "./opt-out.ts";
+import { createDraft } from "./outreach.ts";
+import { pauseDrafts } from "./review.ts";
+import { recordStop } from "./stops.ts";
 
-const QUOTED_LINE = /^\s*>/;
-const QUOTE_INTRO = /\bwrote:\s*$/i;
-const FORWARDED_HEADER = /^\s*(?:-{2,}\s*original message|_{10,}\s*$|from:\s)/i;
-const OPT_OUT_REQUEST =
-  /\b(?:unsubscribe me|remove me|take me off|opt me out|(?:do not|don't|dont) contact (?:me|us)|(?:do not|don't|dont) (?:email|message|text|call|write to) (?:me|us) (?:again|any ?more)|stop (?:contacting|emailing|e-mailing|messaging|texting|calling|writing(?: to)?|sending) (?:me|us))\b/;
-const OPT_OUT_ONLY =
-  /^(?:please )?(?:stop|unsubscribe|opt ?out|remove|do not contact)(?: (?:it|this|now|please|all|emails?|thanks|thank you))*$/;
-const OPT_OUT_WORD = /\b(?:stop|unsubscribe|opt out|do not contact|(?:do not|don't|dont) (?:email|message|text|call|write to) (?:me|us))\b/;
 const OUT_OF_OFFICE = /\b(?:out of office|automatic reply|auto-reply|ooo|on vacation|returning on|away until)\b/;
 
-function ownWords(body: string): string {
-  const lines = body.split(/\r?\n/);
-  const quotesAreMarked = lines.some((line) => QUOTED_LINE.test(line));
-  const end = lines.findIndex((line) => FORWARDED_HEADER.test(line) || (!quotesAreMarked && QUOTE_INTRO.test(line)));
-  return (end === -1 ? lines : lines.slice(0, end))
-    .filter((line) => !QUOTED_LINE.test(line) && !QUOTE_INTRO.test(line))
-    .join("\n")
-    .replaceAll(/reply stop to opt out\.?/gi, "")
-    .replaceAll("’", "'")
-    .trim()
-    .toLowerCase();
-}
-
 function detectReply(explicit: string | undefined, subject: string | null, body: string): { kind: ReplyKind; mayBeStop: boolean } {
-  if (explicit === "LiveReply" || explicit === "OooAway" || explicit === "StopSignal") {
-    return { kind: explicit, mayBeStop: false };
-  }
   const words = ownWords(body);
-  const newSubject = subject && !/^\s*re:/i.test(subject) ? subject.toLowerCase() : "";
-  const onlyOptOut = [words, words.split("\n")[0] ?? "", newSubject].some((text) =>
-    OPT_OUT_ONLY.test(text.replaceAll(/[^a-z\s]/g, " ").replaceAll(/\s+/g, " ").trim()),
-  );
-  if (onlyOptOut || OPT_OUT_REQUEST.test(words)) return { kind: "StopSignal", mayBeStop: false };
+  const optOut = readOptOut(subject && !/^\s*re:/i.test(subject) ? subject.toLowerCase() : "", words);
+  if (optOut === "stop" || explicit === "StopSignal") return { kind: "StopSignal", mayBeStop: false };
+  if (explicit === "LiveReply" || explicit === "OooAway") return { kind: explicit, mayBeStop: false };
   if (OUT_OF_OFFICE.test(`${subject?.toLowerCase() ?? ""} ${words}`)) return { kind: "OooAway", mayBeStop: false };
-  return { kind: "LiveReply", mayBeStop: OPT_OUT_WORD.test(words) };
+  return { kind: "LiveReply", mayBeStop: optOut === "unsure" };
 }
 
 function extractResumeDate(body: string): string | null {
   const iso = /\b(20\d{2}-\d{2}-\d{2})\b/.exec(body);
   return iso?.[1] ?? null;
-}
-
-function guessTargetKind(target: string): SuppressionKind | undefined {
-  if (target.trim().startsWith("@")) return "handle";
-  if (normalizeSuppressionTarget(target, "email")) return "email";
-  if (/^[+\d\s().-]+$/.test(target) && normalizeSuppressionTarget(target, "phone")) return "phone";
-  return undefined;
-}
-
-async function mirrorStopToEveryHomou(ctx: EngineContext, stop: { value: string; kind: SuppressionKind; digest: string; reason: string }): Promise<boolean> {
-  const bridges = new Map<string, HomouBridge>();
-  for (const ws of queryAll<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE deleted_at IS NULL")) {
-    const bridge = resolveHomouBridge(ctx, ws);
-    if (bridge && !bridges.get(bridge.baseUrl)?.hasToken) bridges.set(bridge.baseUrl, bridge);
-  }
-  const results = await Promise.all(
-    [...bridges.values()].map((bridge) =>
-      bridge.addBlocklist({
-        ...(stop.kind === "email" || stop.kind === "domain" ? { values: [stop.value] } : {}),
-        digests: [stop.digest],
-        reason: mapHomouBlocklistReason(stop.reason),
-        sticky: true,
-      }),
-    ),
-  );
-  return results.length > 0 && results.every((res) => res.ok);
-}
-
-async function recordStop(
-  ctx: EngineContext,
-  ws: WorkspaceRow,
-  stop: { target: string; kind: SuppressionKind; reason: SuppressionRow["reason"]; contactId?: string | null },
-): Promise<{ digest: string; homouBlocklistMirrored: boolean; draftsPaused: number; draftsStillInHomou: number } | { error: string }> {
-  const { kind, reason } = stop;
-  const value = normalizeSuppressionTarget(stop.target, kind);
-  if (!value) return { error: `"${stop.target}" is not a valid ${kind}` };
-  const digest = hashSuppressionTarget(value, kind);
-  insertSuppression(ctx.db, {
-    digest,
-    kind,
-    reason,
-    value_hint: reason === "gdpr_forget" ? null : `${value.slice(0, 3)}***`,
-    source_workspace_id: ws.id,
-    created_by: ctx.actorId,
-  });
-
-  const contact = findContact(ctx.db, ws.id, stop.contactId ?? value);
-  if (contact) {
-    upsertEntityLink(ctx.db, {
-      workspaceId: ws.id,
-      localKind: "contact",
-      localKey: contact.local_key,
-      homouTable: "contacts",
-      homouId: contact.homou_id,
-      metadata: { restriction: "do_not_contact", readiness: "fenced" },
-    });
-  }
-  const homouBlocklistMirrored = await mirrorStopToEveryHomou(ctx, { value, kind, digest, reason });
-  const drafts = await pauseDrafts(ctx, ws, {
-    contactId: contact?.homou_id ?? stop.contactId,
-    ...(kind === "email" ? { email: value } : kind === "handle" ? { handle: value } : {}),
-  });
-  return { digest, homouBlocklistMirrored, draftsPaused: drafts.paused, draftsStillInHomou: drafts.stillInHomou };
 }
 
 async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, nowMs: number): Promise<ToolResponse> {
@@ -130,8 +42,9 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
   const channel = readNonEmptyString(args, "channel") ?? "email";
   const subject = readNonEmptyString(args, "subject") ?? null;
   const threadKey = readNonEmptyString(args, "thread_key") ?? `${channel}:${sender.toLowerCase()}`;
+  const earlier = parseJsonObject(findEntityLink(ctx.db, ws.id, "thread_message", threadKey)?.metadata_json);
   const explicitContact = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id");
-  const contactLink = findContact(ctx.db, ws.id, explicitContact ?? sender);
+  const contactLink = findContact(ctx.db, ws.id, explicitContact ?? normalizeSuppressionTarget(sender, fromKind) ?? sender);
   const contactId = contactLink?.homou_id ?? explicitContact ?? null;
   const companyId =
     readNonEmptyString(args, "homou_company_id") ??
@@ -165,6 +78,7 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
     body_text: bodyText,
     triage_bucket: readNonEmptyString(args, "triage_bucket") ?? bucket,
     thread_status: threadStatus,
+    check_stop: outcome !== "SuppressForever" && (mayBeStop || earlier["check_stop"] === true),
     ooo_resume_on: deferredUntil,
     occurred_at: readNumber(args, "occurred_at") ?? nowMs,
   };
@@ -180,7 +94,7 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
   const reply = { message, replyKind, waveOutcome: outcome, wavePaused: outcome === "PauseWave", deferredUntil, suppressed: false };
 
   if (outcome === "SuppressForever") {
-    const stop = await recordStop(ctx, ws, { target: sender, kind: fromKind, reason: "stop", contactId });
+    const stop = await recordStop(ctx, ws, { value: sender, kind: fromKind, reason: "stop", contactId });
     if ("error" in stop) return errResponse("gtm_inbox", op, `STOP not recorded: ${stop.error}`, reply);
     return okResponse("gtm_inbox", op, { ...reply, suppressed: true, ...stop });
   }
@@ -197,16 +111,26 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
         nowMs,
       });
     }
-    const drafts = await pauseDrafts(ctx, ws, {
-      companyId,
-      contactId,
-      ...(fromKind === "email" ? { email: sender } : { handle: sender }),
-    });
+    const drafts = await pauseDrafts(
+      ctx,
+      queryAll<OutreachDraftRow>(
+        ctx.db,
+        `SELECT * FROM outreach_drafts
+         WHERE workspace_id = ? AND deleted_at IS NULL AND status IN ('draft', 'pending_approval', 'approved', 'staged')
+           AND (homou_company_id = ? OR homou_contact_id = ? OR recipient_email = ? COLLATE NOCASE
+             OR ltrim(recipient_handle, '@') = ltrim(?, '@') COLLATE NOCASE)`,
+        ws.id,
+        companyId,
+        contactId,
+        sender,
+        sender,
+      ),
+    );
     return okResponse("gtm_inbox", op, {
       ...reply,
       draftsPaused: drafts.paused,
       draftsStillInHomou: drafts.stillInHomou,
-      ...(mayBeStop ? { checkStop: "The reply mentions stopping. Read it, and if it is an opt-out record it with stop.add." } : {}),
+      ...(mayBeStop ? { checkStop: "This may be an opt-out. Nothing can be drafted to this person until the reply is read: record it with stop.add, or clear it with reply.read." } : {}),
     });
   }
 
@@ -247,7 +171,7 @@ export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promis
       rawReason === "competitor_conflict"
         ? rawReason
         : "stop";
-    const stop = await recordStop(ctx, ws, { target, kind, reason });
+    const stop = await recordStop(ctx, ws, { value: target, kind, reason });
     if ("error" in stop) return errResponse("gtm_inbox", op, stop.error);
     return okResponse("gtm_inbox", op, {
       suppression: queryOne<SuppressionRow>(ctx.db, "SELECT * FROM suppressions WHERE digest = ?", stop.digest),
@@ -271,6 +195,21 @@ export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promis
       .map((l) => parseJsonObject(l.metadata_json))
       .filter((m) => !threadStatus || m["thread_status"] === threadStatus);
     return okResponse("gtm_inbox", op, { messages, homouConversations });
+  }
+
+  if (op === "reply.read") {
+    const threadKey = readNonEmptyString(args, "thread_key");
+    const thread = threadKey ? findEntityLink(ctx.db, ws.id, "thread_message", threadKey) : undefined;
+    if (!thread) return errResponse("gtm_inbox", op, "reply.read requires the thread_key of a known thread");
+    const link = upsertEntityLink(ctx.db, {
+      workspaceId: ws.id,
+      localKind: "thread_message",
+      localKey: thread.local_key,
+      homouTable: thread.homou_table,
+      homouId: thread.homou_id,
+      metadata: { check_stop: false, triage_bucket: "positive" },
+    });
+    return okResponse("gtm_inbox", op, { message: parseJsonObject(link.metadata_json) });
   }
 
   if (op === "reply.stage") {

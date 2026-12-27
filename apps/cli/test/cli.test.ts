@@ -77,8 +77,6 @@ describe("AutoGTM v2 CLI", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autogtm-cli-e2e-"));
     const dbPath = path.join(dir, "gtm.sqlite");
     const secretsPath = path.join(dir, "secrets.enc");
-    const prevSecret = process.env.AUTOGTM_APPROVAL_SECRET;
-    process.env.AUTOGTM_APPROVAL_SECRET = "cli-test-approval-secret-v2";
 
     const fakeFetch: typeof fetch = () =>
       Promise.resolve(
@@ -215,11 +213,9 @@ describe("AutoGTM v2 CLI", () => {
         workspaceId,
         "--draft-id",
         draftId,
-        "--approved-by",
-        "operator",
       ]);
-      expect(approve.code).toBe(0);
-
+      expect(approve.code).toBe(1);
+      expect(approve.err).toContain("a person says yes in Homou under For review");
       const typo = await invoke(["outreach", "draft.list", "--workspace-id", workspaceId, "--statsu", "approved"]);
       expect(typo.code).toBe(1);
       expect(typo.err).toContain('gtm_outreach does not know \\"statsu\\"');
@@ -235,7 +231,7 @@ describe("AutoGTM v2 CLI", () => {
       expect(dispatchCheck.code).toBe(0);
       const dispatchData = parseJsonRecord(dispatchCheck.out).data as Record<string, unknown>;
       expect(dispatchData.allowed).toBe(false);
-      expect(dispatchData.checks).toMatchObject({ armed: false, approvalOk: true });
+      expect(dispatchData.checks).toMatchObject({ armed: false, approvalOk: false });
 
       const homouCall = await invoke(["homou", "call", "--method", "GET", "--path", "/api/connections", "--workspace-id", workspaceId]);
       expect(homouCall.code).toBe(0);
@@ -271,11 +267,6 @@ describe("AutoGTM v2 CLI", () => {
       expect(connect.code).toBe(0);
       expect(parseJsonRecord(connect.out).ok).toBe(true);
     } finally {
-      if (prevSecret === undefined) {
-        delete process.env.AUTOGTM_APPROVAL_SECRET;
-      } else {
-        process.env.AUTOGTM_APPROVAL_SECRET = prevSecret;
-      }
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

@@ -3,8 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { hostname } from "node:os";
 import { readNonEmptyString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { normalizeSuppressionTarget, suppressionDigests } from "../core/safety.ts";
-import type { ClaimLeaseRow, ClaimRow, OptionalModule, SuppressionKind, ToolName, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import type { ClaimLeaseRow, ClaimRow, OptionalModule, ToolName, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
 import { createHomouBridge } from "../homou/bridge.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
@@ -13,7 +12,6 @@ import type { SyncWebSocketFactory } from "../sync/watch.ts";
 
 export interface EngineContext {
   db: DatabaseSync;
-  approvalSecret?: string;
   deviceId: string;
   actorId: string;
   fetchImpl: typeof fetch;
@@ -70,27 +68,6 @@ export function disabledModule(ws: WorkspaceRow, modules: readonly OptionalModul
 
 export function getWorkspaceClaims(db: DatabaseSync, workspaceId: string): ClaimRow[] {
   return queryAll<ClaimRow>(db, "SELECT * FROM claims WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY code ASC", workspaceId);
-}
-
-export function isTargetSuppressed(
-  db: DatabaseSync,
-  workspaceId: string,
-  candidates: ReadonlyArray<{ value: string | null | undefined; kind: SuppressionKind }>,
-): boolean {
-  const digests = candidates.flatMap(({ value, kind }) => {
-    if (!value || value.trim().length === 0) return [];
-    const domain = kind === "email" ? normalizeSuppressionTarget(value, "email")?.split("@")[1] : undefined;
-    return [...suppressionDigests(value, kind), ...(domain ? suppressionDigests(domain, "domain") : [])];
-  });
-  if (digests.length === 0) return false;
-  return (
-    queryOne<{ digest: string }>(
-      db,
-      `SELECT digest FROM suppressions WHERE digest IN (${digests.map(() => "?").join(", ")}) AND (scope = 'global' OR scope = ?) LIMIT 1`,
-      ...digests,
-      workspaceId,
-    ) !== undefined
-  );
 }
 
 export function getActiveLease(db: DatabaseSync, workspaceId: string, targetKey: string, nowMs = Date.now()): ClaimLeaseRow | null {

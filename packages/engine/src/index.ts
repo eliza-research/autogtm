@@ -9,8 +9,6 @@ export {
   hashSuppressionTarget,
   lintCopyAgainstClaims,
   normalizeSyncUrl,
-  signApprovalToken,
-  verifyApprovalToken,
 } from "./core/safety.ts";
 export { createInMemoryDatabase, ensureSchemaMigrations, openDatabase } from "./db/database.ts";
 export { deterministicUuidV5, migrateToHomou } from "./db/migrate-to-homou.ts";

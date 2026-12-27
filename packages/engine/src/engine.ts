@@ -2,6 +2,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject } from "./core/json.ts";
 import type { ToolName, ToolResponse } from "./core/types.ts";
+import { readdressOldStops } from "./db/suppressions.ts";
 import type { SyncWebSocketFactory } from "./sync/watch.ts";
 import type { EngineContext } from "./tools/context.ts";
 import { defaultDeviceId } from "./tools/context.ts";
@@ -9,7 +10,6 @@ import { defaultSecretsPath } from "./sync/secrets.ts";
 import { executeTool } from "./tools/registry.ts";
 
 export interface EngineOptions {
-  approvalSecret?: string;
   deviceId?: string;
   actorId?: string;
   fetchImpl?: typeof fetch;
@@ -24,10 +24,9 @@ export interface AutoGtmEngine {
 }
 
 export function createEngine(db: DatabaseSync, options: EngineOptions = {}): AutoGtmEngine {
-  const approvalSecret = options.approvalSecret ?? process.env["AUTOGTM_APPROVAL_SECRET"];
+  readdressOldStops(db);
   const context: EngineContext = {
     db,
-    ...(approvalSecret ? { approvalSecret } : {}),
     deviceId: options.deviceId ?? defaultDeviceId(),
     actorId: options.actorId ?? process.env["AUTOGTM_ACTOR_ID"] ?? "operator",
     fetchImpl: options.fetchImpl ?? fetch,

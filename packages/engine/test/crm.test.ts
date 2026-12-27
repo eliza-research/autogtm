@@ -29,6 +29,14 @@ describe("CRM records", () => {
     expect((await homou.run("gtm_outreach", { op: "draft.list" }))["drafts"]).toMatchObject([{ homou_contact_id: "homou-1" }]);
   });
 
+  it("keeps the token of every Homou it was ever connected to", async () => {
+    await homou.run("gtm_setup", { op: "homou.connect", homou_url: "https://crm.example.test", homou_token: "hm_live_other" });
+    homou.calls.length = 0;
+    await homou.run("gtm_setup", { op: "homou.connect", homou_url: "http://127.0.0.1:4747" });
+    expect(homou.calls.length).toBeGreaterThan(0);
+    expect(homou.calls.every((call) => call.authorized && call.url.startsWith("http://127.0.0.1:4747"))).toBe(true);
+  });
+
   it("moves a deal with its pipeline kept and tells Homou the stage", async () => {
     await homou.run("gtm_crm", { op: "entry.upsert", id: "deal-1", title: "Pilot", pipeline_slug: "sales", stage: "meeting", value_cents: 900 });
     expect(homou.calls.at(-1)?.body).toMatchObject({ pipelineId: "pipe-sales", stageId: "stage-meeting", status: "open" });
@@ -54,8 +62,8 @@ describe("CRM records", () => {
     const item = { company: "Acme", domain: "acme.example", name: "Sue P.", email: "sue@acme.example", title: "CTO", pipeline_slug: "sales" };
     await homou.run("gtm_crm", { op: "import.json", items: JSON.stringify([item]) });
     await homou.run("gtm_crm", { op: "entry.set_stage", org_id: "homou-2", pipeline_slug: "sales", stage: "meeting" });
-    const again = await homou.run("gtm_crm", { op: "import.json", items: [item] });
-    expect(again).toMatchObject({ orgsCreated: 0, contactsCreated: 0, entriesCreated: 0 });
+    const again = await homou.run("gtm_crm", { op: "import.json", items: [{ ...item, shoe_size: 40 }] });
+    expect(again).toMatchObject({ orgsCreated: 0, contactsCreated: 0, entriesCreated: 0, ignoredFields: ["shoe_size"] });
 
     const book = await homou.run("gtm_crm", { op: "workbook.query", q: "acme" });
     expect(book["items"]).toMatchObject([
@@ -74,6 +82,19 @@ describe("CRM records", () => {
     const held = { op: "contact.upsert", name: "Held", email: "h@acme.example", holds: ["validate_catch_all"], readiness: "ready" };
     expect(await homou.run("gtm_crm", held)).toMatchObject({ contact: { readiness: "held" } });
     expect(await homou.run("gtm_crm", { ...held, holds: [] })).toMatchObject({ contact: { readiness: "ready" } });
+  });
+
+  it("links the contact Homou already has instead of making a second one, and refuses an id nobody knows", async () => {
+    homou.addContact({ id: "c-zoe", firstName: "Zoe", email: "zoe@acme.example", phone: "+15550102222" });
+    const saved = await homou.run("gtm_crm", { op: "contact.upsert", id: "c-zoe", name: "Zoe", title: "CTO" });
+    expect(saved).toMatchObject({ homouDelegated: true, contact: { id: "c-zoe", email: "zoe@acme.example", phone: "+15550102222" } });
+    expect([...homou.contacts.values()]).toMatchObject([{ email: "zoe@acme.example", custom: { title: "CTO" } }]);
+
+    const unknown = await homou.engine.execute("gtm_crm", { op: "contact.upsert", id: "c-nobody", name: "Nobody" });
+    expect(unknown.error).toContain("Leave id out to create a new one");
+    expect(homou.contacts.size).toBe(1);
+    const zed = await homou.run("gtm_crm", { op: "contact.upsert", name: "Zed", email: "Zed <ZED@acme.example>" });
+    expect(zed).toMatchObject({ created: true, contact: { email: "zed@acme.example" } });
   });
 
   it("searches for domains, addresses and words with punctuation", async () => {

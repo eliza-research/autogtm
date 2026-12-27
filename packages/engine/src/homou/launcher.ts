@@ -7,7 +7,7 @@ import { isJsonObject, readNonEmptyString } from "../core/json.ts";
 import type { SegmentRow, WorkspaceRow } from "../core/types.ts";
 import { wait } from "../core/wait.ts";
 import { defaultHomouProfileDir, parseWorkspaceModules, queryAll } from "../db/database.ts";
-import { loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
+import { homouTokenRef, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "../tools/context.ts";
 import { createHomouBridge } from "./bridge.ts";
 import type { HomouBridge } from "./bridge.ts";
@@ -320,8 +320,8 @@ export async function bootstrapHomouWorkspace(
     ws.homou_url?.trim() ||
     process.env["AUTOGTM_HOMOU_URL"]?.trim() ||
     DEFAULT_HOMOU_URL;
-  const savedToken =
-    ws.homou_token_ref && homouUrl === ws.homou_url ? loadEncryptedSecret(ws.homou_token_ref, ctx.secretsPath) : undefined;
+  const savedRef = homouUrl === ws.homou_url && ws.homou_token_ref ? ws.homou_token_ref : homouTokenRef(ws.id, homouUrl);
+  const savedToken = loadEncryptedSecret(savedRef, ctx.secretsPath);
   const existingToken = options.homouToken?.trim() || savedToken;
 
   const bridge = createHomouBridge({
@@ -355,11 +355,11 @@ export async function bootstrapHomouWorkspace(
     ),
   );
 
-  let tokenRef = ws.homou_token_ref;
+  let tokenRef = savedToken ? savedRef : null;
   let tokenCreated = false;
   let tokenPrefix: string | null = existingToken ? existingToken.slice(0, 14) : null;
   if (options.homouToken?.trim()) {
-    tokenRef = `homou:${ws.id}`;
+    tokenRef = homouTokenRef(ws.id, bridge.baseUrl);
     saveEncryptedSecret(tokenRef, options.homouToken.trim(), ctx.secretsPath);
     tokenPrefix = options.homouToken.trim().slice(0, 14);
   } else if (!existingToken) {
@@ -370,7 +370,7 @@ export async function bootstrapHomouWorkspace(
     if (tokenRes.ok && isJsonObject(tokenRes.data)) {
       const createdToken = readNonEmptyString(tokenRes.data, "token");
       if (createdToken) {
-        tokenRef = `homou:${ws.id}`;
+        tokenRef = homouTokenRef(ws.id, bridge.baseUrl);
         saveEncryptedSecret(tokenRef, createdToken, ctx.secretsPath);
         tokenCreated = true;
         tokenPrefix = readNonEmptyString(tokenRes.data, "prefix") ?? createdToken.slice(0, 14);

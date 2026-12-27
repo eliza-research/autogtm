@@ -7,19 +7,30 @@ import {
   readBoolean,
   readNonEmptyString,
   readNumber,
+  readObject,
   readString,
   readStringArray,
   slugify,
 } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { EntityLinkRow, HomouApiResponse, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import { normalizeSuppressionTarget } from "../core/safety.ts";
 import { createUlid, isUlid } from "../core/ulid.ts";
 import { findContact, findEntityLink, indexFtsGtm, listEntityLinks, queryAll, replaceHomouId, upsertEntityLink } from "../db/database.ts";
+import { contactTargets, isTargetSuppressed, saveStop } from "../db/suppressions.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { extractHomouList, homouStageId, splitName } from "../homou/mirror.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, isTargetSuppressed, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { enforceStops } from "./stops.ts";
 
+export const IMPORT_FIELDS: readonly string[] = [
+  ...["org_name", "company", "domain", "canonical_domain", "website", "location", "dossier_md"],
+  ...["contact_name", "name", "email", "email_status", "phone", "title", "role", "line_level", "x_handle", "linkedin_url"],
+  ...["readiness", "holds", "restriction", "homou_project_id", "segment_id", "homou_segment_id"],
+  ...["pipeline_slug", "stage", "deal_title", "priority", "score", "value_cents", "deadline_at"],
+];
+const HOMOU_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const DERIVED_READINESS: readonly string[] = ["needs_email", "held", "ready", "fenced"];
 
 function linkToRecord(link: EntityLinkRow): Record<string, unknown> {
@@ -61,14 +72,16 @@ async function saveRecord(
   },
 ): Promise<{ link: EntityLinkRow; homou: { homouDelegated: boolean; homouError?: string } }> {
   const { existing, metadata, scope, toHomou } = record;
-  const knownToHomou = existing !== undefined && !isUlid(existing.homou_id);
-  const response = knownToHomou
-    ? await record.update?.(existing.homou_id, {
-        ...changedOnly(toHomou(metadata), toHomou(parseJsonObject(existing.metadata_json))),
-        ...scope,
-      })
-    : await record.create?.({ ...toHomou(metadata), ...scope });
-  const createdId = !knownToHomou && response?.ok && isJsonObject(response.data) ? readNonEmptyString(response.data, "id") : undefined;
+  const updated =
+    existing && !isUlid(existing.homou_id)
+      ? await record.update?.(existing.homou_id, {
+          ...changedOnly(toHomou(metadata), toHomou(parseJsonObject(existing.metadata_json))),
+          ...scope,
+        })
+      : undefined;
+  const isNewThere = !existing || isUlid(existing.homou_id) || updated?.status === 404;
+  const response = isNewThere ? await record.create?.({ ...toHomou(metadata), ...scope }) : updated;
+  const createdId = isNewThere && response?.ok && isJsonObject(response.data) ? readNonEmptyString(response.data, "id") : undefined;
   const homouId = createdId ?? existing?.homou_id ?? createUlid();
 
   const link = upsertEntityLink(ctx.db, {
@@ -87,6 +100,33 @@ async function saveRecord(
       ...(response && !response.ok ? { homouError: response.error ?? `Homou HTTP ${response.status}` } : {}),
     },
   };
+}
+
+async function adoptFromHomou(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  id: string,
+  record: {
+    kind: "org" | "contact" | "entry";
+    homouTable: string;
+    localKey: string;
+    get: ((id: string) => Promise<HomouApiResponse>) | undefined;
+    metadata: (record: JsonObject) => JsonObject;
+  },
+): Promise<EntityLinkRow | { error: string }> {
+  const answer = await record.get?.(id);
+  if (!answer?.ok) {
+    const reason = !answer ? "Homou is not connected" : answer.status === 404 ? "Homou does not have it either" : (answer.error ?? "Homou did not answer");
+    return { error: `The ${record.kind} "${id}" is not known here, and ${reason}. Leave id out to create a new one.` };
+  }
+  return upsertEntityLink(ctx.db, {
+    workspaceId: ws.id,
+    localKind: record.kind,
+    localKey: record.localKey,
+    homouTable: record.homouTable,
+    homouId: id,
+    metadata: record.metadata(isJsonObject(answer.data) ? answer.data : {}),
+  });
 }
 
 function mergeFields(earlier: JsonObject, given: JsonObject, overwrite: boolean): JsonObject {
@@ -123,7 +163,20 @@ async function handleOrgOps(
     if (!name) return errResponse("gtm_crm", op, "org.upsert requires name");
     const domain = normalizeDomain(readString(args, "canonical_domain") ?? readString(args, "domain") ?? readString(args, "website"));
     const localKey = domain ?? slugify(name);
-    const existing = findEntityLink(ctx.db, ws.id, "org", readNonEmptyString(args, "id") ?? localKey);
+    const id = readNonEmptyString(args, "id");
+    const known = findEntityLink(ctx.db, ws.id, "org", id ?? localKey);
+    const existing =
+      known ??
+      (id
+        ? await adoptFromHomou(ctx, ws, id, {
+            kind: "org",
+            homouTable: "companies",
+            localKey,
+            get: bridge?.getCompany,
+            metadata: (org) => ({ name: org["name"], website: org["website"], location: org["city"] }),
+          })
+        : undefined);
+    if (existing && "error" in existing) return errResponse("gtm_crm", op, existing.error);
     const earlier = parseJsonObject(existing?.metadata_json);
     const metadata = mergeFields(
       earlier,
@@ -191,6 +244,7 @@ export function contactReadiness(contact: JsonObject, requested?: string): strin
 
 export function contactToHomou(contact: JsonObject): JsonObject {
   const email = readNonEmptyString(contact, "email");
+  const phone = readNonEmptyString(contact, "phone");
   const orgId = readNonEmptyString(contact, "org_id");
   const custom: JsonObject = {
     gtm_email_status: contact["email_status"],
@@ -207,6 +261,7 @@ export function contactToHomou(contact: JsonObject): JsonObject {
   return {
     ...splitName(readString(contact, "name") ?? ""),
     ...(email ? { email } : {}),
+    ...(phone ? { phone } : {}),
     ...(orgId && !isUlid(orgId) ? { companyId: orgId } : {}),
     ...(contact["restriction"] === "do_not_contact" ? { dnd: { all: true, email: true } } : {}),
     custom: Object.fromEntries(Object.entries(custom).filter(([, value]) => value !== undefined && value !== null)),
@@ -223,12 +278,37 @@ async function handleContactOps(
   if (op === "contact.upsert") {
     const name = readNonEmptyString(args, "name");
     if (!name) return errResponse("gtm_crm", op, "contact.upsert requires name");
-    const email = readNonEmptyString(args, "email");
+    const givenEmail = readNonEmptyString(args, "email");
+    const email = givenEmail && normalizeSuppressionTarget(givenEmail, "email");
+    if (givenEmail && !email) return errResponse("gtm_crm", op, `"${givenEmail}" is not exactly one email address`);
+    const givenPhone = readNonEmptyString(args, "phone");
+    const phone = givenPhone && normalizeSuppressionTarget(givenPhone, "phone");
+    if (givenPhone && !phone) return errResponse("gtm_crm", op, `"${givenPhone}" is not a phone number`);
     const xHandle = readNonEmptyString(args, "x_handle");
     const orgRef = readNonEmptyString(args, "org_id") ?? readNonEmptyString(args, "homou_company_id");
     const orgId = orgRef && (findEntityLink(ctx.db, ws.id, "org", orgRef)?.homou_id ?? orgRef);
-    const localKey = email ? email.toLowerCase() : slugify(`${name}-${orgId ?? "solo"}`);
-    const existing = findContact(ctx.db, ws.id, readNonEmptyString(args, "id") ?? localKey);
+    const localKey = email ?? slugify(`${name}-${orgId ?? "solo"}`);
+    const id = readNonEmptyString(args, "id");
+    const known = findContact(ctx.db, ws.id, id ?? localKey);
+    const existing =
+      known ??
+      (id
+        ? await adoptFromHomou(ctx, ws, id, {
+            kind: "contact",
+            homouTable: "contacts",
+            localKey,
+            get: bridge?.getContact,
+            metadata: (contact) => ({
+              name: contact["name"],
+              email: contact["email"],
+              phone: contact["phone"],
+              title: contact["jobTitle"],
+              org_id: contact["companyId"],
+              ...(readObject(contact, "dnd")["all"] === true ? { restriction: "do_not_contact" } : {}),
+            }),
+          })
+        : undefined);
+    if (existing && "error" in existing) return errResponse("gtm_crm", op, existing.error);
     const earlier = parseJsonObject(existing?.metadata_json);
     const overwrite = readBoolean(args, "overwrite") ?? true;
 
@@ -238,11 +318,7 @@ async function handleContactOps(
       (overwrite || !earlier["email_status"] ? readNonEmptyString(args, "email_status") : undefined) ??
       (nextEmail?.toLowerCase() === knownEmail?.toLowerCase() ? readNonEmptyString(earlier, "email_status") : undefined) ??
       (nextEmail ? "published" : "unknown");
-    const suppressed = isTargetSuppressed(ctx.db, ws.id, [
-      { value: nextEmail, kind: "email" },
-      { value: xHandle ?? readNonEmptyString(earlier, "x_handle"), kind: "handle" },
-    ]);
-    const merged: JsonObject = {
+    const fields: JsonObject = {
       ...mergeFields(
         earlier,
         {
@@ -250,6 +326,7 @@ async function handleContactOps(
           org_id: orgId,
           title: readNonEmptyString(args, "title"),
           x_handle: xHandle,
+          phone,
           linkedin_url: readNonEmptyString(args, "linkedin_url"),
           line_level: readNonEmptyString(args, "line_level"),
           role: readNonEmptyString(args, "role"),
@@ -260,9 +337,12 @@ async function handleContactOps(
       inferred_email: emailStatus === "inferred_only" ? (nextEmail ?? null) : null,
       email_status: emailStatus,
       holds: readStringArray("holds" in args ? args : earlier, "holds"),
-      restriction: suppressed
-        ? "do_not_contact"
-        : (readNonEmptyString(args, "restriction") ?? readNonEmptyString(earlier, "restriction") ?? "none"),
+    };
+    const suppressed = isTargetSuppressed(ctx.db, [...contactTargets(fields), ...contactTargets(earlier)]);
+    const requested = readNonEmptyString(args, "restriction") ?? readNonEmptyString(earlier, "restriction") ?? "none";
+    const merged: JsonObject = {
+      ...fields,
+      restriction: suppressed || earlier["restriction"] === "do_not_contact" ? "do_not_contact" : requested,
     };
     const metadata = { ...merged, readiness: contactReadiness(merged, readNonEmptyString(args, "readiness")) };
     const { link, homou } = await saveRecord(ctx, ws, {
@@ -283,7 +363,12 @@ async function handleContactOps(
       readString(metadata, "name") ?? name,
       `${readString(metadata, "title") ?? ""} ${nextEmail ?? ""}`,
     );
-    return okResponse("gtm_crm", op, { contact: linkToRecord(link), created: !existing, suppressed, ...homou });
+    const stopped = merged["restriction"] === "do_not_contact";
+    for (const target of stopped ? contactTargets({ ...metadata, name: undefined }) : []) {
+      if (isTargetSuppressed(ctx.db, [target])) continue;
+      saveStop(ctx.db, target, { reason: "do_not_contact", source_workspace_id: ws.id, created_by: ctx.actorId });
+    }
+    return okResponse("gtm_crm", op, { contact: linkToRecord(link), created: !existing, suppressed: stopped, ...homou });
   }
 
   if (op === "contact.list") {
@@ -328,7 +413,19 @@ async function handleEntryOps(
   if (op === "entry.upsert" && !givenTitle) return errResponse("gtm_crm", op, "entry.upsert requires title");
 
   const localKey = id ?? `${slugify(givenPipeline ?? "default")}:${orgId ?? slugify(givenTitle ?? "")}`;
-  const existing = findEntityLink(ctx.db, ws.id, "entry", localKey);
+  const known = findEntityLink(ctx.db, ws.id, "entry", localKey);
+  const existing =
+    known ??
+    (id && HOMOU_ID.test(id)
+      ? await adoptFromHomou(ctx, ws, id, {
+          kind: "entry",
+          homouTable: "opportunities",
+          localKey,
+          get: bridge?.getOpportunity,
+          metadata: (deal) => ({ title: deal["name"], value_cents: deal["valueCents"], org_id: deal["companyId"], contact_id: deal["contactId"] }),
+        })
+      : undefined);
+  if (existing && "error" in existing) return errResponse("gtm_crm", op, existing.error);
   if (op === "entry.set_stage" && !existing) return errResponse("gtm_crm", op, "Deal not found; create it with entry.upsert first");
   const earlier = parseJsonObject(existing?.metadata_json);
   const pipelineSlug = slugify(givenPipeline ?? readNonEmptyString(earlier, "pipeline_slug") ?? "default");
@@ -396,6 +493,7 @@ async function importItems(
   const overwrite = readBoolean(args, "overwrite") ?? false;
   const created = { orgs: 0, contacts: 0, entries: 0 };
   const errors = new Set<string>();
+  const ignored = new Set(items.flatMap((item) => Object.keys(item)).filter((field) => !IMPORT_FIELDS.includes(field)));
   const saved = (kind: keyof typeof created, res: ToolResponse, field: string): string | undefined => {
     if (!res.ok || !res.data) {
       errors.add(res.error ?? `${kind} not saved`);
@@ -440,6 +538,7 @@ async function importItems(
     orgsCreated: created.orgs,
     contactsCreated: created.contacts,
     entriesCreated: created.entries,
+    ...(ignored.size > 0 ? { ignoredFields: [...ignored] } : {}),
     ...(errors.size > 0 ? { errors: [...errors] } : {}),
   });
 }
@@ -453,13 +552,17 @@ export async function runCrmTool(ctx: EngineContext, args: JsonObject): Promise<
   if (op === "org.upsert" || op === "org.list" || op === "org.get") {
     return handleOrgOps(ctx, ws, bridge, op, args);
   }
-  if (op === "contact.upsert" || op === "contact.list" || op === "contact.get") {
-    return handleContactOps(ctx, ws, bridge, op, args);
+  if (op === "contact.list" || op === "contact.get") return handleContactOps(ctx, ws, bridge, op, args);
+  if (op === "contact.upsert" || op === "import.json") {
+    const countStops = () => queryAll(ctx.db, "SELECT digest FROM suppressions").length;
+    const before = countStops();
+    const saved = op === "import.json" ? await importItems(ctx, ws, bridge, args) : await handleContactOps(ctx, ws, bridge, op, args);
+    if (countStops() > before) await enforceStops(ctx);
+    return saved;
   }
   if (op === "entry.upsert" || op === "entry.set_stage") {
     return handleEntryOps(ctx, ws, bridge, op, args);
   }
-  if (op === "import.json") return importItems(ctx, ws, bridge, args);
 
   if (op === "workbook.query") {
     const page = Math.max(1, Math.trunc(readNumber(args, "page") ?? 1));

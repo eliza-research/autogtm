@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isJsonObject } from "../core/json.ts";
 import { decryptText, encryptText } from "../core/safety.ts";
+import { normalizeHomouBaseUrl } from "../homou/bridge.ts";
 
 export function defaultSecretsPath(): string {
   const fromEnv = process.env["AUTOGTM_SECRETS_FILE"];
@@ -82,6 +83,10 @@ export function saveEncryptedSecret(refKey: string, secretValue: string, secrets
 
 export function loadEncryptedSecret(refKey: string, secretsPath: string): string | undefined {
   return readSecretsMap(secretsPath)[refKey];
+}
+
+export function homouTokenRef(workspaceId: string, homouUrl: string | undefined): string {
+  return `homou:${workspaceId}${homouUrl ? `@${normalizeHomouBaseUrl(homouUrl)}` : ""}`;
 }
 
 export function loadSyncSecret(workspaceId: string, secretsPath: string): string | undefined {

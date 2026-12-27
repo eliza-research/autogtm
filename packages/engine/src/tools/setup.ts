@@ -17,9 +17,11 @@ import {
   requireWorkspace,
 } from "../db/database.ts";
 import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, describeHomouSync, getHomouStatus } from "../homou/launcher.ts";
-import { saveEncryptedSecret } from "../sync/secrets.ts";
+import { forgetDelivery } from "../homou/stops.ts";
+import { homouTokenRef, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { catchUpWithHomou } from "./stops.ts";
 
 function applyPreset(modules: WorkspaceModulesConfig, presetKey: string): boolean {
   const preset = MODULE_PRESETS[presetKey];
@@ -155,20 +157,25 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     "workspace_id = ? AND local_kind = 'thread_message' AND json_extract(metadata_json, '$.thread_status') = 'hot'",
     ws.id,
   );
-  const suppressions = count("suppressions", "TRUE");
+  const suppressions = count("suppressions", "alias_of IS NULL");
 
   const bridge = resolveHomouBridge(ctx, ws);
   const liveToday = await bridge?.getToday();
   const homouConnected = liveToday?.ok ?? false;
+  const caughtUp = bridge && homouConnected ? await catchUpWithHomou(ctx, [bridge]) : undefined;
   const ownSync = bridge && homouConnected ? await describeHomouSync(bridge) : null;
-  const warnings = ownSync ? [ownSync.warning] : [];
+  const warnings = [
+    ...(ownSync ? [ownSync.warning] : []),
+    ...(caughtUp && !caughtUp.homouUpToDate ? ["Homou has not taken every STOP, so nothing can be staged there"] : []),
+    ...(caughtUp && caughtUp.stillInHomou > 0 ? [`${caughtUp.stillInHomou} outdated texts still wait in a Homou review queue`] : []),
+  ];
 
   const summaryLine = `${pendingDrafts} drafts await OK · ${hotReplies} hot replies · ${linkedEntries} tracked deals · ${newSignals} new signals`;
   const nextAction =
     hotReplies > 0
       ? "Triage hot inbox replies first via gtm_inbox / homou_inbox"
       : pendingDrafts > 0
-        ? "Review and approve pending outreach drafts via gtm_outreach / homou_approvals"
+        ? "Stage pending drafts with gtm_outreach draft.stage_homou, then a person says yes in Homou's For review"
         : newSignals > 0
           ? "Promote fresh high-intent signals via gtm_signals"
           : "Source or enrich target accounts via gtm_crm / gtm_enrich";
@@ -234,6 +241,13 @@ function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): Work
   });
 }
 
+async function deliverEverything(ctx: EngineContext, workspaceId: string): Promise<{ stopsDelivered: boolean }> {
+  const bridge = resolveHomouBridge(ctx, requireWorkspace(ctx.db, workspaceId));
+  if (!bridge) return { stopsDelivered: false };
+  forgetDelivery(ctx.db, bridge.baseUrl);
+  return { stopsDelivered: (await catchUpWithHomou(ctx, [bridge])).homouUpToDate };
+}
+
 export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "status";
 
@@ -280,8 +294,9 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     }
     const id = readNonEmptyString(args, "id") ?? createUlid();
     const homouToken = readNonEmptyString(args, "homou_token");
+    const tokenRef = homouTokenRef(id, readNonEmptyString(args, "homou_url"));
     if (homouToken) {
-      saveEncryptedSecret(`homou:${id}`, homouToken, ctx.secretsPath);
+      saveEncryptedSecret(tokenRef, homouToken, ctx.secretsPath);
     }
     const workspace = createWorkspace(ctx.db, {
       id,
@@ -290,7 +305,7 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
       domain,
       homou_url: readNonEmptyString(args, "homou_url") ?? null,
       homou_profile_dir: readNonEmptyString(args, "homou_profile_dir") ?? null,
-      homou_token_ref: homouToken ? `homou:${id}` : null,
+      homou_token_ref: homouToken ? tokenRef : null,
       brief_json: JSON.stringify(readObject(args, "brief")),
       modules,
       sync_mode: "local",
@@ -346,7 +361,7 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     if (!result.ok) {
       return errResponse("gtm_setup", op, result.error);
     }
-    return okResponse("gtm_setup", op, { ...result.report });
+    return okResponse("gtm_setup", op, { ...result.report, ...(await deliverEverything(ctx, bootWs.id)) });
   }
 
   const ws = resolveWorkspace(ctx.db, args);
@@ -358,21 +373,22 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? ws.homou_url ?? DEFAULT_HOMOU_URL;
     const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? ws.homou_profile_dir ?? defaultHomouProfileDir(ws.slug);
     const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
-    const savedTokenRef = homouUrl === ws.homou_url ? ws.homou_token_ref : null;
-    const homouTokenRef = homouToken ? `homou:${ws.id}` : savedTokenRef;
-    if (homouToken) {
-      saveEncryptedSecret(`homou:${ws.id}`, homouToken, ctx.secretsPath);
-    }
+    const known = homouTokenRef(ws.id, homouUrl);
+    const savedTokenRef = homouUrl === ws.homou_url ? ws.homou_token_ref : loadEncryptedSecret(known, ctx.secretsPath) ? known : null;
+    const tokenRef = homouToken ? homouTokenRef(ws.id, homouUrl) : savedTokenRef;
+    if (homouToken && tokenRef) saveEncryptedSecret(tokenRef, homouToken, ctx.secretsPath);
     ctx.db
       .prepare("UPDATE workspaces SET homou_url = ?, homou_profile_dir = ?, homou_token_ref = ?, updated_at = ? WHERE id = ?")
-      .run(homouUrl, homouProfileDir, homouTokenRef, Date.now(), ws.id);
+      .run(homouUrl, homouProfileDir, tokenRef, Date.now(), ws.id);
     const connection = await resolveHomouBridge(ctx, requireWorkspace(ctx.db, ws.id))?.ping();
+    const delivery = connection?.ok ? await deliverEverything(ctx, ws.id) : {};
     return okResponse("gtm_setup", op, {
       workspace_id: ws.id,
       homou_url: homouUrl,
       homou_profile_dir: homouProfileDir,
-      has_token: Boolean(homouTokenRef),
+      has_token: Boolean(tokenRef),
       reachable: connection?.ok ?? false,
+      ...delivery,
     });
   }
 

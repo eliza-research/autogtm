@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS outreach_drafts (
   homou_company_id TEXT,
   homou_contact_id TEXT,
   homou_approval_id TEXT,
+  homou_approval_url TEXT,
   recipient_email TEXT,
   recipient_handle TEXT,
   signal_id TEXT REFERENCES signals(id),
@@ -177,7 +178,9 @@ CREATE TABLE IF NOT EXISTS suppressions (
   value_hint TEXT,
   source_workspace_id TEXT,
   created_by TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  delivered_to_json TEXT NOT NULL DEFAULT '[]',
+  alias_of TEXT
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS entity_links (

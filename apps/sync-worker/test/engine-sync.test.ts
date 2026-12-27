@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEngine, createInMemoryDatabase, deriveSyncKeys, type AutoGtmEngine } from "@autogtm/engine";
+import { createFakeHomou, type FakeHomou } from "../../../packages/engine/test/fake-homou.ts";
 import { createHarness, type TestHarness } from "./harness.ts";
 
 type Row = Record<string, unknown>;
@@ -25,13 +26,14 @@ describe("AutoGTM engines syncing through the real worker", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function teammate(name: string): AutoGtmEngine {
+  function teammate(name: string, homou?: FakeHomou): AutoGtmEngine {
     const engine = createEngine(createInMemoryDatabase(), {
       actorId: name,
       deviceId: name,
       secretsPath: join(dir, name, "secrets.enc"),
       fetchImpl: (input, init) => {
         const url = new URL(input instanceof Request ? input.url : input);
+        if (url.hostname === "homou.test") return homou ? homou.fetchImpl(input, init) : Promise.reject(new Error("connection refused"));
         if (typeof init?.body === "string") uploads.push(init.body);
         return harness.request(`${url.pathname}${url.search}`, init);
       },
@@ -55,8 +57,8 @@ describe("AutoGTM engines syncing through the real worker", () => {
     secret_key: string;
   }
 
-  async function shareProject(owner: AutoGtmEngine, id: string): Promise<Credentials> {
-    await run(owner, "gtm_setup", { op: "init", id, name: "Shared project", slug: id });
+  async function shareProject(owner: AutoGtmEngine, id: string, setup: Row = {}): Promise<Credentials> {
+    await run(owner, "gtm_setup", { op: "init", id, name: "Shared project", slug: id, ...setup });
     for (const module of ["claims", "signals", "content", "sync"]) {
       await run(owner, "gtm_setup", { op: "modules.enable", workspace_id: id, module });
     }
@@ -65,10 +67,10 @@ describe("AutoGTM engines syncing through the real worker", () => {
     return { project_id: id, secret_key: String(shared["secret_key"]) };
   }
 
-  async function joinProject(engine: AutoGtmEngine, credentials: Credentials): Promise<Row> {
+  async function joinProject(engine: AutoGtmEngine, credentials: Credentials, setup: Row = {}): Promise<Row> {
     const id = credentials.project_id;
     expect((await engine.execute("gtm_sync", { op: "join", ...credentials })).error).toContain("signing in to one hosted Homou");
-    await run(engine, "gtm_setup", { op: "init", id, name: id, slug: id });
+    await run(engine, "gtm_setup", { op: "init", id, name: id, slug: id, ...setup });
     await run(engine, "gtm_setup", { op: "modules.enable", workspace_id: id, module: "sync" });
     return sync(engine, "join", { ...credentials });
   }
@@ -205,6 +207,34 @@ describe("AutoGTM engines syncing through the real worker", () => {
     expect(victor.db.prepare("SELECT homou_url, safety_json, name FROM workspaces ORDER BY id").all()).toEqual(before);
   });
 
+  it("uploads nothing before push, and never touches the sync of Homou itself", async () => {
+    const homou = createFakeHomou();
+    const alice = teammate("alice", homou);
+    await shareProject(alice, "team-6", { homou_url: "http://homou.test" });
+    await run(alice, "gtm_setup", { op: "homou.connect" });
+    await run(alice, "gtm_crm", { op: "contact.upsert", name: "Quinn", email: "quinn@labs.example" });
+    expect(uploads).toEqual([]);
+    expect(homou.calls.filter((call) => call.path.startsWith("/sync") && call.method !== "GET")).toEqual([]);
+    await sync(alice, "push");
+    expect(uploads.length).toBeGreaterThan(0);
+  });
+
+  it("refuses to share while an older version left the sync of Homou itself on for this project", async () => {
+    const homou = createFakeHomou();
+    const busy: FakeHomou = {
+      ...homou,
+      fetchImpl: (input, init) =>
+        new URL(input instanceof Request ? input.url : input).pathname === "/api/sync/cloudflare/status"
+          ? Promise.resolve(Response.json({ configured: true, projectId: "team-7", url: "https://autogtm.xyz" }))
+          : homou.fetchImpl(input, init),
+    };
+    const alice = teammate("alice", busy);
+    await run(alice, "gtm_setup", { op: "init", id: "team-7", name: "Seven", slug: "team-7", homou_url: "http://homou.test" });
+    await run(alice, "gtm_setup", { op: "modules.enable", module: "sync" });
+    expect((await alice.execute("gtm_sync", { op: "share" })).error).toContain("uploads everything in that Homou, every project");
+    expect((await run(alice, "gtm_setup", { op: "today" }))["warnings"]).toHaveLength(1);
+  });
+
   it("sends a project that existed before it was shared in full", async () => {
     const alice = teammate("alice");
     await run(alice, "gtm_setup", { op: "init", id: "team-8", name: "Eight", slug: "team-8" });
@@ -270,6 +300,26 @@ describe("AutoGTM engines syncing through the real worker", () => {
     expect(queued.map((row) => (JSON.parse(String(row["payload_json"])) as { payload: Row }).payload)).toMatchObject([{ slug: "labs", _deleted: true }]);
   });
 
+  it("merges the details of a contact field by field and never lets go of do not contact", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-11");
+    const pam = { op: "contact.upsert", name: "Pam", email: "pam@acme.example" };
+    await run(alice, "gtm_crm", pam);
+    await sync(alice, "push");
+    const bob = teammate("bob");
+    await joinProject(bob, credentials);
+
+    await run(alice, "gtm_crm", { ...pam, phone: "+1 555 010 2222" });
+    await run(alice, "gtm_inbox", { op: "ingest", from_addr: "+15550102222", channel: "sms", body_text: "STOP" });
+    await run(bob, "gtm_crm", { ...pam, title: "CTO" });
+    await settle(alice, bob);
+    for (const engine of [alice, bob]) {
+      const contacts = (await run(engine, "gtm_crm", { op: "contact.list", readiness: "fenced" }))["contacts"];
+      expect(contacts).toMatchObject([{ title: "CTO", phone: "+15550102222", restriction: "do_not_contact" }]);
+      expect((await engine.execute("gtm_outreach", { op: "draft.stage", email: "pam@acme.example", body: "hi" })).error).toContain("STOP");
+    }
+  });
+
   it("brings together the same market, person and pipelines made on both sides", async () => {
     const alice = teammate("alice");
     const credentials = await shareProject(alice, "team-12");
@@ -317,6 +367,38 @@ describe("AutoGTM engines syncing through the real worker", () => {
   });
 
   // spec/engine/index.md, "Story: Enforce outreach safety"
+  it("takes a staged text back on the computer that staged it when a teammate stops, holds or edits", async () => {
+    const homou = createFakeHomou();
+    const alice = teammate("alice", homou);
+    const credentials = await shareProject(alice, "team-14", { homou_url: "http://homou.test" });
+    const stage = async (id: string) => {
+      const email = `${id}@acme.example`;
+      homou.addContact({ id: `c-${id}`, email });
+      await run(alice, "gtm_sync", { op: "lease.acquire", contact_id: `c-${id}` });
+      const draft = (await run(alice, "gtm_outreach", { op: "draft.stage", contact_id: `c-${id}`, email, body: "first text" }))["draft"] as Row;
+      return { id: String(draft["id"]), approval: (await run(alice, "gtm_outreach", { op: "draft.stage_homou", id: draft["id"] }))["homouApprovalId"] };
+    };
+    const [eve, hal, rob, ann] = [await stage("eve"), await stage("hal"), await stage("rob"), await stage("ann")];
+    await sync(alice, "push");
+
+    const bob = teammate("bob", createFakeHomou());
+    await joinProject(bob, credentials, { homou_url: "http://homou.test" });
+    expect(await run(bob, "gtm_inbox", { op: "stop.add", target: "eve@acme.example" })).toMatchObject({ draftsPaused: 1, draftsStillInHomou: 1 });
+    expect(await run(bob, "gtm_outreach", { op: "draft.hold", id: hal.id })).toMatchObject({ stillInHomou: true });
+    expect(await run(bob, "gtm_outreach", { op: "draft.edit", id: rob.id, body: "second text" })).toMatchObject({ stillInHomou: true });
+    expect((await bob.execute("gtm_outreach", { op: "draft.stage_homou", id: rob.id })).error).toContain("another Homou");
+    await sync(bob, "push");
+
+    expect(await sync(alice, "pull")).toMatchObject({ stillInHomou: 0 });
+    for (const { approval } of [eve, hal, rob, ann]) homou.sayYes(approval);
+    expect(homou.sent).toMatchObject([{ to: "ann@acme.example", body: "first text" }]);
+    expect(homou.neverEmail).toHaveLength(1);
+    await sync(alice, "push");
+    await sync(bob, "pull");
+    const drafts = (await run(bob, "gtm_outreach", { op: "draft.list" }))["drafts"] as Row[];
+    expect(drafts.filter((draft) => draft["homou_approval_id"] !== null).map((draft) => draft["id"])).toEqual([ann.id]);
+  });
+
   it("spreads a STOP to the teammates of every shared project and refuses a wrong key", async () => {
     const alice = teammate("alice");
     const credentials = await shareProject(alice, "team-5");

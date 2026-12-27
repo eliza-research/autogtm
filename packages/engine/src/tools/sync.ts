@@ -3,9 +3,10 @@ import { canAcquireLease, defaultSyncUrl, leaseOwnedBy, resolveSyncUrl, sharingA
 import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readObject, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { decryptText, deriveSyncKeys, encryptText, normalizeSyncUrl } from "../core/safety.ts";
-import type { ClaimLeaseRow, SyncPullApplyReport, SyncRecordRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import type { ClaimLeaseRow, OutreachDraftRow, SyncPullApplyReport, SyncRecordRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { insertSuppression, parseWorkspaceModules, queryAll, queryOne, requireWorkspace } from "../db/database.ts";
+import { parseWorkspaceModules, queryAll, queryOne, requireWorkspace } from "../db/database.ts";
+import { insertSuppression } from "../db/suppressions.ts";
 import { describeHomouSync } from "../homou/launcher.ts";
 import { applyPulledSyncData, saveLease } from "../sync/applier.ts";
 import { acceptRemoteProject, markStopKnown, queueChanges } from "../sync/outbox.ts";
@@ -13,6 +14,7 @@ import { ensureSyncSecret, loadSyncSecret, saveEncryptedSecret } from "../sync/s
 import { runSyncWatch } from "../sync/watch.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace, SHARING_IS_OFF } from "./context.ts";
+import { catchUpWithHomou, connectedHomous, enforceStops } from "./stops.ts";
 
 const PAGE_SIZE = 200;
 const NOT_SHARED = "This project is not shared yet. Run gtm_sync share, or join it with the line a teammate gives you";
@@ -242,6 +244,11 @@ async function pullChanges(ctx: EngineContext, ws: WorkspaceRow, secretKey: stri
   const totals: SyncPullApplyReport = { opsApplied: 0, opsSkippedStale: 0, opsRejected: 0, suppressionsApplied: 0, leasesUpdated: 0 };
   const received: JsonObject[] = [];
   queueChanges(ctx, 0);
+  const stagedHere = queryAll<OutreachDraftRow>(
+    ctx.db,
+    "SELECT * FROM outreach_drafts WHERE workspace_id = ? AND status = 'staged' AND homou_approval_url IS NOT NULL",
+    ws.id,
+  );
   let readable = 0;
   let since = from;
   let sinceSuppression = from === 0 ? 0 : (readCursor(ctx, ws.id, "suppressions") ?? 0);
@@ -279,12 +286,19 @@ async function pullChanges(ctx: EngineContext, ws: WorkspaceRow, secretKey: stri
     since = last;
   } while (advanced && since < headSeq);
 
+  for (const draft of stagedHere) {
+    ctx.db
+      .prepare("UPDATE outreach_drafts SET status = 'pending_approval', updated_at = ? WHERE id = ? AND status = 'staged' AND copy_sha256 <> ?")
+      .run(Date.now(), draft.id, draft.copy_sha256);
+  }
+  const homou = totals.suppressionsApplied > 0 ? await enforceStops(ctx) : await catchUpWithHomou(ctx, connectedHomous(ctx));
   if (failure) return errResponse("gtm_sync", "pull", failure.error, failure.body);
   return okResponse("gtm_sync", "pull", {
     project_id: ws.id,
     headSeq,
     ops: received,
     ...totals,
+    stillInHomou: homou.stillInHomou,
     warnings: describePull(totals, readable),
     sync_url: normalizeSyncUrl(ws.sync_url),
   });
@@ -315,10 +329,10 @@ async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObjec
       if (!pulled.ok) throw new Error(`Stopped watching, because a pull failed: ${pulled.error ?? "unknown error"}`);
       for (const warning of (pulled.data?.["warnings"] ?? []) as string[]) warnings.add(warning);
     },
-    onSuppress: ({ targetHash, reason, kind }) => {
-      insertSuppression(ctx.db, { digest: targetHash, kind, reason, source_workspace_id: ws.id, created_by: "sync" });
+    onSuppress: async ({ targetHash, reason, kind }) => {
+      const isNew = insertSuppression(ctx.db, { digest: targetHash, kind, reason, source_workspace_id: ws.id, created_by: "sync" });
       markStopKnown(ctx.db, ws.id, targetHash, "0");
-      return Promise.resolve();
+      if (isNew) await enforceStops(ctx);
     },
     onLease: ({ targetKey, lease }) => {
       saveLease(ctx.db, ws.id, {

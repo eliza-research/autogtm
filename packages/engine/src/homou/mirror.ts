@@ -11,13 +11,6 @@ export function splitName(fullName: string): { firstName: string; lastName: stri
   return { firstName, lastName: rest.join(" ") };
 }
 
-export function mapHomouBlocklistReason(reason: string): "unsubscribed" | "bounced" | "manual" | "competitor_conflict" {
-  if (reason === "competitor_conflict") return "competitor_conflict";
-  if (reason === "unsubscribe" || reason === "stop") return "unsubscribed";
-  if (reason === "bounce_hard") return "bounced";
-  return "manual";
-}
-
 export function extractHomouList(data: unknown, key: "projects" | "pipelines" | "segments"): JsonObject[] {
   const list = isJsonObject(data) ? (data[key] ?? data["items"]) : data;
   return Array.isArray(list) ? list.filter(isJsonObject) : [];

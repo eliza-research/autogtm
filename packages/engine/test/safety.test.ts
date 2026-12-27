@@ -8,15 +8,14 @@ import {
   createInMemoryDatabase,
   hashSuppressionTarget,
   lintCopyAgainstClaims,
-  signApprovalToken,
-  verifyApprovalToken,
 } from "../src/index.ts";
 import type { OutreachDraftRow } from "../src/index.ts";
+import { createFakeHomou } from "./fake-homou.ts";
 
 describe("Story: Enforce outreach safety", () => {
-  it("keeps outreach disarmed by default and invalidates approval signature on edit", async () => {
+  it("keeps outreach disarmed by default and drops an approval an older version saved on edit", async () => {
     const db = createInMemoryDatabase();
-    const engine = createEngine(db, { approvalSecret: "test-secret-01", actorId: "alice" });
+    const engine = createEngine(db, { actorId: "alice" });
     try {
       await engine.execute("gtm_setup", { op: "init", name: "Acme", slug: "acme" });
       const contactRes = await engine.execute("gtm_crm", {
@@ -38,46 +37,21 @@ describe("Story: Enforce outreach safety", () => {
       expect(draft.status).toBe("pending_approval");
       expect(draft.approval_token_sig).toBeNull();
 
-      const preApproveCheck = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id, armed: true });
-      expect(preApproveCheck.data?.["allowed"]).toBe(false);
+      const check = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id });
+      expect(check.data).toMatchObject({ allowed: false, checks: { armed: false, autoSend: false, approvalOk: false } });
+      for (const claimed of [{ armed: true }, { auto_send: true }]) {
+        const refused = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id, ...claimed });
+        expect(refused.error).toContain("does not know");
+      }
+      expect((await engine.execute("gtm_outreach", { op: "draft.approve", id: draft.id })).ok).toBe(false);
 
-      const approveRes = await engine.execute("gtm_outreach", { op: "draft.approve", id: draft.id, approved_by: "alice" });
-      expect(approveRes.ok).toBe(true);
-      const approved = approveRes.data?.["draft"] as OutreachDraftRow;
-      expect(approved.status).toBe("approved");
-      expect(approved.approval_token_sig).toBeTruthy();
+      db.prepare("UPDATE outreach_drafts SET status = 'approved', approval_token_sig = 'old', approved_by = 'agent', approved_at = 1").run();
+      const old = (await engine.execute("gtm_outreach", { op: "draft.list", status: "approved" })).data?.["drafts"] as OutreachDraftRow[];
+      expect(old).toMatchObject([{ id: draft.id, approved_by: "agent" }]);
+      expect((await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id })).data?.["allowed"]).toBe(false);
 
-      const disarmedCheck = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id });
-      expect(disarmedCheck.data?.["allowed"]).toBe(false);
-
-      const autoSendCheck = await engine.execute("gtm_outreach", {
-        op: "dispatch.check",
-        id: draft.id,
-        armed: true,
-        auto_send: true,
-      });
-      expect(autoSendCheck.data?.["allowed"]).toBe(false);
-
-      const armedCheck = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id, armed: true });
-      expect(armedCheck.data?.["allowed"]).toBe(true);
-
-      const editRes = await engine.execute("gtm_outreach", {
-        op: "draft.edit",
-        id: draft.id,
-        body: "Edited body after approval — must re-approve.",
-      });
-      expect(editRes.ok).toBe(true);
-      expect(editRes.data?.["approvalInvalidated"]).toBe(true);
-      const edited = editRes.data?.["draft"] as OutreachDraftRow;
-      expect(edited.status).toBe("pending_approval");
-      expect(edited.approval_token_sig).toBeNull();
-
-      const postEditCheck = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id, armed: true });
-      expect(postEditCheck.data?.["allowed"]).toBe(false);
-
-      const sig = signApprovalToken("d1", "hash1", "sec");
-      expect(verifyApprovalToken("d1", "hash1", "sec", sig)).toBe(true);
-      expect(verifyApprovalToken("d1", "hash2", "sec", sig)).toBe(false);
+      const editRes = await engine.execute("gtm_outreach", { op: "draft.edit", id: draft.id, body: "Edited body, a person has to see it again." });
+      expect(editRes.data?.["draft"]).toMatchObject({ status: "pending_approval", approval_token_sig: null, approved_by: null });
     } finally {
       engine.close();
     }
@@ -85,7 +59,7 @@ describe("Story: Enforce outreach safety", () => {
 
   it("enforces Claims Truth Guard when enabled and blocks dont_say phrases", async () => {
     const db = createInMemoryDatabase();
-    const engine = createEngine(db, { approvalSecret: "test-secret-02" });
+    const engine = createEngine(db);
     try {
       await engine.execute("gtm_setup", { op: "init", name: "ClaimsCo", slug: "claimsco" });
       await engine.execute("gtm_setup", { op: "modules.enable", module: "claims" });
@@ -112,8 +86,8 @@ describe("Story: Enforce outreach safety", () => {
       expect(blockedDraft.lint_status).toBe("blocked");
       expect(blockedDraft.status).toBe("paused_gate");
 
-      const blockedApprove = await engine.execute("gtm_outreach", { op: "draft.approve", id: blockedDraft.id });
-      expect(blockedApprove.ok).toBe(false);
+      const blockedStaging = await engine.execute("gtm_outreach", { op: "draft.stage_homou", id: blockedDraft.id });
+      expect(blockedStaging.error).toContain("paused_gate");
 
       const cleanedEdit = await engine.execute("gtm_outreach", {
         op: "draft.edit",
@@ -124,9 +98,6 @@ describe("Story: Enforce outreach safety", () => {
       expect(cleanedDraft.lint_status).toBe("pass");
       expect(cleanedDraft.status).toBe("pending_approval");
 
-      const approveClean = await engine.execute("gtm_outreach", { op: "draft.approve", id: cleanedDraft.id });
-      expect(approveClean.ok).toBe(true);
-
       const directLint = lintCopyAgainstClaims("FEDRAMP certified", [], false);
       expect(directLint.status).toBe("pass");
     } finally {
@@ -136,7 +107,7 @@ describe("Story: Enforce outreach safety", () => {
 
   it("enforces sticky STOP suppressions and distinguishes LiveReply vs OooAway vs StopSignal", async () => {
     const db = createInMemoryDatabase();
-    const engine = createEngine(db, { approvalSecret: "test-secret-03" });
+    const engine = createEngine(db);
     try {
       await engine.execute("gtm_setup", { op: "init", name: "InboxCo", slug: "inboxco" });
       const orgRes = await engine.execute("gtm_crm", { op: "org.upsert", name: "TargetOrg", domain: "targetorg.example" });
@@ -206,7 +177,7 @@ describe("Story: Enforce outreach safety", () => {
 
   it("enforces Contact Claim Lease exclusivity on synced projects", async () => {
     const db = createInMemoryDatabase();
-    const engine = createEngine(db, { approvalSecret: "test-secret-04", actorId: "alice" });
+    const engine = createEngine(db, { actorId: "alice" });
     try {
       await engine.execute("gtm_setup", { op: "init", name: "SyncCo", slug: "syncco" });
       await engine.execute("gtm_setup", { op: "modules.enable", module: "sync" });
@@ -224,17 +195,10 @@ describe("Story: Enforce outreach safety", () => {
       const leaseBob = await engine.execute("gtm_sync", { op: "lease.acquire", contact_id: contact.id, owner_id: "bob", remote: false });
       expect(leaseBob.ok).toBe(false);
 
-      const bobApprove = await engine.execute("gtm_outreach", { op: "draft.approve", id: draft.id, approved_by: "bob" });
-      expect(bobApprove.ok).toBe(false);
-
-      const aliceApprove = await engine.execute("gtm_outreach", { op: "draft.approve", id: draft.id, approved_by: "alice" });
-      expect(aliceApprove.ok).toBe(true);
-
-      const bobDispatch = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id, armed: true, owner_id: "bob" });
-      expect(bobDispatch.data?.["allowed"]).toBe(false);
-
-      const aliceDispatch = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id, armed: true, owner_id: "alice" });
-      expect(aliceDispatch.data?.["allowed"]).toBe(true);
+      for (const [owner_id, leaseOwned] of [["bob", false], ["alice", true]] as const) {
+        const check = await engine.execute("gtm_outreach", { op: "dispatch.check", id: draft.id, owner_id });
+        expect(check.data).toMatchObject({ allowed: false, checks: { leaseOwned } });
+      }
 
       const renewAlice = await engine.execute("gtm_sync", { op: "lease.renew", contact_id: contact.id, owner_id: "alice", fencing_token: 1, remote: false });
       expect(renewAlice.ok).toBe(true);
@@ -252,33 +216,14 @@ describe("Story: Enforce outreach safety", () => {
   it("enforces canStageToHomou before staging approvals into Homou and blocks direct unapproved sends", async () => {
     const dir = mkdtempSync(join(tmpdir(), "autogtm-homou-guard-"));
     const secretsPath = join(dir, "secrets.enc");
-    const stagedPayloads: unknown[] = [];
-    let lastHeaders: Headers | null = null;
-
-    const fakeFetch: typeof fetch = (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      lastHeaders = new Headers(init?.headers);
-      if (url.endsWith("/api/ai/approvals") && init?.method === "POST") {
-        const parsed = JSON.parse(typeof init.body === "string" ? init.body : "{}") as Record<string, unknown>;
-        stagedPayloads.push(parsed);
-        return Promise.resolve(
-          new Response(JSON.stringify({ id: `appr_${stagedPayloads.length}`, status: "pending" }), {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }
-      if (url.endsWith("/api/connections")) {
-        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
-      }
-      return Promise.resolve(new Response(JSON.stringify({ id: "rec_1" }), { status: 200, headers: { "content-type": "application/json" } }));
-    };
+    const homou = createFakeHomou();
+    homou.addContact({ id: "c_1", email: "clean@example.com" });
+    const staged = () => [...homou.approvals.values()];
 
     const db = createInMemoryDatabase();
     const engine = createEngine(db, {
-      approvalSecret: "test-secret-05",
       actorId: "alice",
-      fetchImpl: fakeFetch,
+      fetchImpl: homou.fetchImpl,
       secretsPath,
     });
     try {
@@ -312,7 +257,7 @@ describe("Story: Enforce outreach safety", () => {
         body: { tool: "send_message", contactId: "c_1", args: { body: "We offer guaranteed 10x ROI" } },
       });
       expect(blockedClaim.ok).toBe(false);
-      expect(stagedPayloads).toHaveLength(0);
+      expect(staged()).toHaveLength(0);
 
       const blockedMarket = await engine.execute("homou_call", {
         method: "POST",
@@ -322,7 +267,7 @@ describe("Story: Enforce outreach safety", () => {
         body: { tool: "send_message", contactId: "c_1", args: { body: "Clean copy on ignored market" } },
       });
       expect(blockedMarket.ok).toBe(false);
-      expect(stagedPayloads).toHaveLength(0);
+      expect(staged()).toHaveLength(0);
 
       const blockedNoLease = await engine.execute("homou_call", {
         method: "POST",
@@ -332,7 +277,7 @@ describe("Story: Enforce outreach safety", () => {
         body: { tool: "send_message", contactId: "c_1", args: { body: "Clean copy without claim lease" } },
       });
       expect(blockedNoLease.ok).toBe(false);
-      expect(stagedPayloads).toHaveLength(0);
+      expect(staged()).toHaveLength(0);
 
       await engine.execute("gtm_sync", { op: "lease.acquire", contact_id: "c_1", owner_id: "alice", remote: false });
 
@@ -346,7 +291,7 @@ describe("Story: Enforce outreach safety", () => {
         body: { tool: "send_message", contactId: "c_1", args: { to: "stopped@example.com", body: "Clean copy to suppressed person" } },
       });
       expect(blockedStop.ok).toBe(false);
-      expect(stagedPayloads).toHaveLength(0);
+      expect(staged()).toHaveLength(0);
 
       const allowedStage = await engine.execute("homou_call", {
         method: "POST",
@@ -357,8 +302,8 @@ describe("Story: Enforce outreach safety", () => {
         body: { tool: "send_message", contactId: "c_1", args: { to: "clean@example.com", body: "Short benchmark note." } },
       });
       expect(allowedStage.ok).toBe(true);
-      expect(stagedPayloads).toHaveLength(1);
-      expect((lastHeaders as Headers | null)?.get("x-crm")).toBe("1");
+      expect(staged()).toHaveLength(1);
+      expect(homou.calls.at(-1)).toMatchObject({ path: "/ai/approvals", authorized: false });
 
       const directSendBlocked = await engine.execute("homou_call", {
         method: "POST",
@@ -380,11 +325,11 @@ describe("Story: Enforce outreach safety", () => {
       ).data?.["draft"] as OutreachDraftRow;
       const stageToHomouRes = await engine.execute("gtm_outreach", { op: "draft.stage_homou", id: draft.id, owner_id: "alice" });
       expect(stageToHomouRes.ok).toBe(true);
-      expect(stageToHomouRes.data?.["homouApprovalId"]).toBe("appr_2");
-      expect(stagedPayloads[1]).toMatchObject({
+      expect(staged()[1]).toMatchObject({
+        id: stageToHomouRes.data?.["homouApprovalId"],
         tool: "send_email",
-        contactId: "c_1",
-        input: { contactId: "c_1", subject: "Hello", body: "Concise benchmark note." },
+        status: "pending",
+        args: { contactId: "c_1", subject: "Hello", body: "Concise benchmark note." },
       });
     } finally {
       engine.close();

@@ -108,9 +108,57 @@ describe("Outreach guards", () => {
     "No longer interested",
     "Please cease all contact",
     "Fuck off",
+    "Please refrain from contacting me",
+    "Delete me from your database",
+    "Remove from list",
+    "Ne me contactez plus",
+    "Kein Interesse",
+    "Hören Sie auf, mir zu schreiben",
+    "No me interesa, gracias",
+    "停止",
+    "Thank you for thinking of us. For the future, please do not\ncontact me about this again.",
+    "On Mon, Dec 22, 2026 at 9:00 AM Nubs wrote:\nHi Kim, one more idea for you.\n\nSTOP",
+    "On Mon, Dec 22, 2026 at 9:00 AM Nubs wrote:\nHi Kim, one more idea for you.\n\nPlease unsubscribe me",
+    "From: Nubs <nubs@alpha.example>\nSent: Monday\nSubject: idea\n\nHi Kim, one more idea.\n\nPlease take me off your list",
   ])("asks a person to read %j", async (body_text) => {
     const reply = await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", body_text });
     expect(reply).toMatchObject({ waveOutcome: "PauseWave", message: { triage_bucket: "check_stop", check_stop: true } });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", email: "ann@acme.example", body: "hi" })).toContain("may be a STOP");
+  });
+
+  it.each([
+    [{ body_text: "Could you please take\nme off your list" }],
+    [{ body_text: "We do not need this. I want no\nmore emails from you" }],
+    [{ body_text: "unsub" }],
+    [{ body_text: "ＳＴＯＰ" }],
+    [{ subject: "Re: STOP", body_text: "see subject" }],
+    [{ subject: "AW: Re: unsubscribe", body_text: "" }],
+  ])("records the STOP in %j", async (reply) => {
+    expect(await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", ...reply })).toMatchObject({ suppressed: true });
+  });
+
+  it("holds a person whose out-of-office reply may be an opt-out, and only moves the date for the others", async () => {
+    homou.addContact({ id: "c-ann", email: "ann@acme.example" });
+    homou.addContact({ id: "c-bob", email: "bob@acme.example" });
+    const [ann, bob] = [await stage({ contact_id: "c-ann", email: "ann@acme.example", body: "hi" }), await stage({ contact_id: "c-bob", email: "bob@acme.example", body: "hi" })];
+    const waiting = (await homou.run("gtm_outreach", { op: "draft.stage_homou", id: ann["id"] }))["homouApprovalId"];
+    const away = { op: "ingest", body_text: "Out of office until 2027-01-05." };
+    const reply = await homou.run("gtm_inbox", { ...away, from_addr: "ann@acme.example", contact_id: "c-ann", body_text: `${away.body_text} Please do not contact me about this.` });
+    expect(reply).toMatchObject({ waveOutcome: "DeferUntilResume", message: { triage_bucket: "check_stop", check_stop: true }, draftsPaused: 1, draftsStillInHomou: 0 });
+    expect(homou.approvals.get(String(waiting))).toMatchObject({ status: "denied" });
+    expect(await homou.run("gtm_inbox", { ...away, from_addr: "bob@acme.example", contact_id: "c-bob" })).toMatchObject({ message: { triage_bucket: "ooo_away", check_stop: false } });
+    const drafts = (await homou.run("gtm_outreach", { op: "draft.list" }))["drafts"] as Row[];
+    expect(drafts.find((draft) => draft["id"] === ann["id"])).toMatchObject({ status: "paused_gate" });
+    expect(drafts.find((draft) => draft["id"] === bob["id"])).toMatchObject({ status: "pending_approval", scheduled_for: Date.parse("2027-01-05") });
+  });
+
+  it("does not take our own words in a reply for an opt-out", async () => {
+    await stage({ email: "ann@acme.example", subject: "Stop paying twice for GPUs", body: "Hi Ann,\nno more emails between teams, one queue. Not interested? Tell me why." });
+    const quoted = "Sounds good, call me on Friday.\n\nFrom: Nubs <nubs@alpha.example>\nSubject: Stop paying twice for GPUs\n\nHi Ann, no more emails\nbetween teams, one queue. Not interested? Tell me why.";
+    for (const reply of [{ subject: "Re: Stop paying twice for GPUs", body_text: quoted }, { subject: "RE: Friday", body_text: "Works for me.\n\nOn Tue, Dec 1, Nubs wrote:\nHi Ann, shall we talk?" }]) {
+      expect(await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", ...reply })).toMatchObject({ message: { triage_bucket: "positive", check_stop: false } });
+    }
+    await stage({ email: "ann@acme.example", body: "Friday it is" });
   });
 
   it("records a clear STOP even when the caller calls it something else", async () => {
@@ -191,6 +239,10 @@ describe("Outreach guards", () => {
       [post({ args: { ...clean, contactId: "c2" } }), "STOP"],
       [post({ contactId: "c2", args: { subject: "Hi", body: "hello" } }, { contact_id: "c1" }), "one contact"],
       [post({ args: { ...clean, contactId: "c9" } }), "does not have the contact c9"],
+      [post({ args: { subject: "Hi", body: "hello" } }), "name the one contact"],
+      [post({ tool: "message_people", input: { contactIds: ["c1"], channel: "sms", body: "hello" } }), "Only send_email and send_sms"],
+      [post({ tool: "message_people", input: { filters: { match: "all", conditions: [] }, channel: "sms", body: "hello" } }), "Only send_email and send_sms"],
+      [post({ tool: "set_do_not_disturb", input: { contactId: "c2", all: false } }), "Only send_email and send_sms"],
       [post({ args: { ...clean, to: "other@acme.example" } }), "would write to zoe@acme.example"],
     ] as const) {
       expect(await refusal("homou_call", request)).toContain(reason);
@@ -199,11 +251,18 @@ describe("Outreach guards", () => {
     expect(await refusal("homou_call", { method: "PATCH", path: "/contacts/c2", body: { dnd: { all: false } } })).toContain("never off");
     for (const dnd of [{}, { sms: true }]) await homou.run("homou_call", { method: "PATCH", path: "/contacts/c2", body: { dnd } });
     expect(homou.contacts.get("c2")).toMatchObject({ dnd: { all: true, sms: true } });
-    await homou.run("homou_call", { method: "PATCH", path: "/contacts/c1", body: { dnd: { sms: true }, city: "Ghent" } });
-    expect(homou.contacts.get("c1")).toMatchObject({ dnd: { sms: true }, city: "Ghent" });
+    homou.addContact({ id: "c3", email: "uma@acme.example" });
+    await homou.run("homou_call", { method: "PATCH", path: "/contacts/c3", body: { dnd: { sms: true }, city: "Ghent" } });
+    expect(homou.contacts.get("c3")).toMatchObject({ dnd: { sms: true }, city: "Ghent" });
+    expect(await refusal("homou_call", post({ args: { ...clean, contactId: "c3" } }))).toContain("asked for no contact in Homou");
 
     await homou.run("homou_call", post({ args: JSON.stringify({ ...clean, cc: '"Lee, Bob" <bob@acme.example>' }) }));
     expect([...homou.approvals.values()]).toMatchObject([{ status: "pending", args: { ...clean, cc: '"Lee, Bob" <bob@acme.example>' } }]);
+    expect((await homou.run("gtm_outreach", { op: "draft.list" }))["drafts"]).toMatchObject([{ status: "staged", channel: "email", subject: "Hi", body: "hello", homou_contact_id: "c1" }]);
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", body_text: "Not interested" });
+    expect([...homou.approvals.values()]).toMatchObject([{ status: "pending" }]);
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "zoe@acme.example", contact_id: "c1", body_text: "Not interested" });
+    expect([...homou.approvals.values()]).toMatchObject([{ status: "denied" }]);
   });
 
   it("applies the same checks to drafts from signals and replies", async () => {

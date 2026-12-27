@@ -1,21 +1,22 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
-import { canStageToHomou, claimsLintPassed, leaseOwnedBy, recipientBlocked, suppressionPersists } from "../../gen/engine.ts";
-import { isJsonObject, parseJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
-import { guessTargetKind, lintCopyAgainstClaims, normalizeSuppressionTarget } from "../core/safety.ts";
-import type { OutreachTarget } from "../core/safety.ts";
+import { canStageToHomou, claimsLintPassed, leaseOwnedBy } from "../../gen/engine.ts";
+import { isJsonObject, readNonEmptyString } from "../core/json.ts";
+import { normalizeSuppressionTarget } from "../core/recipients.ts";
+import { lintCopyAgainstClaims } from "../core/safety.ts";
 import type { ClaimsLintResult, OutreachDraftRow, SegmentRow, WorkspaceRow } from "../core/types.ts";
-import { findContact, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
-import { contactTargets, isTargetSuppressed } from "../db/suppressions.ts";
+import { parseWorkspaceModules, queryOne } from "../db/database.ts";
+import { checkRecipient, contactTargets, draftTargets, readSafetyState } from "../db/suppressions.ts";
+import type { Recipient } from "../db/suppressions.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
-import { undeliveredStops } from "../homou/stops.ts";
+import { isSilenced, undeliveredStops } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
 import { getActiveLease, getWorkspaceClaims, resolveHomouBridge } from "./context.ts";
 
-export interface OutgoingMessage {
+export const HOMOU_SEND_TOOLS: Readonly<Record<string, "send_email" | "send_sms">> = { email: "send_email", sms: "send_sms" };
+
+export interface OutgoingMessage extends Recipient {
   segmentId: string | null;
-  contactId: string | null;
   to: string | null;
-  targets: readonly OutreachTarget[];
   subject: string | null;
   body: string;
 }
@@ -35,61 +36,20 @@ export interface SendGates {
   reasons: string[];
 }
 
-export function handleTargets(handle: string): OutreachTarget[] {
-  return [{ value: handle, kind: "handle" }, ...(guessTargetKind(handle) === "phone" ? [{ value: handle, kind: "phone" as const }] : [])];
-}
-
 export function draftMessage(draft: OutreachDraftRow): OutgoingMessage {
   return {
     segmentId: draft.segment_id,
     contactId: draft.homou_contact_id,
     to: draft.recipient_email,
-    targets: [
-      ...(draft.recipient_email ? [{ value: draft.recipient_email, kind: "email" as const }] : []),
-      ...(draft.recipient_handle ? handleTargets(draft.recipient_handle) : []),
-    ],
+    targets: draftTargets(draft),
     subject: draft.subject,
     body: draft.body,
   };
 }
 
-function hasUnreadPossibleStop(ctx: EngineContext, contactId: string | null, targets: readonly OutreachTarget[]): boolean {
-  const cleaned = new Set(targets.flatMap(({ value, kind }) => normalizeSuppressionTarget(value, kind) ?? []));
-  return queryAll<{ metadata_json: string }>(
-    ctx.db,
-    "SELECT metadata_json FROM entity_links WHERE local_kind = 'thread_message' AND json_extract(metadata_json, '$.check_stop') = 1",
-  ).some((thread) => {
-    const message = parseJsonObject(thread.metadata_json);
-    const from = readNonEmptyString(message, "from_addr") ?? "";
-    const isSender = (["email", "handle", "phone"] as const).some((kind) => cleaned.has(normalizeSuppressionTarget(from, kind) ?? from));
-    return isSender || (contactId !== null && message["homou_contact_id"] === contactId);
-  });
-}
-
-function checkRecipient(ctx: EngineContext, workspaceId: string, message: Pick<OutgoingMessage, "contactId" | "targets">) {
-  const refs = [message.contactId, ...message.targets.map(({ value, kind }) => normalizeSuppressionTarget(value, kind))];
-  const links = refs.flatMap((ref) => (ref ? (findContact(ctx.db, workspaceId, ref) ?? []) : []));
-  const contacts = links.map((link) => parseJsonObject(link.metadata_json));
-  const targets = [...message.targets, ...contacts.flatMap(contactTargets)];
-  const contactId = message.contactId ?? links[0]?.homou_id ?? null;
-  const restricted = contacts.some((contact) => contact["restriction"] === "do_not_contact");
-  return {
-    contactId,
-    contact: contacts[0] ?? {},
-    suppressed: suppressionPersists(isTargetSuppressed(ctx.db, targets), restricted),
-    possibleStopUnread: hasUnreadPossibleStop(ctx, contactId, targets),
-  };
-}
-
-export function isRecipientBlocked(ctx: EngineContext, draft: OutreachDraftRow): boolean {
-  const { suppressed, possibleStopUnread } = checkRecipient(ctx, draft.workspace_id, draftMessage(draft));
-  return recipientBlocked(suppressed, possibleStopUnread);
-}
-
 export function checkSendGates(ctx: EngineContext, ws: WorkspaceRow, message: OutgoingMessage, ownerId = ctx.actorId): SendGates {
   const { claims: claimsEnabled, sync: syncEnabled } = parseWorkspaceModules(ws.modules_json).enabled;
-  const { contactId, contact, suppressed, possibleStopUnread } = checkRecipient(ctx, ws.id, message);
-  const blocked = recipientBlocked(suppressed, possibleStopUnread);
+  const { contactId, contact, suppressed, possibleStopUnread, isBlocked } = checkRecipient(readSafetyState(ctx.db), ws.id, message);
 
   const segment = message.segmentId
     ? queryOne<SegmentRow>(
@@ -124,17 +84,17 @@ export function checkSendGates(ctx: EngineContext, ws: WorkspaceRow, message: Ou
       contactId,
       companyId: readNonEmptyString(contact, "org_id") ?? null,
       email: message.to ?? readNonEmptyString(contact, "email") ?? null,
-      handle: message.targets.find((target) => target.kind === "handle")?.value ?? readNonEmptyString(contact, "x_handle") ?? null,
+      handle: readNonEmptyString(contact, "x_handle") ?? null,
     },
     segment,
     marketStatus,
-    suppressed: blocked,
+    suppressed: isBlocked,
     lint,
     claimsEnabled,
     claimsBlocked,
     syncEnabled,
     leaseOwned,
-    stageAllowed: canStageToHomou(marketStatus, blocked, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned, stopsDelivered),
+    stageAllowed: canStageToHomou(marketStatus, isBlocked, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned, stopsDelivered),
     draftReasons,
     reasons: [
       ...draftReasons,
@@ -159,7 +119,7 @@ export async function checkStagingGates(
   const goesTo = { email: readNonEmptyString(contact, "email") ?? null, phone: readNonEmptyString(contact, "phone") ?? null };
   const problems = [
     ...(answer && !answer.ok ? [`Homou does not have the contact ${message.contactId ?? ""}: ${answer.error ?? answer.status}`] : []),
-    ...(readObject(contact, "dnd")["all"] === true ? ["do not disturb is on for this contact in Homou"] : []),
+    ...(isSilenced(contact) ? ["this contact asked for no contact in Homou, where do not disturb is on"] : []),
     ...(goesTo.email && message.to && normalizeSuppressionTarget(goesTo.email, "email") !== normalizeSuppressionTarget(message.to, "email")
       ? [`Homou would write to ${goesTo.email}, not to ${message.to}`]
       : []),

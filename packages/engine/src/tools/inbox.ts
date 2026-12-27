@@ -3,27 +3,29 @@ import { classifyReply } from "../../gen/engine.ts";
 import type { ReplyKind } from "../../gen/engine.ts";
 import { parseJsonObject, readNonEmptyString, readNumber } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { guessTargetKind, normalizeSuppressionTarget } from "../core/safety.ts";
-import type { OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import { guessTargetKind, isExactlyOne, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
+import type { EntityLinkRow, OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { findContact, findEntityLink, listEntityLinks, queryOne, upsertEntityLink } from "../db/database.ts";
+import { findContact, findEntityLink, listEntityLinks, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
+import { draftTargets, holdDrafts, isRecipientBlocked, listOpenDrafts, readSafetyState } from "../db/suppressions.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { draftMessage, isRecipientBlocked } from "./gates.ts";
-import { ownWords, readOptOut } from "./opt-out.ts";
+import { readOptOut } from "./opt-out.ts";
+import type { Mail } from "./opt-out.ts";
 import { createDraft } from "./outreach.ts";
-import { listOpenDrafts, pauseDrafts } from "./review.ts";
+import { countHeld, withdrawOutdated } from "./review.ts";
 import { recordStop } from "./stops.ts";
 
 const OUT_OF_OFFICE = /\b(?:out of office|automatic reply|auto-reply|ooo|on vacation|returning on|away until)\b/;
+const CHECK_STOP =
+  "This may be an opt-out. Nothing can be drafted to this person until the reply is read: record it with stop.add, or clear it with reply.read.";
 
-function detectReply(explicit: string | undefined, subject: string | null, body: string): { kind: ReplyKind; mayBeStop: boolean } {
-  const words = ownWords(body);
-  const optOut = readOptOut(subject && !/^\s*re:/i.test(subject) ? subject.toLowerCase() : "", words);
+function detectReply(explicit: string | undefined, reply: Mail, sentToThem: readonly Mail[]): { kind: ReplyKind; mayBeStop: boolean } {
+  const { optOut, words } = readOptOut(reply, sentToThem);
   if (optOut === "stop" || explicit === "StopSignal") return { kind: "StopSignal", mayBeStop: false };
-  if (explicit === "LiveReply" || explicit === "OooAway") return { kind: explicit, mayBeStop: false };
-  if (OUT_OF_OFFICE.test(`${subject?.toLowerCase() ?? ""} ${words}`)) return { kind: "OooAway", mayBeStop: false };
-  return { kind: "LiveReply", mayBeStop: optOut === "unsure" };
+  if (explicit === "LiveReply") return { kind: explicit, mayBeStop: false };
+  const isAway = explicit === "OooAway" || OUT_OF_OFFICE.test(`${reply.subject?.toLowerCase() ?? ""} ${words}`);
+  return { kind: isAway ? "OooAway" : "LiveReply", mayBeStop: optOut === "unsure" };
 }
 
 function extractResumeDate(body: string): string | null {
@@ -38,12 +40,11 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
   if (!fromAddr) {
     return errResponse("gtm_inbox", op, "ingest requires from_addr");
   }
-  const fromKind = guessTargetKind(fromAddr) ?? "handle";
+  const { kind: fromKind } = readRecipient(fromAddr);
   const sender = fromKind === "email" ? (normalizeSuppressionTarget(fromAddr, "email") ?? fromAddr) : fromAddr;
   const channel = readNonEmptyString(args, "channel") ?? "email";
   const subject = readNonEmptyString(args, "subject") ?? null;
   const threadKey = readNonEmptyString(args, "thread_key") ?? `${channel}:${sender.toLowerCase()}`;
-  const earlier = parseJsonObject(findEntityLink(ctx.db, ws.id, "thread_message", threadKey)?.metadata_json);
   const explicitContact = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id");
   const cleanSender = normalizeSuppressionTarget(sender, fromKind) ?? sender;
   const contactLink = findContact(ctx.db, ws.id, explicitContact ?? cleanSender);
@@ -54,15 +55,23 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
     readNonEmptyString(parseJsonObject(contactLink?.metadata_json), "org_id") ??
     null;
 
-  const { kind: replyKind, mayBeStop } = detectReply(readNonEmptyString(args, "reply_kind"), subject, bodyText);
+  const sentToThem = queryAll<Mail>(
+    ctx.db,
+    "SELECT subject, body FROM outreach_drafts WHERE homou_contact_id = ? OR recipient_email = ? OR recipient_handle = ? ORDER BY updated_at DESC LIMIT 50",
+    contactId,
+    sender,
+    sender,
+  );
+  const { kind: replyKind, mayBeStop } = detectReply(readNonEmptyString(args, "reply_kind"), { subject, body: bodyText }, sentToThem);
   const outcome = classifyReply(replyKind);
   const deferredUntil =
     outcome === "DeferUntilResume" ? (readNonEmptyString(args, "ooo_resume_on") ?? extractResumeDate(bodyText)) : null;
   const { eventType, bucket, threadStatus } = {
     SuppressForever: { eventType: "stop", bucket: "stop", threadStatus: "closed_stop" },
     DeferUntilResume: { eventType: "ooo_away", bucket: "ooo_away", threadStatus: "snoozed" },
-    PauseWave: { eventType: "reply", bucket: mayBeStop ? "check_stop" : "positive", threadStatus: "hot" },
+    PauseWave: { eventType: "reply", bucket: "positive", threadStatus: "hot" },
   }[outcome];
+  const hold = findEntityLink(ctx.db, ws.id, "hold", threadKey);
 
   const message = {
     id: createUlid(nowMs),
@@ -78,9 +87,9 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
     to_addr: readNonEmptyString(args, "to_addr") ?? null,
     subject,
     body_text: bodyText,
-    triage_bucket: readNonEmptyString(args, "triage_bucket") ?? bucket,
+    triage_bucket: readNonEmptyString(args, "triage_bucket") ?? (mayBeStop ? "check_stop" : bucket),
     thread_status: threadStatus,
-    check_stop: outcome !== "SuppressForever" && (mayBeStop || earlier["check_stop"] === true),
+    check_stop: outcome !== "SuppressForever" && (mayBeStop || parseJsonObject(hold?.metadata_json)["check_stop"] === true),
     ooo_resume_on: deferredUntil,
     occurred_at: readNumber(args, "occurred_at") ?? nowMs,
   };
@@ -93,7 +102,26 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
     metadata: message,
     nowMs,
   });
-  const reply = { message, replyKind, waveOutcome: outcome, wavePaused: outcome === "PauseWave", deferredUntil, suppressed: false };
+  if (mayBeStop) {
+    upsertEntityLink(ctx.db, {
+      workspaceId: ws.id,
+      localKind: "hold",
+      localKey: threadKey,
+      homouTable: "messages",
+      homouId: message.id,
+      metadata: { from_addr: sender, contact_id: contactId, check_stop: true },
+      nowMs,
+    });
+  }
+  const reply = {
+    message,
+    replyKind,
+    waveOutcome: outcome,
+    wavePaused: outcome === "PauseWave",
+    deferredUntil,
+    suppressed: false,
+    ...(mayBeStop ? { checkStop: CHECK_STOP } : {}),
+  };
 
   if (outcome === "SuppressForever") {
     const stop = await recordStop(ctx, ws, { value: sender, kind: fromKind, reason: "stop", contactId });
@@ -101,30 +129,31 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
     return okResponse("gtm_inbox", op, { ...reply, suppressed: true, ...stop });
   }
 
-  if (outcome === "PauseWave") {
-    if (contactLink) {
-      upsertEntityLink(ctx.db, {
-        workspaceId: ws.id,
-        localKind: "contact",
-        localKey: contactLink.local_key,
-        homouTable: "contacts",
-        homouId: contactLink.homou_id,
-        metadata: { readiness: "replied" },
-        nowMs,
-      });
-    }
+  if (outcome === "PauseWave" && contactLink) {
+    upsertEntityLink(ctx.db, {
+      workspaceId: ws.id,
+      localKind: "contact",
+      localKey: contactLink.local_key,
+      homouTable: "contacts",
+      homouId: contactLink.homou_id,
+      metadata: { readiness: "replied" },
+      nowMs,
+    });
+  }
+  let paused = {};
+  if (outcome === "PauseWave" || mayBeStop) {
+    const state = readSafetyState(ctx.db);
     const isAnswered = (draft: OutreachDraftRow) =>
       draft.workspace_id === ws.id &&
       ((companyId !== null && draft.homou_company_id === companyId) ||
         (contactId !== null && draft.homou_contact_id === contactId) ||
-        draftMessage(draft).targets.some(({ value, kind }) => normalizeSuppressionTarget(value, kind) === cleanSender));
-    const drafts = await pauseDrafts(ctx, listOpenDrafts(ctx).filter((draft) => isAnswered(draft) || (mayBeStop && isRecipientBlocked(ctx, draft))));
-    return okResponse("gtm_inbox", op, {
-      ...reply,
-      draftsPaused: drafts.paused,
-      draftsStillInHomou: drafts.stillInHomou,
-      ...(mayBeStop ? { checkStop: "This may be an opt-out. Nothing can be drafted to this person until the reply is read: record it with stop.add, or clear it with reply.read." } : {}),
-    });
+        draftTargets(draft).some(({ value, kind }) => normalizeSuppressionTarget(value, kind) === cleanSender));
+    const drafts = listOpenDrafts(ctx.db).filter(
+      (draft) => (outcome === "PauseWave" && isAnswered(draft)) || (mayBeStop && isRecipientBlocked(state, draft)),
+    );
+    holdDrafts(ctx.db, drafts);
+    const draftsStillInHomou = await withdrawOutdated(ctx);
+    paused = { draftsPaused: countHeld(ctx, drafts), draftsStillInHomou };
   }
 
   const resumeMs = deferredUntil ? Date.parse(deferredUntil) : Number.NaN;
@@ -136,7 +165,7 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
       )
       .run(resumeMs, nowMs, ws.id, contactId);
   }
-  return okResponse("gtm_inbox", op, reply);
+  return okResponse("gtm_inbox", op, { ...reply, ...paused });
 }
 
 export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -194,15 +223,18 @@ export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promis
     const threadKey = readNonEmptyString(args, "thread_key");
     const thread = threadKey ? findEntityLink(ctx.db, ws.id, "thread_message", threadKey) : undefined;
     if (!thread) return errResponse("gtm_inbox", op, "reply.read requires the thread_key of a known thread");
-    const link = upsertEntityLink(ctx.db, {
-      workspaceId: ws.id,
-      localKind: "thread_message",
-      localKey: thread.local_key,
-      homouTable: thread.homou_table,
-      homouId: thread.homou_id,
-      metadata: { check_stop: false, triage_bucket: "positive" },
-    });
-    return okResponse("gtm_inbox", op, { message: parseJsonObject(link.metadata_json) });
+    const release = (link: EntityLinkRow, metadata: JsonObject) =>
+      upsertEntityLink(ctx.db, {
+        workspaceId: ws.id,
+        localKind: link.local_kind,
+        localKey: link.local_key,
+        homouTable: link.homou_table,
+        homouId: link.homou_id,
+        metadata: { ...metadata, check_stop: false },
+      });
+    const hold = findEntityLink(ctx.db, ws.id, "hold", thread.local_key);
+    if (hold) release(hold, {});
+    return okResponse("gtm_inbox", op, { message: parseJsonObject(release(thread, { triage_bucket: "positive" }).metadata_json) });
   }
 
   if (op === "reply.stage") {
@@ -221,11 +253,12 @@ export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promis
     }
     const prevSubject = readNonEmptyString(latest, "subject");
     const from = readNonEmptyString(latest, "from_addr") ?? "";
-    const created = createDraft(ctx, ws, {
+    const sender = readRecipient(from);
+    const created = await createDraft(ctx, ws, {
       pipeline_slug: readNonEmptyString(args, "pipeline_slug"),
       homou_company_id: latest["homou_company_id"],
       homou_contact_id: latest["homou_contact_id"],
-      ...(guessTargetKind(from) === "email" ? { recipient_email: from } : { recipient_handle: from }),
+      ...(sender.kind === "email" ? { recipient_email: from } : isExactlyOne(sender) ? { recipient_handle: from } : {}),
       channel: latest["channel"],
       subject: readNonEmptyString(args, "subject") ?? (prevSubject ? `Re: ${prevSubject.replace(/^re:\s*/i, "")}` : undefined),
       body,

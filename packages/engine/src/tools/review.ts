@@ -34,10 +34,10 @@ export async function takeBack(ctx: EngineContext, draft: OutreachDraftRow): Pro
   return { text: isJsonObject(res.data) && res.data["status"] === "approved" ? "sent" : "gone" };
 }
 
-export function saveDraftStatus(ctx: EngineContext, draft: OutreachDraftRow, status: OutreachDraftRow["status"], review: ReviewState): void {
+export function saveDraftStatus(ctx: EngineContext, draft: OutreachDraftRow, status: OutreachDraftRow["status"] | null, review: ReviewState): void {
   const waiting = review.text === "waiting";
   ctx.db
-    .prepare("UPDATE outreach_drafts SET status = ?, homou_approval_id = ?, homou_approval_url = ?, updated_at = ? WHERE id = ?")
+    .prepare("UPDATE outreach_drafts SET status = COALESCE(?, status), homou_approval_id = ?, homou_approval_url = ?, updated_at = ? WHERE id = ?")
     .run(
       review.text === "sent" ? "sent" : status,
       waiting ? draft.homou_approval_id : null,
@@ -47,19 +47,21 @@ export function saveDraftStatus(ctx: EngineContext, draft: OutreachDraftRow, sta
     );
 }
 
-export function listOpenDrafts(ctx: EngineContext): OutreachDraftRow[] {
-  return queryAll<OutreachDraftRow>(
+export async function withdrawOutdated(ctx: EngineContext): Promise<number> {
+  let stillInHomou = 0;
+  const outdated = queryAll<OutreachDraftRow>(
     ctx.db,
-    "SELECT * FROM outreach_drafts WHERE deleted_at IS NULL AND status IN ('draft', 'pending_approval', 'approved', 'staged')",
+    "SELECT * FROM outreach_drafts WHERE homou_approval_id IS NOT NULL AND (status <> 'staged' OR deleted_at IS NOT NULL)",
   );
+  for (const draft of outdated) {
+    const review = await takeBack(ctx, draft);
+    if (review.text === "waiting") stillInHomou += 1;
+    else saveDraftStatus(ctx, draft, null, review);
+  }
+  return stillInHomou;
 }
 
-export async function pauseDrafts(ctx: EngineContext, drafts: readonly OutreachDraftRow[]): Promise<{ paused: number; stillInHomou: number }> {
-  const reviews = { gone: 0, waiting: 0, sent: 0 };
-  for (const draft of drafts) {
-    const review = await takeBack(ctx, draft);
-    reviews[review.text] += 1;
-    saveDraftStatus(ctx, draft, "paused_gate", review);
-  }
-  return { paused: reviews.gone + reviews.waiting, stillInHomou: reviews.waiting };
+export function countHeld(ctx: EngineContext, drafts: readonly OutreachDraftRow[]): number {
+  const ids = JSON.stringify(drafts.map((draft) => draft.id));
+  return queryAll(ctx.db, "SELECT id FROM outreach_drafts WHERE status = 'paused_gate' AND id IN (SELECT value FROM json_each(?))", ids).length;
 }

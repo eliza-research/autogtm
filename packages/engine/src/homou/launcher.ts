@@ -77,16 +77,17 @@ export interface HomouStartReport {
   pid: number | null;
   port: number;
   url: string;
-  dataDir: string;
+  dataDir: string | null;
   homouDir: string | null;
   command: string | null;
+  note?: string;
   error?: string;
 }
 
 export function buildDualMcpConnectTargets(
-  requestedClient = "all",
-  dbPath?: string,
-  homouUrl = DEFAULT_HOMOU_URL,
+  requestedClient: string,
+  dbPath: string | undefined,
+  homouUrl: string,
 ): Record<string, unknown>[] {
   const targets =
     requestedClient === "all"
@@ -424,7 +425,8 @@ export async function startHomouServer(options: HomouStartOptions = {}): Promise
   }
   const bridge = createHomouBridge({ baseUrl: url, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
   if ((await bridge.getHealth()).ok) {
-    return { ...report, started: true };
+    const note = `A Homou is already running at ${url}. Its data folder is not known, and ${dataDir} was not opened. For a Homou with that folder, stop the running one or choose another --port`;
+    return { ...report, started: true, dataDir: null, note };
   }
 
   mkdirSync(dataDir, { recursive: true });

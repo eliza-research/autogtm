@@ -282,6 +282,7 @@ export interface SuppressionRow {
   created_at: number;
   delivered_to_json: string;
   alias_of: string | null;
+  old_code: 0 | 1 | 2;
 }
 
 export interface EntityLinkRow {

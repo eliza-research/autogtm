@@ -1,11 +1,28 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import type { DatabaseSync } from "node:sqlite";
 import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
+import type { JsonObject } from "../core/json.ts";
+import { isExactlyOne, recordedDigests } from "../core/recipients.ts";
 import { sha256Hex } from "../core/safety.ts";
 import type { SuppressionRow } from "../core/types.ts";
-import { queryAll } from "../db/database.ts";
-import { contactTargets, isTargetSuppressed } from "../db/suppressions.ts";
+import { inTransaction, queryAll } from "../db/database.ts";
+import {
+  applyStops,
+  contactTargets,
+  explainOldCodes,
+  FROM_HOMOU,
+  isStopped,
+  markDoNotContact,
+  readStops,
+  withoutOldCodes,
+} from "../db/suppressions.ts";
 import type { HomouBridge } from "./bridge.ts";
+import { contactFromHomou } from "./mirror.ts";
+
+export interface ConnectedHomou {
+  workspaceId: string;
+  bridge: HomouBridge;
+}
 
 const PAGE_SIZE = 500;
 
@@ -32,7 +49,9 @@ function mapReason(reason: SuppressionRow["reason"]): "unsubscribed" | "bounced"
 }
 
 async function fillNeverEmailList(bridge: HomouBridge, stops: readonly SuppressionRow[], addresses: ReadonlyMap<string, string>): Promise<boolean> {
-  const listable = stops.filter((stop) => (stop.kind === "email" || stop.kind === "domain") && stop.alias_of === null);
+  const listable = stops.filter(
+    (stop) => (stop.kind === "email" || stop.kind === "domain") && stop.alias_of === null && stop.created_by !== FROM_HOMOU,
+  );
   for (const reason of new Set(listable.map((stop) => mapReason(stop.reason)))) {
     const digests = listable.filter((stop) => mapReason(stop.reason) === reason).map((stop) => stop.digest);
     const values = digests.flatMap((digest) => addresses.get(digest) ?? []);
@@ -49,42 +68,81 @@ async function fillNeverEmailList(bridge: HomouBridge, stops: readonly Suppressi
   return true;
 }
 
-async function silenceContacts(db: DatabaseSync, bridge: HomouBridge): Promise<boolean> {
-  const restricted = new Set(
-    queryAll<{ homou_id: string }>(
-      db,
-      "SELECT homou_id FROM entity_links WHERE local_kind = 'contact' AND json_extract(metadata_json, '$.restriction') = 'do_not_contact'",
-    ).map((link) => link.homou_id),
-  );
+export function isSilenced(contact: JsonObject): boolean {
+  return Object.values(readObject(contact, "dnd")).includes(true);
+}
+
+async function readAllContacts(bridge: HomouBridge): Promise<JsonObject[] | null> {
+  const contacts: JsonObject[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const page = await bridge.queryContacts({ cold: "last", limit: PAGE_SIZE, offset });
     const rows = isJsonObject(page.data) ? page.data["rows"] : undefined;
-    if (!page.ok || !Array.isArray(rows)) return false;
-    for (const contact of rows.filter(isJsonObject)) {
-      const id = readNonEmptyString(contact, "id");
-      if (!id || readObject(contact, "dnd")["all"] === true) continue;
-      if (!restricted.has(id) && !isTargetSuppressed(db, contactTargets(contact))) continue;
-      if (!(await bridge.updateContact(id, { dnd: { all: true } })).ok) return false;
-    }
-    if (rows.length < PAGE_SIZE) return true;
+    if (!page.ok || !Array.isArray(rows)) return null;
+    contacts.push(...rows.filter(isJsonObject));
+    if (rows.length < PAGE_SIZE) return contacts;
   }
 }
 
-export async function deliverStops(
-  db: DatabaseSync,
-  bridge: HomouBridge,
-  addresses: ReadonlyMap<string, string> = new Map(),
-): Promise<{ complete: boolean; delivered: number }> {
-  const stops = undeliveredStops(db, bridge.baseUrl);
-  if (stops.length === 0) return { complete: true, delivered: 0 };
-  const listed = await fillNeverEmailList(bridge, stops, addresses);
-  const silenced = await silenceContacts(db, bridge);
-  if (!listed || !silenced) return { complete: false, delivered: 0 };
-  for (const stop of stops) {
-    db.prepare("UPDATE suppressions SET delivered_to_json = json_insert(delivered_to_json, '$[#]', ?) WHERE digest = ?").run(
-      bridge.baseUrl,
-      stop.digest,
-    );
+function listStoppedIds(db: DatabaseSync): Set<string> {
+  const links = queryAll<{ homou_id: string }>(
+    db,
+    "SELECT homou_id FROM entity_links WHERE local_kind = 'contact' AND json_extract(metadata_json, '$.restriction') = 'do_not_contact'",
+  );
+  return new Set(links.map((link) => link.homou_id));
+}
+
+export function learnStops(db: DatabaseSync, workspaceId: string, contacts: readonly JsonObject[]): number {
+  return inTransaction(db, () => {
+    const stops = readStops(db);
+    explainOldCodes(db, stops, contacts.flatMap(contactTargets));
+    const stoppedIds = listStoppedIds(db);
+    const isKnown = (contact: JsonObject) =>
+      stoppedIds.has(String(contact["id"])) &&
+      contactTargets(contact).every((target) => target.kind === "phone" || !isExactlyOne(target) || stops.saved.has(recordedDigests(target)[0]));
+    const isStoppedHere = (contact: JsonObject) =>
+      stoppedIds.has(String(contact["id"])) || isStopped(withoutOldCodes(stops), contactTargets(contact));
+    const unknown = contacts.filter((contact) => (isSilenced(contact) || isStoppedHere(contact)) && !isKnown(contact));
+    if (unknown.length === 0) return 0;
+    for (const contact of unknown) markDoNotContact(db, workspaceId, String(contact["id"]), contactFromHomou(contact));
+    applyStops(db, unknown.filter(isSilenced));
+    return unknown.filter(isSilenced).length;
+  });
+}
+
+async function silenceContacts(db: DatabaseSync, bridge: HomouBridge, contacts: readonly JsonObject[]): Promise<boolean> {
+  const stoppedIds = listStoppedIds(db);
+  const stops = withoutOldCodes(readStops(db));
+  const fromHomou = new Set(queryAll<{ digest: string }>(db, "SELECT digest FROM suppressions WHERE created_by = ?", FROM_HOMOU).map((stop) => stop.digest));
+  const saidHere = { ...stops, saved: new Set([...stops.saved].filter((digest) => !fromHomou.has(digest))) };
+  for (const contact of contacts) {
+    const id = readNonEmptyString(contact, "id");
+    const dnd = readObject(contact, "dnd");
+    const isStoppedHere = isSilenced(contact)
+      ? isStopped(saidHere, contactTargets(contact))
+      : stoppedIds.has(id ?? "") || isStopped(stops, contactTargets(contact));
+    if (!id || dnd["all"] === true || !isStoppedHere) continue;
+    if (!(await bridge.updateContact(id, { dnd: { ...dnd, all: true } })).ok) return false;
   }
-  return { complete: true, delivered: stops.length };
+  return true;
+}
+
+export async function exchangeStops(
+  db: DatabaseSync,
+  homous: readonly ConnectedHomou[],
+  addresses: ReadonlyMap<string, string> = new Map(),
+): Promise<{ complete: boolean; delivered: number; learned: number }> {
+  const read = await Promise.all(homous.map(async (homou) => ({ ...homou, contacts: await readAllContacts(homou.bridge) })));
+  const learned = read.map(({ workspaceId, contacts }) => learnStops(db, workspaceId, contacts ?? []));
+  const delivered = await Promise.all(
+    read.map(async ({ bridge, contacts }) => {
+      const stops = undeliveredStops(db, bridge.baseUrl);
+      const isListed = await fillNeverEmailList(bridge, stops, addresses);
+      if (!isListed || !contacts || !(await silenceContacts(db, bridge, contacts))) return null;
+      const save = db.prepare("UPDATE suppressions SET delivered_to_json = json_insert(delivered_to_json, '$[#]', ?) WHERE digest = ?");
+      for (const stop of stops) save.run(bridge.baseUrl, stop.digest);
+      return stops.length;
+    }),
+  );
+  const sum = (counts: readonly (number | null)[]) => counts.reduce<number>((total, count) => total + (count ?? 0), 0);
+  return { complete: homous.length > 0 && !delivered.includes(null), delivered: sum(delivered), learned: sum(learned) };
 }

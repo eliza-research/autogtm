@@ -1,14 +1,16 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { emailAddressesIn, normalizeSuppressionTarget } from "../core/safety.ts";
-import type { OutreachTarget } from "../core/safety.ts";
+import { emailAddressesIn, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
+import type { OutreachTarget } from "../core/recipients.ts";
 import type { ToolResponse } from "../core/types.ts";
+import { contactTargets, isStopped, readStops } from "../db/suppressions.ts";
 import type { HttpMethod } from "../homou/bridge.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { checkStagingGates, handleTargets } from "./gates.ts";
+import { checkSendGates, checkStagingGates, HOMOU_SEND_TOOLS } from "./gates.ts";
 import type { OutgoingMessage } from "./gates.ts";
+import { saveStagedDraft } from "./outreach.ts";
 import { catchUpWithHomou } from "./stops.ts";
 
 const RECORDS = "projects|segments|pipelines|companies|contacts|opportunities|tasks|notes|tags|fields|values|lists|knowledge|blocklist";
@@ -43,7 +45,7 @@ function readAddresses(field: string, value: unknown): OutreachTarget[] | { erro
   const targets: OutreachTarget[] = [];
   for (const text of textsIn(value).filter((item) => item.trim().length > 0)) {
     const emails = emailAddressesIn(text);
-    if (field === "handle") targets.push(...handleTargets(text));
+    if (field === "handle") targets.push(readRecipient(text));
     else if (field !== "phone" && emails.length > 0) targets.push(...emails.map((email) => ({ value: email, kind: "email" as const })));
     else if (!text.includes("@") && normalizeSuppressionTarget(text, "phone")) targets.push({ value: text, kind: "phone" });
     else return { error: `${field} "${text}" is not an address` };
@@ -59,6 +61,10 @@ function readApproval(args: JsonObject, body: JsonObject): { message: OutgoingMe
     [args["contact_id"], body["contactId"], input["contactId"], input["contactIds"]].flatMap(textsIn).map((id) => id.trim()).filter(Boolean),
   );
   if (contactIds.size > 1) return { error: `One request writes to one contact, but this names ${[...contactIds].join(" and ")}` };
+  const tool = readNonEmptyString(body, "tool") ?? "";
+  if (!Object.values<string>(HOMOU_SEND_TOOLS).includes(tool)) {
+    return { error: `Only ${Object.values(HOMOU_SEND_TOOLS).join(" and ")} to one contact can wait for a yes here, not "${tool}"` };
+  }
   const targets: OutreachTarget[] = [];
   for (const source of [input, { email: args["email"] }]) {
     for (const field of ADDRESS_FIELDS) {
@@ -73,7 +79,7 @@ function readApproval(args: JsonObject, body: JsonObject): { message: OutgoingMe
       contactId: [...contactIds][0] ?? null,
       to: readNonEmptyString(input, "to") ?? readNonEmptyString(input, "email") ?? null,
       targets,
-      subject: null,
+      subject: readNonEmptyString(input, "subject") ?? null,
       body: textsIn(input).join("\n"),
     },
     body: { ...body, [key]: input },
@@ -108,6 +114,8 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
 
   let body = readObject(args, "body");
   const contactId = /^\/contacts\/([^/]+)$/.exec(parsed.route)?.[1];
+  const isSavingContact = method !== "GET" && (contactId !== undefined || parsed.route === "/contacts");
+  if (isSavingContact && isStopped(readStops(ctx.db), contactTargets(body))) body = { ...body, dnd: { ...readObject(body, "dnd"), all: true } };
   if (contactId && "dnd" in body) {
     const dnd = readObject(body, "dnd");
     if (Object.values(dnd).some((on) => on !== true)) {
@@ -119,12 +127,17 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
     }
     body = { ...body, dnd: { ...readObject(contact.data, "dnd"), ...dnd } };
   }
+  let message: OutgoingMessage | undefined;
   if (method === "POST" && parsed.route === "/ai/approvals") {
     const approval = readApproval(args, body);
-    if ("error" in approval) return errResponse("homou_call", op, `Blocked before Homou approval staging: ${approval.error}`);
-    body = approval.body;
-    await catchUpWithHomou(ctx, [bridge]);
-    const gates = await checkStagingGates(ctx, ws, bridge, approval.message, readNonEmptyString(args, "owner_id"));
+    const problem =
+      "error" in approval
+        ? approval.error
+        : checkSendGates(ctx, ws, approval.message).draftReasons.join("; ") || (approval.message.contactId ? "" : "name the one contact this is for with contactId");
+    if ("error" in approval || problem) return errResponse("homou_call", op, `Blocked before Homou approval staging: ${problem}`);
+    ({ body, message } = approval);
+    await catchUpWithHomou(ctx, [{ workspaceId: ws.id, bridge }]);
+    const gates = await checkStagingGates(ctx, ws, bridge, message, readNonEmptyString(args, "owner_id"));
     if (!gates.stageAllowed) {
       const { marketStatus, suppressed, claimsBlocked, leaseOwned, lint } = gates;
       return errResponse("homou_call", op, `Blocked before Homou approval staging: ${gates.reasons.join("; ")}`, {
@@ -143,6 +156,16 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
       status: res.status,
       ...(res.data !== undefined ? { response: res.data } : {}),
     });
+  }
+  const approvalId = isJsonObject(res.data) ? readNonEmptyString(res.data, "id") : undefined;
+  const text = readNonEmptyString({ ...readObject(body, "args"), ...readObject(body, "input") }, "body");
+  const saved =
+    message && approvalId
+      ? saveStagedDraft(ctx, ws, { ...message, body: text ?? message.body }, String(body["tool"]), { id: approvalId, url: bridge.baseUrl })
+      : undefined;
+  if (approvalId && saved && "error" in saved) {
+    const denied = await bridge.denyApproval(approvalId);
+    return errResponse("homou_call", op, `${denied.ok ? "Taken back from Homou" : `Still waiting in Homou as ${approvalId}, say no there`}: ${saved.error}`);
   }
   return okResponse("homou_call", op, { status: res.status, result: res.data ?? null });
 }

@@ -7,7 +7,7 @@ import { createUlid, isUlid } from "../core/ulid.ts";
 import { findContact, parseSafetyConfig, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { contactReadiness, contactToHomou, isVerifiedEmail } from "./crm.ts";
+import { changedOnly, contactReadiness, contactToHomou, isVerifiedEmail } from "./crm.ts";
 
 const PROVIDER_COST_CENTS: Readonly<Record<string, number>> = {
   apollo: 15,
@@ -94,7 +94,7 @@ async function applyToContact(
       localKey: link.local_key,
       homouTable: "contacts",
       homouId: link.homou_id,
-      metadata,
+      metadata: changedOnly(metadata, earlier),
     });
   }
   const homouId = link?.homou_id ?? contactId;

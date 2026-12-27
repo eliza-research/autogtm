@@ -157,8 +157,9 @@ export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Prom
     if (!readNonEmptyString(args, "body") || (channel === "email" && !readNonEmptyString(args, "subject"))) {
       return errResponse("gtm_signals", op, "stage_draft requires body, and subject for an email");
     }
-    const created = createDraft(ctx, ws, {
+    const created = await createDraft(ctx, ws, {
       pipeline_slug: signal.pipeline_slug,
+      recipient_handle: readNonEmptyString(parseJsonObject(signal.evidence_json), "handle"),
       ...args,
       homou_company_id: signal.homou_company_id,
       homou_contact_id: readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? signal.homou_contact_id,

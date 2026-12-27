@@ -14,7 +14,7 @@ import { ensureSyncSecret, loadSyncSecret, saveSyncSecret } from "../sync/secret
 import { runSyncWatch } from "../sync/watch.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace, SHARING_IS_OFF } from "./context.ts";
-import { catchUpWithHomou, connectedHomous, enforceStops } from "./stops.ts";
+import { enforceStops } from "./stops.ts";
 
 const PAGE_SIZE = 200;
 const NOT_SHARED = "This project is not shared yet. Run gtm_sync share, or join it with the line a teammate gives you";
@@ -298,7 +298,7 @@ async function pullChanges(ctx: EngineContext, ws: WorkspaceRow, secretKey: stri
       .prepare("UPDATE outreach_drafts SET status = 'pending_approval', updated_at = ? WHERE id = ? AND status = 'staged' AND copy_sha256 <> ?")
       .run(Date.now(), draft.id, draft.copy_sha256);
   }
-  const homou = totals.suppressionsApplied > 0 ? await enforceStops(ctx) : await catchUpWithHomou(ctx, connectedHomous(ctx));
+  const homou = await enforceStops(ctx);
   if (failure) return errResponse("gtm_sync", "pull", failure.error, failure.body);
   return okResponse("gtm_sync", "pull", {
     project_id: ws.id,
@@ -337,7 +337,7 @@ async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObjec
       for (const warning of (pulled.data?.["warnings"] ?? []) as string[]) warnings.add(warning);
     },
     onSuppress: async ({ targetHash, reason, kind }) => {
-      const isNew = insertSuppression(ctx.db, { digest: targetHash, kind, reason, source_workspace_id: ws.id, created_by: "sync" });
+      const isNew = insertSuppression(ctx.db, { digest: targetHash, kind, reason, source_workspace_id: ws.id, created_by: "sync", old_code: 1 });
       markStopKnown(ctx.db, ws.id, targetHash, "0");
       if (isNew) await enforceStops(ctx);
     },

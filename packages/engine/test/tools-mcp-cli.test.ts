@@ -66,6 +66,17 @@ describe("Story: Configure composable project modules", () => {
       expect(existsSync(autogtm.args[0] ?? "")).toBe(true);
       expect(autogtm.args[1]).toBe("mcp");
 
+      await engine.execute("gtm_setup", { op: "init", name: "Elsewhere", slug: "elsewhere", homou_url: "http://127.0.0.1:5795" });
+      const readUrls = async (args: Record<string, unknown>) => {
+        const configs = (await engine.execute("gtm_setup", { op: "connect", client: "claude", ...args })).data?.["targets"];
+        return (configs as Array<{ mcpServers: { homou: { env: Record<string, string> } } }>).map((config) => config.mcpServers.homou.env["CRM_URL"]);
+      };
+      expect(await readUrls({ workspace_id: "elsewhere" })).toEqual(["http://127.0.0.1:5795"]);
+      expect(await readUrls({ homou_url: "https://crm.example" })).toEqual(["https://crm.example"]);
+      expect((await engine.execute("gtm_setup", { op: "connect", workspace_id: "typo" })).error).toBe("Workspace not found");
+      await engine.execute("gtm_setup", { op: "init", name: "No Homou", slug: "no-homou" });
+      expect(await readUrls({ workspace_id: "no-homou" })).toEqual(["http://127.0.0.1:4747"]);
+
       const unknownResp = await handleMcpRequest(engine, {
         id: 4,
         method: "tools/call",
@@ -293,6 +304,7 @@ describe("Story: Configure composable project modules", () => {
       expect((await engine.execute("gtm_signals", stageArgs)).ok).toBe(false);
       const stageFromSig = await engine.execute("gtm_signals", {
         ...stageArgs,
+        email: "nora@kestrel.compute",
         subject: "256-gpu expansion",
         body: "Saw the 256-GPU expansion. Worth a 2-minute capacity sheet?",
       });
@@ -421,6 +433,37 @@ describe("Story: Configure composable project modules", () => {
         .run(createHash("sha256").update("handle:@mayav").digest("hex"));
       expect((await moved.execute("gtm_outreach", draft)).error).toContain("STOP");
       moved.close();
+
+      const later = new DatabaseSync(srcPath);
+      later.exec(`
+        INSERT INTO workspaces VALUES ('ws_2', 'two', 'Two', NULL, '{}', '{}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_3', 'ws_1', NULL, 'Kim Lee', NULL, 'buyer', NULL, 'kim@acme.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_4', 'ws_1', NULL, 'Rival One', NULL, 'buyer', NULL, 'rival@corp.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'do_not_contact', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_5', 'ws_2', NULL, 'Rival One', NULL, 'buyer', NULL, 'rival@corp.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO outreach_drafts VALUES ('drf_2', 'ws_1', 'gpu-sales', NULL, NULL, 'cnt_3', NULL, NULL, 1, 'single_touch', 'linkedin', 'A', NULL, 'to kim', '[]', 'pass', '[]', 'abc', 'pending_approval', NULL, NULL, NULL, NULL, NULL, NULL, 'op', 1, NULL);
+      `);
+      later.close();
+      const moveAgain = async () => {
+        await migrateToHomou({ sourceDbPath: srcPath, targetDbPath: dstPath, homouUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
+        return createEngine(openDatabase(dstPath), { fetchImpl: fakeFetch, secretsPath: join(dir, "secrets.enc") });
+      };
+      const kimId = deterministicUuidV5("contact:ws_1:cnt_3");
+      const readKim = (engine: ReturnType<typeof createEngine>) =>
+        engine.db
+          .prepare("SELECT status, json_extract(metadata_json, '$.restriction') AS restriction FROM outreach_drafts, entity_links WHERE outreach_drafts.id = 'drf_2' AND homou_id = ?")
+          .get(kimId);
+      const second = await moveAgain();
+      expect(readKim(second)).toEqual({ status: "pending_approval", restriction: "none" });
+      const toRival = { op: "draft.stage", workspace_id: "two", contact_id: deterministicUuidV5("contact:ws_2:cnt_5"), body: "hello" };
+      expect((await second.execute("gtm_outreach", toRival)).error).toContain("STOP");
+      const stop = { op: "ingest", workspace_id: "alpha-compute", from_addr: "kim.private@mail.example", contact_id: kimId, body_text: "STOP" };
+      expect((await second.execute("gtm_inbox", stop)).ok).toBe(true);
+      second.close();
+      const third = await moveAgain();
+      expect(readKim(third)).toEqual({ status: "paused_gate", restriction: "do_not_contact" });
+      expect((await third.execute("gtm_outreach", { op: "draft.stage", workspace_id: "two", email: "kim@acme.example", body: "hello" })).error).toContain("STOP");
+      expect((await third.execute("gtm_outreach", { op: "draft.stage", workspace_id: "two", email: "ann@acme.example", body: "hello" })).ok).toBe(true);
+      third.close();
 
       const cliRes = await runCli(["migrate-homou", "--source", srcPath, "--target", dstPath, "--dry-run"], {
         stdout: () => {},
@@ -704,9 +747,16 @@ describe("Story: Configure composable project modules", () => {
         return healthChecks < 3 ? Promise.reject(new Error("starting")) : Promise.resolve(new Response("{}"));
       };
       const startOptions = { homouDir, dataDir: join(dir, "homou-data"), env: { PATH: "" }, spawnImpl, fetchImpl: slowHealth };
-      expect(await startHomouServer(startOptions)).toMatchObject({ started: true, pid: 4242 });
+      const started = await startHomouServer(startOptions);
+      expect(started).toMatchObject({ started: true, pid: 4242, dataDir: startOptions.dataDir });
+      expect(started).not.toHaveProperty("note");
       expect(spawned).toEqual([serverEntry]);
-      expect(await startHomouServer(startOptions)).toMatchObject({ started: true, pid: null });
+      expect(await startHomouServer(startOptions)).toMatchObject({
+        started: true,
+        pid: null,
+        dataDir: null,
+        note: expect.stringContaining("already running at http://127.0.0.1:4747") as string,
+      });
       expect(spawned).toHaveLength(1);
 
       const src = new DatabaseSync(srcPath);

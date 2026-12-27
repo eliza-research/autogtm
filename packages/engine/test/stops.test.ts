@@ -118,8 +118,7 @@ describe("STOP is forever", () => {
     homou.sayYes(waiting);
     expect(homou.sent).toEqual([]);
 
-    const next = await stage({ contact_id: "c-sam", channel: "sms" });
-    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: next["id"] })).toContain("STOP");
+    expect(await refusal("gtm_outreach", { op: "draft.stage", contact_id: "c-sam", channel: "sms", body: "hello" })).toContain("STOP");
     const other = await stage({ contact_id: "c-ann", channel: "sms" });
     await homou.run("gtm_outreach", { op: "draft.stage_homou", id: other["id"] });
   });
@@ -152,7 +151,7 @@ describe("STOP is forever", () => {
     expect(await homou.run("gtm_inbox", ingest)).toMatchObject({ suppressed: false, message: { triage_bucket: "check_stop" } });
     await homou.run("gtm_inbox", { ...ingest, body_text: "Sent from my phone" });
     await homou.run("gtm_inbox", { ...ingest, from_addr: "+15550102222", channel: "sms" });
-    await stage({ recipient_handle: "???", channel: "x" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", recipient_handle: "???", channel: "x", body: "hello" })).toContain("not exactly one handle");
     await stage({ email: "bob@acme.example" });
     expect(await refusal("gtm_outreach", { op: "draft.stage", email: "ann@acme.example", body: "hello" })).toContain("may be a STOP");
     await homou.run("gtm_inbox", { op: "reply.read", thread_key: "email:ann@acme.example" });
@@ -172,7 +171,7 @@ describe("STOP is forever", () => {
 
   it.each([
     [{ op: "stop.add", target: "stop.example", kind: "domain" }, ["denied", "denied"]],
-    [{ op: "stop.add", target: "(555) 010-2222", kind: "phone" }, ["failed", "denied"]],
+    [{ op: "stop.add", target: "(555) 010-2222", kind: "phone" }, ["denied", "denied"]],
     [{ op: "ingest", from_addr: "Eve@stop.example", body_text: "Not interested" }, ["denied", "denied"]],
     [{ op: "ingest", from_addr: "(555) 010-2222", channel: "sms", homou_contact_id: "c-eve", body_text: "Not interested" }, ["denied", "denied"]],
   ])("sends nothing that waits for the same person in another project after %j", async (args, expected) => {
@@ -199,5 +198,177 @@ describe("STOP is forever", () => {
       [String(eve["id"])]: "paused_gate",
       [String(ann["id"])]: "pending_approval",
     });
+  });
+
+  it.each([
+    ["whatsapp:+14155550122", "+1 415 555 0122", "+1 415 555 0144"],
+    ["https://wa.me/14155550122", "+1 415 555 0122", "+1 415 555 0144"],
+    ["+14155550122", "Mobile: +1 415 555 0122", "Mobile: +1 415 555 0144"],
+    ["+14155550122", "Kim +1 415 555 0122", "Ann +1 415 555 0144"],
+    ["https://www.linkedin.com/in/j%C3%B6rg-m%C3%BCller-1a2b", "https://www.linkedin.com/in/jörg-müller-1a2b/", "https://www.linkedin.com/in/jörg-maier-1a2b/"],
+    ["https://www.linkedin.com/in/jörg-müller-1a2b", "https://www.linkedin.com/in/j%C3%B6rg-m%C3%BCller-1a2b/", "https://www.linkedin.com/in/j%C3%B6rg-maier/"],
+    ["jana@bücher.example", "jana@xn--bcher-kva.example", "ina@xn--bcher-kva.example"],
+    ["xn--bcher-kva.example", "jana@bücher.example", "jana@bucher.example"],
+    ["kim@acme.example", "Kim <kim@acme.example>", "Ann <ann@acme.example>"],
+    ["kim@acme.example", "mailto:kim@acme.example", "mailto:ann@acme.example"],
+    ["acme.example", "kim@acme.example", "kim@acme-two.example"],
+    ["@kimlee", "twitter: @kimlee", "twitter: @kimleeds"],
+    ["@kim@social.example", "https://social.example/@kim", "https://other.example/@kim"],
+  ])("knows that a STOP on %s covers %s and not %s", async (target, stopped, other) => {
+    const waiting = await stage({ recipient_handle: stopped, channel: "x" });
+    expect(await homou.run("gtm_inbox", { op: "stop.add", target })).toMatchObject({ draftsPaused: 1 });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", recipient_handle: stopped, channel: "x", body: "hello" })).toContain("STOP");
+    expect((await homou.run("gtm_outreach", { op: "draft.list", status: "paused_gate" }))["drafts"]).toMatchObject([{ id: waiting["id"] }]);
+    await stage({ recipient_handle: other, channel: "x" });
+  });
+
+  it("refuses a draft it cannot check, and one that is for nobody", async () => {
+    for (const recipient_handle of ["Kim Lee", "@kim and @ann", "+1 415 555 0122 / +1 415 555 0144"]) {
+      expect(await refusal("gtm_outreach", { op: "draft.stage", recipient_handle, channel: "x", body: "hello" })).toContain("not exactly one handle");
+    }
+    expect(await refusal("gtm_outreach", { op: "draft.stage", channel: "x", body: "hello" })).toContain("Say who this is for");
+  });
+
+  it.each([
+    ["handle", "https://www.linkedin.com/in/ben-ray/", "https://www.linkedin.com/in/ben-ray"],
+    ["phone", "+44 7911 123456", "+447911123456"],
+    ["phone", "+44 7911 654 321", "+44 7911 654321"],
+    ["domain", "+49 170 1234567", "+491701234567"],
+    ["domain", "0170/1234567", "+49 170 1234567"],
+    ["domain", "t.me/olga", "@olga"],
+    ["email", "Pat <pat@stop.example>", "pat@stop.example"],
+  ])("finds the %s STOP that somebody typed into an older version as %j", async (kind, typed, handle) => {
+    homou.engine.db
+      .prepare("INSERT INTO suppressions (digest, kind, reason, value_hint, created_by, created_at) VALUES (?, ?, 'stop', ?, 'operator', 1)")
+      .run(createHash("sha256").update(`${kind}:${typed.toLowerCase()}`).digest("hex"), kind, `${typed.slice(0, 3)}***`);
+    const waiting = await stage({ recipient_handle: "@somebody", channel: "x" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", recipient_handle: handle, channel: "x", body: "hello" })).toContain("STOP");
+    expect((await homou.run("gtm_setup", { op: "today" }))["warnings"]).toEqual([expect.stringContaining(`known as codes only: 1 (${typed.slice(0, 3)}***)`)]);
+    await homou.run("gtm_inbox", { op: "stop.add", target: handle });
+    expect((await homou.run("gtm_setup", { op: "today" }))["warnings"]).toEqual([]);
+    expect((await homou.run("gtm_outreach", { op: "draft.list" }))["drafts"]).toMatchObject([{ id: waiting["id"], status: "pending_approval" }]);
+  });
+
+  it("keeps an edited draft on hold after a STOP or an unread possible STOP, and puts any other back in the queue", async () => {
+    const [bob, eve, ann] = [await stage({ recipient_handle: "@bobx", channel: "x" }), await stage({ recipient_handle: "@evex", channel: "x" }), await stage({ recipient_handle: "@annx", channel: "x" })];
+    await homou.run("gtm_inbox", { op: "stop.add", target: "@bobx" });
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "@evex", channel: "x", body_text: "Not interested" });
+    await homou.run("gtm_outreach", { op: "draft.hold", id: ann["id"] });
+    const edit = async (draft: Row) => homou.run("gtm_outreach", { op: "draft.edit", id: draft["id"], body: "one more try" });
+    expect(await edit(bob)).toMatchObject({ draft: { status: "paused_gate", body: "one more try" }, onHold: expect.stringContaining("STOP suppression") as string });
+    expect(await edit(eve)).toMatchObject({ draft: { status: "paused_gate" }, onHold: expect.stringContaining("may be a STOP") as string });
+    const edited = await edit(ann);
+    expect(edited).toMatchObject({ draft: { status: "pending_approval" } });
+    expect(edited).not.toHaveProperty("onHold");
+    expect(await homou.run("gtm_setup", { op: "today" })).toMatchObject({ counts: { pendingDrafts: 1 } });
+  });
+
+  it.each([{ sms: true }, { email: true }, { call: true }, { all: true }])("counts %j in Homou as a STOP on every channel and in every project", async (dnd) => {
+    await homou.run("gtm_setup", { op: "init", name: "Two", slug: "two", homou_url: "http://127.0.0.1:4747" });
+    const save = async (name: string, address: string) =>
+      (await homou.run("gtm_crm", { op: "contact.upsert", workspace_id: "fake", name, email: address, linkedin_url: `https://www.linkedin.com/in/${name.toLowerCase()}-x` }))["contact"] as Row;
+    const [kim, ann] = [await save("Kim", "kim@acme.example"), await save("Ann", "ann@acme.example")];
+    const waiting = await stage({ workspace_id: "fake", contact_id: kim["id"], channel: "linkedin" });
+    const elsewhere = await stage({ workspace_id: "two", email: "kim@acme.example" });
+    Object.assign(homou.contacts.get(String(kim["id"])) ?? {}, { dnd });
+
+    const today = await homou.run("gtm_setup", { op: "today", workspace_id: "fake" });
+    expect(today).toMatchObject({ warnings: [expect.stringContaining("New contacts with do not disturb in Homou: 1")], counts: { pendingDrafts: 0 } });
+    expect((await homou.run("gtm_setup", { op: "today", workspace_id: "fake" }))["warnings"]).toEqual([]);
+    for (const [workspace_id, draft] of [["fake", waiting], ["two", elsewhere]] as const) {
+      expect((await homou.run("gtm_outreach", { op: "draft.list", workspace_id }))["drafts"]).toMatchObject([{ id: draft["id"], status: "paused_gate" }]);
+    }
+    expect(await refusal("gtm_outreach", { op: "draft.stage", workspace_id: "fake", recipient_handle: "kim-x", channel: "linkedin", body: "hello" })).toContain("STOP");
+    const text = await stage({ workspace_id: "fake", contact_id: ann["id"], subject: "Hi" });
+    homou.sayYes((await homou.run("gtm_outreach", { op: "draft.stage_homou", workspace_id: "fake", id: text["id"] }))["homouApprovalId"]);
+    expect(homou.sent).toMatchObject([{ to: "ann@acme.example" }]);
+  });
+
+  it.each([
+    [{ op: "stop.add", target: "kim@acme.example" }],
+    [{ op: "ingest", from_addr: "+1 415 555 0122", channel: "sms", body_text: "STOP" }],
+    [{ op: "ingest", from_addr: "kim.private@mail.example", contact_id: "c-kim", body_text: "STOP" }],
+  ])("leaves the setting of a person who only turned off texts in Homou alone, until %j", async (stop: Row) => {
+    homou.addContact({ id: "c-kim", firstName: "Kim", email: "kim@acme.example", phone: "+14155550122", dnd: { sms: true } });
+    homou.addContact({ id: "c-ann", firstName: "Ann", email: "ann@acme.example", dnd: { call: true } });
+    const readSettings = () => ["c-kim", "c-ann"].map((id) => homou.contacts.get(id)?.["dnd"]);
+    for (let day = 0; day < 2; day += 1) await homou.run("gtm_setup", { op: "today" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", contact_id: "c-kim", body: "hello" })).toContain("STOP");
+    expect(homou.neverEmail).toEqual([]);
+    expect(readSettings()).toEqual([{ sms: true }, { call: true }]);
+
+    await homou.run("gtm_inbox", stop);
+    expect(readSettings()).toEqual([{ sms: true, all: true }, { call: true }]);
+    expect(homou.neverEmail.map((entry) => entry["digest"])).not.toContain(createHash("sha256").update("ann@acme.example").digest("hex"));
+  });
+
+  it("asks Homou before it drafts to a contact it only knows from there", async () => {
+    homou.addContact({ id: "c-kim", firstName: "Kim", email: "kim@acme.example", dnd: { sms: true } });
+    homou.addContact({ id: "c-ann", firstName: "Ann", email: "ann@acme.example" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", contact_id: "c-kim", channel: "linkedin", body: "hello" })).toContain("STOP");
+    expect(await refusal("gtm_outreach", { op: "draft.stage", email: "kim@acme.example", body: "hello" })).toContain("STOP");
+    await stage({ contact_id: "c-ann", channel: "linkedin" });
+  });
+
+  it.each([
+    [{ op: "ingest", from_addr: "kim.private@mail.example", body_text: "STOP. Never write to me again." }],
+    [{ op: "ingest", from_addr: "+1 415 555 0122", channel: "sms", body_text: "STOP" }],
+  ])("closes every saved address of the person in every project after %j, and leaves the colleague at the same desk alone", async (args: Row) => {
+    await homou.run("gtm_setup", { op: "init", name: "Two", slug: "two", homou_url: "http://127.0.0.1:4747" });
+    const save = async (workspace_id: string, name: string, more: Row) =>
+      ((await homou.run("gtm_crm", { op: "contact.upsert", workspace_id, name, ...more }))["contact"] as Row)["id"];
+    const kim = await save("fake", "Kim Lee", { email: "kim@acme.example", phone: "+14155550122", x_handle: "@kimlee" });
+    const desk = { op: "contact.upsert", workspace_id: "two", phone: args["channel"] ? "+14155550199" : "+14155550122" };
+    const again = await save("two", "Kim Lee", { email: "kim@acme.example" });
+    const byPhone = await save("two", "Kim Lee", { phone: "+14155550122" });
+    const ann = await save("two", "Ann Ray", { ...desk, email: "ann@acme.example" });
+    await homou.run("gtm_inbox", { workspace_id: "fake", ...args, contact_id: args["channel"] ? undefined : kim });
+    for (const recipient of [{ contact_id: again }, { contact_id: byPhone, channel: "sms" }, { email: "kim@acme.example" }, { recipient_handle: "@kimlee", channel: "x" }]) {
+      expect(await refusal("gtm_outreach", { op: "draft.stage", workspace_id: "two", body: "hello", ...recipient })).toContain("STOP");
+    }
+    const draft = await stage({ workspace_id: "two", contact_id: ann, subject: "Hi" });
+    homou.sayYes((await homou.run("gtm_outreach", { op: "draft.stage_homou", workspace_id: "two", id: draft["id"] }))["homouApprovalId"]);
+    expect(homou.sent).toMatchObject([{ to: "ann@acme.example" }]);
+  });
+
+  it("holds the person in every project when a possible opt-out comes from another address of theirs", async () => {
+    await homou.run("gtm_setup", { op: "init", name: "Two", slug: "two" });
+    const save = async (workspace_id: string, name: string, email: string) =>
+      ((await homou.run("gtm_crm", { op: "contact.upsert", workspace_id, name, email }))["contact"] as Row)["id"];
+    const kim = await save("fake", "Kim Lee", "kim@acme.example");
+    const again = await save("two", "Kim Lee", "kim@acme.example");
+    const ann = await save("two", "Ann Ray", "ann@acme.example");
+    await homou.run("gtm_inbox", { op: "ingest", workspace_id: "fake", from_addr: "kim.private@mail.example", contact_id: kim, body_text: "Not interested" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", workspace_id: "two", contact_id: again, body: "hello" })).toContain("may be a STOP");
+    await stage({ workspace_id: "two", contact_id: ann });
+  });
+
+  it("switches do not disturb on for a stopped person who is saved in Homou later", async () => {
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "+14155550144", channel: "sms", body_text: "STOP" });
+    homou.addContact({ id: "c-zoe", firstName: "Zoe", phone: "+14155550144" });
+    homou.addContact({ id: "c-ann", firstName: "Ann", phone: "+14155550188" });
+    await homou.run("gtm_setup", { op: "today" });
+    expect([homou.contacts.get("c-zoe")?.["dnd"], homou.contacts.get("c-ann")?.["dnd"]]).toEqual([{ all: true }, {}]);
+
+    const text = await stage({ contact_id: "c-ann", channel: "sms" });
+    const waiting = (await homou.run("gtm_outreach", { op: "draft.stage_homou", id: text["id"] }))["homouApprovalId"];
+    await homou.run("homou_call", { method: "PATCH", path: "/contacts/c-ann", body: { phone: "+1 (415) 555-0144" } });
+    homou.sayYes(waiting);
+    expect(homou.sent).toEqual([]);
+    const made = (await homou.run("homou_call", { method: "POST", path: "/contacts", body: { firstName: "Zoe", additionalPhones: ["4155550144"] } }))["result"];
+    expect(made).toMatchObject({ dnd: { all: true } });
+    const other = (await homou.run("homou_call", { method: "POST", path: "/contacts", body: { firstName: "Bob", phone: "+14155550177" } }))["result"];
+    expect(other).toMatchObject({ dnd: {} });
+  });
+
+  it("does not draft from the comment of somebody who said STOP later", async () => {
+    for (const module of ["content", "signals"]) await homou.run("gtm_setup", { op: "modules.enable", module });
+    const promote = async (handle: string) => ((await homou.run("gtm_content", { op: "engager.promote", handle }))["signal"] as Row)["id"];
+    const [bob, ann] = [await promote("@bobx"), await promote("@annx")];
+    await homou.run("gtm_inbox", { op: "stop.add", target: "@bobx" });
+    expect(await refusal("gtm_signals", { op: "stage_draft", signal_id: bob, channel: "x", body: "hey" })).toContain("STOP");
+    expect(await homou.run("gtm_signals", { op: "stage_draft", signal_id: ann, channel: "x", body: "hey" })).toMatchObject({ draft: { recipient_handle: "@annx" } });
+    const nobody = ((await homou.run("gtm_signals", { op: "record", summary: "GPU prices rise" }))["signal"] as Row)["id"];
+    expect(await refusal("gtm_signals", { op: "stage_draft", signal_id: nobody, channel: "x", body: "hey" })).toContain("Say who this is for");
   });
 });

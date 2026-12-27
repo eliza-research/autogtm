@@ -113,7 +113,9 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
       const contact = contacts.get(String(args["contactId"]));
       const email = readString(contact ?? {}, "email") ?? "";
       const names = [email, email.replace(/^.*@/, "")].map(digest);
-      const refused = (contact?.["dnd"] as Row | undefined)?.["all"] === true || neverEmail.some((entry) => names.includes(String(entry["digest"])));
+      const dnd = (contact?.["dnd"] ?? {}) as Row;
+      const isSilent = dnd["all"] === true || dnd[approval["tool"] === "send_sms" ? "sms" : "email"] === true;
+      const refused = isSilent || neverEmail.some((entry) => names.includes(String(entry["digest"])));
       approval["status"] = refused ? "failed" : "approved";
       if (!refused) sent.push({ to: email || contact?.["phone"], body: args["body"] });
     },

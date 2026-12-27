@@ -1,6 +1,6 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import type { DatabaseSync } from "node:sqlite";
-import { isJsonObject, parseJsonObject, readNonEmptyString, readStringArray } from "../core/json.ts";
+import { isJsonObject, parseJsonObject, readNonEmptyString, readObject, readStringArray } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { PipelineDefinition, SegmentRow } from "../core/types.ts";
 import { findEntityLink, upsertEntityLink } from "../db/database.ts";
@@ -9,6 +9,19 @@ import type { HomouBridge } from "./bridge.ts";
 export function splitName(fullName: string): { firstName: string; lastName: string } {
   const [firstName = "", ...rest] = fullName.trim().split(/\s+/);
   return { firstName, lastName: rest.join(" ") };
+}
+
+export function contactFromHomou(contact: JsonObject): JsonObject {
+  const custom = readObject(contact, "custom");
+  return {
+    name: contact["name"],
+    email: contact["email"],
+    phone: contact["phone"],
+    title: contact["jobTitle"],
+    org_id: contact["companyId"],
+    x_handle: custom["gtm_x_handle"],
+    linkedin_url: custom["gtm_linkedin_url"],
+  };
 }
 
 export function extractHomouList(data: unknown, key: "projects" | "pipelines" | "segments"): JsonObject[] {

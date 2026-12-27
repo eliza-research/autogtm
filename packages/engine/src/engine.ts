@@ -2,7 +2,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject } from "./core/json.ts";
 import type { ToolName, ToolResponse } from "./core/types.ts";
-import { readdressOldStops } from "./db/suppressions.ts";
 import type { SyncWebSocketFactory } from "./sync/watch.ts";
 import type { EngineContext } from "./tools/context.ts";
 import { defaultDeviceId } from "./tools/context.ts";
@@ -24,7 +23,6 @@ export interface AutoGtmEngine {
 }
 
 export function createEngine(db: DatabaseSync, options: EngineOptions = {}): AutoGtmEngine {
-  readdressOldStops(db);
   const context: EngineContext = {
     db,
     deviceId: options.deviceId ?? defaultDeviceId(),

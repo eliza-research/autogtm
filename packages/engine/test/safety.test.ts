@@ -79,6 +79,7 @@ describe("Story: Enforce outreach safety", () => {
 
       const blockedStage = await engine.execute("gtm_outreach", {
         op: "draft.stage",
+        email: "buyer@gov.example",
         subject: "Security update",
         body: "We are FEDRAMP certified for government workloads.",
       });
@@ -254,7 +255,7 @@ describe("Story: Enforce outreach safety", () => {
         path: "/api/ai/approvals",
         segment_id: segActive.id,
         contact_id: "c_1",
-        body: { tool: "send_message", contactId: "c_1", args: { body: "We offer guaranteed 10x ROI" } },
+        body: { tool: "send_email", contactId: "c_1", args: { body: "We offer guaranteed 10x ROI" } },
       });
       expect(blockedClaim.ok).toBe(false);
       expect(staged()).toHaveLength(0);
@@ -264,7 +265,7 @@ describe("Story: Enforce outreach safety", () => {
         path: "/api/ai/approvals",
         segment_id: segIgnored.id,
         contact_id: "c_1",
-        body: { tool: "send_message", contactId: "c_1", args: { body: "Clean copy on ignored market" } },
+        body: { tool: "send_email", contactId: "c_1", args: { body: "Clean copy on ignored market" } },
       });
       expect(blockedMarket.ok).toBe(false);
       expect(staged()).toHaveLength(0);
@@ -274,7 +275,7 @@ describe("Story: Enforce outreach safety", () => {
         path: "/api/ai/approvals",
         segment_id: segActive.id,
         contact_id: "c_1",
-        body: { tool: "send_message", contactId: "c_1", args: { body: "Clean copy without claim lease" } },
+        body: { tool: "send_email", contactId: "c_1", args: { body: "Clean copy without claim lease" } },
       });
       expect(blockedNoLease.ok).toBe(false);
       expect(staged()).toHaveLength(0);
@@ -288,7 +289,7 @@ describe("Story: Enforce outreach safety", () => {
         segment_id: segActive.id,
         contact_id: "c_1",
         email: "stopped@example.com",
-        body: { tool: "send_message", contactId: "c_1", args: { to: "stopped@example.com", body: "Clean copy to suppressed person" } },
+        body: { tool: "send_email", contactId: "c_1", args: { to: "stopped@example.com", body: "Clean copy to suppressed person" } },
       });
       expect(blockedStop.ok).toBe(false);
       expect(staged()).toHaveLength(0);
@@ -299,7 +300,7 @@ describe("Story: Enforce outreach safety", () => {
         segment_id: segActive.id,
         contact_id: "c_1",
         email: "clean@example.com",
-        body: { tool: "send_message", contactId: "c_1", args: { to: "clean@example.com", body: "Short benchmark note." } },
+        body: { tool: "send_email", contactId: "c_1", args: { to: "clean@example.com", body: "Short benchmark note." } },
       });
       expect(allowedStage.ok).toBe(true);
       expect(staged()).toHaveLength(1);

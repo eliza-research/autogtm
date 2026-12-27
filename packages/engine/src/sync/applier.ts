@@ -4,7 +4,7 @@ import { isJsonObject, parseJsonObject, readNonEmptyString, readNumber, readStri
 import type { JsonObject } from "../core/json.ts";
 import type { SuppressionRow, SyncPullApplyReport } from "../core/types.ts";
 import { createUlid, isUlid } from "../core/ulid.ts";
-import { queryOne, replaceHomouId } from "../db/database.ts";
+import { inTransaction, queryOne, replaceHomouId } from "../db/database.ts";
 import { insertSuppression } from "../db/suppressions.ts";
 import { getFieldClock, isSyncedTable, markStopKnown, setFieldClock, setJsonField, splitJsonColumn, SYNCED_COLUMNS } from "./outbox.ts";
 import type { SyncedTable } from "./outbox.ts";
@@ -216,13 +216,14 @@ export function applyPulledSyncData(
       reason: (readNonEmptyString(source, "reason") ?? "stop") as SuppressionRow["reason"],
       source_workspace_id: workspaceId,
       created_by: "sync",
+      alias_of: readNonEmptyString(source, "alias_of") ?? null,
+      old_code: source["old_code"] === 0 ? 0 : 1,
     });
     markStopKnown(db, workspaceId, digest, readNonEmptyString(source, "hlc") ?? "0");
     if (added) report.suppressionsApplied += 1;
   };
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  inTransaction(db, () => {
     for (const item of params.suppressions) {
       const digest = readNonEmptyString(item, "targetHash");
       if (digest) suppress(digest, item);
@@ -266,12 +267,7 @@ export function applyPulledSyncData(
       });
       report.leasesUpdated += 1;
     }
-
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
   return report;
 }
 

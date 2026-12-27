@@ -1,11 +1,12 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
+import { readRecipient } from "../core/recipients.ts";
 import { lintCopyAgainstClaims } from "../core/safety.ts";
 import type { ClaimRow, ContentItemRow, SignalRow, ToolResponse } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
-import { isTargetSuppressed } from "../db/suppressions.ts";
+import { isStopped, readStops } from "../db/suppressions.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, getWorkspaceClaims, okResponse, resolveWorkspace } from "./context.ts";
 import { saveClaim } from "./markets.ts";
@@ -155,7 +156,7 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     if (!handle) {
       return errResponse("gtm_content", op, "engager.promote requires handle");
     }
-    if (isTargetSuppressed(ctx.db, [{ value: handle, kind: "handle" }])) {
+    if (isStopped(readStops(ctx.db), [readRecipient(handle)])) {
       return errResponse("gtm_content", op, `${handle} is under sticky global STOP suppression`);
     }
     const summary =

@@ -1,5 +1,9 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createEngine, createInMemoryDatabase, loadEncryptedSecret } from "../src/index.ts";
 import { engineWithHomou } from "./fake-homou.ts";
 import type { EngineWithHomou } from "./fake-homou.ts";
 
@@ -35,6 +39,38 @@ describe("CRM records", () => {
     await homou.run("gtm_setup", { op: "homou.connect", homou_url: "http://127.0.0.1:4747" });
     expect(homou.calls.length).toBeGreaterThan(0);
     expect(homou.calls.every((call) => call.authorized && call.url.startsWith("http://127.0.0.1:4747"))).toBe(true);
+  });
+
+  it("keeps the saved key when Homou refuses a new one, and when a new project cannot be made", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-homou-key-"));
+    const secretsPath = join(dir, "secrets.enc");
+    const good = "hm_live_good";
+    const engine = createEngine(createInMemoryDatabase(), {
+      secretsPath,
+      fetchImpl: (_input, init) => {
+        const isKnown = [good, "hm_live_next"].some((key) => new Headers(init?.headers).get("authorization") === `Bearer ${key}`);
+        return Promise.resolve(Response.json(isKnown ? { ok: true } : { error: "Unknown key" }, { status: isKnown ? 200 : 401 }));
+      },
+    });
+    const homou_url = "http://127.0.0.1:4747";
+    const readKey = () => loadEncryptedSecret(`homou:p1@${homou_url}`, secretsPath);
+    const connect = async (homou_token: string) => engine.execute("gtm_setup", { op: "homou.connect", workspace_id: "p1", homou_url, homou_token });
+    try {
+      await engine.execute("gtm_setup", { op: "init", name: "One", slug: "one", id: "p1" });
+      expect((await connect(good)).data).toMatchObject({ reachable: true, has_token: true });
+      expect((await connect("hm_live_typo")).error).toMatch(/did not accept this key, so nothing was changed: Unknown key.*still in use/);
+      expect(readKey()).toBe(good);
+      const twin = await engine.execute("gtm_setup", { op: "init", name: "Two", slug: "two", id: "p1", homou_url, homou_token: "hm_live_other" });
+      expect(twin.ok).toBe(false);
+      expect(readKey()).toBe(good);
+      expect((await connect("hm_live_next")).data).toMatchObject({ reachable: true });
+      expect(readKey()).toBe("hm_live_next");
+      await engine.execute("gtm_setup", { op: "init", name: "Three", slug: "three", id: "p3", homou_url, homou_token: "hm_live_three" });
+      expect(loadEncryptedSecret(`homou:p3@${homou_url}`, secretsPath)).toBe("hm_live_three");
+    } finally {
+      engine.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("moves a deal with its pipeline kept and tells Homou the stage", async () => {

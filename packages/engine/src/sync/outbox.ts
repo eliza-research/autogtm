@@ -4,7 +4,7 @@ import { isJsonObject, parseJsonObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { SuppressionRow, SyncOp } from "../core/types.ts";
 import { createHlc, createUlid } from "../core/ulid.ts";
-import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { inTransaction, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
 import type { EngineContext } from "../tools/context.ts";
 
 export const SYNCED_COLUMNS = {
@@ -204,7 +204,7 @@ function queueOp(db: DatabaseSync, workspaceId: string, op: Omit<SyncOp, "op_id"
 function readRows(db: DatabaseSync, workspaceId: string, table: SyncedTable, sinceMs: number): JsonObject[] {
   const owner = table === "workspaces" ? "id" : "workspace_id";
   const changedAt = table === "enrichment_runs" ? "created_at" : "updated_at";
-  const shared = table === "entity_links" ? "AND local_kind IN ('org', 'contact', 'entry')" : "";
+  const shared = table === "entity_links" ? "AND local_kind IN ('org', 'contact', 'entry', 'hold')" : "";
   return queryAll<JsonObject>(db, `SELECT * FROM ${table} WHERE ${owner} = ? AND ${changedAt} >= ? ${shared}`, workspaceId, sinceMs);
 }
 
@@ -272,8 +272,7 @@ export function queueChanges(ctx: Pick<EngineContext, "db" | "deviceId">, sinceM
     "SELECT id FROM workspaces WHERE deleted_at IS NULL AND sync_mode <> 'local' AND json_extract(modules_json, '$.enabled.sync') = 1",
   );
   if (shared.length === 0) return;
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  inTransaction(db, () => {
     for (const { id: workspaceId } of shared) {
       const newStops = queryAll<SuppressionRow>(
         db,
@@ -282,9 +281,9 @@ export function queueChanges(ctx: Pick<EngineContext, "db" | "deviceId">, sinceM
          )`,
         workspaceId,
       );
-      for (const { digest, kind, reason, created_at } of newStops) {
+      for (const { digest, kind, reason, alias_of, old_code, created_at } of newStops) {
         const hlc = createHlc(deviceId, created_at);
-        const payload = { digest, kind, reason, scope: "global" };
+        const payload = { digest, kind, reason, scope: "global", alias_of, old_code };
         queueOp(db, workspaceId, { op_kind: "suppress", table_name: "suppressions", row_id: digest, hlc, payload });
         markStopKnown(db, workspaceId, digest, hlc);
       }
@@ -292,9 +291,5 @@ export function queueChanges(ctx: Pick<EngineContext, "db" | "deviceId">, sinceM
         for (const row of readRows(db, workspaceId, table, sinceMs)) queueRow(ctx, workspaceId, table, row);
       }
     }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }

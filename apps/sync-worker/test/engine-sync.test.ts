@@ -436,6 +436,34 @@ describe("AutoGTM engines syncing through the real worker", () => {
     expect(drafts.filter((draft) => draft["homou_approval_id"] !== null).map((draft) => draft["id"])).toEqual([ann.id]);
   });
 
+  it("holds a person whose reply may be a STOP for every teammate, until whoever got the reply has read it", async () => {
+    const [alice, bob] = [teammate("alice"), teammate("bob")];
+    const credentials = await shareProject(alice, "p1");
+    await run(alice, "gtm_crm", { op: "contact.upsert", name: "Kim Lee", email: "kim@acme.example", phone: "+14155550122" });
+    await sync(alice, "push");
+    await joinProject(bob, credentials);
+    const draft = async (args: Row) => bob.execute("gtm_outreach", { op: "draft.stage", body: "hello", ...args });
+    const waiting = (await draft({ email: "kim@acme.example" })).data?.["draft"] as Row;
+
+    for (const from_addr of ["kim@acme.example", "nobody.saved@acme.example"]) {
+      await run(alice, "gtm_inbox", { op: "ingest", from_addr, body_text: "Not interested. Please cease all contact." });
+    }
+    await sync(alice, "push");
+    await sync(bob, "pull");
+    for (const recipient of [{ email: "kim@acme.example" }, { recipient_handle: "+1 415 555 0122", channel: "sms" }, { email: "nobody.saved@acme.example" }]) {
+      expect((await draft(recipient)).error).toContain("may be a STOP");
+    }
+    expect((await run(bob, "gtm_outreach", { op: "draft.list" }))["drafts"]).toMatchObject([{ id: waiting["id"], status: "paused_gate" }]);
+    expect((await draft({ email: "ann@acme.example" })).ok).toBe(true);
+    expect((await bob.execute("gtm_inbox", { op: "reply.read", thread_key: "email:kim@acme.example" })).ok).toBe(false);
+
+    await run(alice, "gtm_inbox", { op: "reply.read", thread_key: "email:kim@acme.example" });
+    await sync(alice, "push");
+    await sync(bob, "pull");
+    expect((await draft({ email: "kim@acme.example" })).ok).toBe(true);
+    expect((await draft({ email: "nobody.saved@acme.example" })).ok).toBe(false);
+  });
+
   it("spreads a STOP to the teammates of every shared project and refuses a wrong key", async () => {
     const alice = teammate("alice");
     const credentials = await shareProject(alice, "team-5");

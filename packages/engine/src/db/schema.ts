@@ -180,7 +180,8 @@ CREATE TABLE IF NOT EXISTS suppressions (
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   delivered_to_json TEXT NOT NULL DEFAULT '[]',
-  alias_of TEXT
+  alias_of TEXT,
+  old_code INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS entity_links (

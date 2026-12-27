@@ -10,16 +10,10 @@ import { createHomouBridge } from "../homou/bridge.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { ensureHomouProject } from "../homou/launcher.ts";
 import { homouStageId, mirrorPipelines, mirrorSegments, splitName } from "../homou/mirror.ts";
-import { deliverStops } from "../homou/stops.ts";
-import {
-  defaultDbPath,
-  indexFtsGtm,
-  openDatabase,
-  parseWorkspaceModules,
-  queryAll,
-  upsertEntityLink,
-} from "./database.ts";
-import { insertSuppression } from "./suppressions.ts";
+import { exchangeStops } from "../homou/stops.ts";
+import { findEntityLink, indexFtsGtm, inTransaction, parseWorkspaceModules, queryAll, upsertEntityLink } from "./database.ts";
+import { defaultDbPath, openDatabase } from "./open.ts";
+import { applyStops, insertSuppression, markDoNotContact } from "./suppressions.ts";
 
 const UUIDV5_NAMESPACE = Buffer.from("6ba7b8109dad11d180b400c04fd430c8", "hex");
 
@@ -368,19 +362,20 @@ function writeWorkspaceToSidecar(
   homouProfileDir: string,
 ): number {
   const { ws, segments, claims, signals, drafts, contentItems, orgs, contacts, promotedEntries, orgUuidByOldId, contactUuidByOldId } = bundle;
-  let linksWritten = 0;
-  dstDb.exec("BEGIN IMMEDIATE");
-  try {
+  const saveNewLink = (link: Parameters<typeof upsertEntityLink>[1]) => {
+    if (findEntityLink(dstDb, ws.id, link.localKind, link.localKey)) return 0;
+    upsertEntityLink(dstDb, link);
+    return 1;
+  };
+  return inTransaction(dstDb, () => {
+    let linksWritten = 0;
     dstDb
       .prepare(
         `INSERT INTO workspaces (
           id, slug, name, domain, homou_url, homou_profile_dir, brief_json, modules_json,
           safety_json, sync_mode, sync_url, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, json_set(?, '$.enabled.sync', json('false')), ?, 'local', ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name, domain = excluded.domain, homou_url = COALESCE(excluded.homou_url, workspaces.homou_url),
-          homou_profile_dir = excluded.homou_profile_dir, brief_json = excluded.brief_json,
-          modules_json = excluded.modules_json, safety_json = excluded.safety_json, updated_at = excluded.updated_at`,
+        ON CONFLICT(id) DO UPDATE SET homou_url = COALESCE(excluded.homou_url, workspaces.homou_url)`,
       )
       .run(
         ws.id, ws.slug, ws.name, ws.domain, homouUrl, homouProfileDir, ws.brief_json,
@@ -390,10 +385,10 @@ function writeWorkspaceToSidecar(
     for (const seg of segments) {
       dstDb
         .prepare(
-          `INSERT OR REPLACE INTO segments (
+          `INSERT INTO segments (
             id, workspace_id, pipeline_slug, slug, name, status, ignored_reason, verdict,
             icp_json, experiment_json, repeat_queries_json, demand_score, aeo_score, owner_id, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         )
         .run(
           seg.id, seg.workspace_id, seg.pipeline_slug, seg.slug, seg.name, seg.status, seg.ignored_reason,
@@ -406,10 +401,10 @@ function writeWorkspaceToSidecar(
     for (const claim of claims) {
       dstDb
         .prepare(
-          `INSERT OR REPLACE INTO claims (
+          `INSERT INTO claims (
             id, workspace_id, code, polarity, category, status, text, pattern_regex,
             source_url, evidence_grade, requires_review, expires_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         )
         .run(
           claim.id, claim.workspace_id, claim.code, claim.polarity, claim.category, claim.status, claim.text,
@@ -421,11 +416,11 @@ function writeWorkspaceToSidecar(
     for (const sig of signals) {
       dstDb
         .prepare(
-          `INSERT OR REPLACE INTO signals (
+          `INSERT INTO signals (
             id, workspace_id, pipeline_slug, homou_company_id, homou_contact_id, segment_id, kind, lane, tier,
             score, source_adapter, external_id, source_url, repeat_query, summary, evidence_json, status,
             observed_at, expires_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         )
         .run(
           sig.id, sig.workspace_id, sig.pipeline_slug,
@@ -442,12 +437,12 @@ function writeWorkspaceToSidecar(
       const safeStatus = draft.lint_status === "blocked" ? "paused_gate" : draft.status;
       dstDb
         .prepare(
-          `INSERT OR REPLACE INTO outreach_drafts (
+          `INSERT INTO outreach_drafts (
             id, workspace_id, pipeline_slug, segment_id, homou_company_id, homou_contact_id, homou_approval_id,
             signal_id, sequence_key, touch_number, cadence_mode, channel, copy_variant, subject, body,
             claim_citations_json, lint_status, lint_findings_json, copy_sha256, status, approval_token_sig,
             approved_by, approved_at, scheduled_for, expires_at, lease_fencing_token, created_by, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         )
         .run(
           draft.id, draft.workspace_id, draft.pipeline_slug, draft.segment_id,
@@ -463,12 +458,12 @@ function writeWorkspaceToSidecar(
     for (const item of contentItems) {
       dstDb
         .prepare(
-          `INSERT OR REPLACE INTO content_items (
+          `INSERT INTO content_items (
             id, workspace_id, pipeline_slug, segment_id, account_handle, platform, format, topic_pillar,
             title, body_md, first_reply_md, media_artifact_sha256, claim_citations_json, lint_status,
             lint_findings_json, status, approval_token_sig, approved_by, approved_at, scheduled_for,
             published_at, external_post_url, metrics_json, created_by, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
         )
         .run(
           item.id, item.workspace_id, item.pipeline_slug, item.segment_id, item.account_handle, item.platform,
@@ -480,7 +475,7 @@ function writeWorkspaceToSidecar(
     }
 
     for (const org of orgs) {
-      upsertEntityLink(dstDb, {
+      linksWritten += saveNewLink({
         workspaceId: ws.id,
         localKind: "org",
         localKey: org.id,
@@ -489,13 +484,12 @@ function writeWorkspaceToSidecar(
         metadata: { name: org.name, canonical_domain: org.canonical_domain, website: org.website, location: org.location, kind: org.kind },
         nowMs: org.updated_at,
       });
-      linksWritten += 1;
     }
 
     for (const contact of contacts) {
       const safeEmail = contact.email_status === "inferred_only" ? null : contact.email;
       const inferredEmail = contact.email_status === "inferred_only" ? (contact.email ?? contact.inferred_email) : contact.inferred_email;
-      upsertEntityLink(dstDb, {
+      linksWritten += saveNewLink({
         workspaceId: ws.id,
         localKind: "contact",
         localKey: contact.id,
@@ -516,11 +510,11 @@ function writeWorkspaceToSidecar(
         },
         nowMs: contact.updated_at,
       });
-      linksWritten += 1;
+      if (contact.restriction === "do_not_contact") markDoNotContact(dstDb, ws.id, findEntityLink(dstDb, ws.id, "contact", contact.id)?.homou_id ?? contact.id);
     }
 
     for (const entry of promotedEntries) {
-      upsertEntityLink(dstDb, {
+      linksWritten += saveNewLink({
         workspaceId: ws.id,
         localKind: "entry",
         localKey: entry.id,
@@ -535,15 +529,10 @@ function writeWorkspaceToSidecar(
         },
         nowMs: entry.updated_at,
       });
-      linksWritten += 1;
     }
 
-    dstDb.exec("COMMIT");
     return linksWritten;
-  } catch (err) {
-    dstDb.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }
 
 async function pushWorkspaceToHomou(
@@ -761,16 +750,9 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
     const suppressions = queryAll<SuppressionRow>(srcDb, "SELECT * FROM suppressions ORDER BY created_at ASC");
 
     if (dstDb) {
-      dstDb.exec("BEGIN IMMEDIATE");
-      try {
-        for (const sup of suppressions) {
-          insertSuppression(dstDb, sup);
-        }
-        dstDb.exec("COMMIT");
-      } catch (err) {
-        dstDb.exec("ROLLBACK");
-        throw err;
-      }
+      inTransaction(dstDb, () => {
+        for (const sup of suppressions) insertSuppression(dstDb, { ...sup, old_code: 1 });
+      });
     }
 
     const workspaceReports: WorkspaceMigrationCounts[] = [];
@@ -841,8 +823,9 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
     }
 
     const [first] = workspaceReports;
+    if (dstDb) applyStops(dstDb);
     if (dstDb && sharedBridge && homouReachable && first) {
-      first.homouBlocklistPushed = (await deliverStops(dstDb, sharedBridge)).delivered;
+      first.homouBlocklistPushed = (await exchangeStops(dstDb, [{ workspaceId: first.workspaceId, bridge: sharedBridge }])).delivered;
     }
 
     return {

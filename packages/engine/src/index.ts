@@ -2,16 +2,16 @@
 export { formatCliHelp, formatNounHelp, runCli } from "./cli/main.ts";
 export { CORE_MODULES, DEFAULT_SYNC_URL, MODULE_PRESETS, OPTIONAL_MODULES } from "./core/types.ts";
 export type { OutreachDraftRow, PipelineDefinition, SyncOp } from "./core/types.ts";
+export { hashSuppressionTarget } from "./core/recipients.ts";
 export {
   decryptText,
   deriveSyncKeys,
   encryptText,
-  hashSuppressionTarget,
   lintCopyAgainstClaims,
   normalizeSyncUrl,
 } from "./core/safety.ts";
-export { createInMemoryDatabase, ensureSchemaMigrations, openDatabase } from "./db/database.ts";
 export { deterministicUuidV5, migrateToHomou } from "./db/migrate-to-homou.ts";
+export { createInMemoryDatabase, ensureSchemaMigrations, openDatabase } from "./db/open.ts";
 export { SCHEMA_INDEXES_DDL, SIDECAR_TABLES } from "./db/schema.ts";
 export { createEngine } from "./engine.ts";
 export type { AutoGtmEngine } from "./engine.ts";

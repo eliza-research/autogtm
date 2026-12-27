@@ -1,7 +1,9 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
+import { readNonEmptyString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { ToolDefinition, ToolName, ToolResponse } from "../core/types.ts";
 import type { EngineContext } from "./context.ts";
+import { errResponse } from "./context.ts";
 import { runContentTool } from "./content.ts";
 import { runCrmTool } from "./crm.ts";
 import { runEnrichTool } from "./enrich.ts";
@@ -276,27 +278,23 @@ export function isToolName(name: string): name is ToolName {
   return TOOL_DEFINITIONS.some((def) => def.name === name);
 }
 
+const RUN_TOOL: Readonly<Record<ToolName, (ctx: EngineContext, args: JsonObject) => ToolResponse | Promise<ToolResponse>>> = {
+  gtm_setup: runSetupTool,
+  gtm_markets: runMarketsTool,
+  gtm_crm: runCrmTool,
+  gtm_enrich: runEnrichTool,
+  gtm_signals: runSignalsTool,
+  gtm_outreach: runOutreachTool,
+  gtm_inbox: runInboxTool,
+  gtm_content: runContentTool,
+  gtm_sync: runSyncTool,
+  homou_call: runHomouCallTool,
+};
+
 export async function executeTool(ctx: EngineContext, toolName: ToolName, args: JsonObject): Promise<ToolResponse> {
-  switch (toolName) {
-    case "gtm_setup":
-      return runSetupTool(ctx, args);
-    case "gtm_markets":
-      return runMarketsTool(ctx, args);
-    case "gtm_crm":
-      return runCrmTool(ctx, args);
-    case "gtm_enrich":
-      return runEnrichTool(ctx, args);
-    case "gtm_signals":
-      return runSignalsTool(ctx, args);
-    case "gtm_outreach":
-      return runOutreachTool(ctx, args);
-    case "gtm_inbox":
-      return runInboxTool(ctx, args);
-    case "gtm_content":
-      return runContentTool(ctx, args);
-    case "gtm_sync":
-      return runSyncTool(ctx, args);
-    case "homou_call":
-      return runHomouCallTool(ctx, args);
+  try {
+    return await RUN_TOOL[toolName](ctx, args);
+  } catch (err) {
+    return errResponse(toolName, readNonEmptyString(args, "op") ?? "", err instanceof Error ? err.message : String(err));
   }
 }

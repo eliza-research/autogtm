@@ -25,11 +25,10 @@ export async function handleMcpRequest(
   engine: AutoGtmEngine,
   request: McpJsonRpcRequest,
 ): Promise<McpJsonRpcResponse | null> {
-  const id = request.id ?? null;
-
-  if (request.method === "notifications/initialized" || request.method === "initialized") {
+  if (request.id === undefined) {
     return null;
   }
+  const id = request.id;
 
   if (request.method === "initialize") {
     return {

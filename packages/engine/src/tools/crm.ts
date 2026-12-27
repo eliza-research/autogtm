@@ -3,6 +3,7 @@ import {
   isJsonObject,
   normalizeDomain,
   parseJsonObject,
+  readArray,
   readNonEmptyString,
   readNumber,
   readString,
@@ -383,8 +384,8 @@ export async function runCrmTool(ctx: EngineContext, args: JsonObject): Promise<
   }
 
   if (op === "import.json") {
-    const rawItems = args["items"];
-    if (!Array.isArray(rawItems)) return errResponse("gtm_crm", op, "import.json requires items array");
+    const rawItems = readArray(args, "items");
+    if (rawItems.length === 0) return errResponse("gtm_crm", op, "import.json requires items array");
     let orgsCreated = 0;
     let contactsCreated = 0;
     let entriesCreated = 0;
@@ -491,14 +492,14 @@ export async function runCrmTool(ctx: EngineContext, args: JsonObject): Promise<
   if (op === "search") {
     const query = readNonEmptyString(args, "query") ?? readNonEmptyString(args, "q");
     if (!query) return errResponse("gtm_crm", op, "search requires query");
-    const sanitized = query.replaceAll(/["'*]/g, " ").trim();
+    const words = query.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 0);
     const limit = readNumber(args, "limit") ?? 25;
-    const localHits = sanitized
+    const localHits = words.length > 0
       ? queryAll<{ entity_type: string; entity_id: string; title: string; body: string }>(
           ctx.db,
           "SELECT entity_type, entity_id, title, body FROM fts_gtm WHERE workspace_id = ? AND fts_gtm MATCH ? LIMIT ?",
           ws.id,
-          sanitized,
+          words.map((word) => `"${word}"`).join(" "),
           limit,
         )
       : [];

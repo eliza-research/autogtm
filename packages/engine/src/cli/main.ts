@@ -1,11 +1,13 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { readBoolean, readNonEmptyString, readNumber } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import type { ToolName } from "../core/types.ts";
+import type { ToolName, ToolResponse } from "../core/types.ts";
 import { defaultDbPath, openDatabase } from "../db/database.ts";
 import { migrateToHomou } from "../db/migrate-to-homou.ts";
 import { createEngine } from "../engine.ts";
+import type { AutoGtmEngine } from "../engine.ts";
 import { getHomouStatus, startHomouServer } from "../homou/launcher.ts";
 import { startMcpServer } from "../mcp/server.ts";
 import { TOOL_DEFINITIONS } from "../tools/registry.ts";
@@ -133,8 +135,8 @@ export function formatCliHelp(): string {
     "AutoGTM v2 — Thin Agentic GTM OS + HomouBridge",
     "",
     "Usage:",
-    "  gtm <noun> <op> [--flag value] [--db path] [--json]",
-    "  gtm homou <domain> <op> [--workspace-id slug] [--homou-url url]",
+    "  gtm <noun> <op> [--flag value] [--db path]",
+    "  gtm homou status | bootstrap | start | call [--flag value]",
     "  gtm <noun> --help",
     "",
     "9 Orthogonal GTM Domain Nouns:",
@@ -160,116 +162,76 @@ export function formatCliHelp(): string {
   return `${lines.join("\n")}\n`;
 }
 
-function coerceScalar(raw: string): unknown {
-  if (raw === "true") return true;
-  if (raw === "false") return false;
-  if (/^-?\d+$/.test(raw)) {
-    const parsed = Number(raw);
-    if (Number.isSafeInteger(parsed)) return parsed;
-  }
-  if ((raw.startsWith("{") && raw.endsWith("}")) || (raw.startsWith("[") && raw.endsWith("]"))) {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return raw;
-    }
-  }
-  return raw;
-}
-
-function parseArgv(argv: readonly string[]): {
-  positionals: string[];
-  flags: JsonObject;
-  dbPath?: string;
-  asJson: boolean;
-  help: boolean;
-} {
+function parseArgv(argv: readonly string[]): { positionals: string[]; flags: JsonObject; dbPath?: string; help: boolean } {
   const positionals: string[] = [];
   const flags: JsonObject = {};
-  let dbPath: string | undefined;
-  let asJson = false;
   let help = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i] ?? "";
     if (token === "--help" || token === "-h") {
       help = true;
-      continue;
+    } else if (token.startsWith("--")) {
+      const [, name = "", inlineValue] = /^--([^=]*)(?:=([\s\S]*))?$/.exec(token) ?? [];
+      const next = argv[i + 1];
+      const takesNext = inlineValue === undefined && next !== undefined && !next.startsWith("--");
+      flags[name.replaceAll("-", "_")] = inlineValue ?? (takesNext ? next : true);
+      if (takesNext) i += 1;
+    } else {
+      positionals.push(token);
     }
-    if (token === "--json") {
-      asJson = true;
-      continue;
-    }
-    if (token.startsWith("--")) {
-      const stripped = token.slice(2);
-      const eqIdx = stripped.indexOf("=");
-      let key: string;
-      let val: unknown;
-      if (eqIdx >= 0) {
-        key = stripped.slice(0, eqIdx).replaceAll("-", "_");
-        val = coerceScalar(stripped.slice(eqIdx + 1));
-      } else {
-        key = stripped.replaceAll("-", "_");
-        const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("--")) {
-          val = coerceScalar(next);
-          i += 1;
-        } else {
-          val = true;
-        }
-      }
-      if (key === "db" && typeof val === "string") {
-        dbPath = val;
-      } else {
-        flags[key] = val;
-      }
-      continue;
-    }
-    positionals.push(token);
   }
 
-  return { positionals, flags, ...(dbPath ? { dbPath } : {}), asJson, help };
+  const { db, ...rest } = flags;
+  return { positionals, flags: rest, ...(typeof db === "string" ? { dbPath: db } : {}), help };
+}
+
+async function runHomouCommand(engine: AutoGtmEngine, subOp: string, parsed: ReturnType<typeof parseArgv>, io: CliIo): Promise<ToolResponse> {
+  const { flags, dbPath } = parsed;
+  const homouDir = readNonEmptyString(flags, "homou_dir");
+  const fetchImpl = io.fetchImpl ? { fetchImpl: io.fetchImpl } : {};
+  if (subOp === "status") {
+    const homouUrl = readNonEmptyString(flags, "homou_url") ?? readNonEmptyString(flags, "url");
+    const report = await getHomouStatus({ ...(homouUrl ? { homouUrl } : {}), ...(homouDir ? { homouDir } : {}), ...fetchImpl });
+    return { ok: report.running, tool: "homou_call", op: subOp, data: { ...report } };
+  }
+  if (subOp === "start") {
+    const port = readNumber(flags, "port");
+    const dataDir = readNonEmptyString(flags, "data_dir");
+    const report = startHomouServer({
+      ...(port !== undefined ? { port } : {}),
+      ...(dataDir ? { dataDir } : {}),
+      ...(homouDir ? { homouDir } : {}),
+    });
+    return { ok: report.started, tool: "homou_call", op: subOp, data: { ...report } };
+  }
+  if (subOp === "bootstrap") {
+    return engine.execute("gtm_setup", { ...flags, op: "homou.bootstrap", ...(dbPath ? { db: dbPath } : {}) });
+  }
+  if (subOp === "call") return engine.execute("homou_call", flags);
+  return { ok: false, tool: "homou_call", op: subOp, error: `Unknown homou command "${subOp}"; expected status, bootstrap, start, or call` };
 }
 
 export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<CliRunResult> {
   const writeOut = io.stdout ?? ((chunk: string) => { process.stdout.write(chunk); });
   const writeErr = io.stderr ?? ((chunk: string) => { process.stderr.write(chunk); });
   const parsed = parseArgv(argv);
-
-  if (parsed.positionals.length === 0) {
-    const text = formatCliHelp();
-    writeOut(text);
-    return { exitCode: 0, output: text };
-  }
-
   const command = (parsed.positionals[0] ?? "").toLowerCase();
-  if (parsed.help) {
-    const nounText = formatNounHelp(command);
-    const text = nounText ?? formatCliHelp();
+  if (!command || parsed.help) {
+    const text = formatNounHelp(command) ?? formatCliHelp();
     writeOut(text);
     return { exitCode: 0, output: text };
   }
-  const dbTarget = parsed.dbPath ?? defaultDbPath();
+  const { flags } = parsed;
 
   if (command === "migrate-homou") {
-    const sourceDbPath =
-      (typeof parsed.flags["source"] === "string" ? parsed.flags["source"] : undefined) ??
-      (typeof parsed.flags["from"] === "string" ? parsed.flags["from"] : undefined) ??
-      join(homedir(), ".autogtm", "v2.sqlite");
-    const targetDbPath =
-      (typeof parsed.flags["target"] === "string" ? parsed.flags["target"] : undefined) ?? dbTarget;
-    const workspaceSlug =
-      typeof parsed.flags["workspace"] === "string"
-        ? parsed.flags["workspace"]
-        : typeof parsed.flags["workspace_id"] === "string"
-          ? parsed.flags["workspace_id"]
-          : undefined;
-    const homouUrl = typeof parsed.flags["homou_url"] === "string" ? parsed.flags["homou_url"] : undefined;
-    const homouToken = typeof parsed.flags["homou_token"] === "string" ? parsed.flags["homou_token"] : undefined;
+    const workspaceSlug = readNonEmptyString(flags, "workspace") ?? readNonEmptyString(flags, "workspace_id");
+    const homouUrl = readNonEmptyString(flags, "homou_url");
+    const homouToken = readNonEmptyString(flags, "homou_token");
     const report = await migrateToHomou({
-      sourceDbPath,
-      targetDbPath,
-      dryRun: parsed.flags["dry_run"] === true,
+      sourceDbPath: readNonEmptyString(flags, "source") ?? readNonEmptyString(flags, "from") ?? join(homedir(), ".autogtm", "v2.sqlite"),
+      targetDbPath: readNonEmptyString(flags, "target") ?? parsed.dbPath ?? defaultDbPath(),
+      dryRun: readBoolean(flags, "dry_run") ?? false,
       ...(workspaceSlug ? { workspaceSlug } : {}),
       ...(homouUrl ? { homouUrl } : {}),
       ...(homouToken ? { homouToken } : {}),
@@ -280,112 +242,36 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<C
     return { exitCode: 0, output: out };
   }
 
-  const db = openDatabase(dbTarget);
-  const engine = createEngine(db, {
+  const engine = createEngine(openDatabase(parsed.dbPath ?? defaultDbPath()), {
     ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
     ...(io.secretsPath ? { secretsPath: io.secretsPath } : {}),
   });
-
   try {
     if (command === "mcp") {
       await startMcpServer(engine);
       return { exitCode: 0, output: "" };
     }
 
-    if (command === "connect") {
-      const response = await engine.execute("gtm_setup", { op: "connect", ...parsed.flags });
-      const out = `${JSON.stringify(response, null, 2)}\n`;
-      writeOut(out);
-      return { exitCode: response.ok ? 0 : 1, output: out };
-    }
-
-    if (command === "homou") {
-      const subOp = (parsed.positionals[1] ?? "").toLowerCase();
-      if (subOp === "status") {
-        const homouUrl =
-          typeof parsed.flags["homou_url"] === "string"
-            ? parsed.flags["homou_url"]
-            : typeof parsed.flags["url"] === "string"
-              ? parsed.flags["url"]
-              : undefined;
-        const homouDir = typeof parsed.flags["homou_dir"] === "string" ? parsed.flags["homou_dir"] : undefined;
-        const report = await getHomouStatus({
-          ...(homouUrl ? { homouUrl } : {}),
-          ...(homouDir ? { homouDir } : {}),
-          ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
-        });
-        const out = `${JSON.stringify({ ok: true, tool: "homou_call", op: "status", data: report }, null, 2)}\n`;
-        writeOut(out);
-        return { exitCode: report.running ? 0 : 1, output: out };
-      }
-      if (subOp === "start") {
-        const port = typeof parsed.flags["port"] === "number" ? parsed.flags["port"] : undefined;
-        const dataDir = typeof parsed.flags["data_dir"] === "string" ? parsed.flags["data_dir"] : undefined;
-        const homouDir = typeof parsed.flags["homou_dir"] === "string" ? parsed.flags["homou_dir"] : undefined;
-        const report = startHomouServer({
-          ...(port !== undefined ? { port } : {}),
-          ...(dataDir ? { dataDir } : {}),
-          ...(homouDir ? { homouDir } : {}),
-        });
-        const out = `${JSON.stringify({ ok: report.started, tool: "homou_call", op: "start", data: report }, null, 2)}\n`;
-        if (report.started) {
-          writeOut(out);
-          return { exitCode: 0, output: out };
-        }
-        writeErr(out);
-        return { exitCode: 1, output: out };
-      }
-      if (subOp === "bootstrap") {
-        const response = await engine.execute("gtm_setup", {
-          ...parsed.flags,
-          op: "homou.bootstrap",
-          ...(parsed.dbPath ? { db: parsed.dbPath } : {}),
-        });
-        const out = `${JSON.stringify(response, null, 2)}\n`;
-        if (response.ok) {
-          writeOut(out);
-          return { exitCode: 0, output: out };
-        }
-        writeErr(out);
-        return { exitCode: 1, output: out };
-      }
-      const response = await engine.execute("homou_call", parsed.flags);
-      const out = `${JSON.stringify(response, null, 2)}\n`;
-      if (response.ok) {
-        writeOut(out);
-        return { exitCode: 0, output: out };
-      }
-      writeErr(out);
-      return { exitCode: 1, output: out };
-    }
-
-    const toolName = NOUN_TO_TOOL[command];
+    const toolName = command === "connect" ? "gtm_setup" : NOUN_TO_TOOL[command];
     if (!toolName) {
       const msg = `Unknown command "${command}". Run "gtm --help" for available commands.\n`;
       writeErr(msg);
       return { exitCode: 1, output: msg };
     }
-
-    const op = parsed.positionals[1] ?? (typeof parsed.flags["op"] === "string" ? parsed.flags["op"] : "status");
-    const toolArgs: JsonObject = { ...parsed.flags, op };
-
-    if (command === "sync" && op === "join") {
-      if (parsed.positionals[2] && !toolArgs["project_id"]) {
-        toolArgs["project_id"] = parsed.positionals[2];
-      }
-      if (parsed.positionals[3] && !toolArgs["secret_key"]) {
-        toolArgs["secret_key"] = parsed.positionals[3];
-      }
-    }
-
-    const response = await engine.execute(toolName, toolArgs);
+    const op = command === "connect" ? "connect" : (parsed.positionals[1] ?? readNonEmptyString(flags, "op") ?? "status");
+    const [, , projectId, secretKey] = parsed.positionals;
+    const response =
+      command === "homou"
+        ? await runHomouCommand(engine, op.toLowerCase(), parsed, io)
+        : await engine.execute(toolName, {
+            ...(command === "sync" && op === "join" ? { project_id: projectId, secret_key: secretKey } : {}),
+            ...flags,
+            op,
+          });
     const out = `${JSON.stringify(response, null, 2)}\n`;
-    if (response.ok) {
-      writeOut(out);
-      return { exitCode: 0, output: out };
-    }
-    writeErr(out);
-    return { exitCode: 1, output: out };
+    if (response.ok) writeOut(out);
+    else writeErr(out);
+    return { exitCode: response.ok ? 0 : 1, output: out };
   } finally {
     engine.close();
   }

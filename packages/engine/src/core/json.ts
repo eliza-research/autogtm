@@ -16,23 +16,17 @@ export function parseJsonObject(raw: string | null | undefined): JsonObject {
   }
 }
 
-export function parseJsonArray<T>(raw: string | null | undefined, guard: (item: unknown) => item is T): T[] {
-  if (!raw) {
-    return [];
-  }
+function parseJsonArray(raw: string): unknown[] {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.filter(guard);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-export function parseStringArray(raw: string | null | undefined): string[] {
-  return parseJsonArray(raw, (item): item is string => typeof item === "string");
+export function parseStringArray(raw: string): string[] {
+  return parseJsonArray(raw).filter((item): item is string => typeof item === "string");
 }
 
 export function readString(obj: JsonObject, key: string): string | undefined {
@@ -47,24 +41,29 @@ export function readNonEmptyString(obj: JsonObject, key: string): string | undef
 
 export function readNumber(obj: JsonObject, key: string): number | undefined {
   const val = obj[key];
-  return typeof val === "number" && Number.isFinite(val) ? val : undefined;
+  const parsed = typeof val === "string" && /^-?\d+(?:\.\d+)?$/.test(val.trim()) ? Number(val) : val;
+  return typeof parsed === "number" && Number.isFinite(parsed) ? parsed : undefined;
 }
 
 export function readBoolean(obj: JsonObject, key: string): boolean | undefined {
   const val = obj[key];
+  if (val === "true") return true;
+  if (val === "false") return false;
   return typeof val === "boolean" ? val : undefined;
 }
 
-export function readStringArray(obj: JsonObject, key: string): string[] {
+export function readArray(obj: JsonObject, key: string): unknown[] {
   const val = obj[key];
-  if (!Array.isArray(val)) {
-    return [];
-  }
-  return val.filter((item): item is string => typeof item === "string");
+  return typeof val === "string" ? parseJsonArray(val) : Array.isArray(val) ? val : [];
+}
+
+export function readStringArray(obj: JsonObject, key: string): string[] {
+  return readArray(obj, key).filter((item): item is string => typeof item === "string");
 }
 
 export function readObject(obj: JsonObject, key: string): JsonObject {
   const val = obj[key];
+  if (typeof val === "string") return parseJsonObject(val);
   return isJsonObject(val) ? val : {};
 }
 

@@ -2,6 +2,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
@@ -19,6 +20,7 @@ import {
   runCli,
   SIDECAR_TABLES,
   startHomouServer,
+  startMcpServer,
   TOOL_DEFINITIONS,
 } from "../src/index.ts";
 
@@ -66,6 +68,57 @@ describe("Story: Configure composable project modules", () => {
       expect(unknownResp?.error?.code).toBe(-32602);
     } finally {
       engine.close();
+    }
+  });
+
+  it("answers every MCP request, stays silent on notifications, and survives a failing tool", async () => {
+    const db = createInMemoryDatabase();
+    const engine = createEngine(db);
+    try {
+      await engine.execute("gtm_setup", { op: "init", name: "Mcp", slug: "mcp" });
+      db.exec("DROP TABLE claims");
+      const call = (id: number, name: string, args: Record<string, unknown>) => ({ id, method: "tools/call", params: { name, arguments: args } });
+      const requests = [
+        { method: "notifications/cancelled" },
+        { method: "tools/list_changed" },
+        call(1, "gtm_markets", { op: "claim.list" }),
+        call(2, "gtm_crm", { op: "search", query: "acme.example" }),
+        { id: 3, method: "ping" },
+      ];
+      const lines: string[] = [];
+      await startMcpServer(
+        engine,
+        Readable.from(requests.map((request) => `${JSON.stringify({ jsonrpc: "2.0", ...request })}\n`)),
+        new Writable({
+          write(chunk, _encoding, done) {
+            lines.push(String(chunk));
+            done();
+          },
+        }),
+      );
+      const answers = lines.map((line) => JSON.parse(line) as { id: number; result: { isError?: boolean; structuredContent?: { error?: string } } });
+      expect(answers.map((answer) => [answer.id, answer.result.isError])).toEqual([[1, true], [2, false], [3, undefined]]);
+      expect(answers[0]?.result.structuredContent?.error).toContain("no such table");
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("reads digits, booleans and JSON from the command line the way each input needs them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-cli-values-"));
+    const run = async (...argv: string[]) => {
+      const io = { stdout: () => {}, stderr: () => {}, secretsPath: join(dir, "secrets.enc") };
+      return JSON.parse((await runCli([...argv, "--db", join(dir, "gtm.sqlite")], io)).output) as { ok: boolean; data: Record<string, unknown> };
+    };
+    try {
+      await run("setup", "init", "--name", "2027", "--preset", "product");
+      const phone = await run("inbox", "stop.add", "--target", "15550102222", "--kind", "phone");
+      expect(phone.data["suppression"]).toMatchObject({ kind: "phone" });
+      const signal = ["signals", "record", "--summary", "s", "--external-id", "9901", "--score", "88", "--evidence", '{"a":1}'];
+      expect((await run(...signal)).data).toMatchObject({ duplicate: false, signal: { external_id: "9901", score: 88, evidence_json: '{"a":1}' } });
+      expect((await run(...signal)).data["duplicate"]).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

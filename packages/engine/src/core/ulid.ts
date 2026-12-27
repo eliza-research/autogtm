@@ -53,6 +53,10 @@ export function createUlid(nowMs = Date.now()): string {
   return `${encodeTime(lastTime)}${encodeRandom(lastRandom)}`;
 }
 
+export function isUlid(value: string): boolean {
+  return /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(value);
+}
+
 export function createHlc(deviceId: string, nowMs = Date.now()): string {
   return `${String(nowMs).padStart(15, "0")}-${createUlid(nowMs).slice(-6)}-${deviceId}`;
 }

@@ -38,8 +38,6 @@ export interface PipelineDefinition {
   stages: string[];
 }
 
-export type PipelineDef = PipelineDefinition;
-
 export interface WorkspaceModulesConfig {
   enabled: Record<OptionalModule, boolean>;
   labels: WorkspaceLabels;
@@ -108,7 +106,6 @@ export interface SafetyConfig {
   armed: boolean;
   autoSend: boolean;
   budgetCapCents: number;
-  dailySendCap: number;
 }
 
 export interface WorkspaceRow {
@@ -271,10 +268,12 @@ export interface ContentItemRow {
   deleted_at: number | null;
 }
 
+export type SuppressionKind = "email" | "domain" | "handle" | "phone";
+
 export interface SuppressionRow {
   digest: string;
   scope: string;
-  kind: "email" | "domain" | "handle" | "phone";
+  kind: SuppressionKind;
   reason: "stop" | "unsubscribe" | "bounce_hard" | "do_not_contact" | "gdpr_forget" | "competitor_conflict";
   value_hint: string | null;
   source_workspace_id: string | null;
@@ -296,7 +295,7 @@ export interface EntityLinkRow {
 export interface SyncRecordRow {
   id: string;
   workspace_id: string;
-  record_kind: "cursor" | "outbox_op" | "field_clock" | "lease_cache" | "local_sender" | "artifact_ref" | "secret_ref";
+  record_kind: "cursor" | "outbox_op" | "field_clock" | "lease_cache";
   record_key: string;
   server_seq: number | null;
   hlc: string | null;
@@ -329,24 +328,9 @@ export interface SyncOp {
 export interface SyncPullApplyReport {
   opsApplied: number;
   opsSkippedStale: number;
+  opsRejected: number;
   suppressionsApplied: number;
   leasesUpdated: number;
-}
-
-export interface SyncWatchFrame {
-  type: "head" | "suppress" | "lease";
-  projectId?: string;
-  headSeq?: number;
-  targetHash?: string;
-  targetHashes?: string[];
-  reason?: string;
-  kind?: string;
-  targetKey?: string;
-  lease?: {
-    ownerId: string;
-    fencingToken: number;
-    expiresAt: number;
-  } | null;
 }
 
 export interface SyncWatchSummary {

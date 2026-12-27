@@ -6,13 +6,19 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readString, readStringArray } from "../core/json.ts";
 import { OPTIONAL_MODULES } from "../core/types.ts";
-import type { EntityLinkRow, OptionalModule, PipelineDefinition, SafetyConfig, WorkspaceModulesConfig } from "../core/types.ts";
+import type {
+  EntityLinkRow,
+  OptionalModule,
+  PipelineDefinition,
+  SafetyConfig,
+  SuppressionRow,
+  WorkspaceModulesConfig,
+  WorkspaceRow,
+} from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./schema.ts";
 
-export type GtmDatabase = DatabaseSync;
-
-const DEFAULT_PIPELINE_STAGES = ["research", "qualified", "outreach", "replied", "meeting", "won", "lost"];
+export const DEFAULT_PIPELINE_STAGES = ["research", "qualified", "outreach", "replied", "meeting", "won", "lost"];
 
 function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: string }>;
@@ -144,6 +150,72 @@ export function queryOne<T>(db: DatabaseSync, sql: string, ...params: SQLInputVa
   return db.prepare(sql).get(...params) as T | undefined;
 }
 
+export function defaultHomouProfileDir(slug: string): string {
+  return join(homedir(), ".homou", "profiles", slug);
+}
+
+export function createWorkspace(
+  db: DatabaseSync,
+  params: Pick<WorkspaceRow, "id" | "slug" | "name" | "sync_mode" | "sync_url"> &
+    Partial<Pick<WorkspaceRow, "domain" | "homou_url" | "homou_profile_dir" | "homou_token_ref" | "brief_json">> & {
+      modules: WorkspaceModulesConfig;
+    },
+): WorkspaceRow {
+  const nowMs = Date.now();
+  db.prepare(
+    `INSERT INTO workspaces (
+      id, slug, name, domain, homou_url, homou_profile_dir, homou_token_ref,
+      brief_json, modules_json, safety_json, sync_mode, sync_url, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    params.id,
+    params.slug,
+    params.name,
+    params.domain ?? null,
+    params.homou_url ?? null,
+    params.homou_profile_dir ?? defaultHomouProfileDir(params.slug),
+    params.homou_token_ref ?? null,
+    params.brief_json ?? "{}",
+    JSON.stringify(params.modules),
+    JSON.stringify(parseSafetyConfig(null)),
+    params.sync_mode,
+    params.sync_url,
+    nowMs,
+    nowMs,
+  );
+  return requireWorkspace(db, params.id);
+}
+
+export function requireWorkspace(db: DatabaseSync, id: string): WorkspaceRow {
+  const row = queryOne<WorkspaceRow>(db, "SELECT * FROM workspaces WHERE id = ?", id);
+  if (!row) throw new Error(`Workspace ${id} not found`);
+  return row;
+}
+
+export function insertSuppression(
+  db: DatabaseSync,
+  row: Pick<SuppressionRow, "digest" | "kind" | "reason" | "source_workspace_id" | "created_by"> &
+    Partial<Pick<SuppressionRow, "scope" | "value_hint" | "created_at">>,
+): boolean {
+  const result = db
+    .prepare(
+      `INSERT OR IGNORE INTO suppressions (
+        digest, scope, kind, reason, value_hint, source_workspace_id, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.digest,
+      row.scope ?? "global",
+      row.kind,
+      row.reason,
+      row.value_hint ?? null,
+      row.source_workspace_id,
+      row.created_by,
+      row.created_at ?? Date.now(),
+    );
+  return Number(result.changes) > 0;
+}
+
 export function indexFtsGtm(
   db: DatabaseSync,
   workspaceId: string,
@@ -240,6 +312,23 @@ export function findEntityLink(
     localKeyOrHomouId,
     localKeyOrHomouId,
     localKeyOrHomouId,
+  );
+}
+
+export function findContact(db: DatabaseSync, workspaceId: string, ref: string): EntityLinkRow | undefined {
+  return (
+    findEntityLink(db, workspaceId, "contact", ref) ??
+    queryOne<EntityLinkRow>(
+      db,
+      `SELECT * FROM entity_links
+       WHERE workspace_id = ? AND local_kind = 'contact'
+         AND (lower(json_extract(metadata_json, '$.email')) = lower(?)
+           OR ltrim(lower(json_extract(metadata_json, '$.x_handle')), '@') = ltrim(lower(?), '@'))
+       LIMIT 1`,
+      workspaceId,
+      ref,
+      ref,
+    )
   );
 }
 
@@ -340,6 +429,5 @@ export function parseSafetyConfig(raw: string | null | undefined): SafetyConfig 
     armed: readBoolean(parsed, "armed") ?? false,
     autoSend: false,
     budgetCapCents: readNumber(parsed, "budgetCapCents") ?? 2500,
-    dailySendCap: readNumber(parsed, "dailySendCap") ?? 30,
   };
 }

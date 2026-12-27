@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { parseJsonObject, readNonEmptyString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { hashSuppressionTarget } from "../core/safety.ts";
-import type { ClaimLeaseRow, ClaimRow, SyncOp, ToolName, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import type { ClaimLeaseRow, ClaimRow, OptionalModule, SyncOp, ToolName, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createHlc, createUlid } from "../core/ulid.ts";
 import { parseSafetyConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
 import { createHomouBridge } from "../homou/bridge.ts";
@@ -69,6 +69,12 @@ export function resolveHomouBridge(
     ...(token ? { token } : {}),
     fetchImpl: ctx.fetchImpl,
   });
+}
+
+export function disabledModule(ws: WorkspaceRow, modules: readonly OptionalModule[]): string | null {
+  const { enabled } = parseWorkspaceModules(ws.modules_json);
+  if (modules.some((name) => enabled[name])) return null;
+  return `The ${modules.join(" / ")} module is off for "${ws.slug}". Turn it on with gtm_setup modules.enable (module: "${modules[0] ?? ""}").`;
 }
 
 export function getWorkspaceClaims(db: DatabaseSync, workspaceId: string): ClaimRow[] {

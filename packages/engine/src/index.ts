@@ -26,7 +26,6 @@ export type {
   ModulePresetDefinition,
   OptionalModule,
   OutreachDraftRow,
-  PipelineDef,
   PipelineDefinition,
   PipelineStatus,
   ReplyKind,
@@ -38,7 +37,6 @@ export type {
   SyncOp,
   SyncPullApplyReport,
   SyncRecordRow,
-  SyncWatchFrame,
   SyncWatchSummary,
   ToolDefinition,
   ToolName,
@@ -73,8 +71,7 @@ export {
   parseWorkspaceModules,
   upsertEntityLink,
 } from "./db/database.ts";
-export type { GtmDatabase } from "./db/database.ts";
-export { CANONICAL_TABLES, SCHEMA_DDL, SCHEMA_INDEXES_DDL, SIDECAR_TABLES } from "./db/schema.ts";
+export { SCHEMA_DDL, SCHEMA_INDEXES_DDL, SIDECAR_TABLES } from "./db/schema.ts";
 export {
   deterministicUuidV5,
   isActiveOpenDeal,
@@ -115,12 +112,7 @@ export type {
 export { applyPulledSyncData } from "./sync/applier.ts";
 export { SYNC_SERVICE_CHECK } from "./sync/health.ts";
 export { loadEncryptedSecret, saveEncryptedSecret } from "./sync/secrets.ts";
-export {
-  buildSyncWsUrl,
-  computeReconnectDelayMs,
-  parseSyncWatchFrame,
-  runSyncWatch,
-} from "./sync/watch.ts";
+export { runSyncWatch } from "./sync/watch.ts";
 export type { SyncWatchOptions, SyncWebSocketFactory, SyncWebSocketLike } from "./sync/watch.ts";
 export { createEngine } from "./engine.ts";
 export type { AutoGtmEngine, EngineOptions } from "./engine.ts";

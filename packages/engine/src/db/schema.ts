@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
   homou_token_ref TEXT,
   brief_json TEXT NOT NULL DEFAULT '{}',
   modules_json TEXT NOT NULL DEFAULT '{}',
-  safety_json TEXT NOT NULL DEFAULT '{"armed":false,"autoSend":false,"budgetCapCents":2500,"dailySendCap":30}',
+  safety_json TEXT NOT NULL DEFAULT '{"armed":false,"autoSend":false,"budgetCapCents":2500}',
   sync_mode TEXT NOT NULL DEFAULT 'local',
   sync_url TEXT NOT NULL DEFAULT 'https://autogtm.xyz',
   created_at INTEGER NOT NULL,
@@ -196,9 +196,7 @@ CREATE INDEX IF NOT EXISTS idx_entity_links_homou ON entity_links(workspace_id, 
 CREATE TABLE IF NOT EXISTS _sync (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-  record_kind TEXT NOT NULL CHECK(record_kind IN (
-    'cursor', 'outbox_op', 'field_clock', 'lease_cache', 'local_sender', 'artifact_ref', 'secret_ref'
-  )),
+  record_kind TEXT NOT NULL CHECK(record_kind IN ('cursor', 'outbox_op', 'field_clock', 'lease_cache')),
   record_key TEXT NOT NULL,
   server_seq INTEGER,
   hlc TEXT,
@@ -244,5 +242,3 @@ export const SIDECAR_TABLES = [
   "entity_links",
   "_sync",
 ] as const;
-
-export const CANONICAL_TABLES = SIDECAR_TABLES;

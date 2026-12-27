@@ -1,5 +1,7 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,6 +20,7 @@ import {
   MODULE_PRESETS,
   normalizeSyncUrl,
   OPTIONAL_MODULES,
+  runSyncWatch,
   saveEncryptedSecret,
   SCHEMA_INDEXES_DDL,
 } from "../src/index.ts";
@@ -325,5 +328,45 @@ describe("Story: Configure composable project modules", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("watches with the token in a header, waits longer between tries, and stops when a pull fails", async () => {
+    const upgrades: Array<{ url: string | undefined; authorization: string | undefined }> = [];
+    const server = createServer();
+    server.on("upgrade", (request, socket) => {
+      upgrades.push({ url: request.url, authorization: request.headers.authorization });
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    const waits: number[] = [];
+    const watch = {
+      syncUrl: `http://127.0.0.1:${port}`,
+      projectId: "p1",
+      authToken: "secret-token",
+      deviceId: "d1",
+      maxAttempts: 4,
+      waitForRetry: (delayMs: number) => Promise.resolve(void waits.push(delayMs)),
+      onHead: () => Promise.reject(new Error("pull failed")),
+      onSuppress: () => {},
+      onLease: () => {},
+    };
+    try {
+      expect(await runSyncWatch(watch)).toMatchObject({ attempts: 4, framesReceived: 0 });
+      expect(waits).toEqual([500, 1000, 2000]);
+      expect(upgrades).toEqual(Array.from({ length: 4 }, () => ({ url: "/v2/workspaces/p1/ws", authorization: "Bearer secret-token" })));
+    } finally {
+      server.close();
+    }
+
+    const oneHead: SyncWebSocketFactory = () => ({
+      addEventListener(type: string, listener: (event: { data: unknown }) => void) {
+        if (type === "message") void Promise.resolve().then(() => { listener({ data: '{"type":"head"}' }); });
+      },
+      close() {},
+    });
+    await expect(runSyncWatch({ ...watch, webSocketFactory: oneHead })).rejects.toThrow("pull failed");
   });
 });

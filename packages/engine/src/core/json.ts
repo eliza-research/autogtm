@@ -25,10 +25,6 @@ function parseJsonArray(raw: string): unknown[] {
   }
 }
 
-export function parseStringArray(raw: string): string[] {
-  return parseJsonArray(raw).filter((item): item is string => typeof item === "string");
-}
-
 export function readString(obj: JsonObject, key: string): string | undefined {
   const val = obj[key];
   return typeof val === "string" ? val : undefined;

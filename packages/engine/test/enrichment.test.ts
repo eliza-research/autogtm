@@ -1,6 +1,7 @@
 // spec/engine/index.md, "Story: Run free-first enrichment within budget"
 import { describe, expect, it } from "vitest";
 import { createEngine, createInMemoryDatabase } from "../src/index.ts";
+import { engineWithHomou } from "./fake-homou.ts";
 
 describe("Story: Run free-first enrichment within budget", () => {
   it("runs zero-cost tiers first, records typed holds, writes back to Homou, and gates paid BYOK calls", async () => {
@@ -101,6 +102,55 @@ describe("Story: Run free-first enrichment within budget", () => {
       expect((runsList.data?.["runs"] as unknown[]).length).toBeGreaterThanOrEqual(5);
     } finally {
       engine.close();
+    }
+  });
+
+  it("keeps a verified address when a run finds something else, and says when it found nothing", async () => {
+    const homou = await engineWithHomou();
+    try {
+      const { contact } = (await homou.run("gtm_crm", {
+        op: "contact.upsert",
+        name: "Vic Tor",
+        email: "vic@acme.example",
+        email_status: "vendor_verified",
+      })) as { contact: { id: string } };
+      const run = { op: "run", tier: "AgentResearch", contact_id: contact.id };
+      expect(await homou.run("gtm_enrich", { ...run, fields: { title: "VP Infra", line_level: "atl" } })).toMatchObject({
+        run: { status: "hit", provider: "agent_research" },
+        contact: { email: "vic@acme.example", email_status: "vendor_verified", title: "VP Infra", line_level: "atl", holds: [], readiness: "ready" },
+      });
+      expect(await homou.run("gtm_enrich", { ...run, fields: { email: "v.tor@acme.example", email_status: "inferred_only" } })).toMatchObject({
+        contact: { email: "vic@acme.example", email_status: "vendor_verified", inferred_email: "v.tor@acme.example" },
+      });
+      expect(await homou.run("gtm_enrich", { op: "run", tier: "PublicDnsMx" })).toMatchObject({ run: { status: "miss", holds_json: "[]" } });
+
+      const guessed = (await homou.run("gtm_crm", {
+        op: "contact.upsert",
+        name: "Gus Guess",
+        email: "gus@acme.example",
+        email_status: "inferred_only",
+      })) as { contact: { id: string } };
+      const verified = await homou.run("gtm_enrich", { ...run, contact_id: guessed.contact.id, fields: { email_status: "vendor_verified" } });
+      expect(verified).toMatchObject({ contact: { email: "gus@acme.example", inferred_email: null, readiness: "ready" } });
+    } finally {
+      homou.close();
+    }
+  });
+
+  it("takes the budget and the price from the project, never from the caller, and refuses unknown tiers", async () => {
+    const homou = await engineWithHomou();
+    try {
+      const paid = { op: "run", tier: "ByokApi", provider: "apollo", free_exhausted: true, previewed: true, fields: { title: "CTO" } };
+      expect((await homou.engine.execute("gtm_enrich", { ...paid, estimated_cents: 0, budget_cap_cents: 0 })).ok).toBe(false);
+      expect(await homou.run("gtm_enrich", { ...paid, estimated_cents: 0, budget_cap_cents: 999_999 })).toMatchObject({
+        run: { cost_cents: 15 },
+        budgetCapCents: 2500,
+      });
+      await homou.run("gtm_setup", { op: "budget.set", budget_cap_cents: 20 });
+      expect((await homou.engine.execute("gtm_enrich", { ...paid, budget_cap_cents: 5000 })).error).toContain("remaining budget (5c)");
+      expect((await homou.engine.execute("gtm_enrich", { ...paid, tier: "byok" })).error).toContain("Unknown tier");
+    } finally {
+      homou.close();
     }
   });
 });

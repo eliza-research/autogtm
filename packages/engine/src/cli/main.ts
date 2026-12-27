@@ -68,7 +68,7 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "Ops:",
     "  org.upsert | org.list | org.get",
     "  contact.upsert | contact.list | contact.get",
-    "  entry.upsert | entry.set_stage | entry.advance",
+    "  entry.upsert | entry.set_stage",
     "  workbook.query | import.json | search",
   ],
   enrich: [

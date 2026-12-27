@@ -112,7 +112,6 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "contact.list",
             "contact.get",
             "entry.upsert",
-            "entry.advance",
             "entry.set_stage",
             "workbook.query",
             "import.json",

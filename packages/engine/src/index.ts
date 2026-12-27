@@ -113,6 +113,7 @@ export type {
   HomouStatusReport,
 } from "./homou/launcher.ts";
 export { applyPulledSyncData } from "./sync/applier.ts";
+export { SYNC_SERVICE_CHECK } from "./sync/health.ts";
 export {
   defaultSecretsPath,
   deleteEncryptedSecret,

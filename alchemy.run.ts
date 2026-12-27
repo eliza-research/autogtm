@@ -11,6 +11,7 @@ import {
   resolveStage,
   verifyDeploymentEndpoints,
 } from "vibestack/alchemy";
+import { SYNC_SERVICE_CHECK } from "./packages/engine/src/sync/health.ts";
 
 const syncWorkerEntry = path.resolve(import.meta.dirname, "apps/sync-worker/src/index.ts");
 
@@ -19,21 +20,7 @@ const VerifySyncWorker = Alchemy.Action(
   (input: { readonly url: string | undefined }) =>
     Effect.tryPromise(async () => {
       if (!input.url) throw new Error("Deployed sync worker did not return a URL");
-      return verifyDeploymentEndpoints(input.url, [
-        {
-          path: "/health",
-          expectedStatus: 200,
-          expectJson: (parsed) =>
-            typeof parsed === "object" &&
-            parsed !== null &&
-            "ok" in parsed &&
-            parsed.ok === true &&
-            "service" in parsed &&
-            parsed.service === "autogtm-sync" &&
-            "version" in parsed &&
-            parsed.version === 2,
-        },
-      ]);
+      return verifyDeploymentEndpoints(input.url, [SYNC_SERVICE_CHECK]);
     }),
 );
 

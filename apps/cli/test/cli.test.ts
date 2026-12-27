@@ -357,9 +357,10 @@ describe("AutoGTM v2 CLI", () => {
       expect(parseJsonRecord(rec.out())).toMatchObject({ ok: false, command: "deploy" });
     }
 
-    const server = http.createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/html" });
-      res.end('<div id="root">AutoGTM v2</div>');
+    const server = http.createServer((req, res) => {
+      const healthy = req.url === "/health";
+      res.writeHead(healthy ? 200 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify(healthy ? { ok: true, service: "autogtm-sync", version: 2 } : { ok: false, error: "not_found" }));
     });
     await new Promise<void>((resolve) => {
       server.listen(0, "127.0.0.1", resolve);

@@ -2,6 +2,7 @@
 import { hkdfSync } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { SYNC_SERVICE_CHECK } from "@autogtm/engine";
 import {
   DEFAULT_SYNC_HOST,
   deriveAuthToken,
@@ -262,11 +263,9 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     });
     expect(healthRes.status).toBe(200);
     expect(healthRes.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:4199");
-    expect(await healthRes.json()).toEqual({
-      ok: true,
-      service: SYNC_SERVICE_NAME,
-      version: SYNC_PROTOCOL_VERSION,
-    });
+    const health: unknown = await healthRes.json();
+    expect(health).toEqual({ ok: true, service: SYNC_SERVICE_NAME, version: SYNC_PROTOCOL_VERSION });
+    expect(SYNC_SERVICE_CHECK.expectJson(health)).toBe(true);
 
     const preflight = await harness.request("/v2/workspaces/proj_alpha_01/push", {
       method: "OPTIONS",

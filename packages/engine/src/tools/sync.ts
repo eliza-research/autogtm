@@ -1,14 +1,13 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { randomBytes } from "node:crypto";
 import { canAcquireLease, defaultSyncUrl, leaseOwnedBy, resolveSyncUrl, syncCredentialsReady } from "../../gen/engine.ts";
 import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { decryptPayloadE2E, deriveSyncKeys, encryptPayloadE2E, normalizeSyncUrl } from "../core/safety.ts";
+import { decryptText, deriveSyncKeys, encryptText, normalizeSyncUrl } from "../core/safety.ts";
 import type { ClaimLeaseRow, SyncOp, SyncRecordRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { defaultModulesConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
 import { applyPulledSyncData } from "../sync/applier.ts";
-import { loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
+import { ensureSyncSecret, loadSyncSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import { runSyncWatch } from "../sync/watch.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
@@ -34,42 +33,13 @@ async function maybeConfigureHomouCloudflareSync(
   return res.ok;
 }
 
-function generateSecretKey(): string {
-  return `agtm_sec_${randomBytes(24).toString("hex")}`;
-}
-
-function secretRefKey(workspaceId: string): string {
-  return `sync:${workspaceId}`;
-}
-
-function persistWorkspaceSecret(ctx: EngineContext, workspaceId: string, secretKey: string, nowMs: number): void {
-  const refKey = secretRefKey(workspaceId);
-  saveEncryptedSecret(refKey, secretKey, ctx.secretsPath);
-  ctx.db
-    .prepare(
-      `INSERT INTO _sync (id, workspace_id, record_kind, record_key, status, payload_json, updated_at)
-       VALUES (?, ?, 'secret_ref', ?, 'active', ?, ?)
-       ON CONFLICT(workspace_id, record_kind, record_key)
-       DO UPDATE SET status = 'active', payload_json = excluded.payload_json, updated_at = excluded.updated_at`,
-    )
-    .run(createUlid(nowMs), workspaceId, refKey, JSON.stringify({ ref: refKey }), nowMs);
-}
-
-function getSecretForWorkspace(ctx: EngineContext, workspaceId: string, args: JsonObject, nowMs: number): string | undefined {
+function getSecretForWorkspace(ctx: EngineContext, workspaceId: string, args: JsonObject): string | undefined {
   const fromArg = readNonEmptyString(args, "secret_key");
   if (fromArg) {
-    persistWorkspaceSecret(ctx, workspaceId, fromArg, nowMs);
+    saveEncryptedSecret(`sync:${workspaceId}`, fromArg, ctx.secretsPath);
     return fromArg;
   }
-  const fromDisk = loadEncryptedSecret(secretRefKey(workspaceId), ctx.secretsPath);
-  if (fromDisk && fromDisk.trim().length > 0) {
-    return fromDisk.trim();
-  }
-  const fromEnv = process.env["AUTOGTM_SYNC_SECRET"];
-  if (fromEnv && fromEnv.trim().length > 0) {
-    return fromEnv.trim();
-  }
-  return undefined;
+  return loadSyncSecret(workspaceId, ctx.secretsPath);
 }
 
 function upsertLeaseCache(
@@ -132,7 +102,7 @@ async function handleJoin(ctx: EngineContext, args: JsonObject, nowMs: number): 
     ws = queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ?", ws.id);
   }
 
-  persistWorkspaceSecret(ctx, projectId, secretKey, nowMs);
+  saveEncryptedSecret(`sync:${projectId}`, secretKey, ctx.secretsPath);
   const homouSynced = await maybeConfigureHomouCloudflareSync(
     ctx,
     ws,
@@ -171,7 +141,7 @@ async function handleLeaseOps(
   const ttlSeconds = Math.max(5, readNumber(args, "ttl_seconds") ?? (normalizedKey === "duty:dispatch" ? 120 : 900));
   const defaultRemote = ws.sync_mode !== "local";
   const useRemote = readBoolean(args, "remote") ?? defaultRemote;
-  const secretKey = getSecretForWorkspace(ctx, ws.id, args, nowMs);
+  const secretKey = getSecretForWorkspace(ctx, ws.id, args);
 
   if (useRemote) {
     if (!secretKey) {
@@ -241,7 +211,7 @@ async function handleLeaseOps(
 }
 
 async function handlePush(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, nowMs: number): Promise<ToolResponse> {
-  const secretKey = getSecretForWorkspace(ctx, ws.id, args, nowMs);
+  const secretKey = getSecretForWorkspace(ctx, ws.id, args);
   if (!syncCredentialsReady(ws.id, Boolean(secretKey))) {
     return errResponse("gtm_sync", "push", "push requires secret_key (run gtm_sync share or join first)");
   }
@@ -263,7 +233,7 @@ async function handlePush(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject
       table_name: readNonEmptyString(parsed, "table_name") ?? "unknown",
       row_id: readNonEmptyString(parsed, "row_id") ?? row.record_key,
       hlc: readNonEmptyString(parsed, "hlc") ?? row.hlc ?? "",
-      payload: isE2e ? encryptPayloadE2E(JSON.stringify(rawPayload), e2eKey) : rawPayload,
+      payload: isE2e ? encryptText("e2e1", JSON.stringify(rawPayload), e2eKey) : rawPayload,
       encrypted: isE2e,
     };
   });
@@ -302,7 +272,7 @@ async function handlePush(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject
 }
 
 async function handlePull(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, nowMs: number): Promise<ToolResponse> {
-  const secretKey = getSecretForWorkspace(ctx, ws.id, args, nowMs);
+  const secretKey = getSecretForWorkspace(ctx, ws.id, args);
   if (!syncCredentialsReady(ws.id, Boolean(secretKey))) {
     return errResponse("gtm_sync", "pull", "pull requires secret_key (run gtm_sync share or join first)");
   }
@@ -341,7 +311,7 @@ async function handlePull(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject
     if (!isJsonObject(item)) continue;
     const encryptedPayload = typeof item["payload"] === "string" ? item["payload"] : readNonEmptyString(item, "ciphertext");
     if (item["encrypted"] === true && encryptedPayload) {
-      decryptedOps.push({ ...item, payload: parseJsonObject(decryptPayloadE2E(encryptedPayload, e2eKey)), encrypted: false });
+      decryptedOps.push({ ...item, payload: parseJsonObject(decryptText("e2e1", encryptedPayload, e2eKey)), encrypted: false });
     } else {
       decryptedOps.push(item);
     }
@@ -387,8 +357,8 @@ async function handlePull(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject
   });
 }
 
-async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, nowMs: number): Promise<ToolResponse> {
-  const secretKey = getSecretForWorkspace(ctx, ws.id, args, nowMs);
+async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Promise<ToolResponse> {
+  const secretKey = getSecretForWorkspace(ctx, ws.id, args);
   if (!syncCredentialsReady(ws.id, Boolean(secretKey))) {
     return errResponse("gtm_sync", "watch", "watch requires secret_key (run gtm_sync share or join first)");
   }
@@ -452,7 +422,7 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
     ctx.db
       .prepare("UPDATE workspaces SET sync_url = ?, sync_mode = ?, modules_json = ?, updated_at = ? WHERE id = ?")
       .run(syncUrl, syncMode, JSON.stringify(modules), nowMs, ws.id);
-    const secretKey = getSecretForWorkspace(ctx, ws.id, args, nowMs);
+    const secretKey = getSecretForWorkspace(ctx, ws.id, args);
     const homouSynced =
       syncMode !== "local"
         ? await maybeConfigureHomouCloudflareSync(ctx, ws, args, ws.id, secretKey, syncUrl, syncMode === "cloud_e2e")
@@ -467,12 +437,7 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
     });
   }
   if (op === "share") {
-    const rotate = readBoolean(args, "rotate") ?? false;
-    let secretKey = rotate ? undefined : getSecretForWorkspace(ctx, ws.id, args, nowMs);
-    if (!secretKey) {
-      secretKey = generateSecretKey();
-      persistWorkspaceSecret(ctx, ws.id, secretKey, nowMs);
-    }
+    const secretKey = getSecretForWorkspace(ctx, ws.id, args) ?? ensureSyncSecret(ws.id, ctx.secretsPath);
     const syncUrl = normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url);
     const syncMode: "cloud" | "cloud_e2e" = (readBoolean(args, "e2e") ?? ws.sync_mode === "cloud_e2e") ? "cloud_e2e" : "cloud";
     const modules = parseWorkspaceModules(ws.modules_json);
@@ -531,7 +496,7 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
       sync_url: normalizeSyncUrl(ws.sync_url),
       head_seq: cursor?.server_seq ?? 0,
       pending_ops: pendingOps,
-      credentials_ready: syncCredentialsReady(ws.id, Boolean(getSecretForWorkspace(ctx, ws.id, args, nowMs))),
+      credentials_ready: syncCredentialsReady(ws.id, Boolean(getSecretForWorkspace(ctx, ws.id, args))),
       leases,
     });
   }
@@ -540,6 +505,6 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
   }
   if (op === "push") return handlePush(ctx, ws, args, nowMs);
   if (op === "pull") return handlePull(ctx, ws, args, nowMs);
-  if (op === "watch") return handleWatch(ctx, ws, args, nowMs);
+  if (op === "watch") return handleWatch(ctx, ws, args);
   return errResponse("gtm_sync", op, `Unsupported gtm_sync op "${op}"`);
 }

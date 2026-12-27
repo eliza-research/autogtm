@@ -51,9 +51,9 @@ export type {
 } from "./core/types.ts";
 export {
   computeCopySha256,
-  decryptPayloadE2E,
+  decryptText,
   deriveSyncKeys,
-  encryptPayloadE2E,
+  encryptText,
   hashSuppressionTarget,
   lintCopyAgainstClaims,
   normalizeSyncUrl,
@@ -114,13 +114,7 @@ export type {
 } from "./homou/launcher.ts";
 export { applyPulledSyncData } from "./sync/applier.ts";
 export { SYNC_SERVICE_CHECK } from "./sync/health.ts";
-export {
-  defaultSecretsPath,
-  deleteEncryptedSecret,
-  listEncryptedSecretRefs,
-  loadEncryptedSecret,
-  saveEncryptedSecret,
-} from "./sync/secrets.ts";
+export { loadEncryptedSecret, saveEncryptedSecret } from "./sync/secrets.ts";
 export {
   buildSyncWsUrl,
   computeReconnectDelayMs,

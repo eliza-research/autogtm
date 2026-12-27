@@ -1,5 +1,5 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,16 +8,17 @@ import {
   CORE_MODULES,
   createEngine,
   createInMemoryDatabase,
-  decryptPayloadE2E,
+  decryptText,
   DEFAULT_SYNC_URL,
   deriveSyncKeys,
-  encryptPayloadE2E,
+  encryptText,
   ensureSchemaMigrations,
   hashSuppressionTarget,
   loadEncryptedSecret,
   MODULE_PRESETS,
   normalizeSyncUrl,
   OPTIONAL_MODULES,
+  saveEncryptedSecret,
   SCHEMA_INDEXES_DDL,
 } from "../src/index.ts";
 import type { PipelineDefinition, SyncOp, SyncWebSocketFactory } from "../src/index.ts";
@@ -67,9 +68,9 @@ describe("Story: Configure composable project modules", () => {
     expect(keys.authToken).toHaveLength(64);
     expect(keys.e2eKey).toHaveLength(32);
 
-    const encrypted = encryptPayloadE2E(JSON.stringify({ name: "Encrypted Segment" }), keys.e2eKey);
+    const encrypted = encryptText("e2e1", JSON.stringify({ name: "Encrypted Segment" }), keys.e2eKey);
     expect(encrypted.startsWith("e2e1:")).toBe(true);
-    expect(decryptPayloadE2E(encrypted, keys.e2eKey)).toBe(JSON.stringify({ name: "Encrypted Segment" }));
+    expect(decryptText("e2e1", encrypted, keys.e2eKey)).toBe(JSON.stringify({ name: "Encrypted Segment" }));
 
     const dir = mkdtempSync(join(tmpdir(), "autogtm-sync-gaps-"));
     const secretsPath = join(dir, "secrets.enc");
@@ -105,7 +106,7 @@ describe("Story: Configure composable project modules", () => {
                   table_name: "segments",
                   row_id: "seg_remote_1",
                   hlc: "000000000000200-000001-peerB",
-                  payload: encryptPayloadE2E(
+                  payload: encryptText("e2e1", 
                     JSON.stringify({ slug: "remote-icp", name: "Remote ICP v2", status: "active", verdict: "validated" }),
                     deriveSyncKeys("proj_alpha_1", loadEncryptedSecret("sync:proj_alpha_1", secretsPath) ?? "").e2eKey,
                   ),
@@ -117,7 +118,7 @@ describe("Story: Configure composable project modules", () => {
                   table_name: "segments",
                   row_id: "seg_remote_1",
                   hlc: "000000000000100-000001-peerA",
-                  payload: encryptPayloadE2E(
+                  payload: encryptText("e2e1", 
                     JSON.stringify({ name: "Stale Name Must Not Overwrite" }),
                     deriveSyncKeys("proj_alpha_1", loadEncryptedSecret("sync:proj_alpha_1", secretsPath) ?? "").e2eKey,
                   ),
@@ -302,6 +303,27 @@ describe("Story: Configure composable project modules", () => {
       expect(migratedSeg.ignored_reason).toBeNull();
     } finally {
       legacyDb.close();
+    }
+  });
+
+  it("never overwrites secrets it cannot open", () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-secrets-"));
+    const secretsPath = join(dir, "secrets.enc");
+    try {
+      saveEncryptedSecret("one", "first", secretsPath);
+      saveEncryptedSecret("two", "second", secretsPath);
+      expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
+      expect(readdirSync(dir).toSorted()).toEqual([".machine.key", "secrets.enc"]);
+
+      const keyPath = join(dir, ".machine.key");
+      renameSync(keyPath, `${keyPath}.bak`);
+      expect(() => { saveEncryptedSecret("three", "third", secretsPath); }).toThrow("key");
+      writeFileSync(keyPath, "ab".repeat(32));
+      expect(() => { saveEncryptedSecret("three", "third", secretsPath); }).toThrow("Nothing was changed");
+      renameSync(`${keyPath}.bak`, keyPath);
+      expect([loadEncryptedSecret("one", secretsPath), loadEncryptedSecret("two", secretsPath)]).toEqual(["first", "second"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

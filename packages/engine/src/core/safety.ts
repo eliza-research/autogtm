@@ -55,26 +55,21 @@ export function deriveSyncKeys(projectId: string, secretKey: string): SyncKeys {
   };
 }
 
-export function encryptPayloadE2E(plaintext: string, e2eKey: Uint8Array): string {
+export function encryptText(format: "e2e1" | "agtm_enc_v1", plaintext: string, key: Uint8Array): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", e2eKey, iv);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `e2e1:${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
+  return [format, iv.toString("base64"), cipher.getAuthTag().toString("base64"), encrypted.toString("base64")].join(":");
 }
 
-export function decryptPayloadE2E(ciphertext: string, e2eKey: Uint8Array): string {
-  const parts = ciphertext.split(":");
-  if (parts.length !== 4 || parts[0] !== "e2e1") {
-    throw new Error("Invalid E2E ciphertext format");
+export function decryptText(format: "e2e1" | "agtm_enc_v1", ciphertext: string, key: Uint8Array): string {
+  const [prefix, iv, tag, data, ...rest] = ciphertext.trim().split(":");
+  if (prefix !== format || !iv || !tag || data === undefined || rest.length > 0) {
+    throw new Error(`Not a valid ${format} ciphertext`);
   }
-  const iv = Buffer.from(parts[1] ?? "", "base64");
-  const tag = Buffer.from(parts[2] ?? "", "base64");
-  const data = Buffer.from(parts[3] ?? "", "base64");
-  const decipher = createDecipheriv("aes-256-gcm", e2eKey, iv);
-  decipher.setAuthTag(tag);
-  const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);
-  return decrypted.toString("utf8");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64"));
+  decipher.setAuthTag(Buffer.from(tag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(data, "base64")), decipher.final()]).toString("utf8");
 }
 
 function matchDontSay(text: string, claim: ClaimRow): string | null {

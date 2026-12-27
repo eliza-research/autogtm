@@ -1,7 +1,6 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -10,9 +9,8 @@ import type { JsonObject } from "../core/json.ts";
 import { normalizeSyncUrl } from "../core/safety.ts";
 import { DEFAULT_SYNC_URL } from "../core/types.ts";
 import type { SegmentRow, WorkspaceRow } from "../core/types.ts";
-import { createUlid } from "../core/ulid.ts";
 import { parseWorkspaceModules, queryAll, upsertEntityLink } from "../db/database.ts";
-import { loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
+import { ensureSyncSecret, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "../tools/context.ts";
 import { createHomouBridge } from "./bridge.ts";
 import type { HomouBridge } from "./bridge.ts";
@@ -332,25 +330,6 @@ export async function ensureHomouProject(
   return createdId ? { projectId: createdId, created: true } : null;
 }
 
-function ensureBootstrapSyncSecret(ctx: EngineContext, workspaceId: string, nowMs: number): string {
-  const refKey = `sync:${workspaceId}`;
-  const existing = loadEncryptedSecret(refKey, ctx.secretsPath) ?? process.env["AUTOGTM_SYNC_SECRET"]?.trim();
-  if (existing && existing.length > 0) {
-    return existing;
-  }
-  const generated = `agtm_sec_${randomBytes(24).toString("hex")}`;
-  saveEncryptedSecret(refKey, generated, ctx.secretsPath);
-  ctx.db
-    .prepare(
-      `INSERT INTO _sync (id, workspace_id, record_kind, record_key, status, payload_json, updated_at)
-       VALUES (?, ?, 'secret_ref', ?, 'active', ?, ?)
-       ON CONFLICT(workspace_id, record_kind, record_key)
-       DO UPDATE SET status = 'active', payload_json = excluded.payload_json, updated_at = excluded.updated_at`,
-    )
-    .run(createUlid(nowMs), workspaceId, refKey, JSON.stringify({ ref: refKey }), nowMs);
-  return generated;
-}
-
 export async function bootstrapHomouWorkspace(
   ctx: EngineContext,
   ws: WorkspaceRow,
@@ -526,7 +505,7 @@ export async function bootstrapHomouWorkspace(
   const configuredSyncUrl = normalizeSyncUrl(options.syncUrl ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url);
   let nextSyncMode = ws.sync_mode;
   if (syncEnabled) {
-    const syncSecret = ensureBootstrapSyncSecret(ctx, ws.id, nowMs);
+    const syncSecret = ensureSyncSecret(ws.id, ctx.secretsPath);
     const useE2e = ws.sync_mode === "local" ? true : ws.sync_mode === "cloud_e2e";
     if (ws.sync_mode === "local") {
       nextSyncMode = "cloud_e2e";

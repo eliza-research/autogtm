@@ -10,7 +10,6 @@ import {
   createInMemoryDatabase,
   detectHomouInstallation,
   deterministicUuidV5,
-  executeTool,
   formatCliHelp,
   formatNounHelp,
   getHomouStatus,
@@ -52,7 +51,7 @@ describe("Story: Configure composable project modules", () => {
       expect(mcpTools.map((t) => t.name)).toContain("gtm_setup");
       expect(mcpTools.map((t) => t.name)).toContain("homou_call");
 
-      const connectRes = await engine.setup({ op: "connect", client: "all" });
+      const connectRes = await engine.execute("gtm_setup", { op: "connect", client: "all" });
       expect(connectRes.ok).toBe(true);
       const targets = connectRes.data?.["targets"] as Array<{ client: string; mcpServers?: Record<string, unknown> }>;
       const claudeCfg = targets.find((t) => t.client === "claude");
@@ -109,7 +108,7 @@ describe("Story: Configure composable project modules", () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db, { fetchImpl: fakeFetch });
     try {
-      await engine.setup({
+      await engine.execute("gtm_setup", {
         op: "init",
         name: "Alpha Compute",
         slug: "alpha-compute",
@@ -117,11 +116,11 @@ describe("Story: Configure composable project modules", () => {
         homou_url: "http://127.0.0.1:4747",
       });
 
-      const todayRes = await executeTool(engine, "gtm_setup", { op: "today", workspace_id: "alpha-compute" });
+      const todayRes = await engine.execute("gtm_setup", { op: "today", workspace_id: "alpha-compute" });
       expect(todayRes.ok).toBe(true);
       expect((todayRes.data?.["homou"] as { connected: boolean }).connected).toBe(true);
 
-      const importRes = await engine.crm({
+      const importRes = await engine.execute("gtm_crm", {
         op: "import.json",
         workspace_id: "alpha-compute",
         items: [
@@ -138,11 +137,11 @@ describe("Story: Configure composable project modules", () => {
       expect(importRes.ok).toBe(true);
       expect(importRes.data?.["orgsCreated"]).toBe(1);
 
-      const searchRes = await engine.crm({ op: "search", workspace_id: "alpha-compute", query: "Kestrel" });
+      const searchRes = await engine.execute("gtm_crm", { op: "search", workspace_id: "alpha-compute", query: "Kestrel" });
       expect(searchRes.ok).toBe(true);
       expect((searchRes.data?.["hits"] as unknown[]).length).toBeGreaterThanOrEqual(1);
 
-      const sigRes = await engine.signals({
+      const sigRes = await engine.execute("gtm_signals", {
         op: "record",
         workspace_id: "alpha-compute",
         summary: "Kestrel announced 256-GPU training cluster expansion",
@@ -151,10 +150,10 @@ describe("Story: Configure composable project modules", () => {
       });
       expect(sigRes.ok).toBe(true);
       const signalId = (sigRes.data?.["signal"] as { id: string }).id;
-      const stageFromSig = await engine.signals({ op: "stage_draft", workspace_id: "alpha-compute", signal_id: signalId });
+      const stageFromSig = await engine.execute("gtm_signals", { op: "stage_draft", workspace_id: "alpha-compute", signal_id: signalId });
       expect(stageFromSig.ok).toBe(true);
 
-      const contentRes = await engine.content({
+      const contentRes = await engine.execute("gtm_content", {
         op: "upsert",
         workspace_id: "alpha-compute",
         platform: "x",
@@ -163,7 +162,7 @@ describe("Story: Configure composable project modules", () => {
       });
       expect(contentRes.ok).toBe(true);
 
-      const homouLockRes = await engine.homou("homou_call", {
+      const homouLockRes = await engine.execute("homou_call", {
         method: "POST",
         path: "/api/locks/acquire",
         workspace_id: "alpha-compute",
@@ -416,9 +415,9 @@ describe("Story: Configure composable project modules", () => {
       const db = createInMemoryDatabase();
       const engine = createEngine(db, { fetchImpl: fakeFetch, secretsPath });
       try {
-        await engine.setup({ op: "init", name: "Alpha Compute", slug: "alpha-compute", preset: "product" });
-        await engine.sync({ op: "share", workspace_id: "alpha-compute", e2e: true });
-        await engine.markets({
+        await engine.execute("gtm_setup", { op: "init", name: "Alpha Compute", slug: "alpha-compute", preset: "product" });
+        await engine.execute("gtm_sync", { op: "share", workspace_id: "alpha-compute", e2e: true });
+        await engine.execute("gtm_markets", {
           op: "segment.upsert",
           workspace_id: "alpha-compute",
           pipeline_slug: "sales",
@@ -429,7 +428,7 @@ describe("Story: Configure composable project modules", () => {
           icp: { disqualifiers: ["<10 employees", "resellers"] },
         });
 
-        const bootstrapRes = await engine.setup({
+        const bootstrapRes = await engine.execute("gtm_setup", {
           op: "homou.bootstrap",
           workspace_id: "alpha-compute",
           homou_url: "http://127.0.0.1:4747",
@@ -449,7 +448,7 @@ describe("Story: Configure composable project modules", () => {
         const storedToken = loadEncryptedSecret(String(bootstrapRes.data?.["tokenRef"]), secretsPath);
         expect(storedToken).toBe("hm_live_test01_secret_value_abc");
 
-        const mirrorUpsert = await engine.markets({
+        const mirrorUpsert = await engine.execute("gtm_markets", {
           op: "segment.upsert",
           workspace_id: "alpha-compute",
           pipeline_slug: "sales",
@@ -462,7 +461,7 @@ describe("Story: Configure composable project modules", () => {
         const mirroredId = String(mirrorUpsert.data?.["homouSegmentId"]);
         expect(mirroredId).toMatch(/^seg_/);
 
-        const mirrorStatus = await engine.markets({
+        const mirrorStatus = await engine.execute("gtm_markets", {
           op: "segment.set_status",
           workspace_id: "alpha-compute",
           slug: "edge-inference",

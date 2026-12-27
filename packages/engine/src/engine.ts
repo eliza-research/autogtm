@@ -2,12 +2,11 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject } from "./core/json.ts";
-import type { HomouToolName, ToolName, ToolResponse, WorkspaceRow } from "./core/types.ts";
-import { queryAll } from "./db/database.ts";
+import type { ToolName, ToolResponse } from "./core/types.ts";
 import type { SyncWebSocketFactory } from "./sync/watch.ts";
 import type { EngineContext } from "./tools/context.ts";
 import { defaultDeviceId, resolveSecretsPath } from "./tools/context.ts";
-import { executeTool as runRegistryTool } from "./tools/registry.ts";
+import { executeTool } from "./tools/registry.ts";
 
 export interface EngineOptions {
   approvalSecret?: string;
@@ -22,33 +21,8 @@ export interface EngineOptions {
 
 export interface AutoGtmEngine {
   readonly db: DatabaseSync;
-  readonly context: EngineContext;
   execute(toolName: ToolName, args: JsonObject): Promise<ToolResponse>;
-  setup(args: JsonObject): Promise<ToolResponse>;
-  markets(args: JsonObject): Promise<ToolResponse>;
-  crm(args: JsonObject): Promise<ToolResponse>;
-  enrich(args: JsonObject): Promise<ToolResponse>;
-  signals(args: JsonObject): Promise<ToolResponse>;
-  outreach(args: JsonObject): Promise<ToolResponse>;
-  inbox(args: JsonObject): Promise<ToolResponse>;
-  content(args: JsonObject): Promise<ToolResponse>;
-  sync(args: JsonObject): Promise<ToolResponse>;
-  homou(toolName: HomouToolName, args: JsonObject): Promise<ToolResponse>;
-  listWorkspaces(): WorkspaceRow[];
   close(): void;
-}
-
-function isAutoGtmEngine(target: EngineContext | AutoGtmEngine): target is AutoGtmEngine {
-  return "context" in target;
-}
-
-export async function executeTool(
-  target: EngineContext | AutoGtmEngine,
-  toolName: ToolName,
-  args: JsonObject,
-): Promise<ToolResponse> {
-  const ctx = isAutoGtmEngine(target) ? target.context : target;
-  return runRegistryTool(ctx, toolName, args);
 }
 
 function resolveApprovalSecret(explicit?: string): string {
@@ -75,25 +49,9 @@ export function createEngine(db: DatabaseSync, options: EngineOptions = {}): Aut
     ...(options.homouToken ? { homouToken: options.homouToken } : {}),
   };
 
-  function listWorkspaces(): WorkspaceRow[] {
-    return queryAll<WorkspaceRow>(db, "SELECT * FROM workspaces WHERE deleted_at IS NULL ORDER BY updated_at DESC");
-  }
-
   return {
     db,
-    context,
-    execute: (toolName, args) => runRegistryTool(context, toolName, args),
-    setup: (args) => runRegistryTool(context, "gtm_setup", args),
-    markets: (args) => runRegistryTool(context, "gtm_markets", args),
-    crm: (args) => runRegistryTool(context, "gtm_crm", args),
-    enrich: (args) => runRegistryTool(context, "gtm_enrich", args),
-    signals: (args) => runRegistryTool(context, "gtm_signals", args),
-    outreach: (args) => runRegistryTool(context, "gtm_outreach", args),
-    inbox: (args) => runRegistryTool(context, "gtm_inbox", args),
-    content: (args) => runRegistryTool(context, "gtm_content", args),
-    sync: (args) => runRegistryTool(context, "gtm_sync", args),
-    homou: (toolName, args) => runRegistryTool(context, toolName, args),
-    listWorkspaces,
+    execute: (toolName, args) => executeTool(context, toolName, args),
     close: () => {
       db.close();
     },

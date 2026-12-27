@@ -293,7 +293,7 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<C
     }
 
     if (command === "connect") {
-      const response = await engine.setup({ op: "connect", ...parsed.flags });
+      const response = await engine.execute("gtm_setup", { op: "connect", ...parsed.flags });
       const out = `${JSON.stringify(response, null, 2)}\n`;
       writeOut(out);
       return { exitCode: response.ok ? 0 : 1, output: out };
@@ -336,7 +336,7 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<C
         return { exitCode: 1, output: out };
       }
       if (subOp === "bootstrap") {
-        const response = await engine.setup({
+        const response = await engine.execute("gtm_setup", {
           ...parsed.flags,
           op: "homou.bootstrap",
           ...(parsed.dbPath ? { db: parsed.dbPath } : {}),

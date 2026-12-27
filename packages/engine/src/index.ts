@@ -127,7 +127,7 @@ export {
   runSyncWatch,
 } from "./sync/watch.ts";
 export type { SyncWatchOptions, SyncWebSocketFactory, SyncWebSocketLike } from "./sync/watch.ts";
-export { createEngine, executeTool } from "./engine.ts";
+export { createEngine } from "./engine.ts";
 export type { AutoGtmEngine, EngineOptions } from "./engine.ts";
 export { isToolName, TOOL_DEFINITIONS } from "./tools/registry.ts";
 export { handleMcpRequest, startMcpServer } from "./mcp/server.ts";

@@ -27,28 +27,28 @@ describe("Story: Configure composable project modules", () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db);
     try {
-      await engine.setup({ op: "init", name: "Modular GTM", slug: "modular-gtm" });
+      await engine.execute("gtm_setup", { op: "init", name: "Modular GTM", slug: "modular-gtm" });
       expect(CORE_MODULES).toEqual(["markets", "crm", "outreach_inbox"]);
       expect(OPTIONAL_MODULES.length).toBe(7);
 
-      const disableCore = await engine.setup({ op: "modules.disable", module: "crm" });
+      const disableCore = await engine.execute("gtm_setup", { op: "modules.disable", module: "crm" });
       expect(disableCore.ok).toBe(false);
 
-      const enableUnknown = await engine.setup({ op: "modules.enable", module: "nonexistent" });
+      const enableUnknown = await engine.execute("gtm_setup", { op: "modules.enable", module: "nonexistent" });
       expect(enableUnknown.ok).toBe(false);
 
-      const enableSignals = await engine.setup({ op: "modules.enable", module: "signals" });
+      const enableSignals = await engine.execute("gtm_setup", { op: "modules.enable", module: "signals" });
       expect(enableSignals.ok).toBe(true);
       expect(enableSignals.data?.["active"]).toBe(true);
 
-      const disableSignals = await engine.setup({ op: "modules.disable", module: "signals" });
+      const disableSignals = await engine.execute("gtm_setup", { op: "modules.disable", module: "signals" });
       expect(disableSignals.ok).toBe(true);
       expect(disableSignals.data?.["active"]).toBe(false);
 
-      const applyPreset = await engine.setup({ op: "preset.apply", preset: "job_search" });
+      const applyPreset = await engine.execute("gtm_setup", { op: "preset.apply", preset: "job_search" });
       expect(applyPreset.ok).toBe(true);
       expect(Object.keys(MODULE_PRESETS)).toContain("job_search");
-      const statusRes = await engine.setup({ op: "status" });
+      const statusRes = await engine.execute("gtm_setup", { op: "status" });
       const modules = statusRes.data?.["modules"] as { enabled: Record<string, boolean>; labels: { org: string } };
       expect(modules.enabled["events"]).toBe(true);
       expect(modules.enabled["content"]).toBe(false);
@@ -187,13 +187,13 @@ describe("Story: Configure composable project modules", () => {
       const engine1 = createEngine(openDatabase(dbPath), { fetchImpl: fakeFetch, secretsPath });
       let secretKey = "";
       try {
-        await engine1.setup({ op: "init", id: "proj_alpha_1", name: "Alpha Sync", slug: "alpha-sync" });
-        const shareRes = await engine1.sync({ op: "share", e2e: true });
+        await engine1.execute("gtm_setup", { op: "init", id: "proj_alpha_1", name: "Alpha Sync", slug: "alpha-sync" });
+        const shareRes = await engine1.execute("gtm_sync", { op: "share", e2e: true });
         expect(shareRes.ok).toBe(true);
         expect(shareRes.data?.["secret_persisted"]).toBe(true);
         secretKey = String(shareRes.data?.["secret_key"]);
         expect(secretKey.startsWith("agtm_sec_")).toBe(true);
-        await engine1.sync({ op: "config", url: "https://sync.custom.dev/" });
+        await engine1.execute("gtm_sync", { op: "config", url: "https://sync.custom.dev/" });
       } finally {
         engine1.close();
       }
@@ -204,24 +204,24 @@ describe("Story: Configure composable project modules", () => {
         webSocketFactory: fakeWsFactory,
       });
       try {
-        const statusAfterRestart = await engine2.sync({ op: "status", workspace_id: "proj_alpha_1" });
+        const statusAfterRestart = await engine2.execute("gtm_sync", { op: "status", workspace_id: "proj_alpha_1" });
         expect(statusAfterRestart.ok).toBe(true);
         expect(statusAfterRestart.data?.["credentials_ready"]).toBe(true);
 
-        const pullRes = await engine2.sync({ op: "pull", workspace_id: "proj_alpha_1", since: 0 });
+        const pullRes = await engine2.execute("gtm_sync", { op: "pull", workspace_id: "proj_alpha_1", since: 0 });
         expect(pullRes.ok).toBe(true);
         expect(pullRes.data?.["opsApplied"]).toBe(1);
         expect(pullRes.data?.["opsSkippedStale"]).toBe(1);
         expect(pullRes.data?.["suppressionsApplied"]).toBe(1);
         expect(pullRes.data?.["leasesUpdated"]).toBe(1);
 
-        const segs = (await engine2.markets({ op: "segment.list", workspace_id: "proj_alpha_1" })).data?.["segments"] as Array<{
+        const segs = (await engine2.execute("gtm_markets", { op: "segment.list", workspace_id: "proj_alpha_1" })).data?.["segments"] as Array<{
           id: string;
           name: string;
         }>;
         expect(segs.find((s) => s.id === "seg_remote_1")?.name).toBe("Remote ICP v2");
 
-        const dutyLease = await engine2.sync({
+        const dutyLease = await engine2.execute("gtm_sync", {
           op: "lease.acquire",
           workspace_id: "proj_alpha_1",
           target_key: "duty:dispatch",
@@ -231,7 +231,7 @@ describe("Story: Configure composable project modules", () => {
         expect(dutyLease.data?.["remote"]).toBe(true);
         expect(remoteLeaseCalls.some((c) => c.url.endsWith("/leases/acquire") && c.body["targetKey"] === "duty:dispatch")).toBe(true);
 
-        const watchRes = await engine2.sync({ op: "watch", workspace_id: "proj_alpha_1", max_frames: 3 });
+        const watchRes = await engine2.execute("gtm_sync", { op: "watch", workspace_id: "proj_alpha_1", max_frames: 3 });
         expect(watchRes.ok).toBe(true);
         expect(watchRes.data?.["framesReceived"]).toBe(3);
         expect(watchRes.data?.["pullsTriggered"]).toBe(1);
@@ -254,8 +254,8 @@ describe("Story: Configure composable project modules", () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db);
     try {
-      await engine.setup({ op: "init", name: "MultiTrack", slug: "multitrack" });
-      const addTrack = await engine.setup({
+      await engine.execute("gtm_setup", { op: "init", name: "MultiTrack", slug: "multitrack" });
+      const addTrack = await engine.execute("gtm_setup", {
         op: "pipeline.upsert",
         slug: "capital",
         name: "Equipment Finance & Capital",
@@ -265,12 +265,12 @@ describe("Story: Configure composable project modules", () => {
       expect(addTrack.ok).toBe(true);
       expect(addTrack.data?.["created"]).toBe(true);
 
-      const pauseTrack = await engine.setup({ op: "pipeline.set_status", slug: "capital", status: "paused" });
+      const pauseTrack = await engine.execute("gtm_setup", { op: "pipeline.set_status", slug: "capital", status: "paused" });
       expect(pauseTrack.ok).toBe(true);
       expect((pauseTrack.data?.["pipeline"] as PipelineDefinition).status).toBe("paused");
 
-      const activeList = await engine.setup({ op: "pipeline.list", status: "active" });
-      const pausedList = await engine.setup({ op: "pipeline.list", status: "paused" });
+      const activeList = await engine.execute("gtm_setup", { op: "pipeline.list", status: "active" });
+      const pausedList = await engine.execute("gtm_setup", { op: "pipeline.list", status: "paused" });
       expect((activeList.data?.["pipelines"] as PipelineDefinition[]).some((p) => p.slug === "capital")).toBe(false);
       expect((pausedList.data?.["pipelines"] as PipelineDefinition[]).some((p) => p.slug === "capital")).toBe(true);
     } finally {

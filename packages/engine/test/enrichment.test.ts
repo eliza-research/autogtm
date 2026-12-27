@@ -16,18 +16,18 @@ describe("Story: Run free-first enrichment within budget", () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db, { fetchImpl: fakeFetch });
     try {
-      await engine.setup({ op: "init", name: "EnrichCo", slug: "enrichco", homou_url: "http://127.0.0.1:4747" });
+      await engine.execute("gtm_setup", { op: "init", name: "EnrichCo", slug: "enrichco", homou_url: "http://127.0.0.1:4747" });
       const contact = (
-        await engine.crm({ op: "contact.upsert", name: "Unsourced Lead", holds: ["find_email"] })
+        await engine.execute("gtm_crm", { op: "contact.upsert", name: "Unsourced Lead", holds: ["find_email"] })
       ).data?.["contact"] as { id: string; readiness: string };
       expect(contact.readiness).toBe("needs_email");
 
-      const freePreview = await engine.enrich({ op: "preview", tier: "PublicDnsMx" });
+      const freePreview = await engine.execute("gtm_enrich", { op: "preview", tier: "PublicDnsMx" });
       expect(freePreview.ok).toBe(true);
       expect(freePreview.data?.["freeTier"]).toBe(true);
       expect(freePreview.data?.["estimatedCents"]).toBe(0);
 
-      const freeRun = await engine.enrich({
+      const freeRun = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "PublicDnsMx",
         contact_id: contact.id,
@@ -41,7 +41,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       expect(updated.email).toBe("lead@company.example");
       expect(updated.readiness).toBe("ready");
 
-      const blockedNoFree = await engine.enrich({
+      const blockedNoFree = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "hunter",
@@ -51,7 +51,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       });
       expect(blockedNoFree.ok).toBe(false);
 
-      const blockedNoPreview = await engine.enrich({
+      const blockedNoPreview = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "hunter",
@@ -61,7 +61,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       });
       expect(blockedNoPreview.ok).toBe(false);
 
-      const paidPreview = await engine.enrich({
+      const paidPreview = await engine.execute("gtm_enrich", {
         op: "preview",
         tier: "ByokApi",
         provider: "hunter",
@@ -72,7 +72,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       expect(paidPreview.data?.["estimatedCents"]).toBe(12);
       expect(paidPreview.data?.["permitted"]).toBe(true);
 
-      const paidRun = await engine.enrich({
+      const paidRun = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "hunter",
@@ -86,7 +86,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       const runRow = paidRun.data?.["run"] as { holds_json: string };
       expect(runRow.holds_json).toContain("validate_catch_all");
 
-      const blockedOverCap = await engine.enrich({
+      const blockedOverCap = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "apollo",
@@ -97,7 +97,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       });
       expect(blockedOverCap.ok).toBe(false);
 
-      const runsList = await engine.enrich({ op: "list" });
+      const runsList = await engine.execute("gtm_enrich", { op: "list" });
       expect((runsList.data?.["runs"] as unknown[]).length).toBeGreaterThanOrEqual(5);
     } finally {
       engine.close();

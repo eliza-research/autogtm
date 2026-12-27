@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import type { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -126,6 +126,26 @@ describe("Story: Configure composable project modules", () => {
     } finally {
       engine.close();
     }
+  });
+
+  it("knows every command that the README and the skills show", () => {
+    const root = join(import.meta.dirname, "../../..");
+    const skills = join(root, ".agents/skills");
+    const guides = [join(root, "README.md"), ...readdirSync(skills).filter((name) => /^0\d-/.test(name)).map((name) => join(skills, name, "SKILL.md"))];
+    const shown = guides.flatMap((guide) =>
+      [...readFileSync(guide, "utf8").replaceAll("\\\n", " ").matchAll(/^pnpm gtm (.+)$/gm)].map((match) => (match[1] ?? "").replaceAll(/'[^']*'|"[^"]*"/g, "x")),
+    );
+    const wrong = shown.flatMap((command) => {
+      const [noun = "", op = ""] = command.split(" ");
+      const tool = TOOL_DEFINITIONS.find((def) => def.noun === (op === "bootstrap" ? "setup" : noun));
+      if (!tool || (noun === "homou" && op !== "bootstrap")) return ["homou start", "homou status", "migrate-homou --source", "deploy "].some((known) => command.startsWith(known)) ? [] : [command];
+      const { op: ops, ...inputs } = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
+      const flags = [...command.matchAll(/ --([a-z0-9-]+)/g)].map((match) => (match[1] ?? "").replaceAll("-", "_"));
+      const isKnown = op === "bootstrap" || ops?.enum?.includes(op);
+      return isKnown && flags.every((flag) => Object.hasOwn(inputs, flag)) ? [] : [command];
+    });
+    expect(shown.length).toBeGreaterThan(50);
+    expect(wrong).toEqual([]);
   });
 
   it("wants the project named for a change once there are two, and never guesses", async () => {

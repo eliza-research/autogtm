@@ -2,7 +2,6 @@
 import { canToggleModule, isCoreModule, moduleActive } from "../../gen/engine.ts";
 import { normalizeDomain, parseJsonObject, readNonEmptyString, readNumber, readObject, readString, readStringArray, slugify } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { normalizeSyncUrl } from "../core/safety.ts";
 import { CORE_MODULES, DEFAULT_SYNC_URL, MODULE_PRESETS, OPTIONAL_MODULES } from "../core/types.ts";
 import type { OptionalModule, PipelineDefinition, PipelineStatus, ToolResponse, WorkspaceModulesConfig, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
@@ -17,8 +16,7 @@ import {
   queryOne,
   requireWorkspace,
 } from "../db/database.ts";
-import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, getHomouStatus } from "../homou/launcher.ts";
-import { queueRow } from "../sync/outbox.ts";
+import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, describeHomouSync, getHomouStatus } from "../homou/launcher.ts";
 import { saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
@@ -27,7 +25,7 @@ function applyPreset(modules: WorkspaceModulesConfig, presetKey: string): boolea
   const preset = MODULE_PRESETS[presetKey];
   if (!preset) return false;
   for (const name of OPTIONAL_MODULES) {
-    modules.enabled[name] = preset.enabled.includes(name);
+    if (name !== "sync") modules.enabled[name] = preset.enabled.includes(name);
   }
   modules.labels = { ...preset.labels };
   modules.pipelines = preset.pipelines.map((pipeline) => ({ ...pipeline, stages: [...pipeline.stages] }));
@@ -38,7 +36,6 @@ function saveModules(ctx: EngineContext, ws: WorkspaceRow, modules: WorkspaceMod
   ctx.db
     .prepare("UPDATE workspaces SET modules_json = ?, updated_at = ? WHERE id = ?")
     .run(JSON.stringify(modules), Date.now(), ws.id);
-  queueRow(ctx, ws.id, "workspaces", ws.id);
 }
 
 function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): ToolResponse {
@@ -160,16 +157,11 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
   );
   const suppressions = count("suppressions", "TRUE");
 
-  let homouConnected = false;
-  let homouToday: unknown = null;
   const bridge = resolveHomouBridge(ctx, ws);
-  if (bridge) {
-    const liveToday = await bridge.getToday();
-    if (liveToday.ok) {
-      homouConnected = true;
-      homouToday = liveToday.data ?? null;
-    }
-  }
+  const liveToday = await bridge?.getToday();
+  const homouConnected = liveToday?.ok ?? false;
+  const ownSync = bridge && homouConnected ? await describeHomouSync(bridge) : null;
+  const warnings = ownSync ? [ownSync.warning] : [];
 
   const summaryLine = `${pendingDrafts} drafts await OK · ${hotReplies} hot replies · ${linkedEntries} tracked deals · ${newSignals} new signals`;
   const nextAction =
@@ -201,8 +193,9 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     homou: {
       configured: bridge !== null,
       connected: homouConnected,
-      today: homouToday,
+      today: homouConnected ? (liveToday?.data ?? null) : null,
     },
+    warnings,
     summaryLine,
     nextAction,
     counts: {
@@ -217,23 +210,18 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
 }
 
 function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): WorkspaceRow | undefined {
-  const existing = resolveWorkspace(ctx.db, args);
-  if (existing) {
-    return existing;
-  }
   const rawRef =
     readNonEmptyString(args, "workspace_id") ??
     readNonEmptyString(args, "slug") ??
     readNonEmptyString(args, "project_name") ??
     readNonEmptyString(args, "name");
-  if (!rawRef) {
-    return undefined;
-  }
+  if (!rawRef) return resolveWorkspace(ctx.db, args);
   const slug = slugify(rawRef);
+  const existing = resolveWorkspace(ctx.db, { workspace_id: rawRef }) ?? resolveWorkspace(ctx.db, { workspace_id: slug });
+  if (existing) return existing;
   const name = readNonEmptyString(args, "project_name") ?? readNonEmptyString(args, "name") ?? rawRef;
   const modules = defaultModulesConfig();
   applyPreset(modules, readNonEmptyString(args, "preset") ?? "product");
-  modules.enabled.sync = true;
   return createWorkspace(ctx.db, {
     id: createUlid(),
     slug,
@@ -241,8 +229,8 @@ function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): Work
     homou_url: readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? null,
     homou_profile_dir: readNonEmptyString(args, "homou_profile_dir") ?? null,
     modules,
-    sync_mode: "cloud_e2e",
-    sync_url: normalizeSyncUrl(readString(args, "sync_url") ?? process.env["AUTOGTM_SYNC_URL"]),
+    sync_mode: "local",
+    sync_url: DEFAULT_SYNC_URL,
   });
 }
 
@@ -344,14 +332,12 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
       return errResponse("gtm_setup", op, "No workspace found; pass --workspace-id <slug> or run gtm_setup init first");
     }
     const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url");
-    const syncUrl = readNonEmptyString(args, "sync_url");
     const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
     const tokenName = readNonEmptyString(args, "token_name");
     const client = readNonEmptyString(args, "client");
     const dbPath = readNonEmptyString(args, "db");
     const result = await bootstrapHomouWorkspace(ctx, bootWs, {
       ...(homouUrl ? { homouUrl } : {}),
-      ...(syncUrl ? { syncUrl } : {}),
       ...(homouToken ? { homouToken } : {}),
       ...(tokenName ? { tokenName } : {}),
       ...(client ? { client } : {}),

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createEngine, createInMemoryDatabase, type AutoGtmEngine } from "@autogtm/engine";
+import { createEngine, createInMemoryDatabase, deriveSyncKeys, type AutoGtmEngine } from "@autogtm/engine";
 import { createHarness, type TestHarness } from "./harness.ts";
 
 type Row = Record<string, unknown>;
@@ -27,13 +27,12 @@ describe("AutoGTM engines syncing through the real worker", () => {
 
   function teammate(name: string): AutoGtmEngine {
     const engine = createEngine(createInMemoryDatabase(), {
-      approvalSecret: name,
       actorId: name,
       deviceId: name,
       secretsPath: join(dir, name, "secrets.enc"),
       fetchImpl: (input, init) => {
-        if (typeof init?.body === "string") uploads.push(init.body);
         const url = new URL(input instanceof Request ? input.url : input);
+        if (typeof init?.body === "string") uploads.push(init.body);
         return harness.request(`${url.pathname}${url.search}`, init);
       },
     });
@@ -41,18 +40,55 @@ describe("AutoGTM engines syncing through the real worker", () => {
     return engine;
   }
 
-  async function sync(engine: AutoGtmEngine, op: string, args: Row = {}): Promise<Row> {
-    const res = await engine.execute("gtm_sync", { op, ...args });
+  async function run(engine: AutoGtmEngine, tool: Parameters<AutoGtmEngine["execute"]>[0], args: Row): Promise<Row> {
+    const res = await engine.execute(tool, args);
     expect(res.error).toBeUndefined();
     return res.data ?? {};
   }
 
-  async function shareProject(owner: AutoGtmEngine, id: string): Promise<{ project_id: string; secret_key: string }> {
-    await owner.execute("gtm_setup", { op: "init", id, name: "Shared project", slug: id });
-    await owner.execute("gtm_setup", { op: "modules.enable", module: "claims" });
-    const shared = await sync(owner, "share");
-    expect(shared).toMatchObject({ sync_mode: "cloud_e2e", join_command: `gtm sync join ${id} ${String(shared["secret_key"])}` });
+  async function sync(engine: AutoGtmEngine, op: string, args: Row = {}): Promise<Row> {
+    return run(engine, "gtm_sync", { op, ...args });
+  }
+
+  interface Credentials {
+    project_id: string;
+    secret_key: string;
+  }
+
+  async function shareProject(owner: AutoGtmEngine, id: string): Promise<Credentials> {
+    await run(owner, "gtm_setup", { op: "init", id, name: "Shared project", slug: id });
+    for (const module of ["claims", "signals", "content", "sync"]) {
+      await run(owner, "gtm_setup", { op: "modules.enable", workspace_id: id, module });
+    }
+    const shared = await sync(owner, "share", { workspace_id: id });
+    expect(shared).toMatchObject({ sync_mode: "cloud_e2e", join_command: `gtm sync join ${id} ${String(shared["secret_key"])} --e2e true` });
     return { project_id: id, secret_key: String(shared["secret_key"]) };
+  }
+
+  async function joinProject(engine: AutoGtmEngine, credentials: Credentials): Promise<Row> {
+    const id = credentials.project_id;
+    expect((await engine.execute("gtm_sync", { op: "join", ...credentials })).error).toContain("signing in to one hosted Homou");
+    await run(engine, "gtm_setup", { op: "init", id, name: id, slug: id });
+    await run(engine, "gtm_setup", { op: "modules.enable", workspace_id: id, module: "sync" });
+    return sync(engine, "join", { ...credentials });
+  }
+
+  async function pushRaw({ project_id, secret_key }: Credentials, deviceId: string, ops: Row[]): Promise<void> {
+    const res = await harness.request(`/v2/workspaces/${project_id}/push`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${deriveSyncKeys(project_id, secret_key).authToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ deviceId, ops }),
+    });
+    expect(res.status).toBe(200);
+  }
+
+  async function settle(...group: AutoGtmEngine[]): Promise<void> {
+    for (let round = 0; round < 3; round += 1) {
+      for (const engine of group) {
+        await sync(engine, "pull");
+        await sync(engine, "push");
+      }
+    }
   }
 
   async function claims(engine: AutoGtmEngine): Promise<Row[]> {
@@ -82,7 +118,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
     await sync(alice, "push");
 
     const bob = teammate("bob");
-    expect(await sync(bob, "join", credentials)).toMatchObject({ pulled: true, sync_mode: "cloud_e2e", workspace: { name: "Shared project" } });
+    expect(await joinProject(bob, credentials)).toMatchObject({ joined: true, sync_mode: "cloud_e2e", workspace: { name: "Shared project" }, warnings: [] });
     expect(await claims(bob)).toMatchObject([{ pattern_regex: "fedramp", requires_review: "legal", polarity: "dont_say" }]);
     const drafts = (await bob.execute("gtm_outreach", { op: "draft.list" })).data?.["drafts"];
     expect(drafts).toMatchObject([
@@ -114,9 +150,9 @@ describe("AutoGTM engines syncing through the real worker", () => {
     for (let i = 0; i < 450; i += 1) {
       await alice.execute("gtm_markets", { op: "claim.upsert", code: `C${i}`, text: `claim ${i}` });
     }
-    expect(await sync(alice, "push")).toMatchObject({ pushed: 452 });
+    expect(await sync(alice, "push")).toMatchObject({ pushed: 451 });
     const bob = teammate("bob");
-    await sync(bob, "join", credentials);
+    await joinProject(bob, credentials);
     expect(await claims(bob)).toHaveLength(450);
     expect(await sync(bob, "pull")).toMatchObject({ ops: [], opsApplied: 0 });
   });
@@ -127,7 +163,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
     await alice.execute("gtm_markets", { op: "claim.upsert", code: "K", text: "first", category: "product" });
     await sync(alice, "push");
     const bob = teammate("bob");
-    await sync(bob, "join", credentials);
+    await joinProject(bob, credentials);
 
     await alice.execute("gtm_markets", { op: "claim.upsert", code: "K", text: "older edit", category: "security" });
     await sync(alice, "push");
@@ -146,7 +182,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
     await sync(mallory, "push");
     const victor = teammate("victor");
     await victor.execute("gtm_setup", { op: "init", id: "private", name: "Private", slug: "private", homou_url: "http://127.0.0.1:9" });
-    await sync(victor, "join", credentials);
+    await joinProject(victor, credentials);
     const before = victor.db.prepare("SELECT homou_url, safety_json, name FROM workspaces ORDER BY id").all();
 
     const forged = ["private", "team-4"].map((rowId, i) => ({
@@ -169,20 +205,137 @@ describe("AutoGTM engines syncing through the real worker", () => {
     expect(victor.db.prepare("SELECT homou_url, safety_json, name FROM workspaces ORDER BY id").all()).toEqual(before);
   });
 
-  // spec/engine/index.md, "Story: Enforce outreach safety"
-  it("spreads a STOP to teammates and refuses a wrong key", async () => {
+  it("sends a project that existed before it was shared in full", async () => {
     const alice = teammate("alice");
-    const credentials = await shareProject(alice, "team-5");
-    await alice.execute("gtm_inbox", { op: "ingest", from_addr: "Ann Lee <Ann@acme.example>", body_text: "please unsubscribe me" });
+    await run(alice, "gtm_setup", { op: "init", id: "team-8", name: "Eight", slug: "team-8" });
+    for (const module of ["claims", "signals", "content"]) await run(alice, "gtm_setup", { op: "modules.enable", module });
+    await run(alice, "gtm_markets", { op: "claim.upsert", code: "D1", polarity: "dont_say", text: "no promises", pattern_regex: "guarantee" });
+    const segment = (await run(alice, "gtm_markets", { op: "segment.upsert", name: "Labs" }))["segment"] as Row;
+    await run(alice, "gtm_signals", { op: "record", summary: "CTO left", segment_id: segment["id"] });
+    await run(alice, "gtm_outreach", { op: "draft.stage", email: "quinn@labs.example", segment_id: segment["id"], body: "hello" });
+    await run(alice, "gtm_content", { op: "upsert", body_md: "a post" });
+    await run(alice, "gtm_enrich", { op: "run", tier: "Cache", fields: { title: "CTO" } });
+    await run(alice, "gtm_crm", { op: "org.upsert", name: "Labs", domain: "labs.example" });
+    alice.db.exec("UPDATE _sync SET status = 'gone'");
+
+    await run(alice, "gtm_setup", { op: "modules.enable", module: "sync" });
+    const shared = await sync(alice, "share");
     await sync(alice, "push");
     const bob = teammate("bob");
-    await sync(bob, "join", credentials);
-    const draft = await bob.execute("gtm_outreach", { op: "draft.stage", email: "ann@acme.example", body: "hello" });
-    expect(draft.error).toContain("STOP");
+    expect(await joinProject(bob, { project_id: "team-8", secret_key: String(shared["secret_key"]) })).toMatchObject({ opsRejected: 0 });
+    for (const table of ["claims", "segments", "signals", "outreach_drafts", "content_items", "enrichment_runs", "entity_links"]) {
+      const count = (engine: AutoGtmEngine) => engine.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.["n"];
+      expect([table, count(bob)]).toEqual([table, count(alice)]);
+    }
+    const risky = await run(bob, "gtm_outreach", { op: "draft.stage", email: "ann@labs.example", body: "we guarantee it" });
+    expect(risky["lint"]).toMatchObject({ status: "blocked" });
+  });
+
+  it("takes in what an older copy sends with few fields, and says what it could not use", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-9");
+    const op = (table_name: string, row_id: string, payload: Row) => ({
+      op_id: `old-${row_id}`,
+      op_kind: "patch",
+      table_name,
+      row_id,
+      hlc: `${String(Date.now()).padStart(15, "0")}-000001-shaw`,
+      payload,
+    });
+    await pushRaw(credentials, "shaw", [
+      op("signals", "s1", { summary: "CTO left", pipeline_slug: "default", source_adapter: "manual" }),
+      op("outreach_drafts", "d1", { status: "pending_approval", lint_status: "pass", copy_sha256: "abc" }),
+      op("content_items", "p1", { platform: "x", status: "draft" }),
+      op("segments", "g1", { slug: "labs", name: "Labs", status: "no such status" }),
+    ]);
+    const pulled = await sync(alice, "pull");
+    expect(pulled).toMatchObject({ opsApplied: 3, opsRejected: 1 });
+    expect(pulled["warnings"]).toEqual([expect.stringContaining("1 changes from teammates could not be used"), expect.stringContaining("--e2e true")]);
+    expect((await run(alice, "gtm_signals", { op: "list" }))["signals"]).toMatchObject([{ summary: "CTO left" }]);
+    expect((await alice.execute("gtm_outreach", { op: "draft.stage_homou", id: "d1" })).ok).toBe(false);
+  });
+
+  it("leaves alone what Homou uploaded, and marks its own markets so that Homou skips them", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-10");
+    await pushRaw(credentials, "homou-1a2b", [
+      { opId: "homou-1", kind: "patch", entityTable: "segments", entityId: "h1", hlc: "1", fields: { id: "h1", slug: "secret", name: "Secret investors list" } },
+      { opId: "homou-2", kind: "suppress", entityTable: "blocklist", entityId: "x", hlc: "1", targetHash: "a".repeat(64) },
+    ]);
+    expect(await sync(alice, "pull")).toMatchObject({ opsApplied: 1, suppressionsApplied: 1, warnings: [] });
+    expect((await run(alice, "gtm_markets", { op: "segment.list" }))["segments"]).toEqual([]);
+
+    await run(alice, "gtm_markets", { op: "segment.upsert", name: "Labs" });
+    const queued = alice.db.prepare("SELECT payload_json FROM _sync WHERE record_kind = 'outbox_op' AND payload_json LIKE '%\"segments\"%'").all();
+    expect(queued.map((row) => (JSON.parse(String(row["payload_json"])) as { payload: Row }).payload)).toMatchObject([{ slug: "labs", _deleted: true }]);
+  });
+
+  it("brings together the same market, person and pipelines made on both sides", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-12");
+    await sync(alice, "push");
+    const bob = teammate("bob");
+    await joinProject(bob, credentials);
+
+    await run(alice, "gtm_markets", { op: "segment.upsert", name: "Labs", icp_summary: "Research labs" });
+    await run(alice, "gtm_setup", { op: "pipeline.upsert", name: "Investors" });
+    await run(alice, "gtm_crm", { op: "contact.upsert", name: "Ann", email: "ann@acme.example", title: "CTO" });
+    const labs = (await run(bob, "gtm_markets", { op: "segment.upsert", name: "Labs" }))["segment"] as Row;
+    await run(bob, "gtm_setup", { op: "pipeline.upsert", name: "Partners" });
+    await run(bob, "gtm_signals", { op: "record", summary: "New lab", segment_id: labs["id"] });
+    await run(bob, "gtm_outreach", { op: "draft.stage", email: "kim@labs.example", segment_id: labs["id"], body: "hello" });
+    await run(bob, "gtm_markets", { op: "segment.set_status", slug: "labs", status: "paused" });
+    await run(bob, "gtm_crm", { op: "contact.upsert", name: "Ann", email: "ann@acme.example", linkedin_url: "linkedin.com/in/ann", restriction: "do_not_contact" });
+    await settle(alice, bob);
+
+    const view = async (engine: AutoGtmEngine) => ({
+      segments: engine.db.prepare("SELECT id, status FROM segments").all(),
+      signals: engine.db.prepare("SELECT summary, segment_id FROM signals").all(),
+      drafts: engine.db.prepare("SELECT body, segment_id FROM outreach_drafts").all(),
+      pipelines: ((await run(engine, "gtm_setup", { op: "pipeline.list" }))["pipelines"] as Row[]).map((pipeline) => String(pipeline["slug"])).toSorted(),
+      contacts: ((await run(engine, "gtm_crm", { op: "contact.list", readiness: "fenced" }))["contacts"] as Row[]).map((c) => [c["title"], c["linkedin_url"]]),
+    });
+    const [mine, theirs] = [await view(alice), await view(bob)];
+    expect(mine).toEqual(theirs);
+    expect(mine).toMatchObject({
+      segments: [{ status: "paused" }],
+      signals: [{ summary: "New lab", segment_id: mine.segments[0]?.["id"] }],
+      drafts: [{ body: "hello", segment_id: mine.segments[0]?.["id"] }],
+      pipelines: ["default", "investors", "partners"],
+      contacts: [["CTO", "linkedin.com/in/ann"]],
+    });
+  });
+
+  it("keeps a working key when joining with a wrong one", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-13");
+    await sync(alice, "push");
+    const bob = teammate("bob");
+    await joinProject(bob, credentials);
+    expect((await bob.execute("gtm_sync", { op: "join", ...credentials, secret_key: "agtm_sec_wrong" })).error).toContain("unauthorized");
+    await sync(bob, "pull");
+  });
+
+  // spec/engine/index.md, "Story: Enforce outreach safety"
+  it("spreads a STOP to the teammates of every shared project and refuses a wrong key", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-5");
+    const other = await shareProject(alice, "team-15");
+    await run(alice, "gtm_inbox", { op: "ingest", workspace_id: "team-5", from_addr: "Ann Lee <Ann@acme.example>", body_text: "please unsubscribe me" });
+    for (const workspace_id of ["team-5", "team-15"]) await sync(alice, "push", { workspace_id });
+    for (const project of [credentials, other]) {
+      const bob = teammate(`bob-${project.project_id}`);
+      await joinProject(bob, project);
+      const draft = await bob.execute("gtm_outreach", { op: "draft.stage", email: "ann@acme.example", body: "hello" });
+      expect(draft.error).toContain("STOP");
+    }
 
     const eve = teammate("eve");
+    await run(eve, "gtm_setup", { op: "init", id: "team-5", name: "Five", slug: "team-5" });
+    await run(eve, "gtm_setup", { op: "modules.enable", module: "sync" });
     const joined = await eve.execute("gtm_sync", { op: "join", project_id: credentials.project_id, secret_key: "agtm_sec_wrong" });
-    expect(joined.data).toMatchObject({ pulled: false, pull_error: "unauthorized" });
+    expect(joined.error).toContain("unauthorized");
     expect(await claims(eve)).toEqual([]);
+    expect((await sync(eve, "status"))["credentials_ready"]).toBe(false);
   });
 });

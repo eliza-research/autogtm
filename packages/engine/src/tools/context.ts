@@ -57,10 +57,15 @@ export function resolveHomouBridge(ctx: EngineContext, ws: WorkspaceRow): HomouB
   });
 }
 
+export const SHARING_IS_OFF =
+  "Team sharing is off, because two people work together best by signing in to one hosted Homou, and this older way copies records between computers instead.";
+
 export function disabledModule(ws: WorkspaceRow, modules: readonly OptionalModule[]): string | null {
   const { enabled } = parseWorkspaceModules(ws.modules_json);
   if (modules.some((name) => enabled[name])) return null;
-  return `The ${modules.join(" / ")} module is off for "${ws.slug}". Turn it on with gtm_setup modules.enable (module: "${modules[0] ?? ""}").`;
+  const switchOn = `gtm_setup modules.enable (module: "${modules[0] ?? ""}")`;
+  if (modules.includes("sync")) return `${SHARING_IS_OFF} To use it for "${ws.slug}" anyway, switch it on with ${switchOn}.`;
+  return `The ${modules.join(" / ")} module is off for "${ws.slug}". Turn it on with ${switchOn}.`;
 }
 
 export function getWorkspaceClaims(db: DatabaseSync, workspaceId: string): ClaimRow[] {

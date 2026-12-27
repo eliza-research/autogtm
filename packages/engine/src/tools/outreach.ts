@@ -7,7 +7,6 @@ import { computeCopySha256, signApprovalToken, verifyApprovalToken } from "../co
 import type { ClaimsLintResult, OutreachDraftRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { parseSafetyConfig, queryAll, queryOne } from "../db/database.ts";
-import { queueRow } from "../sync/outbox.ts";
 import { loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
@@ -87,7 +86,6 @@ export async function pauseDrafts(
     ctx.db
       .prepare("UPDATE outreach_drafts SET status = 'paused_gate', homou_approval_id = ?, updated_at = ? WHERE id = ?")
       .run(problem ? draft.homou_approval_id : null, Date.now(), draft.id);
-    queueRow(ctx, ws.id, "outreach_drafts", draft.id);
   }
   return { paused: drafts.length, stillInHomou };
 }
@@ -123,7 +121,6 @@ async function stageToHomou(
   ctx.db
     .prepare("UPDATE outreach_drafts SET homou_approval_id = ?, status = 'staged', updated_at = ? WHERE id = ?")
     .run(approvalId, Date.now(), draft.id);
-  queueRow(ctx, ws.id, "outreach_drafts", draft.id);
   return { staged: true, homouApprovalId: approvalId };
 }
 
@@ -185,7 +182,6 @@ export function createDraft(
       ctx.actorId,
       nowMs,
     );
-  queueRow(ctx, ws.id, "outreach_drafts", id);
   return { draft: getDraft(ctx, id), lint };
 }
 
@@ -214,7 +210,6 @@ async function editDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDr
       Date.now(),
       draft.id,
     );
-  queueRow(ctx, ws.id, "outreach_drafts", draft.id);
   return okResponse("gtm_outreach", "draft.edit", {
     draft: getDraft(ctx, draft.id),
     lint,
@@ -239,7 +234,6 @@ function approveDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDraft
       ctx.db
         .prepare("UPDATE outreach_drafts SET lint_status = ?, lint_findings_json = ?, status = 'paused_gate', updated_at = ? WHERE id = ?")
         .run(lint.status, JSON.stringify(lint.findings), Date.now(), draft.id);
-      queueRow(ctx, ws.id, "outreach_drafts", draft.id);
     }
     return errResponse("gtm_outreach", op, `Cannot approve draft: ${reasons.join("; ")}`, { lint });
   }
@@ -269,7 +263,6 @@ function approveDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDraft
       nowMs,
       draft.id,
     );
-  queueRow(ctx, ws.id, "outreach_drafts", draft.id);
   return okResponse("gtm_outreach", op, { draft: getDraft(ctx, draft.id), approval_token_sig: token });
 }
 
@@ -307,7 +300,6 @@ async function closeDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachD
   ctx.db
     .prepare("UPDATE outreach_drafts SET status = ?, homou_approval_id = NULL, updated_at = ? WHERE id = ?")
     .run(op === "draft.hold" ? "paused_gate" : "skipped", Date.now(), draft.id);
-  queueRow(ctx, ws.id, "outreach_drafts", draft.id);
   return okResponse("gtm_outreach", op, { draft: getDraft(ctx, draft.id) });
 }
 

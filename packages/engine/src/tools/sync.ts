@@ -1,61 +1,37 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { canAcquireLease, defaultSyncUrl, leaseOwnedBy, resolveSyncUrl, syncCredentialsReady } from "../../gen/engine.ts";
+import { canAcquireLease, defaultSyncUrl, leaseOwnedBy, resolveSyncUrl, sharingAllowed, syncCredentialsReady } from "../../gen/engine.ts";
 import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readObject, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { decryptText, deriveSyncKeys, encryptText, normalizeSyncUrl } from "../core/safety.ts";
-import type { ClaimLeaseRow, SyncRecordRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import type { ClaimLeaseRow, SyncPullApplyReport, SyncRecordRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import {
-  createWorkspace,
-  defaultModulesConfig,
-  insertSuppression,
-  parseWorkspaceModules,
-  queryAll,
-  queryOne,
-  requireWorkspace,
-} from "../db/database.ts";
+import { insertSuppression, parseWorkspaceModules, queryAll, queryOne, requireWorkspace } from "../db/database.ts";
+import { describeHomouSync } from "../homou/launcher.ts";
 import { applyPulledSyncData, saveLease } from "../sync/applier.ts";
-import { markRowAsSynced, queueRow } from "../sync/outbox.ts";
+import { acceptRemoteProject, markStopKnown, queueChanges } from "../sync/outbox.ts";
 import { ensureSyncSecret, loadSyncSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import { runSyncWatch } from "../sync/watch.ts";
 import type { EngineContext } from "./context.ts";
-import { disabledModule, errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { disabledModule, errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace, SHARING_IS_OFF } from "./context.ts";
 
 const PAGE_SIZE = 200;
-const NO_SECRET = "requires secret_key (run gtm_sync share or join first)";
+const NOT_SHARED = "This project is not shared yet. Run gtm_sync share, or join it with the line a teammate gives you";
 
-async function maybeConfigureHomouCloudflareSync(ctx: EngineContext, ws: WorkspaceRow, secretKey: string | undefined): Promise<boolean> {
+async function findHomouSyncProblem(ctx: EngineContext, ws: WorkspaceRow): Promise<string | null> {
   const bridge = resolveHomouBridge(ctx, ws);
-  if (!bridge) return false;
-  const res = await bridge.configureCloudflareSync({
-    projectId: ws.id,
-    ...(secretKey ? { secretKey } : {}),
-    url: ws.sync_url,
-    e2e: ws.sync_mode === "cloud_e2e",
-  });
-  return res.ok;
+  const ownSync = bridge ? await describeHomouSync(bridge) : null;
+  return ownSync?.projectId === ws.id ? ownSync.warning : null;
 }
 
-function updateSyncSettings(
-  ctx: EngineContext,
-  ws: WorkspaceRow,
-  settings: { syncUrl: string; syncMode: WorkspaceRow["sync_mode"] },
-): WorkspaceRow {
-  const modules = parseWorkspaceModules(ws.modules_json);
-  if (settings.syncMode !== "local") modules.enabled.sync = true;
+function saveSyncSettings(ctx: EngineContext, ws: Pick<WorkspaceRow, "id" | "sync_url" | "sync_mode">): WorkspaceRow {
   ctx.db
-    .prepare("UPDATE workspaces SET sync_url = ?, sync_mode = ?, modules_json = ?, updated_at = ? WHERE id = ?")
-    .run(settings.syncUrl, settings.syncMode, JSON.stringify(modules), Date.now(), ws.id);
+    .prepare("UPDATE workspaces SET sync_url = ?, sync_mode = ?, updated_at = ? WHERE id = ?")
+    .run(ws.sync_url, ws.sync_mode, Date.now(), ws.id);
   return requireWorkspace(ctx.db, ws.id);
 }
 
-function getSecretForWorkspace(ctx: EngineContext, workspaceId: string, args: JsonObject): string | undefined {
-  const fromArg = readNonEmptyString(args, "secret_key");
-  if (fromArg) {
-    saveEncryptedSecret(`sync:${workspaceId}`, fromArg, ctx.secretsPath);
-    return fromArg;
-  }
-  return loadSyncSecret(workspaceId, ctx.secretsPath);
+function findSyncKey(ctx: EngineContext, ws: WorkspaceRow): string | undefined {
+  return ws.sync_mode === "local" ? undefined : loadSyncSecret(ws.id, ctx.secretsPath);
 }
 
 function readCursor(ctx: EngineContext, workspaceId: string, key: "head" | "suppressions"): number | undefined {
@@ -114,33 +90,37 @@ async function handleJoin(ctx: EngineContext, args: JsonObject): Promise<ToolRes
   if (!syncCredentialsReady(projectId, secretKey.length > 0)) {
     return errResponse("gtm_sync", "join", "join requires both project_id and secret_key");
   }
-  const syncUrl = normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"]);
-  const syncMode = readBoolean(args, "e2e") === false ? "cloud" : "cloud_e2e";
-  const existing = queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL", projectId);
-  const local =
-    existing ??
-    createWorkspace(ctx.db, {
-      id: projectId,
-      slug: readNonEmptyString(args, "slug") ?? projectId.toLowerCase().replaceAll(/[^a-z0-9-]+/g, "-"),
-      name: readNonEmptyString(args, "name") ?? projectId,
-      modules: defaultModulesConfig(),
-      sync_mode: syncMode,
-      sync_url: syncUrl,
-    });
-  const ws = updateSyncSettings(ctx, local, { syncUrl, syncMode });
-  if (!existing) markRowAsSynced(ctx.db, projectId, "workspaces", projectId);
+  const known = queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL", projectId);
+  if (!known) {
+    return errResponse(
+      "gtm_sync",
+      "join",
+      `${SHARING_IS_OFF} To join anyway, make the project here first: gtm setup init --id ${projectId} --name "${projectId}", then gtm setup modules.enable --workspace-id ${projectId} --module sync, then run join again.`,
+    );
+  }
+  if (!sharingAllowed(parseWorkspaceModules(known.modules_json).enabled.sync, projectId, secretKey.length > 0)) {
+    return errResponse("gtm_sync", "join", disabledModule(known, ["sync"]) ?? NOT_SHARED);
+  }
+  const problem = await findHomouSyncProblem(ctx, known);
+  if (problem) return errResponse("gtm_sync", "join", problem);
+  if (readCursor(ctx, projectId, "head") === undefined) acceptRemoteProject(ctx.db, projectId);
+  const ws = saveSyncSettings(ctx, {
+    id: projectId,
+    sync_url: normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"]),
+    sync_mode: readBoolean(args, "e2e") === false ? "cloud" : "cloud_e2e",
+  });
+  const pulled = await pullChanges(ctx, ws, secretKey, 0);
+  if (!pulled.ok) {
+    saveSyncSettings(ctx, known);
+    return errResponse("gtm_sync", "join", `Not joined: ${pulled.error ?? "the pull failed"}. A key that was saved before is still there`);
+  }
   saveEncryptedSecret(`sync:${projectId}`, secretKey, ctx.secretsPath);
-  const homouSynced = await maybeConfigureHomouCloudflareSync(ctx, ws, secretKey);
-  const pulled = await handlePull(ctx, ws, { since: 0 });
   return okResponse("gtm_sync", "join", {
+    ...pulled.data,
+    ops: undefined,
     joined: true,
-    project_id: projectId,
-    sync_url: syncUrl,
-    sync_mode: syncMode,
+    sync_mode: ws.sync_mode,
     secret_persisted: true,
-    homou_cloudflare_sync_configured: homouSynced,
-    pulled: pulled.ok,
-    ...(pulled.ok ? { opsApplied: pulled.data?.["opsApplied"] } : { pull_error: pulled.error }),
     workspace: requireWorkspace(ctx.db, projectId),
   });
 }
@@ -165,8 +145,8 @@ async function handleLeaseOps(
   };
 
   if (readBoolean(args, "remote") ?? ws.sync_mode !== "local") {
-    const secretKey = getSecretForWorkspace(ctx, ws.id, args);
-    if (!secretKey) return errResponse("gtm_sync", op, `Remote lease ${NO_SECRET}`);
+    const secretKey = findSyncKey(ctx, ws);
+    if (!secretKey) return errResponse("gtm_sync", op, NOT_SHARED);
     const answer = await callSyncServer(ctx, ws, secretKey, op.replace("lease.", "leases/"), {
       targetKey: normalizedKey,
       ownerId,
@@ -216,11 +196,12 @@ async function handleLeaseOps(
   return okResponse("gtm_sync", op, { released: true, targetKey: normalizedKey, remote: false });
 }
 
-async function handlePush(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Promise<ToolResponse> {
-  const secretKey = getSecretForWorkspace(ctx, ws.id, args);
-  if (!secretKey) return errResponse("gtm_sync", "push", `push ${NO_SECRET}`);
+async function handlePush(ctx: EngineContext, ws: WorkspaceRow): Promise<ToolResponse> {
+  const secretKey = findSyncKey(ctx, ws);
+  if (!secretKey) return errResponse("gtm_sync", "push", NOT_SHARED);
+  queueChanges(ctx, 0);
   const { e2eKey } = deriveSyncKeys(ws.id, secretKey);
-  const encrypted = ws.sync_mode === "cloud_e2e";
+  const encrypted = ws.sync_mode !== "cloud";
   const totals = { pushed: 0, accepted: 0, duplicates: 0, headSeq: 0 };
   let pending: SyncRecordRow[];
   do {
@@ -247,16 +228,26 @@ async function handlePush(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject
   return okResponse("gtm_sync", "push", { ...totals, sync_url: normalizeSyncUrl(ws.sync_url) });
 }
 
-async function handlePull(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Promise<ToolResponse> {
-  const secretKey = getSecretForWorkspace(ctx, ws.id, args);
-  if (!secretKey) return errResponse("gtm_sync", "pull", `pull ${NO_SECRET}`);
+function describePull(totals: SyncPullApplyReport, readable: number): string[] {
+  return [
+    ...(totals.opsRejected > 0 ? [`${totals.opsRejected} changes from teammates could not be used and are not in this copy`] : []),
+    ...(readable > 0
+      ? [`${readable} changes arrived unencrypted: a teammate's copy uploads readable text. It has to join again with --e2e true`]
+      : []),
+  ];
+}
+
+async function pullChanges(ctx: EngineContext, ws: WorkspaceRow, secretKey: string, from: number): Promise<ToolResponse> {
   const { e2eKey } = deriveSyncKeys(ws.id, secretKey);
-  const totals = { opsApplied: 0, opsSkippedStale: 0, opsRejected: 0, suppressionsApplied: 0, leasesUpdated: 0 };
+  const totals: SyncPullApplyReport = { opsApplied: 0, opsSkippedStale: 0, opsRejected: 0, suppressionsApplied: 0, leasesUpdated: 0 };
   const received: JsonObject[] = [];
-  let since = readNumber(args, "since") ?? readCursor(ctx, ws.id, "head") ?? 0;
-  let sinceSuppression = readNumber(args, "since_suppression_seq") ?? readCursor(ctx, ws.id, "suppressions") ?? 0;
-  let headSeq: number;
+  queueChanges(ctx, 0);
+  let readable = 0;
+  let since = from;
+  let sinceSuppression = from === 0 ? 0 : (readCursor(ctx, ws.id, "suppressions") ?? 0);
+  let headSeq = from;
   let advanced: boolean;
+  let failure: { error: string; body: JsonObject } | undefined;
   do {
     const answer = await callSyncServer(
       ctx,
@@ -264,9 +255,13 @@ async function handlePull(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject
       secretKey,
       `pull?since=${since}&limit=${PAGE_SIZE}&sinceSuppressionSeq=${sinceSuppression}`,
     );
-    if (!answer.ok) return errResponse("gtm_sync", "pull", answer.error, answer.body);
+    if (!answer.ok) {
+      failure = answer;
+      break;
+    }
     const ops = (Array.isArray(answer.body["ops"]) ? answer.body["ops"] : []).filter(isJsonObject).map((op) => {
       const sealed = op["encrypted"] === true ? (readString(op, "payload") ?? readString(op, "ciphertext")) : undefined;
+      if (!sealed && ws.sync_mode !== "cloud" && op["kind"] === "patch" && !readString(op, "deviceId")?.startsWith("homou-")) readable += 1;
       return sealed ? { ...op, payload: parseJsonObject(decryptText("e2e1", sealed, e2eKey)), encrypted: false } : op;
     });
     const suppressions = (Array.isArray(answer.body["suppressions"]) ? answer.body["suppressions"] : []).filter(isJsonObject);
@@ -284,19 +279,28 @@ async function handlePull(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject
     since = last;
   } while (advanced && since < headSeq);
 
+  if (failure) return errResponse("gtm_sync", "pull", failure.error, failure.body);
   return okResponse("gtm_sync", "pull", {
     project_id: ws.id,
     headSeq,
     ops: received,
     ...totals,
+    warnings: describePull(totals, readable),
     sync_url: normalizeSyncUrl(ws.sync_url),
   });
 }
 
+async function handlePull(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Promise<ToolResponse> {
+  const secretKey = findSyncKey(ctx, ws);
+  if (!secretKey) return errResponse("gtm_sync", "pull", NOT_SHARED);
+  return pullChanges(ctx, ws, secretKey, readNumber(args, "since") ?? readCursor(ctx, ws.id, "head") ?? 0);
+}
+
 async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Promise<ToolResponse> {
-  const secretKey = getSecretForWorkspace(ctx, ws.id, args);
-  if (!secretKey) return errResponse("gtm_sync", "watch", `watch ${NO_SECRET}`);
+  const secretKey = findSyncKey(ctx, ws);
+  if (!secretKey) return errResponse("gtm_sync", "watch", NOT_SHARED);
   const maxFrames = readNumber(args, "max_frames");
+  const warnings = new Set<string>();
 
   const summary = await runSyncWatch({
     syncUrl: normalizeSyncUrl(ws.sync_url),
@@ -309,9 +313,12 @@ async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObjec
     onHead: async () => {
       const pulled = await handlePull(ctx, ws, {});
       if (!pulled.ok) throw new Error(`Stopped watching, because a pull failed: ${pulled.error ?? "unknown error"}`);
+      for (const warning of (pulled.data?.["warnings"] ?? []) as string[]) warnings.add(warning);
     },
     onSuppress: ({ targetHash, reason, kind }) => {
       insertSuppression(ctx.db, { digest: targetHash, kind, reason, source_workspace_id: ws.id, created_by: "sync" });
+      markStopKnown(ctx.db, ws.id, targetHash, "0");
+      return Promise.resolve();
     },
     onLease: ({ targetKey, lease }) => {
       saveLease(ctx.db, ws.id, {
@@ -322,7 +329,7 @@ async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObjec
     },
   });
 
-  return okResponse("gtm_sync", "watch", { project_id: ws.id, ...summary });
+  return okResponse("gtm_sync", "watch", { project_id: ws.id, ...summary, warnings: [...warnings] });
 }
 
 export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -332,40 +339,22 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
   if (!ws) return errResponse("gtm_sync", op, "Workspace not found");
 
   if (op === "config") {
-    const customUrl = readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? resolveSyncUrl(ws.sync_url);
     const mode = readNonEmptyString(args, "sync_mode") ?? readNonEmptyString(args, "mode");
-    const updated = updateSyncSettings(ctx, ws, {
-      syncUrl: normalizeSyncUrl(customUrl),
-      syncMode: mode === "local" || mode === "cloud" || mode === "cloud_e2e" ? mode : ws.sync_mode,
+    if (mode !== undefined && mode !== "local" && mode !== "cloud" && mode !== "cloud_e2e") {
+      return errResponse("gtm_sync", op, `Unknown sync_mode "${mode}"; expected local, cloud or cloud_e2e`);
+    }
+    if (mode !== undefined && mode !== "local" && ws.sync_mode === "local") return errResponse("gtm_sync", op, NOT_SHARED);
+    const updated = saveSyncSettings(ctx, {
+      id: ws.id,
+      sync_url: normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? resolveSyncUrl(ws.sync_url)),
+      sync_mode: mode ?? ws.sync_mode,
     });
-    const secretKey = getSecretForWorkspace(ctx, ws.id, args);
     return okResponse("gtm_sync", op, {
       project_id: ws.id,
       sync_url: updated.sync_url,
       default_sync_url: defaultSyncUrl,
       sync_mode: updated.sync_mode,
       sync_enabled: parseWorkspaceModules(updated.modules_json).enabled.sync,
-      homou_cloudflare_sync_configured:
-        updated.sync_mode !== "local" && (await maybeConfigureHomouCloudflareSync(ctx, updated, secretKey)),
-    });
-  }
-  if (op === "share") {
-    const secretKey = getSecretForWorkspace(ctx, ws.id, args) ?? ensureSyncSecret(ws.id, ctx.secretsPath);
-    const encrypted = readBoolean(args, "e2e") ?? ws.sync_mode !== "cloud";
-    const updated = updateSyncSettings(ctx, ws, {
-      syncUrl: normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url),
-      syncMode: encrypted ? "cloud_e2e" : "cloud",
-    });
-    queueRow(ctx, ws.id, "workspaces", ws.id);
-    const flags = `${updated.sync_url === defaultSyncUrl ? "" : ` --url ${updated.sync_url}`}${encrypted ? "" : " --e2e false"}`;
-    return okResponse("gtm_sync", op, {
-      project_id: ws.id,
-      secret_key: secretKey,
-      secret_persisted: true,
-      sync_url: updated.sync_url,
-      sync_mode: updated.sync_mode,
-      homou_cloudflare_sync_configured: await maybeConfigureHomouCloudflareSync(ctx, updated, secretKey),
-      join_command: `gtm sync join ${ws.id} ${secretKey}${flags}`,
     });
   }
   if (op === "status") {
@@ -394,15 +383,36 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
       sync_url: normalizeSyncUrl(ws.sync_url),
       head_seq: readCursor(ctx, ws.id, "head") ?? 0,
       pending_ops: pendingOps,
-      credentials_ready: syncCredentialsReady(ws.id, getSecretForWorkspace(ctx, ws.id, args) !== undefined),
+      credentials_ready: syncCredentialsReady(ws.id, loadSyncSecret(ws.id, ctx.secretsPath) !== undefined),
       leases,
     });
   }
 
   const disabled = disabledModule(ws, ["sync"]);
   if (disabled) return errResponse("gtm_sync", op, disabled);
+  if (op === "share") {
+    const problem = await findHomouSyncProblem(ctx, ws);
+    if (problem) return errResponse("gtm_sync", op, problem);
+    const encrypted = readBoolean(args, "e2e") ?? ws.sync_mode !== "cloud";
+    const secretKey = ensureSyncSecret(ws.id, ctx.secretsPath);
+    const updated = saveSyncSettings(ctx, {
+      id: ws.id,
+      sync_url: normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url),
+      sync_mode: encrypted ? "cloud_e2e" : "cloud",
+    });
+    const url = updated.sync_url === defaultSyncUrl ? "" : ` --url ${updated.sync_url}`;
+    return okResponse("gtm_sync", op, {
+      project_id: ws.id,
+      secret_key: secretKey,
+      secret_persisted: true,
+      sync_url: updated.sync_url,
+      sync_mode: updated.sync_mode,
+      join_command: `gtm sync join ${ws.id} ${secretKey}${url} --e2e ${encrypted}`,
+      uploads: `Nothing yet. gtm sync push uploads this project's records and every STOP code to ${updated.sync_url}. The records are ${encrypted ? "encrypted first" : "readable there"}; the STOP codes are not encrypted.`,
+    });
+  }
   if (op === "lease.acquire" || op === "lease.renew" || op === "lease.release") return handleLeaseOps(ctx, ws, op, args);
-  if (op === "push") return handlePush(ctx, ws, args);
+  if (op === "push") return handlePush(ctx, ws);
   if (op === "pull") return handlePull(ctx, ws, args);
   if (op === "watch") return handleWatch(ctx, ws, args);
   return errResponse("gtm_sync", op, `Unsupported gtm_sync op "${op}"`);

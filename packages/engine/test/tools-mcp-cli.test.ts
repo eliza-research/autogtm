@@ -18,6 +18,7 @@ import {
   handleMcpRequest,
   loadEncryptedSecret,
   migrateToHomou,
+  openDatabase,
   runCli,
   SIDECAR_TABLES,
   startMcpServer,
@@ -103,6 +104,23 @@ describe("Story: Configure composable project modules", () => {
       const answers = lines.map((line) => JSON.parse(line) as { id: number; result: { isError?: boolean; structuredContent?: { error?: string } } });
       expect(answers.map((answer) => [answer.id, answer.result.isError])).toEqual([[1, true], [2, false], [3, undefined]]);
       expect(answers[0]?.result.structuredContent?.error).toContain("no such table");
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("says when Homou is too old instead of failing halfway", async () => {
+    const engine = createEngine(createInMemoryDatabase(), {
+      fetchImpl: (input) => {
+        const isHealth = String(input instanceof Request ? input.url : input).endsWith("/api/health");
+        return Promise.resolve(Response.json(isHealth ? { ok: true } : { error: "Not found" }, { status: isHealth ? 200 : 404 }));
+      },
+    });
+    try {
+      const refused = await engine.execute("gtm_setup", { op: "homou.bootstrap", slug: "new-project" });
+      expect(refused.error).toContain("too old");
+      const status = await engine.execute("gtm_setup", { op: "homou.status" });
+      expect(status.data?.["warnings"]).toEqual([expect.stringContaining("too old")]);
     } finally {
       engine.close();
     }
@@ -492,7 +510,6 @@ describe("Story: Configure composable project modules", () => {
       const engine = createEngine(db, { fetchImpl: fakeFetch, secretsPath });
       try {
         await engine.execute("gtm_setup", { op: "init", name: "Alpha Compute", slug: "alpha-compute", preset: "product" });
-        await engine.execute("gtm_sync", { op: "share", workspace_id: "alpha-compute", e2e: true });
         await engine.execute("gtm_markets", {
           op: "segment.upsert",
           workspace_id: "alpha-compute",
@@ -508,18 +525,17 @@ describe("Story: Configure composable project modules", () => {
           op: "homou.bootstrap",
           workspace_id: "alpha-compute",
           homou_url: "http://127.0.0.1:4747",
-          sync_url: "https://autogtm.xyz",
         });
         expect(bootstrapRes.ok).toBe(true);
         expect(bootstrapRes.data?.["projectCreated"]).toBe(true);
         expect(bootstrapRes.data?.["pipelinesSynced"]).toBe(2);
         expect(bootstrapRes.data?.["segmentsSynced"]).toBe(1);
         expect(bootstrapRes.data?.["tokenCreated"]).toBe(true);
-        expect(bootstrapRes.data?.["cloudflareSyncConfigured"]).toBe(true);
-        expect(bootstrapRes.data?.["cloudflareSyncUrl"]).toBe("https://autogtm.xyz");
         expect(tokensCreated.at(-1)?.["outboundMode"]).toBe("always_ask");
-        expect(cfSyncConfigs.at(-1)?.["url"]).toBe("https://autogtm.xyz");
-        expect(cfSyncConfigs.at(-1)?.["e2e"]).toBe(true);
+        await engine.execute("gtm_setup", { op: "modules.enable", workspace_id: "alpha-compute", module: "sync" });
+        expect((await engine.execute("gtm_sync", { op: "share", workspace_id: "alpha-compute" })).ok).toBe(true);
+        expect(cfSyncConfigs).toEqual([]);
+        expect(seenUrls.filter((url) => url.includes("autogtm.xyz"))).toEqual([]);
 
         const storedToken = loadEncryptedSecret(String(bootstrapRes.data?.["tokenRef"]), secretsPath);
         expect(storedToken).toBe("hm_live_test01_secret_value_abc");
@@ -592,12 +608,9 @@ describe("Story: Configure composable project modules", () => {
       expect(parsedBoot.data?.["workspaceSlug"]).toBe("qa-boot");
       expect(parsedBoot.data?.["projectCreated"]).toBe(true);
       expect(parsedBoot.data?.["tokenCreated"]).toBe(true);
-      expect(parsedBoot.data?.["cloudflareSyncConfigured"]).toBe(true);
-      expect(parsedBoot.data?.["cloudflareSyncUrl"]).toBe("https://autogtm.xyz");
-      const lastCfSecret = cfSyncConfigs.at(-1)?.["secretKey"];
-      expect(typeof lastCfSecret === "string" ? lastCfSecret : "").toMatch(/^agtm_sec_/);
+      expect(cfSyncConfigs).toEqual([]);
       const bootWsId = typeof parsedBoot.data?.["workspaceId"] === "string" ? parsedBoot.data["workspaceId"] : "";
-      expect(loadEncryptedSecret(`sync:${bootWsId}`, secretsPath)).toMatch(/^agtm_sec_/);
+      expect(loadEncryptedSecret(`sync:${bootWsId}`, secretsPath)).toBeUndefined();
 
       const missingDir = join(dir, "missing");
       expect(detectHomouInstallation({ homouDir: missingDir, cwd: dir, env: { PATH: "" } }).mode).toBe("none");
@@ -638,7 +651,7 @@ describe("Story: Configure composable project modules", () => {
         CREATE TABLE content_items (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', segment_id TEXT, account_handle TEXT NOT NULL, platform TEXT NOT NULL, format TEXT NOT NULL, topic_pillar TEXT, title TEXT, body_md TEXT NOT NULL, first_reply_md TEXT, media_artifact_sha256 TEXT, claim_citations_json TEXT NOT NULL DEFAULT '[]', lint_status TEXT NOT NULL DEFAULT 'pending', lint_findings_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'draft', approval_token_sig TEXT, approved_by TEXT, approved_at INTEGER, scheduled_for INTEGER, published_at INTEGER, external_post_url TEXT, metrics_json TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
         CREATE TABLE suppressions (digest TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'global', kind TEXT NOT NULL, reason TEXT NOT NULL, value_hint TEXT, source_workspace_id TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
 
-        INSERT INTO workspaces VALUES ('ws_a', 'grace', 'Grace', 'grace.example', '{}', '{"pipelines":[{"slug":"direct-sales","name":"Direct Sales","status":"active","stages":["research","meeting","won"]}]}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
+        INSERT INTO workspaces VALUES ('ws_a', 'grace', 'Grace', 'grace.example', '{}', '{"enabled":{"sync":true,"claims":true},"pipelines":[{"slug":"direct-sales","name":"Direct Sales","status":"active","stages":["research","meeting","won"]}]}', '{}', 'cloud_e2e', 'https://autogtm.xyz', 1, 1, NULL);
         INSERT INTO workspaces VALUES ('ws_b', 'slop-cash', 'Slop Cash', 'slop.cash', '{}', '{"pipelines":[{"slug":"security-bounties","name":"Security Bounties","status":"active","stages":["research","submitted","won"]}]}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
         INSERT INTO segments VALUES ('seg_a1', 'ws_a', 'direct-sales', 'care-orgs', 'Care Orgs', 'active', NULL, 'validated', '{"summary":"Senior care","disqualifiers":["consumer"]}', '{}', '[]', 85, 70, NULL, 1, NULL);
         INSERT INTO segments VALUES ('seg_b1', 'ws_b', 'security-bounties', 'defi-audits', 'DeFi Audits', 'ignored', 'Out of scope', 'dropped', '{}', '{}', '[]', 40, 50, NULL, 1, NULL);
@@ -675,6 +688,13 @@ describe("Story: Configure composable project modules", () => {
       expect(oppsCreated).toHaveLength(2);
       expect(oppsCreated.every((o) => typeof o["projectId"] === "string" && typeof o["pipelineId"] === "string" && typeof o["stageId"] === "string" && typeof o["segmentId"] === "string")).toBe(true);
       expect(blocklistCalls).toHaveLength(1);
+      const moved = createEngine(openDatabase(dbPath));
+      const grace = await moved.execute("gtm_setup", { op: "list" });
+      expect((grace.data?.["workspaces"] as Record<string, unknown>[]).find((ws) => ws["slug"] === "grace")).toMatchObject({
+        sync_mode: "local",
+        modules: { enabled: { sync: false, claims: true } },
+      });
+      moved.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

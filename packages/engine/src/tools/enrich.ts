@@ -5,7 +5,6 @@ import type { JsonObject } from "../core/json.ts";
 import type { EnrichTier, EnrichmentRunRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid, isUlid } from "../core/ulid.ts";
 import { findContact, parseSafetyConfig, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
-import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { contactReadiness, contactToHomou, isVerifiedEmail } from "./crm.ts";
@@ -97,7 +96,6 @@ async function applyToContact(
       homouId: link.homou_id,
       metadata,
     });
-    queueRow(ctx, ws.id, "entity_links", link.id);
   }
   const homouId = link?.homou_id ?? contactId;
   const bridge = resolveHomouBridge(ctx, ws);
@@ -194,7 +192,6 @@ export async function runEnrichTool(ctx: EngineContext, args: JsonObject): Promi
       ctx.actorId,
       Date.now(),
     );
-  queueRow(ctx, ws.id, "enrichment_runs", runId);
   if (!permitted) {
     const reason = !freeExhausted
       ? "Free tiers must be exhausted before calling paid BYOK enrichment"

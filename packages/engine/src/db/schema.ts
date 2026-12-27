@@ -196,7 +196,9 @@ CREATE INDEX IF NOT EXISTS idx_entity_links_homou ON entity_links(workspace_id, 
 CREATE TABLE IF NOT EXISTS _sync (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-  record_kind TEXT NOT NULL CHECK(record_kind IN ('cursor', 'outbox_op', 'field_clock', 'lease_cache')),
+  record_kind TEXT NOT NULL CHECK(record_kind IN (
+    'cursor', 'outbox_op', 'field_clock', 'lease_cache', 'local_sender', 'artifact_ref', 'secret_ref'
+  )),
   record_key TEXT NOT NULL,
   server_seq INTEGER,
   hlc TEXT,

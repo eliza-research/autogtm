@@ -4,17 +4,18 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { isJsonObject, readNonEmptyString } from "../core/json.ts";
-import { normalizeSyncUrl } from "../core/safety.ts";
 import type { SegmentRow, WorkspaceRow } from "../core/types.ts";
 import { wait } from "../core/wait.ts";
 import { defaultHomouProfileDir, parseWorkspaceModules, queryAll } from "../db/database.ts";
-import { ensureSyncSecret, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
+import { loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "../tools/context.ts";
 import { createHomouBridge } from "./bridge.ts";
 import type { HomouBridge } from "./bridge.ts";
 import { extractHomouList, mirrorPipelines, mirrorSegments } from "./mirror.ts";
 
 export const DEFAULT_HOMOU_URL = "http://127.0.0.1:4747";
+export const HOMOU_TOO_OLD =
+  "it has no projects, no markets and no review queue other programs can add to. Homou 1.1.0 does not have them yet; they are in github.com/tyleruenaka/homou/pull/1. Until then use gtm setup homou.connect, which keeps companies, contacts and deals in this Homou.";
 const START_TIMEOUT_MS = 15_000;
 const START_POLL_MS = 250;
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
@@ -35,13 +36,12 @@ export interface HomouStatusReport {
   projectsCount: number;
   segmentsCount: number;
   mcpAvailable: boolean;
-  cloudflareSync: unknown;
+  warnings: string[];
   installation: HomouDetectionResult;
 }
 
 export interface HomouBootstrapOptions {
   homouUrl?: string;
-  syncUrl?: string;
   homouToken?: string;
   tokenName?: string;
   client?: string;
@@ -59,8 +59,6 @@ export interface HomouBootstrapReport {
   tokenRef: string | null;
   tokenCreated: boolean;
   tokenPrefix: string | null;
-  cloudflareSyncConfigured: boolean;
-  cloudflareSyncUrl: string | null;
   mcpSetup: Record<string, unknown>[];
 }
 
@@ -209,6 +207,15 @@ export function detectHomouInstallation(options?: {
   };
 }
 
+export async function describeHomouSync(bridge: HomouBridge): Promise<{ projectId: string; warning: string } | null> {
+  const status = await bridge.getCloudflareSyncStatus();
+  if (!status.ok || !isJsonObject(status.data) || status.data["configured"] !== true) return null;
+  return {
+    projectId: readNonEmptyString(status.data, "projectId") ?? "",
+    warning: `Homou's own Cloudflare sync is on. It uploads everything in that Homou, every project, to ${readNonEmptyString(status.data, "url") ?? "its server"}. An older AutoGTM switched it on during bootstrap, share or join. Switch it off in Homou under Settings, Team sync, Disconnect, unless you want that.`,
+  };
+}
+
 export async function getHomouStatus(options?: {
   homouUrl?: string;
   token?: string;
@@ -239,15 +246,15 @@ export async function getHomouStatus(options?: {
       projectsCount: 0,
       segmentsCount: 0,
       mcpAvailable: false,
-      cloudflareSync: null,
+      warnings: [],
       installation,
     };
   }
 
-  const [projectsRes, segmentsRes, cfSyncRes, mcpRes] = await Promise.all([
+  const [projectsRes, segmentsRes, ownSync, mcpRes] = await Promise.all([
     bridge.listProjects(),
     bridge.listSegments({ includeIgnored: true }),
-    bridge.getCloudflareSyncStatus(),
+    describeHomouSync(bridge),
     bridge.request({
       method: "POST",
       path: "/mcp",
@@ -267,17 +274,19 @@ export async function getHomouStatus(options?: {
     projectsCount: projectsRes.ok ? extractHomouList(projectsRes.data, "projects").length : 0,
     segmentsCount: segmentsRes.ok ? extractHomouList(segmentsRes.data, "segments").length : 0,
     mcpAvailable: mcpRes.ok,
-    cloudflareSync: cfSyncRes.ok ? (cfSyncRes.data ?? null) : null,
+    warnings: [...(projectsRes.status === 404 ? [`This Homou is too old for AutoGTM: ${HOMOU_TOO_OLD}`] : []), ...(ownSync ? [ownSync.warning] : [])],
     installation,
   };
 }
 
 export async function ensureHomouProject(
   bridge: HomouBridge,
-  ws: { id: string; slug: string; name: string; domain: string | null; homou_project_id?: string | null },
-): Promise<{ projectId: string; created: boolean } | null> {
+  ws: { slug: string; name: string; domain: string | null; homou_project_id?: string | null },
+): Promise<{ projectId: string; created: boolean } | { error: string }> {
   const existingRes = await bridge.listProjects();
-  const existing = existingRes.ok ? extractHomouList(existingRes.data, "projects") : [];
+  if (existingRes.status === 404) return { error: `Homou at ${bridge.baseUrl} is too old: ${HOMOU_TOO_OLD}` };
+  if (!existingRes.ok) return { error: existingRes.error ?? `Homou HTTP ${existingRes.status}` };
+  const existing = extractHomouList(existingRes.data, "projects");
   const matched = existing.find(
     (p) =>
       (ws.homou_project_id && readNonEmptyString(p, "id") === ws.homou_project_id) ||
@@ -295,11 +304,10 @@ export async function ensureHomouProject(
     ...(ws.domain ? { domain: ws.domain } : {}),
     status: "active",
   });
-  if (!createRes.ok) {
-    return null;
-  }
-  const createdId = isJsonObject(createRes.data) ? readNonEmptyString(createRes.data, "id") : undefined;
-  return createdId ? { projectId: createdId, created: true } : null;
+  const createdId = createRes.ok && isJsonObject(createRes.data) ? readNonEmptyString(createRes.data, "id") : undefined;
+  return createdId
+    ? { projectId: createdId, created: true }
+    : { error: `Homou did not create the project "${ws.slug}": ${createRes.error ?? "it returned no id"}` };
 }
 
 export async function bootstrapHomouWorkspace(
@@ -331,12 +339,7 @@ export async function bootstrapHomouWorkspace(
   }
 
   const projectResult = await ensureHomouProject(bridge, ws);
-  if (!projectResult) {
-    return {
-      ok: false,
-      error: `Failed to ensure Homou project "${ws.slug}" at ${bridge.baseUrl}/api/projects`,
-    };
-  }
+  if ("error" in projectResult) return { ok: false, error: projectResult.error };
   const homouProjectId = projectResult.projectId;
   const modules = parseWorkspaceModules(ws.modules_json);
   const pipelines = await mirrorPipelines(bridge, ctx.db, ws.id, homouProjectId, modules.pipelines);
@@ -375,33 +378,12 @@ export async function bootstrapHomouWorkspace(
     }
   }
 
-  let cloudflareSyncConfigured = false;
-  let cloudflareSyncUrl: string | null = null;
-  const syncEnabled = modules.enabled.sync || ws.sync_mode !== "local" || Boolean(options.syncUrl);
-  const configuredSyncUrl = normalizeSyncUrl(options.syncUrl ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url);
-  let nextSyncMode = ws.sync_mode;
-  if (syncEnabled) {
-    if (ws.sync_mode === "local") {
-      nextSyncMode = "cloud_e2e";
-    }
-    const cfRes = await bridge.configureCloudflareSync({
-      projectId: ws.id,
-      secretKey: ensureSyncSecret(ws.id, ctx.secretsPath),
-      url: configuredSyncUrl,
-      e2e: nextSyncMode === "cloud_e2e",
-    });
-    if (cfRes.ok) {
-      cloudflareSyncConfigured = true;
-      cloudflareSyncUrl = configuredSyncUrl;
-    }
-  }
-
   const profileDir = ws.homou_profile_dir ?? defaultHomouProfileDir(ws.slug);
   ctx.db
     .prepare(
-      "UPDATE workspaces SET homou_url = ?, homou_project_id = ?, homou_profile_dir = ?, homou_token_ref = ?, sync_mode = ?, sync_url = ?, updated_at = ? WHERE id = ?",
+      "UPDATE workspaces SET homou_url = ?, homou_project_id = ?, homou_profile_dir = ?, homou_token_ref = ?, updated_at = ? WHERE id = ?",
     )
-    .run(bridge.baseUrl, homouProjectId, profileDir, tokenRef, nextSyncMode, configuredSyncUrl, Date.now(), ws.id);
+    .run(bridge.baseUrl, homouProjectId, profileDir, tokenRef, Date.now(), ws.id);
 
   return {
     ok: true,
@@ -416,8 +398,6 @@ export async function bootstrapHomouWorkspace(
       tokenRef,
       tokenCreated,
       tokenPrefix,
-      cloudflareSyncConfigured,
-      cloudflareSyncUrl,
       mcpSetup: buildDualMcpConnectTargets(options.client ?? "all", options.dbPath, bridge.baseUrl),
     },
   };
@@ -438,7 +418,8 @@ export async function startHomouServer(options: HomouStartOptions = {}): Promise
     return {
       ...report,
       started: false,
-      error: "Homou server directory not found. Set HOMOU_DIR=/path/to/homou or clone Homou at ../homou.",
+      error:
+        "Homou's code was not found. Clone github.com/tyleruenaka/homou next to this folder (../homou) and run npm install in it, or set HOMOU_DIR=/path/to/homou. A Homou app that is already open needs no start: use homou status --homou-url http://127.0.0.1:4747.",
     };
   }
   const bridge = createHomouBridge({ baseUrl: url, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });

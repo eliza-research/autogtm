@@ -4,7 +4,6 @@ import type { JsonObject } from "../core/json.ts";
 import type { SegmentRow, SignalRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { findEntityLink, indexFtsGtm, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
-import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { createDraft } from "./outreach.ts";
@@ -102,7 +101,6 @@ export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Prom
       );
     indexFtsGtm(ctx.db, ws.id, "signal", id, summary, `${sourceAdapter} ${readNonEmptyString(args, "repeat_query") ?? ""}`);
     const signal = queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ?", id);
-    queueRow(ctx, ws.id, "signals", id);
     return okResponse("gtm_signals", op, { signal, duplicate: false });
   }
 
@@ -143,7 +141,6 @@ export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Prom
     }
     ctx.db.prepare("UPDATE signals SET status = 'dismissed', updated_at = ? WHERE id = ?").run(nowMs, id);
     const updated = queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ?", id);
-    queueRow(ctx, ws.id, "signals", id);
     return okResponse("gtm_signals", op, { signal: updated });
   }
 
@@ -170,7 +167,6 @@ export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Prom
     });
     if ("error" in created) return errResponse("gtm_signals", op, created.error);
     ctx.db.prepare("UPDATE signals SET status = 'promoted', updated_at = ? WHERE id = ?").run(nowMs, signal.id);
-    queueRow(ctx, ws.id, "signals", signal.id);
     return okResponse("gtm_signals", op, created);
   }
 
@@ -209,7 +205,6 @@ export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Prom
         )
         .run(id, ws.id, pipelineSlug, homouCompanyId, title, evidence, nowMs, deadlineAt, nowMs);
     }
-    queueRow(ctx, ws.id, "signals", id);
     const homouTaskSaved = deadlineAt !== null && (await saveDeadlineTask(ctx, ws, { id, title, deadlineAt, homouCompanyId }));
     return okResponse("gtm_signals", op, {
       event: queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ?", id),

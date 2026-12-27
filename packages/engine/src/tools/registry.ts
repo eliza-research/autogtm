@@ -2,6 +2,7 @@
 import { readNonEmptyString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { ToolDefinition, ToolName, ToolResponse } from "../core/types.ts";
+import { queueChanges } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse } from "./context.ts";
 import { runContentTool } from "./content.ts";
@@ -52,7 +53,6 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         homou_profile_dir: { type: "string" },
         homou_token: { type: "string" },
         homou_dir: { type: "string" },
-        sync_url: { type: "string" },
         status: { type: "string", enum: ["active", "paused"] },
         goal: { type: "string" },
         stages: { type: "array", items: { type: "string" } },
@@ -219,7 +219,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_sync",
     noun: "sync",
-    description: "Configure Cloudflare multiplayer sync (https://autogtm.xyz default or custom URL), share/join with encrypted secret persistence, push/pull HLC deltas, watch WS frames, and manage remote Claim Leases.",
+    description: "Team sharing between computers, off until the sync module is switched on for a project. Two people work together best by signing in to one hosted Homou. Share and join a project, push and pull its changes (https://autogtm.xyz or a custom URL), watch for changes, and manage Claim Leases.",
     inputSchema: {
       type: "object",
       properties: {
@@ -283,7 +283,10 @@ const RUN_TOOL: Readonly<Record<ToolName, (ctx: EngineContext, args: JsonObject)
 
 export async function executeTool(ctx: EngineContext, toolName: ToolName, args: JsonObject): Promise<ToolResponse> {
   try {
-    return await RUN_TOOL[toolName](ctx, args);
+    const startedMs = Date.now();
+    const response = await RUN_TOOL[toolName](ctx, args);
+    queueChanges(ctx, startedMs);
+    return response;
   } catch (err) {
     return errResponse(toolName, readNonEmptyString(args, "op") ?? "", err instanceof Error ? err.message : String(err));
   }

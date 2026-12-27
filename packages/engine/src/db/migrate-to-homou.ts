@@ -41,7 +41,6 @@ interface SourceWorkspaceRow {
   brief_json: string;
   modules_json: string;
   safety_json: string;
-  sync_mode: string;
   sync_url: string;
   created_at: number;
   updated_at: number;
@@ -380,7 +379,7 @@ function writeWorkspaceToSidecar(
         `INSERT INTO workspaces (
           id, slug, name, domain, homou_url, homou_profile_dir, brief_json, modules_json,
           safety_json, sync_mode, sync_url, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, json_set(?, '$.enabled.sync', json('false')), ?, 'local', ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name, domain = excluded.domain, homou_url = COALESCE(excluded.homou_url, workspaces.homou_url),
           homou_profile_dir = excluded.homou_profile_dir, brief_json = excluded.brief_json,
@@ -388,7 +387,7 @@ function writeWorkspaceToSidecar(
       )
       .run(
         ws.id, ws.slug, ws.name, ws.domain, homouUrl, homouProfileDir, ws.brief_json,
-        ws.modules_json, ws.safety_json, ws.sync_mode, ws.sync_url, ws.created_at, ws.updated_at,
+        JSON.stringify(parseWorkspaceModules(ws.modules_json)), ws.safety_json, ws.sync_url, ws.created_at, ws.updated_at,
       );
 
     for (const seg of segments) {
@@ -627,7 +626,7 @@ async function pushWorkspaceToHomou(
   }
 
   const projectResult = await ensureHomouProject(bridge, bundle.ws);
-  const projectId = projectResult?.projectId ?? undefined;
+  const projectId = "error" in projectResult ? undefined : projectResult.projectId;
   if (projectId) {
     counts.homouProjectId = projectId;
     counts.homouProjectsPushed = 1;

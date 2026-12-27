@@ -9,7 +9,6 @@ import { createUlid } from "../core/ulid.ts";
 import { findContact, findEntityLink, insertSuppression, listEntityLinks, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { mapHomouBlocklistReason } from "../homou/mirror.ts";
-import { queueOp, queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { createDraft, pauseDrafts } from "./outreach.ts";
@@ -99,12 +98,6 @@ async function recordStop(
     source_workspace_id: ws.id,
     created_by: ctx.actorId,
   });
-  queueOp(ctx, ws.id, {
-    op_kind: "suppress",
-    table_name: "suppressions",
-    row_id: digest,
-    payload: { digest, kind, reason, scope: "global" },
-  });
 
   const contact = findContact(ctx.db, ws.id, stop.contactId ?? value);
   if (contact) {
@@ -116,7 +109,6 @@ async function recordStop(
       homouId: contact.homou_id,
       metadata: { restriction: "do_not_contact", readiness: "fenced" },
     });
-    queueRow(ctx, ws.id, "entity_links", contact.id);
   }
   const homouBlocklistMirrored = await mirrorStopToEveryHomou(ctx, { value, kind, digest, reason });
   const drafts = await pauseDrafts(ctx, ws, {
@@ -204,7 +196,6 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
         metadata: { readiness: "replied" },
         nowMs,
       });
-      queueRow(ctx, ws.id, "entity_links", contactLink.id);
     }
     const drafts = await pauseDrafts(ctx, ws, {
       companyId,
@@ -221,16 +212,12 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
 
   const resumeMs = deferredUntil ? Date.parse(deferredUntil) : Number.NaN;
   if (Number.isFinite(resumeMs) && contactId) {
-    const drafts = queryAll<{ id: string }>(
-      ctx.db,
-      `UPDATE outreach_drafts SET scheduled_for = ?, updated_at = ?
-       WHERE workspace_id = ? AND homou_contact_id = ? AND status IN ('pending_approval', 'approved', 'staged') RETURNING id`,
-      resumeMs,
-      nowMs,
-      ws.id,
-      contactId,
-    );
-    for (const draft of drafts) queueRow(ctx, ws.id, "outreach_drafts", draft.id);
+    ctx.db
+      .prepare(
+        `UPDATE outreach_drafts SET scheduled_for = ?, updated_at = ?
+         WHERE workspace_id = ? AND homou_contact_id = ? AND status IN ('pending_approval', 'approved', 'staged')`,
+      )
+      .run(resumeMs, nowMs, ws.id, contactId);
   }
   return okResponse("gtm_inbox", op, reply);
 }

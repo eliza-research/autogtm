@@ -56,7 +56,7 @@ export const MODULE_PRESETS: Readonly<Record<string, ModulePresetDefinition>> = 
   product: {
     key: "product",
     name: "Product Launch",
-    enabled: ["signals", "claims", "scoreboard", "multi_pipeline", "sync"],
+    enabled: ["signals", "claims", "scoreboard", "multi_pipeline"],
     labels: { org: "Account", contact: "Contact", entry: "Opportunity" },
     pipelines: [
       { slug: "sales", name: "Sales", status: "active", goal: "Convert qualified prospects into design partners and paid customers", stages: ["research", "qualified", "outreach", "replied", "meeting", "won", "lost"] },
@@ -93,7 +93,7 @@ export const MODULE_PRESETS: Readonly<Record<string, ModulePresetDefinition>> = 
   fundraise: {
     key: "fundraise",
     name: "Fundraise / Ecosystem",
-    enabled: ["signals", "claims", "events", "multi_pipeline", "sync"],
+    enabled: ["signals", "claims", "events", "multi_pipeline"],
     labels: { org: "Fund & Partner", contact: "Decision Maker", entry: "Track" },
     pipelines: [
       { slug: "investors", name: "Investors", status: "active", goal: "Close institutional and angel commitments", stages: ["target", "intro", "first_call", "partner_meeting", "term_sheet", "passed"] },

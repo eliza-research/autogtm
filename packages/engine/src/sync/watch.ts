@@ -34,7 +34,7 @@ export interface SyncWatchOptions {
   webSocketFactory?: SyncWebSocketFactory;
   waitForRetry?: (delayMs: number) => Promise<void>;
   onHead: () => Promise<void>;
-  onSuppress: (frame: { targetHash: string; reason: SuppressionRow["reason"]; kind: SuppressionRow["kind"] }) => void;
+  onSuppress: (frame: { targetHash: string; reason: SuppressionRow["reason"]; kind: SuppressionRow["kind"] }) => Promise<void>;
   onLease: (frame: { targetKey: string; lease: WatchedLease | null }) => void;
 }
 
@@ -109,7 +109,7 @@ export async function runSyncWatch(options: SyncWatchOptions): Promise<SyncWatch
     } else if (frame.type === "suppress") {
       for (const targetHash of frame.targetHashes) {
         summary.suppressionsApplied += 1;
-        options.onSuppress({ targetHash, reason: frame.reason, kind: frame.kind });
+        await options.onSuppress({ targetHash, reason: frame.reason, kind: frame.kind });
       }
     } else {
       summary.leasesUpdated += 1;

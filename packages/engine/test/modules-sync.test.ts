@@ -21,12 +21,13 @@ import {
   loadEncryptedSecret,
   MODULE_PRESETS,
   normalizeSyncUrl,
+  openDatabase,
   OPTIONAL_MODULES,
   runSyncWatch,
   saveEncryptedSecret,
   SCHEMA_INDEXES_DDL,
 } from "../src/index.ts";
-import type { PipelineDefinition, SyncOp, SyncWebSocketFactory } from "../src/index.ts";
+import type { AutoGtmEngine, PipelineDefinition, SyncOp, SyncWebSocketFactory } from "../src/index.ts";
 
 describe("Story: Configure composable project modules", () => {
   it("keeps core modules active, toggles optional modules, rejects unknown modules, and applies presets", async () => {
@@ -189,17 +190,23 @@ describe("Story: Configure composable project modules", () => {
     try {
       const db1 = new DatabaseSync(dbPath);
       db1.close();
-      const { openDatabase } = await import("../src/index.ts");
       const engine1 = createEngine(openDatabase(dbPath), { fetchImpl: fakeFetch, secretsPath });
       let secretKey = "";
       try {
         await engine1.execute("gtm_setup", { op: "init", id: "proj_alpha_1", name: "Alpha Sync", slug: "alpha-sync" });
+        for (const op of ["share", "push", "pull", "watch"]) {
+          expect((await engine1.execute("gtm_sync", { op })).error).toContain("signing in to one hosted Homou");
+        }
+        await engine1.execute("gtm_setup", { op: "modules.enable", module: "sync" });
+        expect((await engine1.execute("gtm_sync", { op: "push" })).error).toContain("not shared yet");
         const shareRes = await engine1.execute("gtm_sync", { op: "share", e2e: true });
         expect(shareRes.ok).toBe(true);
         expect(shareRes.data?.["secret_persisted"]).toBe(true);
         secretKey = String(shareRes.data?.["secret_key"]);
         expect(secretKey.startsWith("agtm_sec_")).toBe(true);
+        expect(shareRes.data?.["join_command"]).toBe(`gtm sync join proj_alpha_1 ${secretKey} --e2e true`);
         await engine1.execute("gtm_sync", { op: "config", url: "https://sync.custom.dev/" });
+        expect(pushedOps).toEqual([]);
       } finally {
         engine1.close();
       }
@@ -353,6 +360,41 @@ describe("Story: Configure composable project modules", () => {
     }
   });
 
+  it("keeps team sharing off in every preset and switches it off where an older version switched it on unasked", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-sharing-off-"));
+    const dbPath = join(dir, "gtm.sqlite");
+    const projects = Object.keys(MODULE_PRESETS);
+    const sharing = async (engine: AutoGtmEngine, workspace_id: string) => {
+      const status = (await engine.execute("gtm_sync", { op: "status", workspace_id })).data;
+      return [status?.["sync_enabled"], status?.["sync_mode"]];
+    };
+    try {
+      const before = createEngine(openDatabase(dbPath));
+      for (const preset of projects) {
+        await before.execute("gtm_setup", { op: "init", id: preset, name: preset, slug: preset, preset });
+        expect(await sharing(before, preset)).toEqual([false, "local"]);
+      }
+      before.db.exec(`
+        UPDATE workspaces SET modules_json = json_set(modules_json, '$.enabled.sync', json('true')), sync_mode = 'cloud_e2e';
+        INSERT INTO _sync (id, workspace_id, record_kind, record_key, server_seq, updated_at) SELECT 'c', id, 'cursor', 'head', 4, 1 FROM workspaces WHERE slug = 'product';
+        PRAGMA user_version = 0;
+      `);
+      before.close();
+
+      const after = createEngine(openDatabase(dbPath));
+      expect(await sharing(after, "product")).toEqual([true, "cloud_e2e"]);
+      expect(await sharing(after, "fundraise")).toEqual([false, "local"]);
+      await after.execute("gtm_setup", { op: "modules.enable", workspace_id: "fundraise", module: "sync" });
+      await after.execute("gtm_setup", { op: "preset.apply", workspace_id: "fundraise", preset: "fundraise" });
+      after.close();
+      const again = createEngine(openDatabase(dbPath));
+      expect(await sharing(again, "fundraise")).toEqual([true, "local"]);
+      again.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("watches with the token in a header, waits longer between tries, and stops when a pull fails", async () => {
     const upgrades: Array<{ url: string | undefined; authorization: string | undefined }> = [];
     const server = createServer();
@@ -373,7 +415,7 @@ describe("Story: Configure composable project modules", () => {
       maxAttempts: 4,
       waitForRetry: (delayMs: number) => Promise.resolve(void waits.push(delayMs)),
       onHead: () => Promise.reject(new Error("pull failed")),
-      onSuppress: () => {},
+      onSuppress: () => Promise.resolve(),
       onLease: () => {},
     };
     try {

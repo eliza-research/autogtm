@@ -15,7 +15,6 @@ import type { ClaimRow, MarketStatus, SegmentRow, ToolResponse, WorkspaceRow } f
 import { createUlid } from "../core/ulid.ts";
 import { queryAll, queryOne } from "../db/database.ts";
 import { mirrorSegments } from "../homou/mirror.ts";
-import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
@@ -101,7 +100,6 @@ export function saveClaim(
       claim.expires_at,
       nowMs,
     );
-  queueRow(ctx, ws.id, "claims", id);
   const saved = queryOne<ClaimRow>(ctx.db, "SELECT * FROM claims WHERE id = ?", id);
   return saved ? { claim: saved } : { error: `Claim ${code} was not saved` };
 }
@@ -170,7 +168,6 @@ async function handleSegmentOps(
           nowMs,
           existing.id,
         );
-      queueRow(ctx, ws.id, "segments", existing.id);
       const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", existing.id);
       return okResponse("gtm_markets", op, {
         segment: updated,
@@ -206,7 +203,6 @@ async function handleSegmentOps(
         ctx.actorId,
         nowMs,
       );
-    queueRow(ctx, ws.id, "segments", id);
     const created = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", id);
     return okResponse("gtm_markets", op, {
       segment: created,
@@ -236,7 +232,6 @@ async function handleSegmentOps(
     ctx.db
       .prepare("UPDATE segments SET status = ?, ignored_reason = ?, updated_at = ? WHERE id = ?")
       .run(status, ignoredReason, nowMs, existing.id);
-    queueRow(ctx, ws.id, "segments", existing.id);
     const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", existing.id);
     return okResponse("gtm_markets", op, {
       segment: updated,
@@ -309,7 +304,6 @@ export async function runMarketsTool(ctx: EngineContext, args: JsonObject): Prom
     ctx.db
       .prepare("UPDATE segments SET demand_score = ?, aeo_score = ?, verdict = ?, updated_at = ? WHERE id = ?")
       .run(demandScore, aeoScore, verdict, nowMs, seg.id);
-    queueRow(ctx, ws.id, "segments", seg.id);
     const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", seg.id);
     return okResponse("gtm_markets", op, { segment: updated });
   }
@@ -349,7 +343,6 @@ export async function runMarketsTool(ctx: EngineContext, args: JsonObject): Prom
       return errResponse("gtm_markets", op, "Claim not found");
     }
     ctx.db.prepare("UPDATE claims SET deleted_at = ?, updated_at = ? WHERE id = ?").run(nowMs, nowMs, existing.id);
-    queueRow(ctx, ws.id, "claims", existing.id);
     return okResponse("gtm_markets", op, { deleted: true, id: existing.id, code: existing.code });
   }
 
@@ -360,7 +353,6 @@ export async function runMarketsTool(ctx: EngineContext, args: JsonObject): Prom
     ctx.db
       .prepare("UPDATE workspaces SET brief_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(nextBrief), nowMs, ws.id);
-    queueRow(ctx, ws.id, "workspaces", ws.id);
     return okResponse("gtm_markets", op, { scoreboard: metrics });
   }
 

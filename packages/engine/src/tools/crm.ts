@@ -14,10 +14,9 @@ import {
 import type { JsonObject } from "../core/json.ts";
 import type { EntityLinkRow, HomouApiResponse, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid, isUlid } from "../core/ulid.ts";
-import { findContact, findEntityLink, indexFtsGtm, listEntityLinks, queryAll, upsertEntityLink } from "../db/database.ts";
+import { findContact, findEntityLink, indexFtsGtm, listEntityLinks, queryAll, replaceHomouId, upsertEntityLink } from "../db/database.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { extractHomouList, homouStageId, splitName } from "../homou/mirror.ts";
-import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, isTargetSuppressed, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
@@ -44,37 +43,6 @@ function resolveScope(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): {
 
 function changedOnly(next: JsonObject, earlier: JsonObject): JsonObject {
   return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(earlier[key])));
-}
-
-function replaceLocalId(ctx: EngineContext, workspaceId: string, localId: string, homouId: string): void {
-  for (const table of ["outreach_drafts", "signals", "enrichment_runs"] as const) {
-    const rows = queryAll<{ id: string }>(
-      ctx.db,
-      `UPDATE ${table}
-       SET homou_company_id = CASE homou_company_id WHEN ? THEN ? ELSE homou_company_id END,
-           homou_contact_id = CASE homou_contact_id WHEN ? THEN ? ELSE homou_contact_id END
-       WHERE workspace_id = ? AND ? IN (homou_company_id, homou_contact_id) RETURNING id`,
-      localId,
-      homouId,
-      localId,
-      homouId,
-      workspaceId,
-      localId,
-    );
-    if (table !== "enrichment_runs") for (const row of rows) queueRow(ctx, workspaceId, table, row.id);
-  }
-  const links = queryAll<{ id: string }>(
-    ctx.db,
-    "UPDATE entity_links SET metadata_json = replace(metadata_json, ?, ?) WHERE workspace_id = ? AND instr(metadata_json, ?) > 0 RETURNING id",
-    `"${localId}"`,
-    `"${homouId}"`,
-    workspaceId,
-    `"${localId}"`,
-  );
-  for (const link of links) queueRow(ctx, workspaceId, "entity_links", link.id);
-  ctx.db
-    .prepare("UPDATE _sync SET record_key = ? WHERE workspace_id = ? AND record_kind = 'lease_cache' AND record_key = ?")
-    .run(`contact:${homouId}`, workspaceId, `contact:${localId}`);
 }
 
 async function saveRecord(
@@ -111,8 +79,7 @@ async function saveRecord(
     homouId,
     metadata,
   });
-  if (existing && existing.homou_id !== homouId) replaceLocalId(ctx, ws.id, existing.homou_id, homouId);
-  queueRow(ctx, ws.id, "entity_links", link.id);
+  if (existing && existing.homou_id !== homouId) replaceHomouId(ctx.db, ws.id, existing.homou_id, homouId);
   return {
     link,
     homou: {

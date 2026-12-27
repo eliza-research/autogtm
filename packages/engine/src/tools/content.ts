@@ -5,7 +5,6 @@ import { lintCopyAgainstClaims } from "../core/safety.ts";
 import type { ClaimRow, ContentItemRow, SignalRow, ToolResponse } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
-import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, getWorkspaceClaims, isTargetSuppressed, okResponse, resolveWorkspace } from "./context.ts";
 import { saveClaim } from "./markets.ts";
@@ -100,7 +99,6 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     }
 
     const item = queryOne<ContentItemRow>(ctx.db, "SELECT * FROM content_items WHERE id = ?", id);
-    queueRow(ctx, ws.id, "content_items", id);
     return okResponse("gtm_content", op, { item, lint });
   }
 
@@ -194,7 +192,6 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
         nowMs,
       );
     const signal = queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ?", signalId);
-    queueRow(ctx, ws.id, "signals", signalId);
     return okResponse("gtm_content", op, { signal, duplicate: false });
   }
 

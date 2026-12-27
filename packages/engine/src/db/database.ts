@@ -116,6 +116,21 @@ export function defaultDbPath(): string {
   return join(homedir(), ".autogtm", "gtm.sqlite");
 }
 
+function switchOffUnusedSharing(db: DatabaseSync): void {
+  if (queryOne<{ user_version: number }>(db, "PRAGMA user_version")?.user_version !== 0) return;
+  db.exec(`
+    BEGIN IMMEDIATE;
+    UPDATE workspaces SET modules_json = json_set(modules_json, '$.enabled.sync', json('false')), sync_mode = 'local'
+    WHERE json_extract(modules_json, '$.enabled.sync') = 1
+      AND NOT EXISTS (
+        SELECT 1 FROM _sync
+        WHERE workspace_id = workspaces.id AND (record_kind = 'cursor' OR (record_kind = 'outbox_op' AND status = 'synced'))
+      );
+    PRAGMA user_version = 1;
+    COMMIT;
+  `);
+}
+
 function configureDatabase(db: DatabaseSync, isMemory: boolean): DatabaseSync {
   if (!isMemory) {
     db.exec("PRAGMA journal_mode = WAL;");
@@ -125,6 +140,7 @@ function configureDatabase(db: DatabaseSync, isMemory: boolean): DatabaseSync {
   db.exec(SCHEMA_DDL);
   ensureSchemaMigrations(db);
   db.exec(SCHEMA_INDEXES_DDL);
+  switchOffUnusedSharing(db);
   return db;
 }
 
@@ -293,6 +309,27 @@ export function upsertEntityLink(
       metadata_json: JSON.stringify(params.metadata ?? {}),
       updated_at: nowMs,
     }
+  );
+}
+
+export function replaceHomouId(db: DatabaseSync, workspaceId: string, from: string, to: string): void {
+  const nowMs = Date.now();
+  for (const table of ["outreach_drafts", "signals", "enrichment_runs"] as const) {
+    db.prepare(
+      `UPDATE ${table}
+       SET homou_company_id = CASE homou_company_id WHEN ? THEN ? ELSE homou_company_id END,
+           homou_contact_id = CASE homou_contact_id WHEN ? THEN ? ELSE homou_contact_id END
+           ${table === "enrichment_runs" ? "" : `, updated_at = ${nowMs}`}
+       WHERE workspace_id = ? AND ? IN (homou_company_id, homou_contact_id)`,
+    ).run(from, to, from, to, workspaceId, from);
+  }
+  db.prepare(
+    "UPDATE entity_links SET metadata_json = replace(metadata_json, ?, ?), updated_at = ? WHERE workspace_id = ? AND instr(metadata_json, ?) > 0",
+  ).run(`"${from}"`, `"${to}"`, nowMs, workspaceId, `"${from}"`);
+  db.prepare("UPDATE OR REPLACE _sync SET record_key = ? WHERE workspace_id = ? AND record_kind = 'lease_cache' AND record_key = ?").run(
+    `contact:${to}`,
+    workspaceId,
+    `contact:${from}`,
   );
 }
 

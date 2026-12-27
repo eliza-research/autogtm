@@ -3,8 +3,8 @@
 AutoGTM v2 runs one universal go-to-market pipeline backed by a thin local SQLite GTM sidecar
 (`~/.autogtm/gtm.sqlite`), Homou as the canonical CRM/Inbox/Deliverability engine via
 `HomouBridge`, nine orthogonal GTM tools plus unified Homou MCP/CLI tools, composable
-per-project feature modules, and optional Cloudflare multiplayer sync (`https://autogtm.xyz`
-default or a custom endpoint override).
+per-project feature modules, and Cloudflare team sharing (`https://autogtm.xyz` or a custom
+endpoint) that stays off until someone switches it on.
 
 ## Story: Enforce outreach safety
 
@@ -188,8 +188,9 @@ Check lawSyncedHomouStageRequiresLease(marketStatus of string, suppressed of boo
 ## Story: Configure composable project modules
 
 > As a founder or team lead, I want one universal pipeline whose core modules stay always on
-> while optional modules toggle cleanly per project, and whose multiplayer sync defaults to
-> `https://autogtm.xyz` with an optional custom Cloudflare Worker URL override.
+> while optional modules toggle cleanly per project, and whose team sharing stays off until I
+> switch it on and then defaults to `https://autogtm.xyz` with an optional custom Cloudflare
+> Worker URL override.
 
 ### Core modules stay active while optional modules toggle per project
 
@@ -250,6 +251,21 @@ Check lawDefaultSyncUrlWhenBlank(customUrl of string) when
 
 Check lawCustomSyncUrlOverridesDefault(customUrl of string) when
   customUrl is not "" implies resolveSyncUrl(customUrl) is customUrl.
+```
+
+### Team sharing stays off until someone switches it on
+
+Two people work together by signing in to one hosted Homou. AutoGTM's own team sharing, which
+copies records between computers, is off in every new project and every preset. Nothing is
+uploaded or fetched until someone switches the `sync` module on for that project and then
+shares or joins it.
+
+```rules
+Check sharingAllowed(switchedOn of boolean, projectId of string, secretKeyPresent of boolean) when
+  switchedOn and syncCredentialsReady(projectId, secretKeyPresent).
+
+Check lawSharingIsOffUntilSwitchedOn(projectId of string, secretKeyPresent of boolean) when
+  not(sharingAllowed(false, projectId, secretKeyPresent)).
 ```
 
 ## Story: Run free-first enrichment within budget

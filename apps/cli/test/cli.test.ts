@@ -240,6 +240,10 @@ describe("AutoGTM v2 CLI", () => {
       expect(syncConfig.code).toBe(0);
       expect((parseJsonRecord(syncConfig.out).data as Record<string, unknown>).sync_url).toBe("https://autogtm.xyz");
 
+      const shareWhileOff = await invoke(["sync", "share", "--workspace-id", workspaceId]);
+      expect(shareWhileOff.code).toBe(1);
+      expect(shareWhileOff.err).toContain("Team sharing is off");
+      await invoke(["setup", "modules.enable", "--workspace-id", workspaceId, "--module", "sync"]);
       const syncShare = await invoke(["sync", "share", "--workspace-id", workspaceId]);
       expect(syncShare.code).toBe(0);
       const shareData = parseJsonRecord(syncShare.out).data as Record<string, unknown>;

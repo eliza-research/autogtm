@@ -16,11 +16,8 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "playwright": "catalog:",
     "typescript": "catalog:",
-    "uqr": "catalog:",
     "vibestack": "https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz",
-    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

@@ -1,10 +1,12 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
+import { execFile } from "node:child_process";
 import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   CORE_MODULES,
@@ -316,7 +318,7 @@ describe("Story: Configure composable project modules", () => {
       saveEncryptedSecret("one", "first", secretsPath);
       saveEncryptedSecret("two", "second", secretsPath);
       expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
-      expect(readdirSync(dir).toSorted()).toEqual([".machine.key", "secrets.enc"]);
+      expect(readdirSync(dir).toSorted()).toEqual([".machine.key", "secrets.enc", "secrets.enc.lock"]);
 
       const keyPath = join(dir, ".machine.key");
       renameSync(keyPath, `${keyPath}.bak`);
@@ -325,6 +327,27 @@ describe("Story: Configure composable project modules", () => {
       expect(() => { saveEncryptedSecret("three", "third", secretsPath); }).toThrow("Nothing was changed");
       renameSync(`${keyPath}.bak`, keyPath);
       expect([loadEncryptedSecret("one", secretsPath), loadEncryptedSecret("two", secretsPath)]).toEqual(["first", "second"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("loses no key when several programs save one at the same moment", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-secrets-race-"));
+    const secretsPath = join(dir, "secrets.enc");
+    const module = join(import.meta.dirname, "../src/sync/secrets.ts");
+    const startAt = Date.now() + 1500;
+    const program = (i: number) => `
+      import { ensureSyncSecret, saveEncryptedSecret } from ${JSON.stringify(module)};
+      while (Date.now() < ${startAt});
+      saveEncryptedSecret("key-${i}", "value-${i}", ${JSON.stringify(secretsPath)});
+      console.log(ensureSyncSecret("shared", ${JSON.stringify(secretsPath)}));`;
+    try {
+      const printed = await Promise.all(
+        [1, 2, 3, 4].map(async (i) => (await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program(i)])).stdout.trim()),
+      );
+      expect([1, 2, 3, 4].map((i) => loadEncryptedSecret(`key-${i}`, secretsPath))).toEqual(["value-1", "value-2", "value-3", "value-4"]);
+      expect(new Set([...printed, loadEncryptedSecret("sync:shared", secretsPath)]).size).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

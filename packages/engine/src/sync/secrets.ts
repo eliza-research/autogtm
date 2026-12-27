@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { isJsonObject } from "../core/json.ts";
 import { decryptText, encryptText } from "../core/safety.ts";
 
@@ -12,6 +13,19 @@ export function defaultSecretsPath(): string {
     return fromEnv.trim();
   }
   return join(homedir(), ".autogtm", "secrets.enc");
+}
+
+const LOCK_WAIT_MS = 15_000;
+
+function withSecretsLock<T>(secretsPath: string, work: () => T): T {
+  mkdirSync(dirname(secretsPath), { recursive: true });
+  const lock = new DatabaseSync(`${secretsPath}.lock`, { timeout: LOCK_WAIT_MS });
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+    return work();
+  } finally {
+    lock.close();
+  }
 }
 
 function resolveMachineKey(secretsPath: string): Buffer {
@@ -30,9 +44,8 @@ function resolveMachineKey(secretsPath: string): Buffer {
   if (existsSync(secretsPath)) {
     throw new Error(`Cannot read ${secretsPath}: its key ${keyPath} is missing. Restore the key or set AUTOGTM_SECRET_KEY.`);
   }
-  mkdirSync(dirname(keyPath), { recursive: true });
   const generated = randomBytes(32);
-  writeFileSync(keyPath, `${generated.toString("hex")}\n`, { mode: 0o600 });
+  writeFileSync(keyPath, `${generated.toString("hex")}\n`, { mode: 0o600, flag: "wx" });
   return generated;
 }
 
@@ -53,13 +66,18 @@ function readSecretsMap(secretsPath: string): Record<string, string> {
   return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
-export function saveEncryptedSecret(refKey: string, secretValue: string, secretsPath: string): void {
+function writeSecret(refKey: string, secretValue: string, secretsPath: string): void {
   const map = { ...readSecretsMap(secretsPath), [refKey]: secretValue };
   const sealed = encryptText("agtm_enc_v1", JSON.stringify(map), resolveMachineKey(secretsPath));
-  mkdirSync(dirname(secretsPath), { recursive: true });
   const nextPath = `${secretsPath}.${process.pid}.tmp`;
   writeFileSync(nextPath, `${sealed}\n`, { mode: 0o600 });
   renameSync(nextPath, secretsPath);
+}
+
+export function saveEncryptedSecret(refKey: string, secretValue: string, secretsPath: string): void {
+  withSecretsLock(secretsPath, () => {
+    writeSecret(refKey, secretValue, secretsPath);
+  });
 }
 
 export function loadEncryptedSecret(refKey: string, secretsPath: string): string | undefined {
@@ -71,11 +89,11 @@ export function loadSyncSecret(workspaceId: string, secretsPath: string): string
 }
 
 export function ensureSyncSecret(workspaceId: string, secretsPath: string): string {
-  const existing = loadSyncSecret(workspaceId, secretsPath);
-  if (existing) {
-    return existing;
-  }
-  const generated = `agtm_sec_${randomBytes(24).toString("hex")}`;
-  saveEncryptedSecret(`sync:${workspaceId}`, generated, secretsPath);
-  return generated;
+  return withSecretsLock(secretsPath, () => {
+    const existing = loadSyncSecret(workspaceId, secretsPath);
+    if (existing) return existing;
+    const generated = `agtm_sec_${randomBytes(24).toString("hex")}`;
+    writeSecret(`sync:${workspaceId}`, generated, secretsPath);
+    return generated;
+  });
 }

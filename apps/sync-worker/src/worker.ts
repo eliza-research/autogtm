@@ -27,7 +27,7 @@ function buildCorsHeaders(origin: string | null, allowedOrigin?: string): Record
   return {
     "access-control-allow-origin": matched,
     "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
-    "access-control-allow-headers": "Authorization, Content-Type, X-AutoGTM-Device",
+    "access-control-allow-headers": "Authorization, Content-Type, X-AutoGTM-Device, X-AutoGTM-Edge-Hash",
     "access-control-max-age": "86400",
     vary: "Origin",
   };
@@ -225,6 +225,12 @@ export async function handleSyncRequest(request: Request, env: SyncWorkerEnv): P
     const leaseOp = segments[4];
     if (leaseOp === "acquire" || leaseOp === "renew" || leaseOp === "release") {
       return forwardToProjectDO(request, env, projectId, `/leases/${leaseOp}`, url.search, corsHeaders);
+    }
+  }
+  if (action === "edge" && segments.length === 5) {
+    const edgeOp = segments[4];
+    if (edgeOp === "register" || edgeOp === "events") {
+      return forwardToProjectDO(request, env, projectId, `/edge/${edgeOp}`, url.search, corsHeaders);
     }
   }
   if (action === "blobs" && segments.length === 5) {

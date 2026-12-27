@@ -10,7 +10,6 @@ import { vibestackConfig } from "vibestack/eslint";
 
 const config = vibestackConfig({
   root: import.meta.dirname,
-  design: "packages/design-system",
   plugins: { js, tseslint, vibelang, react, reactHooks, refresh, boundaries, tailwind },
 });
 
@@ -26,13 +25,6 @@ export default [
         ...dependencies,
         policies: [
           ...dependencies.policies,
-          {
-            from: { element: { type: "package", captured: { name: "app" } } },
-            allow: [
-              { to: { element: { type: "package", captured: { name: "engine" } } } },
-              { to: { element: { type: "package", captured: { name: "design-system" } } } },
-            ],
-          },
           {
             from: { element: { type: "package", captured: { name: "cli" } } },
             allow: [

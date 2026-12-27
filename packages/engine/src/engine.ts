@@ -2,18 +2,11 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject } from "./core/json.ts";
-import type {
-  DashboardSnapshot,
-  ToolName,
-  ToolResponse,
-  WorkbookQueryParams,
-  WorkbookQueryResult,
-  WorkspaceRow,
-} from "./core/types.ts";
-import { buildDashboardSnapshot, queryWorkbookRecords } from "./db/analytics.ts";
+import type { HomouToolName, ToolName, ToolResponse, WorkspaceRow } from "./core/types.ts";
 import { queryAll } from "./db/database.ts";
+import type { SyncWebSocketFactory } from "./sync/watch.ts";
 import type { EngineContext } from "./tools/context.ts";
-import { defaultDeviceId } from "./tools/context.ts";
+import { defaultDeviceId, resolveSecretsPath } from "./tools/context.ts";
 import { executeTool as runRegistryTool } from "./tools/registry.ts";
 
 export interface EngineOptions {
@@ -21,6 +14,10 @@ export interface EngineOptions {
   deviceId?: string;
   actorId?: string;
   fetchImpl?: typeof fetch;
+  secretsPath?: string;
+  webSocketFactory?: SyncWebSocketFactory;
+  homouUrl?: string;
+  homouToken?: string;
 }
 
 export interface AutoGtmEngine {
@@ -36,9 +33,8 @@ export interface AutoGtmEngine {
   inbox(args: JsonObject): Promise<ToolResponse>;
   content(args: JsonObject): Promise<ToolResponse>;
   sync(args: JsonObject): Promise<ToolResponse>;
+  homou(toolName: HomouToolName, args: JsonObject): Promise<ToolResponse>;
   listWorkspaces(): WorkspaceRow[];
-  getDashboardSnapshot(workspaceId?: string, pipelineSlug?: string): DashboardSnapshot | null;
-  queryWorkbook(params?: WorkbookQueryParams): WorkbookQueryResult;
   close(): void;
 }
 
@@ -73,18 +69,14 @@ export function createEngine(db: DatabaseSync, options: EngineOptions = {}): Aut
     deviceId: options.deviceId ?? defaultDeviceId(),
     actorId: options.actorId ?? process.env["AUTOGTM_ACTOR_ID"] ?? "operator",
     fetchImpl: options.fetchImpl ?? fetch,
+    secretsPath: resolveSecretsPath(options.secretsPath),
+    ...(options.webSocketFactory ? { webSocketFactory: options.webSocketFactory } : {}),
+    ...(options.homouUrl ? { homouUrl: options.homouUrl } : {}),
+    ...(options.homouToken ? { homouToken: options.homouToken } : {}),
   };
 
   function listWorkspaces(): WorkspaceRow[] {
     return queryAll<WorkspaceRow>(db, "SELECT * FROM workspaces WHERE deleted_at IS NULL ORDER BY updated_at DESC");
-  }
-
-  function getDashboardSnapshot(workspaceId?: string, pipelineSlug?: string): DashboardSnapshot | null {
-    return buildDashboardSnapshot(db, workspaceId, pipelineSlug);
-  }
-
-  function queryWorkbook(params: WorkbookQueryParams = {}): WorkbookQueryResult {
-    return queryWorkbookRecords(db, params);
   }
 
   return {
@@ -100,9 +92,8 @@ export function createEngine(db: DatabaseSync, options: EngineOptions = {}): Aut
     inbox: (args) => runRegistryTool(context, "gtm_inbox", args),
     content: (args) => runRegistryTool(context, "gtm_content", args),
     sync: (args) => runRegistryTool(context, "gtm_sync", args),
+    homou: (toolName, args) => runRegistryTool(context, toolName, args),
     listWorkspaces,
-    getDashboardSnapshot,
-    queryWorkbook,
     close: () => {
       db.close();
     },

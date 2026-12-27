@@ -7,6 +7,10 @@ import { hashSuppressionTarget } from "../core/safety.ts";
 import type { ClaimLeaseRow, ClaimRow, SyncOp, ToolName, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createHlc, createUlid } from "../core/ulid.ts";
 import { parseSafetyConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { createHomouBridge } from "../homou/bridge.ts";
+import type { HomouBridge } from "../homou/bridge.ts";
+import { defaultSecretsPath, loadEncryptedSecret } from "../sync/secrets.ts";
+import type { SyncWebSocketFactory } from "../sync/watch.ts";
 
 export interface EngineContext {
   db: DatabaseSync;
@@ -14,6 +18,10 @@ export interface EngineContext {
   deviceId: string;
   actorId: string;
   fetchImpl: typeof fetch;
+  secretsPath: string;
+  webSocketFactory?: SyncWebSocketFactory;
+  homouUrl?: string;
+  homouToken?: string;
 }
 
 export function okResponse(tool: ToolName, op: string, data: Record<string, unknown>): ToolResponse {
@@ -35,6 +43,32 @@ export function resolveWorkspace(db: DatabaseSync, args: JsonObject): WorkspaceR
     );
   }
   return queryOne<WorkspaceRow>(db, "SELECT * FROM workspaces WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1");
+}
+
+export function resolveHomouBridge(
+  ctx: EngineContext,
+  ws?: WorkspaceRow,
+  args?: JsonObject,
+): HomouBridge | null {
+  const url =
+    (args ? readNonEmptyString(args, "homou_url") : undefined) ??
+    ws?.homou_url ??
+    ctx.homouUrl ??
+    process.env["AUTOGTM_HOMOU_URL"];
+  if (!url || url.trim().length === 0) {
+    return null;
+  }
+  const tokenFromRef = ws?.homou_token_ref ? loadEncryptedSecret(ws.homou_token_ref, ctx.secretsPath) : undefined;
+  const token =
+    (args ? readNonEmptyString(args, "homou_token") : undefined) ??
+    tokenFromRef ??
+    ctx.homouToken ??
+    process.env["AUTOGTM_HOMOU_TOKEN"];
+  return createHomouBridge({
+    baseUrl: url,
+    ...(token ? { token } : {}),
+    fetchImpl: ctx.fetchImpl,
+  });
 }
 
 export function getWorkspaceClaims(db: DatabaseSync, workspaceId: string): ClaimRow[] {
@@ -142,6 +176,10 @@ export function defaultDeviceId(): string {
     return fromEnv.trim();
   }
   return `dev-${hostname().replaceAll(/[^a-zA-Z0-9-]/g, "").slice(0, 16) || "local"}`;
+}
+
+export function resolveSecretsPath(explicit?: string): string {
+  return explicit && explicit.trim().length > 0 ? explicit.trim() : defaultSecretsPath();
 }
 
 export function getWorkspaceRuntimeMeta(workspace: WorkspaceRow) {

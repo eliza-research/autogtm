@@ -1,4 +1,7 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createEngine,
@@ -8,7 +11,7 @@ import {
   signApprovalToken,
   verifyApprovalToken,
 } from "../src/index.ts";
-import type { ContactRow, OutreachDraftRow } from "../src/index.ts";
+import type { OutreachDraftRow } from "../src/index.ts";
 
 describe("Story: Enforce outreach safety", () => {
   it("keeps outreach disarmed by default and invalidates approval signature on edit", async () => {
@@ -21,7 +24,7 @@ describe("Story: Enforce outreach safety", () => {
         name: "Jane Buyer",
         email: "jane@buyer.example",
       });
-      const contact = contactRes.data?.["contact"] as ContactRow;
+      const contact = contactRes.data?.["contact"] as { id: string };
 
       const stageRes = await engine.outreach({
         op: "draft.stage",
@@ -139,11 +142,11 @@ describe("Story: Enforce outreach safety", () => {
       const orgRes = await engine.crm({ op: "org.upsert", name: "TargetOrg", domain: "targetorg.example" });
       const orgId = (orgRes.data?.["org"] as { id: string }).id;
       const c1 = (await engine.crm({ op: "contact.upsert", org_id: orgId, name: "Live Person", email: "live@targetorg.example" }))
-        .data?.["contact"] as ContactRow;
+        .data?.["contact"] as { id: string };
       const c2 = (await engine.crm({ op: "contact.upsert", org_id: orgId, name: "Ooo Person", email: "ooo@other.example" }))
-        .data?.["contact"] as ContactRow;
+        .data?.["contact"] as { id: string };
       const c3 = (await engine.crm({ op: "contact.upsert", name: "Stop Person", email: "stop@elsewhere.example" }))
-        .data?.["contact"] as ContactRow;
+        .data?.["contact"] as { id: string };
 
       const dOoo = (
         await engine.outreach({ op: "draft.stage", contact_id: c2.id, body: "Touch 2 follow up" })
@@ -209,16 +212,16 @@ describe("Story: Enforce outreach safety", () => {
       await engine.setup({ op: "modules.enable", module: "sync" });
       const contact = (
         await engine.crm({ op: "contact.upsert", name: "Shared Prospect", email: "shared@prospect.example" })
-      ).data?.["contact"] as ContactRow;
+      ).data?.["contact"] as { id: string };
 
       const draft = (
         await engine.outreach({ op: "draft.stage", contact_id: contact.id, body: "Coordinated touch" })
       ).data?.["draft"] as OutreachDraftRow;
 
-      const leaseAlice = await engine.sync({ op: "lease.acquire", contact_id: contact.id, owner_id: "alice" });
+      const leaseAlice = await engine.sync({ op: "lease.acquire", contact_id: contact.id, owner_id: "alice", remote: false });
       expect(leaseAlice.ok).toBe(true);
 
-      const leaseBob = await engine.sync({ op: "lease.acquire", contact_id: contact.id, owner_id: "bob" });
+      const leaseBob = await engine.sync({ op: "lease.acquire", contact_id: contact.id, owner_id: "bob", remote: false });
       expect(leaseBob.ok).toBe(false);
 
       const bobApprove = await engine.outreach({ op: "draft.approve", id: draft.id, approved_by: "bob" });
@@ -233,91 +236,159 @@ describe("Story: Enforce outreach safety", () => {
       const aliceDispatch = await engine.outreach({ op: "dispatch.check", id: draft.id, armed: true, owner_id: "alice" });
       expect(aliceDispatch.data?.["allowed"]).toBe(true);
 
-      const renewAlice = await engine.sync({ op: "lease.renew", contact_id: contact.id, owner_id: "alice", fencing_token: 1 });
+      const renewAlice = await engine.sync({ op: "lease.renew", contact_id: contact.id, owner_id: "alice", fencing_token: 1, remote: false });
       expect(renewAlice.ok).toBe(true);
 
-      const releaseAlice = await engine.sync({ op: "lease.release", contact_id: contact.id, owner_id: "alice" });
+      const releaseAlice = await engine.sync({ op: "lease.release", contact_id: contact.id, owner_id: "alice", remote: false });
       expect(releaseAlice.ok).toBe(true);
 
-      const leaseBobAfter = await engine.sync({ op: "lease.acquire", contact_id: contact.id, owner_id: "bob" });
+      const leaseBobAfter = await engine.sync({ op: "lease.acquire", contact_id: contact.id, owner_id: "bob", remote: false });
       expect(leaseBobAfter.ok).toBe(true);
     } finally {
       engine.close();
     }
   });
 
-  it("blocks outreach staging, signal promotion, approval, and dispatch for non-active markets", async () => {
+  it("enforces canStageToHomou before staging approvals into Homou and blocks direct unapproved sends", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-homou-guard-"));
+    const secretsPath = join(dir, "secrets.enc");
+    const stagedPayloads: unknown[] = [];
+    let lastHeaders: Headers | null = null;
+
+    const fakeFetch: typeof fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      lastHeaders = new Headers(init?.headers);
+      if (url.endsWith("/api/ai/approvals") && init?.method === "POST") {
+        const parsed = JSON.parse(typeof init.body === "string" ? init.body : "{}") as Record<string, unknown>;
+        stagedPayloads.push(parsed);
+        return Promise.resolve(
+          new Response(JSON.stringify({ id: `appr_${stagedPayloads.length}`, status: "pending" }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (url.endsWith("/api/connections")) {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ id: "rec_1" }), { status: 200, headers: { "content-type": "application/json" } }));
+    };
+
     const db = createInMemoryDatabase();
-    const engine = createEngine(db, { approvalSecret: "test-secret-05", actorId: "alice" });
+    const engine = createEngine(db, {
+      approvalSecret: "test-secret-05",
+      actorId: "alice",
+      fetchImpl: fakeFetch,
+      secretsPath,
+    });
     try {
-      await engine.setup({ op: "init", name: "MarketGuardCo", slug: "marketguard" });
-      const segRes = await engine.markets({
-        op: "segment.upsert",
-        name: "Low ACV Hobbyists",
-        pipeline_slug: "sales",
-        status: "active",
-        icp_summary: "Small hobby accounts",
+      await engine.setup({
+        op: "init",
+        name: "HomouGuardCo",
+        slug: "homouguard",
+        homou_url: "http://127.0.0.1:4747",
       });
-      expect(segRes.ok).toBe(true);
-      const segId = (segRes.data?.["segment"] as { id: string }).id;
-
-      const ignoreRes = await engine.markets({
-        op: "segment.set_status",
-        id: segId,
-        status: "ignored",
-        reason: "Below minimum contract size",
+      await engine.setup({ op: "modules.enable", module: "claims" });
+      await engine.setup({ op: "modules.enable", module: "sync" });
+      await engine.markets({
+        op: "claim.upsert",
+        code: "D_NO_10X",
+        polarity: "dont_say",
+        text: "guaranteed 10x",
       });
-      expect(ignoreRes.ok).toBe(true);
-      expect(ignoreRes.data?.["eligibleForOutreach"]).toBe(false);
-      expect((ignoreRes.data?.["segment"] as { ignored_reason: string }).ignored_reason).toBe(
-        "Below minimum contract size",
-      );
 
-      const stageIgnored = await engine.outreach({
-        op: "draft.stage",
-        segment_id: segId,
-        body: "Should be blocked because market is ignored",
+      const segActive = (
+        await engine.markets({ op: "segment.upsert", name: "Active ICP", status: "active" })
+      ).data?.["segment"] as { id: string };
+      const segIgnored = (
+        await engine.markets({ op: "segment.upsert", name: "Ignored ICP", status: "ignored", reason: "Too small" })
+      ).data?.["segment"] as { id: string };
+
+      const blockedClaim = await engine.homou("homou_call", {
+        method: "POST",
+        path: "/api/ai/approvals",
+        segment_id: segActive.id,
+        contact_id: "c_1",
+        body: { tool: "send_message", contactId: "c_1", args: { body: "We offer guaranteed 10x ROI" } },
       });
-      expect(stageIgnored.ok).toBe(false);
-      expect(stageIgnored.error).toContain("ignored");
+      expect(blockedClaim.ok).toBe(false);
+      expect(stagedPayloads).toHaveLength(0);
 
-      const sigRes = await engine.signals({
-        op: "record",
-        segment_id: segId,
-        summary: "Signal on ignored market",
+      const blockedMarket = await engine.homou("homou_call", {
+        method: "POST",
+        path: "/api/ai/approvals",
+        segment_id: segIgnored.id,
+        contact_id: "c_1",
+        body: { tool: "send_message", contactId: "c_1", args: { body: "Clean copy on ignored market" } },
       });
-      const sigId = (sigRes.data?.["signal"] as { id: string }).id;
-      const promoteIgnored = await engine.signals({ op: "stage_draft", signal_id: sigId });
-      expect(promoteIgnored.ok).toBe(false);
+      expect(blockedMarket.ok).toBe(false);
+      expect(stagedPayloads).toHaveLength(0);
 
-      await engine.markets({ op: "segment.set_status", id: segId, status: "paused" });
-      const stagePaused = await engine.outreach({
-        op: "draft.stage",
-        segment_id: segId,
-        body: "Should be blocked because market is paused",
+      const blockedNoLease = await engine.homou("homou_call", {
+        method: "POST",
+        path: "/api/ai/approvals",
+        segment_id: segActive.id,
+        contact_id: "c_1",
+        body: { tool: "send_message", contactId: "c_1", args: { body: "Clean copy without claim lease" } },
       });
-      expect(stagePaused.ok).toBe(false);
+      expect(blockedNoLease.ok).toBe(false);
+      expect(stagedPayloads).toHaveLength(0);
 
-      const activateRes = await engine.markets({ op: "segment.set_status", id: segId, status: "active" });
-      expect(activateRes.ok).toBe(true);
-      expect((activateRes.data?.["segment"] as { ignored_reason: string | null }).ignored_reason).toBeNull();
+      await engine.sync({ op: "lease.acquire", contact_id: "c_1", owner_id: "alice", remote: false });
 
-      const stageActive = await engine.outreach({
-        op: "draft.stage",
-        segment_id: segId,
-        body: "Allowed because market is active",
+      await engine.inbox({ op: "stop.add", target: "stopped@example.com", kind: "email" });
+      const blockedStop = await engine.homou("homou_call", {
+        method: "POST",
+        path: "/api/ai/approvals",
+        segment_id: segActive.id,
+        contact_id: "c_1",
+        email: "stopped@example.com",
+        body: { tool: "send_message", contactId: "c_1", args: { to: "stopped@example.com", body: "Clean copy to suppressed person" } },
       });
-      expect(stageActive.ok).toBe(true);
-      const draftId = (stageActive.data?.["draft"] as OutreachDraftRow).id;
+      expect(blockedStop.ok).toBe(false);
+      expect(stagedPayloads).toHaveLength(0);
 
-      await engine.markets({ op: "segment.set_status", id: segId, status: "ignored", reason: "Deprioritized" });
-      const approveAfterIgnore = await engine.outreach({ op: "draft.approve", id: draftId });
-      expect(approveAfterIgnore.ok).toBe(false);
+      const allowedStage = await engine.homou("homou_call", {
+        method: "POST",
+        path: "/api/ai/approvals",
+        segment_id: segActive.id,
+        contact_id: "c_1",
+        email: "clean@example.com",
+        body: { tool: "send_message", contactId: "c_1", args: { to: "clean@example.com", body: "Short benchmark note." } },
+      });
+      expect(allowedStage.ok).toBe(true);
+      expect(stagedPayloads).toHaveLength(1);
+      expect((lastHeaders as Headers | null)?.get("x-crm")).toBe("1");
 
-      const checkAfterIgnore = await engine.outreach({ op: "dispatch.check", id: draftId, armed: true });
-      expect(checkAfterIgnore.data?.["allowed"]).toBe(false);
+      const directSendBlocked = await engine.homou("homou_call", {
+        method: "POST",
+        path: "/api/messages",
+        body: { contactId: "c_1", channel: "email", body: "Autonomous send attempt" },
+      });
+      expect(directSendBlocked.ok).toBe(false);
+      expect(directSendBlocked.error).toContain("Zero Autonomous Sends");
+
+      const draft = (
+        await engine.outreach({
+          op: "draft.stage",
+          segment_id: segActive.id,
+          contact_id: "c_1",
+          email: "clean@example.com",
+          subject: "Hello",
+          body: "Concise benchmark note.",
+        })
+      ).data?.["draft"] as OutreachDraftRow;
+      const stageToHomouRes = await engine.outreach({ op: "draft.stage_homou", id: draft.id, owner_id: "alice" });
+      expect(stageToHomouRes.ok).toBe(true);
+      expect(stageToHomouRes.data?.["homouApprovalId"]).toBe("appr_2");
+      expect(stagedPayloads[1]).toMatchObject({
+        tool: "send_email",
+        contactId: "c_1",
+        input: { contactId: "c_1", subject: "Hello", body: "Concise benchmark note." },
+      });
     } finally {
       engine.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

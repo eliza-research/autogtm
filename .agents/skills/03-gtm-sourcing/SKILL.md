@@ -5,8 +5,10 @@ description: Build and maintain the canonical CRM and Clay-style workbook (`orgs
 
 # Step 03 — Sourcing, Canonical CRM & Workbooks (`03-gtm-sourcing`)
 
-**Primary Tool:** `gtm_crm` (`gtm crm ...`)  
+**Primary Tool:** `gtm_crm` (`gtm crm ...`) + native Homou MCP (`homou_companies`, `homou_contacts`, `homou_deals`, `homou_lists_fields`)  
 **Module Tier:** Core (`multi_pipeline` and `events` fields activate when those modules are enabled)
+
+> **Homou Canonical CRM Architecture:** Homou (`~/.homou/profiles/<slug>/crm.db`) is the canonical store for Companies, Contacts, Opportunities, Smart Lists, Custom Fields, and Duplicate Merging. AutoGTM's thin sidecar (`~/.autogtm/gtm.sqlite`) stores deterministic `entity_links` (`workspace_id`, `local_kind`, `local_key`, `homou_table`, `homou_id`), `fts_gtm` search, and cross-venture `suppressions`. When `homou_url` is configured, `gtm_crm` delegates live reads/writes directly to Homou via `HomouBridge` — and never puts `inferred_only` emails into Homou's primary `contacts.email` field!
 
 ## When to Use
 - Building target account and contact lists for a validated `test_first` segment from `02-gtm-markets`.

@@ -1,8 +1,10 @@
 # Go-to-market engine
 
-AutoGTM v2 runs one universal go-to-market pipeline backed by local SQLite, nine orthogonal
-domain tools, composable per-project feature modules, and optional Cloudflare multiplayer
-sync (`https://autogtm.xyz` default or a custom endpoint override).
+AutoGTM v2 runs one universal go-to-market pipeline backed by a thin local SQLite GTM sidecar
+(`~/.autogtm/gtm.sqlite`), Homou as the canonical CRM/Inbox/Deliverability engine via
+`HomouBridge`, nine orthogonal GTM tools plus unified Homou MCP/CLI tools, composable
+per-project feature modules, and optional Cloudflare multiplayer sync (`https://autogtm.xyz`
+default or a custom endpoint override).
 
 ## Story: Enforce outreach safety
 
@@ -146,6 +148,41 @@ Check lawIgnoredMarketNeverEligible(status of string) when
 
 Check lawActiveMarketIsEligible(status of string) when
   status is "active" implies marketEligibleForOutreach(status).
+```
+
+### Homou approval staging requires clean claims, active market, non-suppression, and lease
+
+Before AutoGTM stages any outbound draft into Homou's human approval queue (`POST /api/ai/approvals`),
+the draft must pass Claims Truth Guard (when `claims` is enabled), target an `active` market,
+target a non-suppressed recipient, and hold an active Contact Claim Lease when `sync` is enabled.
+
+```rules
+Check canStageToHomou(marketStatus of string, suppressed of boolean,
+    claimsEnabled of boolean, claimsBlocked of boolean,
+    syncEnabled of boolean, leaseOwned of boolean) when
+  marketEligibleForOutreach(marketStatus)
+    and not(suppressed)
+    and (not(claimsEnabled) or not(claimsBlocked))
+    and (not(syncEnabled) or leaseOwned).
+
+Check lawClaimsBlockStopsHomouStage(marketStatus of string, suppressed of boolean,
+    syncEnabled of boolean, leaseOwned of boolean) when
+  not(canStageToHomou(marketStatus, suppressed, true, true, syncEnabled, leaseOwned)).
+
+Check lawInactiveMarketStopsHomouStage(marketStatus of string, suppressed of boolean,
+    claimsEnabled of boolean, claimsBlocked of boolean,
+    syncEnabled of boolean, leaseOwned of boolean) when
+  not(marketEligibleForOutreach(marketStatus))
+    implies not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned)).
+
+Check lawSuppressedStopsHomouStage(marketStatus of string,
+    claimsEnabled of boolean, claimsBlocked of boolean,
+    syncEnabled of boolean, leaseOwned of boolean) when
+  not(canStageToHomou(marketStatus, true, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned)).
+
+Check lawSyncedHomouStageRequiresLease(marketStatus of string, suppressed of boolean,
+    claimsEnabled of boolean, claimsBlocked of boolean) when
+  not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, true, false)).
 ```
 
 ## Story: Configure composable project modules

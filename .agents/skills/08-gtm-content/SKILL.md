@@ -5,8 +5,8 @@ description: Run AutoGTM v2's multi-platform Content Studio when the `content` m
 
 # Step 08 — Content Studio & Engager Loop (`08-gtm-content`)
 
-**Primary Tool:** `gtm_content` (`gtm content ...`)  
-**Module Tier:** Toggleable (`content` module — if disabled, offer to enable via `gtm_setup` before proceeding)
+**Primary Tool:** `gtm_content` (`gtm content ...`) + native Homou MCP (`homou_contacts`, `homou_knowledge_files`)  
+**Module Tier:** Toggleable (`content` module — owned exclusively by AutoGTM's `~/.autogtm/gtm.sqlite` sidecar since Homou intentionally leaves out social/content; Standing Answers mirror into Homou Knowledge and high-fit engagers promote into `gtm_signals` + Homou contacts)
 
 ## When to Use
 - Planning and drafting weekly organic posts, threads, launch kits, articles, or short-video scripts across X, LinkedIn, Bluesky, Reddit, HN, YouTube, TikTok, Instagram, Telegram, or newsletters.

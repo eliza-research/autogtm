@@ -5,8 +5,8 @@ description: Execute AutoGTM v2's free-first waterfall enrichment (`0_cache → 
 
 # Step 04 — Free-First Waterfall Enrichment (`04-gtm-enrichment`)
 
-**Primary Tool:** `gtm_enrich` (`gtm enrich ...`)  
-**Module Tier:** Core (Always On)
+**Primary Tool:** `gtm_enrich` (`gtm enrich ...`) + native Homou MCP (`homou_contacts`, `homou_tasks_notes`, `homou_mailboxes`)  
+**Module Tier:** Core (Always On — provenance, cost ledger, and typed holds `find_email`, `validate_catch_all`, `stale_source` live in `~/.autogtm/gtm.sqlite` `enrichment_runs`, while verified fields and pinned dossiers write back to Homou via `HomouBridge`)
 
 ## When to Use
 - Clearing `needs_email`, `needs_fresh_check`, `find_email`, `validate_catch_all`, or `stale_source` holds from `03-gtm-sourcing`.

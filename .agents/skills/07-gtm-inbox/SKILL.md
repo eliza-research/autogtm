@@ -5,8 +5,8 @@ description: Sync and triage multichannel replies across Email, LinkedIn, X, Tel
 
 # Step 07 — Unified Multichannel Inbox & Pipeline Triage (`07-gtm-inbox`)
 
-**Primary Tool:** `gtm_inbox` (`gtm inbox ...`)  
-**Module Tier:** Core (Always On)
+**Primary Tool:** `gtm_inbox` (`gtm inbox ...`) + native Homou MCP (`homou_inbox`, `homou_locks_blocklist`, `homou_approvals`)  
+**Module Tier:** Core (Always On — Homou owns unified Email/SMS/Call/Widget conversations, OOO deferral, and live-reply company stops; AutoGTM owns non-email social DM triage, Claims-guarded reply staging, and the cross-venture SHA-256 `suppressions` G-Set mirrored to every Homou profile's `/api/blocklist`)
 
 ## When to Use
 - Start of every daily standup (clear STOPs and live human replies before any new outreach!).

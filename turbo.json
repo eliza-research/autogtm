@@ -1,6 +1,6 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
-  "globalPassThroughEnv": ["ALCHEMY_FAST_DISTILLED", "CHROME", "PLAYWRIGHT_BROWSERS_PATH", "XDG_CACHE_HOME", "VITEST_MAX_WORKERS"],
+  "globalPassThroughEnv": ["ALCHEMY_FAST_DISTILLED", "XDG_CACHE_HOME", "VITEST_MAX_WORKERS"],
   "globalDependencies": [
     ".nvmrc",
     "pnpm-workspace.yaml",
@@ -16,23 +16,8 @@
       "dependsOn": ["gen", "//#gen", "^build"],
       "outputs": ["dist/**", "generated/**"]
     },
-    "@autogtm/app#build": {
-      "dependsOn": ["gen", "//#gen", "^build", "@autogtm/engine#typecheck"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/packages/engine/src/**",
-        "$TURBO_ROOT$/packages/design-system/tokens.json",
-        "$TURBO_ROOT$/packages/design-system/generated/tokens.css"
-      ],
-      "outputs": ["dist/**"]
-    },
     "typecheck": {
       "dependsOn": ["gen", "//#gen", "^build"],
-      "outputs": [".vibe/declarations/**", ".cache/tsbuildinfo/**", ".cache/typecheck-result-*.json"]
-    },
-    "@autogtm/app#typecheck": {
-      "dependsOn": ["gen", "//#gen", "^build", "@autogtm/engine#typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/alchemy.run.ts"],
       "outputs": [".vibe/declarations/**", ".cache/tsbuildinfo/**", ".cache/typecheck-result-*.json"]
     },
     "test": {
@@ -41,24 +26,12 @@
       "outputs": [".cache/test-result-*.json"],
       "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
     },
-    "@autogtm/app#test": {
-      "dependsOn": ["gen", "//#gen", "^build", "@autogtm/engine#typecheck"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/.cache/toolchain-runtime.json",
-        "$TURBO_ROOT$/prototype/**",
-        "$TURBO_ROOT$/packages/engine/src/**"
-      ],
-      "outputs": [".cache/test-result-*.json"],
-      "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
-    },
     "@autogtm/engine#test": {
       "dependsOn": ["gen", "//#gen", "^build", "@autogtm/engine#typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.cache/toolchain-runtime.json",
-        "$TURBO_ROOT$/.agents/skills/**",
-        "$TURBO_ROOT$/packages/design-system/tokens.json"
+        "$TURBO_ROOT$/.agents/skills/**"
       ],
       "outputs": [".cache/test-result-*.json"],
       "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
@@ -73,38 +46,13 @@
       "outputs": [".cache/test-result-*.json"],
       "env": ["NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
     },
-    "test:browser": {
-      "dependsOn": ["gen", "//#gen", "^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.cache/toolchain-runtime.json"],
-      "outputs": [],
-      "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
-    },
-    "@autogtm/app#test:browser": {
-      "dependsOn": ["gen", "//#gen", "^build", "@autogtm/engine#typecheck"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/.cache/toolchain-runtime.json",
-        "$TURBO_ROOT$/prototype/**",
-        "$TURBO_ROOT$/packages/engine/src/**",
-        "$TURBO_ROOT$/packages/design-system/tokens.json",
-        "$TURBO_ROOT$/packages/design-system/generated/tokens.css"
-      ],
-      "outputs": [],
-      "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
-    },
-    "test:deploy": {
-      "dependsOn": ["build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/alchemy.run.ts"],
-      "outputs": [],
-      "env": ["ALCHEMY_DEV", "ALCHEMY_TEST_DEV", "ALCHEMY_TEST_STAGE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
-    },
     "deploy": {
       "dependsOn": ["build", "typecheck", "test"],
       "cache": false,
       "passThroughEnv": ["CLOUDFLARE_*", "ALCHEMY_*", "R2_STATE_*", "APP_DOMAIN", "VIBESTACK_PREBUILT", "CI", "USER"]
     },
     "check": {
-      "dependsOn": ["build", "typecheck", "test", "test:browser"],
+      "dependsOn": ["build", "typecheck", "test"],
       "cache": false
     },
     "//#gen": {
@@ -124,11 +72,11 @@
       "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
     },
     "//#check": {
-      "dependsOn": ["//#typecheck", "//#test", "@autogtm/app#build", "@autogtm/app#typecheck", "@autogtm/app#test", "@autogtm/app#test:browser", "@autogtm/app#test:deploy", "@autogtm/cli#typecheck", "@autogtm/cli#test", "@autogtm/engine#typecheck", "@autogtm/engine#test", "@autogtm/sync-worker#typecheck", "@autogtm/sync-worker#test"],
+      "dependsOn": ["//#typecheck", "//#test", "@autogtm/cli#typecheck", "@autogtm/cli#test", "@autogtm/engine#typecheck", "@autogtm/engine#test", "@autogtm/sync-worker#typecheck", "@autogtm/sync-worker#test"],
       "cache": false
     },
     "//#lint:js": {
-      "dependsOn": ["@autogtm/design-system#build", "@autogtm/app#typecheck", "@autogtm/engine#typecheck", "@autogtm/cli#typecheck", "@autogtm/sync-worker#typecheck"],
+      "dependsOn": ["@autogtm/engine#typecheck", "@autogtm/cli#typecheck", "@autogtm/sync-worker#typecheck"],
       "inputs": ["src/**", "test/**", "apps/**", "packages/**", "alchemy.run.ts", "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**", "!**/.DS_Store", "!**/*.{md,dfy,qnt,jsonl,png,svg,ico,woff2}", "!**/spec/**", "!{apps,packages}/**/gen/**", "package.json", "pnpm-workspace.yaml", "tsconfig.json", "*.config.js", "*.config.ts"],
       "outputs": [".cache/eslint"]
     },
@@ -145,21 +93,12 @@
       "cache": false,
       "persistent": true
     },
-    "@autogtm/design-system#build": {
-      "dependsOn": ["^build"],
-      "outputs": ["generated/**", "design.md"]
-    },
-    "@autogtm/design-system#check": {
-      "dependsOn": ["build"],
-      "inputs": ["$TURBO_DEFAULT$"],
-      "outputs": []
-    },
     "@autogtm/cli#typecheck": {
       "dependsOn": ["^build", "@autogtm/engine#typecheck"],
       "outputs": [".cache/tsbuildinfo/**"]
     },
     "@autogtm/cli#test": {
-      "dependsOn": ["//#gen", "^build", "@autogtm/engine#typecheck", "@autogtm/app#test:browser"],
+      "dependsOn": ["//#gen", "^build", "@autogtm/engine#typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/package.json",
@@ -167,13 +106,7 @@
         "$TURBO_ROOT$/spec/**/*.md",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
-        "$TURBO_ROOT$/apps/app/vite.config.ts",
-        "$TURBO_ROOT$/apps/app/tsconfig.json",
-        "$TURBO_ROOT$/apps/app/index.html",
-        "$TURBO_ROOT$/apps/app/src/**",
         "$TURBO_ROOT$/packages/engine/src/**",
-        "$TURBO_ROOT$/packages/design-system/tokens.json",
-        "$TURBO_ROOT$/packages/design-system/design.md",
         "$TURBO_ROOT$/.cache/toolchain-runtime.json"
       ],
       "outputs": [".cache/test-result-*.json"],

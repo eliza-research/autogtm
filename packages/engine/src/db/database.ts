@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readString, readStringArray } from "../core/json.ts";
 import { OPTIONAL_MODULES } from "../core/types.ts";
-import type { OptionalModule, PipelineDefinition, SafetyConfig, WorkspaceModulesConfig } from "../core/types.ts";
+import type { EntityLinkRow, OptionalModule, PipelineDefinition, SafetyConfig, WorkspaceModulesConfig } from "../core/types.ts";
+import { createUlid } from "../core/ulid.ts";
 import { SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./schema.ts";
 
 export type GtmDatabase = DatabaseSync;
@@ -18,26 +19,82 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   return rows.some((row) => row.name === column);
 }
 
+function hasTable(db: DatabaseSync, table: string): boolean {
+  const row = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table) as { name?: string } | undefined;
+  return row?.name === table;
+}
+
 export function ensureSchemaMigrations(db: DatabaseSync): void {
-  if (!hasColumn(db, "segments", "pipeline_slug")) {
-    db.exec("ALTER TABLE segments ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
+  if (hasTable(db, "workspaces")) {
+    if (!hasColumn(db, "workspaces", "homou_url")) {
+      db.exec("ALTER TABLE workspaces ADD COLUMN homou_url TEXT;");
+    }
+    if (!hasColumn(db, "workspaces", "homou_profile_dir")) {
+      db.exec("ALTER TABLE workspaces ADD COLUMN homou_profile_dir TEXT;");
+    }
+    if (!hasColumn(db, "workspaces", "homou_token_ref")) {
+      db.exec("ALTER TABLE workspaces ADD COLUMN homou_token_ref TEXT;");
+    }
   }
-  if (!hasColumn(db, "segments", "status")) {
-    db.exec("ALTER TABLE segments ADD COLUMN status TEXT NOT NULL DEFAULT 'active';");
-    db.exec(
-      "UPDATE segments SET status = CASE WHEN verdict = 'dropped' THEN 'ignored' WHEN verdict = 'paused' THEN 'paused' ELSE 'active' END;",
-    );
+  if (hasTable(db, "segments")) {
+    if (!hasColumn(db, "segments", "pipeline_slug")) {
+      db.exec("ALTER TABLE segments ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
+    }
+    if (!hasColumn(db, "segments", "status")) {
+      db.exec("ALTER TABLE segments ADD COLUMN status TEXT NOT NULL DEFAULT 'active';");
+      db.exec(
+        "UPDATE segments SET status = CASE WHEN verdict = 'dropped' THEN 'ignored' WHEN verdict = 'paused' THEN 'paused' ELSE 'active' END;",
+      );
+    }
+    if (!hasColumn(db, "segments", "ignored_reason")) {
+      db.exec("ALTER TABLE segments ADD COLUMN ignored_reason TEXT;");
+    }
   }
-  if (!hasColumn(db, "segments", "ignored_reason")) {
-    db.exec("ALTER TABLE segments ADD COLUMN ignored_reason TEXT;");
+  if (hasTable(db, "signals")) {
+    if (!hasColumn(db, "signals", "pipeline_slug")) {
+      db.exec("ALTER TABLE signals ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
+    }
+    if (!hasColumn(db, "signals", "homou_company_id")) {
+      db.exec("ALTER TABLE signals ADD COLUMN homou_company_id TEXT;");
+    }
+    if (!hasColumn(db, "signals", "homou_contact_id")) {
+      db.exec("ALTER TABLE signals ADD COLUMN homou_contact_id TEXT;");
+    }
   }
-  if (!hasColumn(db, "signals", "pipeline_slug")) {
-    db.exec("ALTER TABLE signals ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
+  if (hasTable(db, "enrichment_runs")) {
+    if (!hasColumn(db, "enrichment_runs", "homou_company_id")) {
+      db.exec("ALTER TABLE enrichment_runs ADD COLUMN homou_company_id TEXT;");
+    }
+    if (!hasColumn(db, "enrichment_runs", "homou_contact_id")) {
+      db.exec("ALTER TABLE enrichment_runs ADD COLUMN homou_contact_id TEXT;");
+    }
+    if (!hasColumn(db, "enrichment_runs", "holds_json")) {
+      db.exec("ALTER TABLE enrichment_runs ADD COLUMN holds_json TEXT NOT NULL DEFAULT '[]';");
+    }
   }
-  if (!hasColumn(db, "outreach_drafts", "pipeline_slug")) {
-    db.exec("ALTER TABLE outreach_drafts ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
+  if (hasTable(db, "outreach_drafts")) {
+    if (!hasColumn(db, "outreach_drafts", "pipeline_slug")) {
+      db.exec("ALTER TABLE outreach_drafts ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
+    }
+    if (!hasColumn(db, "outreach_drafts", "homou_company_id")) {
+      db.exec("ALTER TABLE outreach_drafts ADD COLUMN homou_company_id TEXT;");
+    }
+    if (!hasColumn(db, "outreach_drafts", "homou_contact_id")) {
+      db.exec("ALTER TABLE outreach_drafts ADD COLUMN homou_contact_id TEXT;");
+    }
+    if (!hasColumn(db, "outreach_drafts", "homou_approval_id")) {
+      db.exec("ALTER TABLE outreach_drafts ADD COLUMN homou_approval_id TEXT;");
+    }
+    if (!hasColumn(db, "outreach_drafts", "recipient_email")) {
+      db.exec("ALTER TABLE outreach_drafts ADD COLUMN recipient_email TEXT;");
+    }
+    if (!hasColumn(db, "outreach_drafts", "recipient_handle")) {
+      db.exec("ALTER TABLE outreach_drafts ADD COLUMN recipient_handle TEXT;");
+    }
   }
-  if (!hasColumn(db, "content_items", "pipeline_slug")) {
+  if (hasTable(db, "content_items") && !hasColumn(db, "content_items", "pipeline_slug")) {
     db.exec("ALTER TABLE content_items ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
   }
 }
@@ -47,7 +104,7 @@ export function defaultDbPath(): string {
   if (fromEnv && fromEnv.trim().length > 0) {
     return fromEnv.trim();
   }
-  return join(homedir(), ".autogtm", "v2.sqlite");
+  return join(homedir(), ".autogtm", "gtm.sqlite");
 }
 
 function configureDatabase(db: DatabaseSync, isMemory: boolean): DatabaseSync {
@@ -81,10 +138,10 @@ export function queryAll<T>(db: DatabaseSync, sql: string, ...params: SQLInputVa
 }
 
 export function queryOne<T>(db: DatabaseSync, sql: string, ...params: SQLInputValue[]): T | undefined {
-  return db.prepare(sql).get(...params) as unknown as T | undefined;
+  return db.prepare(sql).get(...params) as T | undefined;
 }
 
-export function indexFtsEntity(
+export function indexFtsGtm(
   db: DatabaseSync,
   workspaceId: string,
   entityType: string,
@@ -92,12 +149,110 @@ export function indexFtsEntity(
   title: string,
   body: string,
 ): void {
+  db.prepare("DELETE FROM fts_gtm WHERE workspace_id = ? AND entity_type = ? AND entity_id = ?").run(
+    workspaceId,
+    entityType,
+    entityId,
+  );
+  db.prepare("INSERT INTO fts_gtm (workspace_id, entity_type, entity_id, title, body) VALUES (?, ?, ?, ?, ?)").run(
+    workspaceId,
+    entityType,
+    entityId,
+    title,
+    body,
+  );
+}
+
+export function upsertEntityLink(
+  db: DatabaseSync,
+  params: {
+    workspaceId: string;
+    localKind: string;
+    localKey: string;
+    homouTable: string;
+    homouId: string;
+    metadata?: Record<string, unknown>;
+    nowMs?: number;
+  },
+): EntityLinkRow {
+  const nowMs = params.nowMs ?? Date.now();
+  const existing = queryOne<EntityLinkRow>(
+    db,
+    "SELECT * FROM entity_links WHERE workspace_id = ? AND local_kind = ? AND local_key = ?",
+    params.workspaceId,
+    params.localKind,
+    params.localKey,
+  );
+  if (existing) {
+    const mergedMeta = params.metadata
+      ? JSON.stringify({ ...parseJsonObject(existing.metadata_json), ...params.metadata })
+      : existing.metadata_json;
+    db.prepare(
+      "UPDATE entity_links SET homou_table = ?, homou_id = ?, metadata_json = ?, updated_at = ? WHERE id = ?",
+    ).run(params.homouTable, params.homouId, mergedMeta, nowMs, existing.id);
+    return queryOne<EntityLinkRow>(db, "SELECT * FROM entity_links WHERE id = ?", existing.id) ?? existing;
+  }
+  const id = createUlid(nowMs);
   db.prepare(
-    "DELETE FROM fts_entities WHERE workspace_id = ? AND entity_type = ? AND entity_id = ?",
-  ).run(workspaceId, entityType, entityId);
-  db.prepare(
-    "INSERT INTO fts_entities (workspace_id, entity_type, entity_id, title, body) VALUES (?, ?, ?, ?, ?)",
-  ).run(workspaceId, entityType, entityId, title, body);
+    `INSERT INTO entity_links (
+      id, workspace_id, local_kind, local_key, homou_table, homou_id, metadata_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    params.workspaceId,
+    params.localKind,
+    params.localKey,
+    params.homouTable,
+    params.homouId,
+    JSON.stringify(params.metadata ?? {}),
+    nowMs,
+  );
+  return (
+    queryOne<EntityLinkRow>(db, "SELECT * FROM entity_links WHERE id = ?", id) ?? {
+      id,
+      workspace_id: params.workspaceId,
+      local_kind: params.localKind,
+      local_key: params.localKey,
+      homou_table: params.homouTable,
+      homou_id: params.homouId,
+      metadata_json: JSON.stringify(params.metadata ?? {}),
+      updated_at: nowMs,
+    }
+  );
+}
+
+export function findEntityLink(
+  db: DatabaseSync,
+  workspaceId: string,
+  localKind: string,
+  localKeyOrHomouId: string,
+): EntityLinkRow | undefined {
+  return queryOne<EntityLinkRow>(
+    db,
+    `SELECT * FROM entity_links
+     WHERE workspace_id = ? AND local_kind = ? AND (local_key = ? OR homou_id = ? OR id = ?)
+     LIMIT 1`,
+    workspaceId,
+    localKind,
+    localKeyOrHomouId,
+    localKeyOrHomouId,
+    localKeyOrHomouId,
+  );
+}
+
+export function listEntityLinks(
+  db: DatabaseSync,
+  workspaceId: string,
+  localKind: string,
+  limit = 100,
+): EntityLinkRow[] {
+  return queryAll<EntityLinkRow>(
+    db,
+    "SELECT * FROM entity_links WHERE workspace_id = ? AND local_kind = ? ORDER BY updated_at DESC LIMIT ?",
+    workspaceId,
+    localKind,
+    limit,
+  );
 }
 
 export function defaultModulesConfig(): WorkspaceModulesConfig {

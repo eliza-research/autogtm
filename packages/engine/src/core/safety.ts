@@ -44,9 +44,14 @@ export function normalizeSyncUrl(url?: string | null): string {
 export function deriveSyncKeys(projectId: string, secretKey: string): SyncKeys {
   const authDerived = hkdfSync("sha256", Buffer.from(secretKey, "utf8"), Buffer.from(projectId, "utf8"), Buffer.from("autogtm-v2-auth", "utf8"), 32);
   const e2eDerived = hkdfSync("sha256", Buffer.from(secretKey, "utf8"), Buffer.from(projectId, "utf8"), Buffer.from("autogtm-v2-e2e", "utf8"), 32);
+  const edgeDerived = hkdfSync("sha256", Buffer.from(secretKey, "utf8"), Buffer.from(projectId, "utf8"), Buffer.from("autogtm-v2-edge", "utf8"), 32);
+  const edgeToken = Buffer.from(edgeDerived).toString("hex");
+  const edgeAuthHash = createHash("sha256").update(edgeToken, "utf8").digest("hex");
   return {
     authToken: Buffer.from(authDerived).toString("hex"),
     e2eKey: new Uint8Array(e2eDerived),
+    edgeToken,
+    edgeAuthHash,
   };
 }
 

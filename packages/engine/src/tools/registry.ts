@@ -5,6 +5,7 @@ import type { EngineContext } from "./context.ts";
 import { runContentTool } from "./content.ts";
 import { runCrmTool } from "./crm.ts";
 import { runEnrichTool } from "./enrich.ts";
+import { runHomouCallTool } from "./homou.ts";
 import { runInboxTool } from "./inbox.ts";
 import { runMarketsTool } from "./markets.ts";
 import { runOutreachTool } from "./outreach.ts";
@@ -16,7 +17,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_setup",
     noun: "setup",
-    description: "Initialize or inspect AutoGTM v2 projects, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, and agent MCP wiring.",
+    description: "Initialize or inspect AutoGTM v2 projects, connect Homou profiles, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, and dual Homou+AutoGTM MCP wiring.",
     moduleGate: "core",
     inputSchema: {
       type: "object",
@@ -27,6 +28,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "init",
             "status",
             "today",
+            "homou.connect",
             "modules.enable",
             "modules.disable",
             "preset.apply",
@@ -41,6 +43,9 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         pipeline_slug: { type: "string" },
         name: { type: "string" },
         slug: { type: "string" },
+        homou_url: { type: "string" },
+        homou_profile_dir: { type: "string" },
+        homou_token: { type: "string" },
         status: { type: "string", enum: ["active", "paused"] },
         goal: { type: "string" },
         stages: { type: "array", items: { type: "string" } },
@@ -86,7 +91,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_crm",
     noun: "crm",
-    description: "Manage canonical organizations, contacts, multi-pipeline entries, stage updates, paginated Clay-style workbooks, JSON imports, and FTS5 search.",
+    description: "Homou-backed canonical organizations, contacts, multi-pipeline deals, entity_links workbook overlay, JSON imports, and FTS5 search.",
     moduleGate: "core",
     inputSchema: {
       type: "object",
@@ -110,7 +115,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         },
         workspace_id: { type: "string" },
         pipeline_slug: { type: "string" },
-        segment_id: { type: "string" },
+        homou_url: { type: "string" },
         readiness: { type: "string" },
         stage: { type: "string" },
         q: { type: "string" },
@@ -123,7 +128,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_enrich",
     noun: "enrich",
-    description: "Run free-first waterfall enrichment (Cache -> RepoCsv -> PublicDnsMx -> AgentResearch -> ByokApi) with mandatory cost previews and budget caps.",
+    description: "Run free-first waterfall enrichment (Cache -> RepoCsv -> PublicDnsMx -> AgentResearch -> ByokApi) with mandatory cost previews, typed hold codes, and Homou contact writeback.",
     moduleGate: "core",
     inputSchema: {
       type: "object",
@@ -132,6 +137,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         workspace_id: { type: "string" },
         tier: { type: "string" },
         provider: { type: "string" },
+        homou_contact_id: { type: "string" },
         contact_id: { type: "string" },
         free_exhausted: { type: "boolean" },
         previewed: { type: "boolean" },
@@ -142,7 +148,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_signals",
     noun: "signals",
-    description: "Record, list, dismiss, and convert live buying signals and event/CfP deadlines into pending approval outreach drafts.",
+    description: "Record, list, dismiss, and convert live buying signals and T-21d event/CfP deadlines into pending approval outreach drafts and Homou tasks.",
     moduleGate: "signals",
     inputSchema: {
       type: "object",
@@ -157,12 +163,24 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_outreach",
     noun: "outreach",
-    description: "Stage, edit, lint against Claims Register, human-approve with signed receipts, hold/skip, and dispatch-check outreach drafts (armed=false default).",
+    description: "Stage, edit, lint against Claims Register, human-approve with signed receipts, stage into Homou /api/ai/approvals (guarded by canStageToHomou), and dispatch-check drafts.",
     moduleGate: "core",
     inputSchema: {
       type: "object",
       properties: {
-        op: { type: "string", enum: ["draft.stage", "draft.edit", "draft.approve", "draft.hold", "draft.skip", "draft.list", "dispatch.check"] },
+        op: {
+          type: "string",
+          enum: [
+            "draft.stage",
+            "draft.stage_homou",
+            "draft.edit",
+            "draft.approve",
+            "draft.hold",
+            "draft.skip",
+            "draft.list",
+            "dispatch.check",
+          ],
+        },
         workspace_id: { type: "string" },
         pipeline_slug: { type: "string" },
       },
@@ -172,7 +190,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_inbox",
     noun: "inbox",
-    description: "Ingest and triage multichannel replies, enforce LiveReply vs OOO wave guard, stage claims-safe replies, and record irreversible STOP suppressions.",
+    description: "Ingest and triage multichannel replies, enforce LiveReply vs OOO wave guard, stage claims-safe replies, and record irreversible STOP suppressions mirrored to Homou blocklist.",
     moduleGate: "core",
     inputSchema: {
       type: "object",
@@ -202,15 +220,49 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_sync",
     noun: "sync",
-    description: "Configure Cloudflare multiplayer sync (https://autogtm.xyz default or custom URL), share/join with project_id + secret_key, push/pull deltas, and manage atomic Contact Claim Leases.",
+    description: "Configure Cloudflare multiplayer sync (https://autogtm.xyz default or custom URL), share/join with encrypted secret persistence, push/pull HLC deltas, watch WS frames, and manage remote Claim Leases.",
     moduleGate: "sync",
     inputSchema: {
       type: "object",
       properties: {
-        op: { type: "string", enum: ["config", "share", "join", "push", "pull", "lease.acquire", "lease.renew", "lease.release", "status"] },
+        op: {
+          type: "string",
+          enum: [
+            "config",
+            "share",
+            "join",
+            "push",
+            "pull",
+            "watch",
+            "lease.acquire",
+            "lease.renew",
+            "lease.release",
+            "status",
+          ],
+        },
         workspace_id: { type: "string" },
       },
       required: ["op"],
+    },
+  },
+  {
+    name: "homou_call",
+    noun: "homou",
+    description: "Convenience bridge to any Homou /api/* endpoint enforcing AutoGTM canStageToHomou on POST /api/ai/approvals and refusing unapproved direct POST /messages. Use native `homou` MCP for full 14-tool CRM access.",
+    moduleGate: "core",
+    inputSchema: {
+      type: "object",
+      properties: {
+        method: { type: "string", enum: ["GET", "POST", "PATCH", "PUT", "DELETE"] },
+        path: { type: "string" },
+        body: { type: "object" },
+        workspace_id: { type: "string" },
+        homou_url: { type: "string" },
+        segment_id: { type: "string" },
+        contact_id: { type: "string" },
+        email: { type: "string" },
+      },
+      required: ["path"],
     },
   },
 ];
@@ -239,5 +291,7 @@ export async function executeTool(ctx: EngineContext, toolName: ToolName, args: 
       return runContentTool(ctx, args);
     case "gtm_sync":
       return runSyncTool(ctx, args);
+    case "homou_call":
+      return runHomouCallTool(ctx, args);
   }
 }

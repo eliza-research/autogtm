@@ -37,7 +37,7 @@ function parseJsonRecord(raw: string): Record<string, unknown> {
 }
 
 describe("AutoGTM v2 CLI", () => {
-  test("prints help covering all 9 GTM nouns and runtime commands", async () => {
+  test("prints help covering all 9 GTM nouns, Homou domains, and runtime commands", async () => {
     const helpText = formatAutoGtmHelp();
     for (const token of [
       "setup",
@@ -49,11 +49,10 @@ describe("AutoGTM v2 CLI", () => {
       "inbox",
       "content",
       "sync",
+      "homou",
       "mcp",
       "connect",
-      "seed-demo",
-      "migrate-v1",
-      "console",
+      "migrate-homou",
       "deploy",
     ]) {
       expect(helpText).toContain(token);
@@ -68,26 +67,49 @@ describe("AutoGTM v2 CLI", () => {
       encoding: "utf8",
     });
     expect(sub.status).toBe(0);
-    expect(sub.stdout).toContain("9 Orthogonal Domain Nouns");
-    expect(sub.stdout).toContain("console");
+    expect(sub.stdout).toContain("9 Orthogonal GTM Domain Nouns");
+    expect(sub.stdout).toContain("migrate-homou");
     expect(sub.stdout).toContain("deploy");
   });
 
   // spec/engine/index.md, "Story: Enforce outreach safety"
-  test("executes setup, markets, crm, outreach, and sync against a temp SQLite database", async () => {
+  test("executes setup, markets, crm, outreach, homou, and sync against a temp SQLite database", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autogtm-cli-e2e-"));
-    const dbPath = path.join(dir, "v2.sqlite");
+    const dbPath = path.join(dir, "gtm.sqlite");
+    const secretsPath = path.join(dir, "secrets.enc");
     const prevSecret = process.env.AUTOGTM_APPROVAL_SECRET;
     process.env.AUTOGTM_APPROVAL_SECRET = "cli-test-approval-secret-v2";
 
+    const fakeFetch: typeof fetch = () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ id: "homou_1", ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
     const invoke = async (argv: readonly string[]) => {
       const rec = createRecorder();
-      const code = await runAutoGtmCli([...argv, "--db", dbPath], { rootDir: repoRoot, io: rec.io });
+      const code = await runAutoGtmCli([...argv, "--db", dbPath], {
+        rootDir: repoRoot,
+        io: rec.io,
+        fetchImpl: fakeFetch,
+        secretsPath,
+      });
       return { code, out: rec.out(), err: rec.err() };
     };
 
     try {
-      const init = await invoke(["setup", "init", "--name", "Apex Compute", "--slug", "apex-compute"]);
+      const init = await invoke([
+        "setup",
+        "init",
+        "--name",
+        "Apex Compute",
+        "--slug",
+        "apex-compute",
+        "--homou-url",
+        "http://127.0.0.1:4747",
+      ]);
       expect(init.code).toBe(0);
       const initJson = parseJsonRecord(init.out);
       expect(initJson.ok).toBe(true);
@@ -108,7 +130,6 @@ describe("AutoGTM v2 CLI", () => {
         "92",
       ]);
       expect(seg.code).toBe(0);
-      expect(parseJsonRecord(seg.out).ok).toBe(true);
 
       const claim = await invoke([
         "markets",
@@ -211,6 +232,9 @@ describe("AutoGTM v2 CLI", () => {
       const dispatchData = parseJsonRecord(dispatchCheck.out).data as Record<string, unknown>;
       expect(dispatchData.allowed).toBe(false);
       expect(dispatchData.checks).toMatchObject({ armed: false, approvalOk: true });
+
+      const homouCall = await invoke(["homou", "call", "--method", "GET", "--path", "/api/connections", "--workspace-id", workspaceId]);
+      expect(homouCall.code).toBe(0);
 
       const syncConfig = await invoke(["sync", "config", "--workspace-id", workspaceId]);
       expect(syncConfig.code).toBe(0);
@@ -365,33 +389,6 @@ describe("AutoGTM v2 CLI", () => {
           resolve();
         });
       });
-    }
-  });
-
-  test("validates console flags and forwards --db, --port, and --seed-demo to apps/app/server/console.ts", async () => {
-    const badPort = createRecorder();
-    expect(await runAutoGtmCli(["console", "--port", "99999"], { rootDir: repoRoot, io: badPort.io })).toBe(2);
-    expect(badPort.err()).toContain("Invalid --port");
-
-    const stubRoot = fs.mkdtempSync(path.join(os.tmpdir(), "autogtm-console-stub-"));
-    try {
-      const serverDir = path.join(stubRoot, "apps", "app", "server");
-      fs.mkdirSync(serverDir, { recursive: true });
-      fs.writeFileSync(
-        path.join(serverDir, "console.ts"),
-        "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
-      );
-
-      const rec = createRecorder();
-      expect(
-        await runAutoGtmCli(["console", "--db", "/tmp/demo.sqlite", "--port", "4321", "--seed-demo"], {
-          rootDir: stubRoot,
-          io: rec.io,
-        }),
-      ).toBe(0);
-      expect(JSON.parse(rec.out())).toEqual(["--db", "/tmp/demo.sqlite", "--port", "4321", "--seed-demo"]);
-    } finally {
-      fs.rmSync(stubRoot, { recursive: true, force: true });
     }
   });
 

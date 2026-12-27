@@ -2,6 +2,8 @@
 export const DEFAULT_SYNC_HOST = "https://autogtm.xyz";
 export const SYNC_AUTH_INFO = "autogtm-v2-auth";
 export const SYNC_E2E_INFO = "autogtm-v2-e2e";
+export const SYNC_EDGE_INFO = "autogtm-v2-edge";
+export const DUTY_DISPATCH_TARGET_KEY = "duty:dispatch";
 export const SYNC_SERVICE_NAME = "autogtm-sync";
 export const SYNC_PROTOCOL_VERSION = 2;
 export const DEFAULT_LEASE_TTL_SECONDS = 900;
@@ -12,6 +14,30 @@ export const MAX_PULL_LIMIT = 500;
 export const MAX_PUSH_BATCH = 500;
 
 export type SyncOpKind = "patch" | "append" | "suppress";
+export type EdgeEventKind = "unsubscribe" | "bounce" | "booking";
+
+export interface EdgeEventRequest {
+  readonly eventId: string;
+  readonly kind: EdgeEventKind;
+  readonly targetHash?: string;
+  readonly reason?: string;
+  readonly payload?: Readonly<Record<string, unknown>>;
+  readonly occurredAt?: number;
+}
+
+export type EdgeEventResponse =
+  | { readonly ok: true; readonly headSeq: number; readonly suppressed: true }
+  | { readonly ok: true; readonly headSeq: number; readonly accepted: true };
+
+export interface EdgeRegisterRequest {
+  readonly edgeAuthHash?: string;
+  readonly edgeToken?: string;
+}
+
+export interface EdgeRegisterResponse {
+  readonly ok: true;
+  readonly edgeRegistered: true;
+}
 
 export interface SyncOp {
   readonly opId: string;
@@ -123,6 +149,13 @@ export interface WsLeaseNotification {
   readonly lease: LeaseRecord | null;
 }
 
+export interface WsSuppressNotification {
+  readonly type: "suppress";
+  readonly projectId: string;
+  readonly headSeq: number;
+  readonly targetHashes: readonly string[];
+}
+
 const TEXT_ENCODER = new TextEncoder();
 const PROJECT_ID_PATTERN = /^[a-zA-Z0-9._-]{1,128}$/u;
 const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/iu;
@@ -217,6 +250,11 @@ export async function deriveE2EKeyBytes(secretKey: string, projectId: string): P
   return deriveHkdfKeyBytes(secretKey, projectId, SYNC_E2E_INFO, 32);
 }
 
+export async function deriveEdgeToken(projectId: string, secretKey: string): Promise<string> {
+  const bytes = await deriveHkdfKeyBytes(secretKey, projectId, SYNC_EDGE_INFO, 32);
+  return bytesToHex(bytes);
+}
+
 export function timingSafeEqual(left: string, right: string): boolean {
   const a = TEXT_ENCODER.encode(left);
   const b = TEXT_ENCODER.encode(right);
@@ -254,6 +292,10 @@ export function extractBearerToken(authorizationHeader: string | null): string |
 
 function isSyncOpKind(value: string): value is SyncOpKind {
   return value === "patch" || value === "append" || value === "suppress";
+}
+
+function isEdgeEventKind(value: string): value is EdgeEventKind {
+  return value === "unsubscribe" || value === "bounce" || value === "booking";
 }
 
 export function parseSyncOp(raw: unknown, fallbackDeviceId: string): SyncOp | null {
@@ -364,5 +406,61 @@ export function parseLeaseReleaseRequest(raw: unknown): LeaseReleaseRequest | nu
     targetKey,
     ownerId,
     ...(fencingToken !== undefined ? { fencingToken } : {}),
+  };
+}
+
+export function parseEdgeRegisterRequest(raw: unknown): EdgeRegisterRequest | null {
+  if (!isRecord(raw)) return null;
+  const hasHash = raw.edgeAuthHash !== undefined || raw.edge_auth_hash !== undefined;
+  const edgeAuthHash = readNonEmptyString(raw, ["edgeAuthHash", "edge_auth_hash"]) ?? undefined;
+  if (hasHash && (!edgeAuthHash || !isValidSha256Hex(edgeAuthHash))) {
+    return null;
+  }
+  const hasToken = raw.edgeToken !== undefined || raw.edge_token !== undefined;
+  const edgeToken = readNonEmptyString(raw, ["edgeToken", "edge_token"]) ?? undefined;
+  if (hasToken && !edgeToken) {
+    return null;
+  }
+  if (!edgeAuthHash && !edgeToken) {
+    return null;
+  }
+  return {
+    ...(edgeAuthHash ? { edgeAuthHash: edgeAuthHash.toLowerCase() } : {}),
+    ...(edgeToken ? { edgeToken } : {}),
+  };
+}
+
+export function parseEdgeEventRequest(raw: unknown): EdgeEventRequest | null {
+  if (!isRecord(raw)) return null;
+  const eventId = readNonEmptyString(raw, ["eventId", "event_id"]);
+  const rawKind = readNonEmptyString(raw, ["kind"]);
+  if (!eventId || !rawKind || !isEdgeEventKind(rawKind)) return null;
+
+  const hasTargetHash = raw.targetHash !== undefined || raw.target_hash !== undefined;
+  const targetHash = readNonEmptyString(raw, ["targetHash", "target_hash"]) ?? undefined;
+  if (hasTargetHash && !targetHash) return null;
+  if ((rawKind === "unsubscribe" || rawKind === "bounce") && !targetHash) return null;
+
+  const hasReason = raw.reason !== undefined;
+  const reason = readNonEmptyString(raw, ["reason"]) ?? undefined;
+  if (hasReason && !reason) return null;
+
+  let payload: Readonly<Record<string, unknown>> | undefined;
+  if (raw.payload !== undefined) {
+    if (!isRecord(raw.payload)) return null;
+    payload = raw.payload;
+  }
+
+  const hasOccurredAt = raw.occurredAt !== undefined || raw.occurred_at !== undefined;
+  const occurredAt = readOptionalNumber(raw, ["occurredAt", "occurred_at"]);
+  if (hasOccurredAt && (occurredAt === undefined || occurredAt < 0)) return null;
+
+  return {
+    eventId,
+    kind: rawKind,
+    ...(targetHash ? { targetHash } : {}),
+    ...(reason ? { reason } : {}),
+    ...(payload ? { payload } : {}),
+    ...(occurredAt !== undefined ? { occurredAt: Math.trunc(occurredAt) } : {}),
   };
 }

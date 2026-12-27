@@ -1,12 +1,12 @@
 // spec/engine/index.md, "Story: Run free-first enrichment within budget"
 import { canRunPaidEnrich, isFreeTier, tierRank } from "../../gen/engine.ts";
-import { parseStringArray, readBoolean, readNonEmptyString, readNumber, readObject } from "../core/json.ts";
+import { parseJsonObject, parseStringArray, readBoolean, readNonEmptyString, readNumber, readObject, readStringArray } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import type { ContactRow, EnrichTier, EnrichmentRunRow, ToolResponse } from "../core/types.ts";
+import type { EnrichTier, EnrichmentRunRow, ToolResponse } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { parseSafetyConfig, queryAll, queryOne } from "../db/database.ts";
+import { findEntityLink, parseSafetyConfig, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, recordOutboxOp, resolveWorkspace } from "./context.ts";
+import { errResponse, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
 const PROVIDER_COST_CENTS: Readonly<Record<string, number>> = {
   cache: 0,
@@ -46,7 +46,7 @@ function getWorkspaceSpentCents(ctx: EngineContext, workspaceId: string): number
   return row?.total ?? 0;
 }
 
-export function runEnrichTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runEnrichTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "preview";
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) {
@@ -84,12 +84,13 @@ export function runEnrichTool(ctx: EngineContext, args: JsonObject): ToolRespons
   if (op === "run") {
     const tier = parseTier(readNonEmptyString(args, "tier"));
     const provider = (readNonEmptyString(args, "provider") ?? (tier === "ByokApi" ? "hunter" : "public_dns_mx")).toLowerCase();
-    const contactId = readNonEmptyString(args, "contact_id") ?? null;
-    const orgId = readNonEmptyString(args, "org_id") ?? null;
+    const contactId = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? null;
+    const companyId = readNonEmptyString(args, "homou_company_id") ?? readNonEmptyString(args, "org_id") ?? null;
     const freeExhausted = readBoolean(args, "free_exhausted") ?? false;
     const previewed = readBoolean(args, "previewed") ?? false;
     const unitCost = isFreeTier(tier) ? 0 : (PROVIDER_COST_CENTS[provider] ?? 15);
     const estimatedCents = readNumber(args, "estimated_cents") ?? unitCost;
+    const explicitHolds = readStringArray(args, "holds");
     const runId = createUlid(nowMs);
 
     if (!isFreeTier(tier)) {
@@ -97,11 +98,11 @@ export function runEnrichTool(ctx: EngineContext, args: JsonObject): ToolRespons
         ctx.db
           .prepare(
             `INSERT INTO enrichment_runs (
-              id, workspace_id, org_id, contact_id, waterfall_tier, provider, status,
-              fields_written_json, credits_used, cost_cents, actor_id, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'budget_capped', '{}', 0, 0, ?, ?)`,
+              id, workspace_id, homou_company_id, homou_contact_id, waterfall_tier, provider, status,
+              fields_written_json, holds_json, credits_used, cost_cents, actor_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'budget_capped', '{}', ?, 0, 0, ?, ?)`,
           )
-          .run(runId, ws.id, orgId, contactId, mapTierToDb(tier), provider, ctx.actorId, nowMs);
+          .run(runId, ws.id, companyId, contactId, mapTierToDb(tier), provider, JSON.stringify(explicitHolds), ctx.actorId, nowMs);
         const reason = !freeExhausted
           ? "Free tiers must be exhausted before calling paid BYOK enrichment"
           : !previewed
@@ -121,22 +122,33 @@ export function runEnrichTool(ctx: EngineContext, args: JsonObject): ToolRespons
     const creditsUsed = isFreeTier(tier) ? 0 : Math.max(1, readNumber(args, "credits_used") ?? 1);
     const costCents = isFreeTier(tier) ? 0 : estimatedCents;
     const provenanceUrl = readNonEmptyString(args, "provenance_url") ?? null;
+    const nextEmail = readNonEmptyString(fields, "email");
+    const nextCatchAll = readBoolean(fields, "catch_all");
+    const computedHolds = new Set<string>(explicitHolds);
+    if (!nextEmail && computedHolds.size === 0) {
+      computedHolds.add("find_email");
+    }
+    if (nextCatchAll === true) {
+      computedHolds.add("validate_catch_all");
+    }
+    const holdsArr = [...computedHolds];
 
     ctx.db
       .prepare(
         `INSERT INTO enrichment_runs (
-          id, workspace_id, org_id, contact_id, waterfall_tier, provider, status,
-          fields_written_json, credits_used, cost_cents, provenance_url, actor_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'hit', ?, ?, ?, ?, ?, ?)`,
+          id, workspace_id, homou_company_id, homou_contact_id, waterfall_tier, provider, status,
+          fields_written_json, holds_json, credits_used, cost_cents, provenance_url, actor_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'hit', ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         runId,
         ws.id,
-        orgId,
+        companyId,
         contactId,
         mapTierToDb(tier),
         provider,
         JSON.stringify(fields),
+        JSON.stringify(holdsArr),
         creditsUsed,
         costCents,
         provenanceUrl,
@@ -144,53 +156,73 @@ export function runEnrichTool(ctx: EngineContext, args: JsonObject): ToolRespons
         nowMs,
       );
 
-    let updatedContact: ContactRow | undefined;
+    let updatedContact: Record<string, unknown> | null = null;
+    let homouUpdated = false;
     if (contactId) {
-      const contact = queryOne<ContactRow>(
-        ctx.db,
-        "SELECT * FROM contacts WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL",
-        contactId,
-        ws.id,
-      );
-      if (contact && contact.restriction !== "do_not_contact") {
-        const nextEmail = readNonEmptyString(fields, "email") ?? contact.email;
-        const nextEmailStatus =
-          readNonEmptyString(fields, "email_status") ??
-          (isFreeTier(tier) ? (nextEmail ? "published" : contact.email_status) : "vendor_verified");
-        const nextCatchAll =
-          readBoolean(fields, "catch_all") !== undefined
-            ? readBoolean(fields, "catch_all")
-              ? 1
-              : 0
-            : contact.catch_all;
-        const nextHolds = parseStringArray(contact.holds_json).filter(
-          (hold) => hold !== "find_email" && hold !== "verify_email",
-        );
-        if (nextCatchAll === 1 && !nextHolds.includes("validate_catch_all")) {
-          nextHolds.push("validate_catch_all");
-        }
-        const nextReadiness = nextEmail ? "ready" : contact.readiness;
-        ctx.db
-          .prepare(
-            `UPDATE contacts
-             SET email = ?, email_status = ?, catch_all = ?, readiness = ?, holds_json = ?,
-                 source_observed_at = ?, updated_at = ?
-             WHERE id = ?`,
-          )
-          .run(nextEmail, nextEmailStatus, nextCatchAll, nextReadiness, JSON.stringify(nextHolds), nowMs, nowMs, contact.id);
-        updatedContact = queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ?", contact.id);
+      const link = findEntityLink(ctx.db, ws.id, "contact", contactId);
+      const prevMeta = link ? parseJsonObject(link.metadata_json) : {};
+      const prevHolds = parseStringArray(JSON.stringify(prevMeta["holds"] ?? []));
+      const mergedHolds = prevHolds.filter((h) => h !== "find_email" && h !== "verify_email");
+      for (const h of holdsArr) {
+        if (!mergedHolds.includes(h)) mergedHolds.push(h);
+      }
+      const resolvedEmail = nextEmail ?? readNonEmptyString(prevMeta, "email") ?? null;
+      const emailStatus =
+        readNonEmptyString(fields, "email_status") ??
+        (isFreeTier(tier) ? (resolvedEmail ? "published" : "unknown") : "vendor_verified");
+      const readiness = resolvedEmail ? "ready" : (readNonEmptyString(prevMeta, "readiness") ?? "needs_email");
+
+      if (link && prevMeta["restriction"] !== "do_not_contact") {
+        const nextMeta = {
+          ...prevMeta,
+          email: emailStatus === "inferred_only" ? null : resolvedEmail,
+          ...(emailStatus === "inferred_only" && resolvedEmail ? { inferred_email: resolvedEmail } : {}),
+          email_status: emailStatus,
+          catch_all: nextCatchAll ?? prevMeta["catch_all"] ?? false,
+          readiness,
+          holds: mergedHolds,
+        };
+        const saved = upsertEntityLink(ctx.db, {
+          workspaceId: ws.id,
+          localKind: "contact",
+          localKey: link.local_key,
+          homouTable: "contacts",
+          homouId: link.homou_id,
+          metadata: nextMeta,
+          nowMs,
+        });
+        updatedContact = { ...nextMeta, id: saved.homou_id };
+      }
+
+      const bridge = resolveHomouBridge(ctx, ws, args);
+      if (bridge && prevMeta["restriction"] !== "do_not_contact") {
+        const patch: Record<string, unknown> = {
+          ...(resolvedEmail && emailStatus !== "inferred_only" ? { email: resolvedEmail } : {}),
+          custom: {
+            gtm_email_status: emailStatus,
+            ...(resolvedEmail && emailStatus === "inferred_only" ? { gtm_inferred_email: resolvedEmail } : {}),
+            gtm_readiness: readiness,
+            gtm_holds: mergedHolds,
+          },
+        };
+        const remoteRes = await bridge.updateContact(link?.homou_id ?? contactId, patch);
+        homouUpdated = remoteRes.ok;
       }
     }
 
     const run = queryOne<EnrichmentRunRow>(ctx.db, "SELECT * FROM enrichment_runs WHERE id = ?", runId);
     recordOutboxOp(ctx, ws.id, "append", "enrichment_runs", runId, {
+      homou_company_id: companyId,
+      homou_contact_id: contactId,
       waterfall_tier: mapTierToDb(tier),
       provider,
+      holds_json: JSON.stringify(holdsArr),
       cost_cents: costCents,
     });
     return okResponse("gtm_enrich", op, {
       run,
-      contact: updatedContact ?? null,
+      contact: updatedContact,
+      homouUpdated,
       spentCents: spentCents + costCents,
       budgetCapCents,
     });

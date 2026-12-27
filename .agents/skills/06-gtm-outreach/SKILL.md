@@ -5,8 +5,10 @@ description: Draft, lint, pace, and queue multichannel outreach (`segment_3line`
 
 # Step 06 — Outreach Drafting, Linting & Human Approval Queue (`06-gtm-outreach`)
 
-**Primary Tool:** `gtm_outreach` (`gtm outreach ...`)  
+**Primary Tool:** `gtm_outreach` (`gtm outreach ...`) + native Homou MCP (`homou_approvals`, `homou_automations`, `homou_mailboxes`, `homou_locks_blocklist`)  
 **Module Tier:** Core (`claims` linting activates when `claims` is ON; DO Claim Leases activate when `sync` is ON)
+
+> **Homou Execution + AutoGTM Safety Gate (`canStageToHomou`):** Homou executes multi-mailbox Gmail OAuth, SPF/DKIM/DMARC checks, ramp-up, bounce auto-pause, A/B cold-email automations, and the human `/review` inbox. AutoGTM enforces **Claims Truth Guard + Active-Market Guard + Sticky Global `STOP` + Contact Claim Lease (`canStageToHomou`)** BEFORE staging clean drafts into Homou's `/api/ai/approvals` via `gtm outreach draft.stage_homou`! Any `blocked`/`paused_gate` draft stays strictly locked inside `~/.autogtm/gtm.sqlite` and NEVER enters Homou.
 
 ## When to Use
 - Turning `ready` contacts (from `04-gtm-enrichment`) and `hot`/`warm` trigger signals (from `05-gtm-signals`) into crisp multichannel drafts (Email, LinkedIn, X, Telegram, Reddit, or CUA handoff).
@@ -78,12 +80,15 @@ pnpm gtm outreach draft.list --workspace-id <slug> --pipeline-slug gpu-sales --s
 # 3. Edit a draft (re-runs Claims lint and invalidates any previous approval signature)
 pnpm gtm outreach draft.edit --workspace-id <slug> --id <draft_id> --body "..."
 
-# 4. Human-only actions (ONLY run on explicit human command!)
+# 4. Stage a clean draft into Homou's /review approval queue (enforces canStageToHomou!)
+pnpm gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id> --owner-id "alice@alphacompute"
+
+# 5. Human-only actions (ONLY run on explicit human command!)
 pnpm gtm outreach draft.approve --workspace-id <slug> --id <draft_id> --approved-by "alice@alphacompute"
 pnpm gtm outreach draft.hold --workspace-id <slug> --id <draft_id>
 pnpm gtm outreach draft.skip --workspace-id <slug> --id <draft_id>
 
-# 5. Dispatch safety preflight check (verifies armed, autoSend=false, fresh sig, STOP fence, active market, Claims Guard & DO lease)
+# 6. Dispatch safety preflight check (verifies armed, autoSend=false, fresh sig, STOP fence, active market, Claims Guard & DO lease)
 pnpm gtm outreach dispatch.check --workspace-id <slug> --id <draft_id> --owner-id "alice@alphacompute"
 ```
 

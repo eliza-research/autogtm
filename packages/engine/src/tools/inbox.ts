@@ -1,28 +1,24 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { classifyReply, suppressionPersists } from "../../gen/engine.ts";
 import type { ReplyKind } from "../../gen/engine.ts";
-import { readNonEmptyString, readNumber } from "../core/json.ts";
+import { parseJsonObject, readNonEmptyString, readNumber } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { computeCopySha256, hashSuppressionTarget, lintCopyAgainstClaims } from "../core/safety.ts";
-import type { ContactRow, MessageRow, OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import type { OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { findEntityLink, listEntityLinks, parseWorkspaceModules, queryOne, upsertEntityLink } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, getWorkspaceClaims, okResponse, recordOutboxOp, resolveWorkspace } from "./context.ts";
+import { errResponse, getWorkspaceClaims, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
 function detectReplyKind(explicit: string | undefined, subject: string | null, body: string): ReplyKind {
   if (explicit === "LiveReply" || explicit === "OooAway" || explicit === "StopSignal") {
     return explicit;
   }
   const combined = `${subject ?? ""} ${body}`.toLowerCase();
-  if (
-    /\b(stop|unsubscribe|remove me|opt out|do not contact|take me off)\b/.test(combined)
-  ) {
+  if (/\b(stop|unsubscribe|remove me|opt out|do not contact|take me off)\b/.test(combined)) {
     return "StopSignal";
   }
-  if (
-    /\b(out of office|automatic reply|auto-reply|ooo|on vacation|returning on|away until)\b/.test(combined)
-  ) {
+  if (/\b(out of office|automatic reply|auto-reply|ooo|on vacation|returning on|away until)\b/.test(combined)) {
     return "OooAway";
   }
   return "LiveReply";
@@ -33,7 +29,36 @@ function extractResumeDate(body: string): string | null {
   return iso?.[1] ?? null;
 }
 
-function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, nowMs: number): ToolResponse {
+function mapHomouBlocklistReason(reason: string): "unsubscribed" | "bounced" | "manual" | "competitor_conflict" {
+  if (reason === "competitor_conflict") return "competitor_conflict";
+  if (reason === "unsubscribe" || reason === "stop") return "unsubscribed";
+  if (reason === "bounce_hard") return "bounced";
+  return "manual";
+}
+
+async function mirrorStopToHomou(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  args: JsonObject,
+  target: string,
+  kind: "email" | "domain" | "handle" | "phone",
+  digest: string,
+  reason: string,
+): Promise<boolean> {
+  const bridge = resolveHomouBridge(ctx, ws, args);
+  if (!bridge) {
+    return false;
+  }
+  const values = kind === "email" || kind === "domain" ? [target] : [];
+  const res = await bridge.addBlocklist(values, {
+    digests: [digest],
+    reason: mapHomouBlocklistReason(reason),
+    sticky: true,
+  });
+  return res.ok;
+}
+
+async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, nowMs: number): Promise<ToolResponse> {
   const op = "ingest";
   const fromAddr = readNonEmptyString(args, "from_addr") ?? readNonEmptyString(args, "from");
   const bodyText = readNonEmptyString(args, "body_text") ?? readNonEmptyString(args, "body") ?? "";
@@ -43,24 +68,23 @@ function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, no
   const channel = readNonEmptyString(args, "channel") ?? "email";
   const subject = readNonEmptyString(args, "subject") ?? null;
   const threadKey = readNonEmptyString(args, "thread_key") ?? `${channel}:${fromAddr.toLowerCase()}`;
-  const contactIdArg = readNonEmptyString(args, "contact_id");
-  const contact = contactIdArg
-    ? queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ? AND workspace_id = ?", contactIdArg, ws.id)
-    : queryOne<ContactRow>(
-        ctx.db,
-        "SELECT * FROM contacts WHERE workspace_id = ? AND lower(email) = lower(?) AND deleted_at IS NULL",
-        ws.id,
-        fromAddr,
-      );
-  const orgId = readNonEmptyString(args, "org_id") ?? contact?.org_id ?? null;
+  const contactRef = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? fromAddr.toLowerCase();
+  const contactLink = findEntityLink(ctx.db, ws.id, "contact", contactRef);
+  const contactMeta = contactLink ? parseJsonObject(contactLink.metadata_json) : {};
+  const contactId = contactLink?.homou_id ?? readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? null;
+  const companyId =
+    readNonEmptyString(args, "homou_company_id") ??
+    readNonEmptyString(args, "org_id") ??
+    readNonEmptyString(contactMeta, "org_id") ??
+    null;
+
   const replyKind = detectReplyKind(readNonEmptyString(args, "reply_kind"), subject, bodyText);
   const outcome = classifyReply(replyKind);
   const oooResumeOn =
     outcome === "DeferUntilResume"
       ? (readNonEmptyString(args, "ooo_resume_on") ?? extractResumeDate(bodyText))
       : null;
-  const eventType =
-    outcome === "SuppressForever" ? "stop" : outcome === "DeferUntilResume" ? "ooo_away" : "reply";
+  const eventType = outcome === "SuppressForever" ? "stop" : outcome === "DeferUntilResume" ? "ooo_away" : "reply";
   const triageBucket =
     readNonEmptyString(args, "triage_bucket") ??
     (outcome === "SuppressForever" ? "stop" : outcome === "DeferUntilResume" ? "ooo_away" : "positive");
@@ -68,38 +92,39 @@ function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, no
     outcome === "SuppressForever" ? "closed_stop" : outcome === "DeferUntilResume" ? "snoozed" : "hot";
 
   const msgId = createUlid(nowMs);
-  ctx.db
-    .prepare(
-      `INSERT INTO messages (
-        id, workspace_id, thread_key, org_id, contact_id, draft_id, channel, direction, event_type,
-        from_addr, to_addr, subject, body_text, triage_bucket, thread_status, ooo_resume_on,
-        actor_id, occurred_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'inbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      msgId,
-      ws.id,
-      threadKey,
-      orgId,
-      contact?.id ?? null,
-      readNonEmptyString(args, "draft_id") ?? null,
-      channel,
-      eventType,
-      fromAddr,
-      readNonEmptyString(args, "to_addr") ?? null,
-      subject,
-      bodyText,
-      triageBucket,
-      threadStatus,
-      oooResumeOn,
-      ctx.actorId,
-      readNumber(args, "occurred_at") ?? nowMs,
-      nowMs,
-    );
+  const messageRecord = {
+    id: msgId,
+    workspace_id: ws.id,
+    thread_key: threadKey,
+    homou_company_id: companyId,
+    homou_contact_id: contactId,
+    draft_id: readNonEmptyString(args, "draft_id") ?? null,
+    channel,
+    direction: "inbound",
+    event_type: eventType,
+    from_addr: fromAddr,
+    to_addr: readNonEmptyString(args, "to_addr") ?? null,
+    subject,
+    body_text: bodyText,
+    triage_bucket: triageBucket,
+    thread_status: threadStatus,
+    ooo_resume_on: oooResumeOn,
+    occurred_at: readNumber(args, "occurred_at") ?? nowMs,
+  };
+  upsertEntityLink(ctx.db, {
+    workspaceId: ws.id,
+    localKind: "thread_message",
+    localKey: threadKey,
+    homouTable: "messages",
+    homouId: msgId,
+    metadata: messageRecord,
+    nowMs,
+  });
 
   let wavePaused = false;
   let deferredUntil: string | null = null;
   let suppressed = false;
+  let homouBlocklistMirrored = false;
 
   if (outcome === "SuppressForever") {
     suppressed = true;
@@ -112,62 +137,78 @@ function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, no
         ) VALUES (?, 'global', ?, 'stop', ?, ?, ?, ?)`,
       )
       .run(digest, targetKind, `${fromAddr.slice(0, 3)}***`, ws.id, ctx.actorId, nowMs);
-    if (contact) {
-      ctx.db
-        .prepare("UPDATE contacts SET restriction = 'do_not_contact', readiness = 'fenced', updated_at = ? WHERE id = ?")
-        .run(nowMs, contact.id);
+    if (contactLink) {
+      upsertEntityLink(ctx.db, {
+        workspaceId: ws.id,
+        localKind: "contact",
+        localKey: contactLink.local_key,
+        homouTable: "contacts",
+        homouId: contactLink.homou_id,
+        metadata: { ...contactMeta, restriction: "do_not_contact", readiness: "fenced" },
+        nowMs,
+      });
+    }
+    if (contactId) {
       ctx.db
         .prepare(
-          "UPDATE outreach_drafts SET status = 'paused_gate', updated_at = ? WHERE workspace_id = ? AND contact_id = ? AND status IN ('draft', 'pending_approval', 'approved')",
+          "UPDATE outreach_drafts SET status = 'paused_gate', updated_at = ? WHERE workspace_id = ? AND homou_contact_id = ? AND status IN ('draft', 'pending_approval', 'approved', 'staged')",
         )
-        .run(nowMs, ws.id, contact.id);
+        .run(nowMs, ws.id, contactId);
     }
+    homouBlocklistMirrored = await mirrorStopToHomou(ctx, ws, args, fromAddr, targetKind, digest, "stop");
     recordOutboxOp(ctx, ws.id, "suppress", "suppressions", digest, { digest, kind: targetKind, reason: "stop" });
   } else if (outcome === "PauseWave") {
     wavePaused = true;
-    if (contact) {
-      ctx.db.prepare("UPDATE contacts SET readiness = 'replied', updated_at = ? WHERE id = ?").run(nowMs, contact.id);
+    if (contactLink) {
+      upsertEntityLink(ctx.db, {
+        workspaceId: ws.id,
+        localKind: "contact",
+        localKey: contactLink.local_key,
+        homouTable: "contacts",
+        homouId: contactLink.homou_id,
+        metadata: { ...contactMeta, readiness: "replied" },
+        nowMs,
+      });
     }
-    if (orgId) {
+    if (companyId) {
       ctx.db
         .prepare(
-          "UPDATE outreach_drafts SET status = 'paused_gate', updated_at = ? WHERE workspace_id = ? AND org_id = ? AND status IN ('draft', 'pending_approval', 'approved')",
+          "UPDATE outreach_drafts SET status = 'paused_gate', updated_at = ? WHERE workspace_id = ? AND homou_company_id = ? AND status IN ('draft', 'pending_approval', 'approved', 'staged')",
         )
-        .run(nowMs, ws.id, orgId);
-    } else if (contact) {
+        .run(nowMs, ws.id, companyId);
+    } else if (contactId) {
       ctx.db
         .prepare(
-          "UPDATE outreach_drafts SET status = 'paused_gate', updated_at = ? WHERE workspace_id = ? AND contact_id = ? AND status IN ('draft', 'pending_approval', 'approved')",
+          "UPDATE outreach_drafts SET status = 'paused_gate', updated_at = ? WHERE workspace_id = ? AND homou_contact_id = ? AND status IN ('draft', 'pending_approval', 'approved', 'staged')",
         )
-        .run(nowMs, ws.id, contact.id);
+        .run(nowMs, ws.id, contactId);
     }
   } else if (outcome === "DeferUntilResume") {
     deferredUntil = oooResumeOn;
-    if (oooResumeOn && contact) {
+    if (oooResumeOn && contactId) {
       const resumeMs = Date.parse(oooResumeOn);
       if (Number.isFinite(resumeMs)) {
         ctx.db
           .prepare(
-            "UPDATE outreach_drafts SET scheduled_for = ?, updated_at = ? WHERE workspace_id = ? AND contact_id = ? AND status IN ('pending_approval', 'approved')",
+            "UPDATE outreach_drafts SET scheduled_for = ?, updated_at = ? WHERE workspace_id = ? AND homou_contact_id = ? AND status IN ('pending_approval', 'approved', 'staged')",
           )
-          .run(resumeMs, nowMs, ws.id, contact.id);
+          .run(resumeMs, nowMs, ws.id, contactId);
       }
     }
   }
 
-  const message = queryOne<MessageRow>(ctx.db, "SELECT * FROM messages WHERE id = ?", msgId);
-  recordOutboxOp(ctx, ws.id, "append", "messages", msgId, { thread_key: threadKey, event_type: eventType });
   return okResponse("gtm_inbox", op, {
-    message,
+    message: messageRecord,
     replyKind,
     waveOutcome: outcome,
     wavePaused,
     deferredUntil,
     suppressed,
+    homouBlocklistMirrored,
   });
 }
 
-export function runInboxTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "list";
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) {
@@ -204,17 +245,25 @@ export function runInboxTool(ctx: EngineContext, args: JsonObject): ToolResponse
       .run(digest, kind, reason, hint, ws.id, ctx.actorId, nowMs);
 
     if (kind === "email") {
-      ctx.db
-        .prepare(
-          "UPDATE contacts SET restriction = 'do_not_contact', readiness = 'fenced', updated_at = ? WHERE workspace_id = ? AND lower(email) = lower(?)",
-        )
-        .run(nowMs, ws.id, target);
+      const link = findEntityLink(ctx.db, ws.id, "contact", target.toLowerCase());
+      if (link) {
+        upsertEntityLink(ctx.db, {
+          workspaceId: ws.id,
+          localKind: "contact",
+          localKey: link.local_key,
+          homouTable: "contacts",
+          homouId: link.homou_id,
+          metadata: { ...parseJsonObject(link.metadata_json), restriction: "do_not_contact", readiness: "fenced" },
+          nowMs,
+        });
+      }
     }
 
+    const homouBlocklistMirrored = await mirrorStopToHomou(ctx, ws, args, target, kind, digest, reason);
     const persisted = suppressionPersists(true, false);
     recordOutboxOp(ctx, ws.id, "suppress", "suppressions", digest, { digest, kind, reason, scope: "global" });
     const row = queryOne<SuppressionRow>(ctx.db, "SELECT * FROM suppressions WHERE digest = ?", digest);
-    return okResponse("gtm_inbox", op, { suppression: row, persisted });
+    return okResponse("gtm_inbox", op, { suppression: row, persisted, homouBlocklistMirrored });
   }
 
   if (op === "ingest") {
@@ -223,28 +272,16 @@ export function runInboxTool(ctx: EngineContext, args: JsonObject): ToolResponse
 
   if (op === "list") {
     const threadStatus = readNonEmptyString(args, "thread_status");
-    const pipelineSlug = readNonEmptyString(args, "pipeline_slug");
-    const clauses: string[] = ["workspace_id = ?"];
-    const params: string[] = [ws.id];
-    if (threadStatus) {
-      clauses.push("thread_status = ?");
-      params.push(threadStatus);
+    const bridge = resolveHomouBridge(ctx, ws, args);
+    let homouConversations: unknown = null;
+    if (bridge) {
+      const remote = await bridge.listConversations({ limit: 50 });
+      if (remote.ok) homouConversations = remote.data ?? null;
     }
-    if (pipelineSlug && pipelineSlug !== "all") {
-      clauses.push(
-        `(
-          EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.id = messages.draft_id AND d.pipeline_slug = ?)
-          OR EXISTS (SELECT 1 FROM pipeline_entries pe WHERE pe.workspace_id = messages.workspace_id AND pe.org_id = messages.org_id AND pe.pipeline_slug = ? AND pe.deleted_at IS NULL)
-        )`,
-      );
-      params.push(pipelineSlug, pipelineSlug);
-    }
-    const messages = queryAll<MessageRow>(
-      ctx.db,
-      `SELECT * FROM messages WHERE ${clauses.join(" AND ")} ORDER BY occurred_at DESC LIMIT 100`,
-      ...params,
-    );
-    return okResponse("gtm_inbox", op, { messages });
+    const messages = listEntityLinks(ctx.db, ws.id, "thread_message", 100)
+      .map((l) => parseJsonObject(l.metadata_json))
+      .filter((m) => !threadStatus || m["thread_status"] === threadStatus);
+    return okResponse("gtm_inbox", op, { messages, homouConversations });
   }
 
   if (op === "reply.stage") {
@@ -253,43 +290,39 @@ export function runInboxTool(ctx: EngineContext, args: JsonObject): ToolResponse
     if (!threadKey || !body) {
       return errResponse("gtm_inbox", op, "reply.stage requires thread_key and body");
     }
-    const latest = queryOne<MessageRow>(
-      ctx.db,
-      "SELECT * FROM messages WHERE workspace_id = ? AND thread_key = ? ORDER BY occurred_at DESC LIMIT 1",
-      ws.id,
-      threadKey,
-    );
-    if (!latest) {
+    const threadLink = findEntityLink(ctx.db, ws.id, "thread_message", threadKey);
+    if (!threadLink) {
       return errResponse("gtm_inbox", op, "Thread not found");
     }
-    if (latest.thread_status === "closed_stop") {
+    const latest = parseJsonObject(threadLink.metadata_json);
+    if (latest["thread_status"] === "closed_stop") {
       return errResponse("gtm_inbox", op, "Cannot stage reply on a STOP-closed thread");
     }
     const modules = parseWorkspaceModules(ws.modules_json);
     const claims = getWorkspaceClaims(ctx.db, ws.id);
-    const subject = readNonEmptyString(args, "subject") ?? (latest.subject ? `Re: ${latest.subject}` : null);
+    const prevSubject = readNonEmptyString(latest, "subject");
+    const subject = readNonEmptyString(args, "subject") ?? (prevSubject ? `Re: ${prevSubject}` : null);
     const lint = lintCopyAgainstClaims(`${subject ?? ""}\n${body}`, claims, modules.enabled.claims);
     const status = lint.status === "blocked" ? "paused_gate" : "pending_approval";
     const draftId = createUlid(nowMs);
+    const pipelineSlug = readNonEmptyString(args, "pipeline_slug") ?? "default";
 
-    const parentDraft = latest.draft_id
-      ? queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", latest.draft_id)
-      : undefined;
-    const pipelineSlug = readNonEmptyString(args, "pipeline_slug") ?? parentDraft?.pipeline_slug ?? "default";
     ctx.db
       .prepare(
         `INSERT INTO outreach_drafts (
-          id, workspace_id, pipeline_slug, org_id, contact_id, channel, subject, body, claim_citations_json,
-          lint_status, lint_findings_json, copy_sha256, status, created_by, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, workspace_id, pipeline_slug, homou_company_id, homou_contact_id, recipient_email,
+          channel, subject, body, claim_citations_json, lint_status, lint_findings_json,
+          copy_sha256, status, created_by, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         draftId,
         ws.id,
         pipelineSlug,
-        latest.org_id,
-        latest.contact_id,
-        latest.channel,
+        readNonEmptyString(latest, "homou_company_id") ?? null,
+        readNonEmptyString(latest, "homou_contact_id") ?? null,
+        readNonEmptyString(latest, "from_addr") ?? null,
+        readNonEmptyString(latest, "channel") ?? "email",
         subject,
         body,
         JSON.stringify(lint.citations),

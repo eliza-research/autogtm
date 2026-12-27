@@ -2,393 +2,476 @@
 import {
   isJsonObject,
   normalizeDomain,
-  readBoolean,
+  parseJsonObject,
   readNonEmptyString,
   readNumber,
-  readObject,
   readString,
   readStringArray,
   slugify,
 } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import type { ContactRow, OrgRow, PipelineEntryRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
+import type { EntityLinkRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { queryWorkbookRecords } from "../db/analytics.ts";
-import { indexFtsEntity, queryAll, queryOne } from "../db/database.ts";
+import { findEntityLink, indexFtsGtm, listEntityLinks, queryAll, upsertEntityLink } from "../db/database.ts";
+import type { HomouBridge } from "../homou/bridge.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, isTargetSuppressed, okResponse, recordOutboxOp, resolveWorkspace } from "./context.ts";
+import { errResponse, isTargetSuppressed, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
-function handleOrgOps(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject, nowMs: number): ToolResponse {
+function linkToRecord(link: EntityLinkRow): Record<string, unknown> {
+  const meta = parseJsonObject(link.metadata_json);
+  return {
+    ...meta,
+    id: link.homou_id,
+    link_id: link.id,
+    local_key: link.local_key,
+    homou_table: link.homou_table,
+    homou_id: link.homou_id,
+    updated_at: link.updated_at,
+  };
+}
+
+function splitName(fullName: string): { firstName: string; lastName: string } {
+  const parts = fullName.trim().split(/\s+/);
+  return {
+    firstName: parts[0] ?? fullName.trim(),
+    lastName: parts.slice(1).join(" "),
+  };
+}
+
+function extractRemoteId(data: unknown): string | undefined {
+  return isJsonObject(data) ? readNonEmptyString(data, "id") : undefined;
+}
+
+async function handleOrgOps(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  bridge: HomouBridge | null,
+  op: string,
+  args: JsonObject,
+  nowMs: number,
+): Promise<ToolResponse> {
   if (op === "org.upsert") {
     const name = readNonEmptyString(args, "name");
-    if (!name) {
-      return errResponse("gtm_crm", op, "org.upsert requires name");
-    }
+    if (!name) return errResponse("gtm_crm", op, "org.upsert requires name");
     const domain = normalizeDomain(readString(args, "canonical_domain") ?? readString(args, "domain") ?? readString(args, "website"));
-    const existing = domain
-      ? queryOne<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE workspace_id = ? AND canonical_domain = ? AND deleted_at IS NULL", ws.id, domain)
-      : readNonEmptyString(args, "id")
-        ? queryOne<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE id = ? AND workspace_id = ?", readNonEmptyString(args, "id") ?? "", ws.id)
-        : undefined;
+    const website = readNonEmptyString(args, "website") ?? (domain ? `https://${domain}` : null);
+    const location = readNonEmptyString(args, "location") ?? null;
+    const dossierMd = readNonEmptyString(args, "dossier_md") ?? null;
+    const localKey = domain ?? slugify(name);
+    const existing = findEntityLink(ctx.db, ws.id, "org", readNonEmptyString(args, "id") ?? localKey);
 
-    const kind = readNonEmptyString(args, "kind") ?? existing?.kind ?? "company";
-    const website = readNonEmptyString(args, "website") ?? existing?.website ?? (domain ? `https://${domain}` : null);
-    const location = readNonEmptyString(args, "location") ?? existing?.location ?? null;
-    const sizeBand = readNonEmptyString(args, "size_band") ?? existing?.size_band ?? null;
-    const dossierMd = readNonEmptyString(args, "dossier_md") ?? existing?.dossier_md ?? null;
-    const custom = readObject(args, "custom");
-
-    if (existing) {
-      const nextCustom = Object.keys(custom).length > 0 ? JSON.stringify(custom) : existing.custom_json;
-      ctx.db
-        .prepare("UPDATE orgs SET name = ?, kind = ?, website = ?, location = ?, size_band = ?, dossier_md = ?, custom_json = ?, updated_at = ? WHERE id = ?")
-        .run(name, kind, website, location, sizeBand, dossierMd, nextCustom, nowMs, existing.id);
-      indexFtsEntity(ctx.db, ws.id, "org", existing.id, name, `${domain ?? ""} ${location ?? ""} ${dossierMd ?? ""}`);
-      recordOutboxOp(ctx, ws.id, "patch", "orgs", existing.id, { name, canonical_domain: domain });
-      return okResponse("gtm_crm", op, { org: queryOne<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE id = ?", existing.id), created: false });
+    let homouId = existing?.homou_id ?? createUlid(nowMs);
+    let homouDelegated = false;
+    if (bridge) {
+      const payload: Record<string, unknown> = {
+        name,
+        ...(website ? { website } : {}),
+        ...(location ? { city: location } : {}),
+        ...(dossierMd ? { description: dossierMd.slice(0, 240) } : {}),
+      };
+      const res = existing
+        ? await bridge.updateCompany(existing.homou_id, payload)
+        : await bridge.createCompany(payload);
+      if (res.ok) {
+        homouDelegated = true;
+        homouId = extractRemoteId(res.data) ?? homouId;
+      }
     }
 
-    const id = createUlid(nowMs);
-    ctx.db
-      .prepare("INSERT INTO orgs (id, workspace_id, canonical_domain, name, kind, website, location, size_band, dossier_md, custom_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, ws.id, domain, name, kind, website, location, sizeBand, dossierMd, JSON.stringify(custom), nowMs);
-    indexFtsEntity(ctx.db, ws.id, "org", id, name, `${domain ?? ""} ${location ?? ""} ${dossierMd ?? ""}`);
-    recordOutboxOp(ctx, ws.id, "patch", "orgs", id, { name, canonical_domain: domain });
-    return okResponse("gtm_crm", op, { org: queryOne<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE id = ?", id), created: true });
+    const link = upsertEntityLink(ctx.db, {
+      workspaceId: ws.id,
+      localKind: "org",
+      localKey,
+      homouTable: "companies",
+      homouId,
+      metadata: { name, canonical_domain: domain, website, location, dossier_md: dossierMd },
+      nowMs,
+    });
+    indexFtsGtm(ctx.db, ws.id, "org", homouId, name, `${domain ?? ""} ${location ?? ""} ${dossierMd ?? ""}`);
+    recordOutboxOp(ctx, ws.id, "patch", "entity_links", link.id, {
+      local_kind: "org",
+      local_key: localKey,
+      homou_table: "companies",
+      homou_id: homouId,
+      metadata_json: link.metadata_json,
+    });
+    return okResponse("gtm_crm", op, { org: linkToRecord(link), created: !existing, homouDelegated });
   }
 
   if (op === "org.list") {
     const limit = readNumber(args, "limit") ?? 100;
-    const pipelineSlug = readNonEmptyString(args, "pipeline_slug");
-    const orgs = pipelineSlug && pipelineSlug !== "all"
-      ? queryAll<OrgRow>(
-          ctx.db,
-          `SELECT o.* FROM orgs o
-           WHERE o.workspace_id = ? AND o.deleted_at IS NULL
-             AND EXISTS (SELECT 1 FROM pipeline_entries pe WHERE pe.workspace_id = o.workspace_id AND pe.org_id = o.id AND pe.pipeline_slug = ? AND pe.deleted_at IS NULL)
-           ORDER BY o.updated_at DESC LIMIT ?`,
-          ws.id,
-          pipelineSlug,
-          limit,
-        )
-      : queryAll<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT ?", ws.id, limit);
-    return okResponse("gtm_crm", op, { orgs });
+    if (bridge) {
+      const res = await bridge.listCompanies({ limit });
+      if (res.ok) {
+        return okResponse("gtm_crm", op, { orgs: res.data ?? [], source: "homou" });
+      }
+    }
+    const links = listEntityLinks(ctx.db, ws.id, "org", limit);
+    return okResponse("gtm_crm", op, { orgs: links.map(linkToRecord), source: "sidecar" });
   }
 
-  const id = readNonEmptyString(args, "id");
-  const domain = normalizeDomain(readString(args, "domain"));
-  const org = id
-    ? queryOne<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL", id, ws.id)
-    : domain
-      ? queryOne<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE canonical_domain = ? AND workspace_id = ? AND deleted_at IS NULL", domain, ws.id)
-      : undefined;
-  if (!org) {
-    return errResponse("gtm_crm", op, "Organization not found");
+  const ref = readNonEmptyString(args, "id") ?? normalizeDomain(readString(args, "domain"));
+  if (!ref) return errResponse("gtm_crm", op, "org.get requires id or domain");
+  if (bridge && readNonEmptyString(args, "id")) {
+    const res = await bridge.getCompany(ref);
+    if (res.ok) {
+      return okResponse("gtm_crm", op, { org: res.data, source: "homou" });
+    }
   }
-  const contacts = queryAll<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE workspace_id = ? AND org_id = ? AND deleted_at IS NULL", ws.id, org.id);
-  const entries = queryAll<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE workspace_id = ? AND org_id = ? AND deleted_at IS NULL", ws.id, org.id);
-  return okResponse("gtm_crm", op, { org, contacts, entries });
+  const link = findEntityLink(ctx.db, ws.id, "org", ref);
+  if (!link) return errResponse("gtm_crm", op, "Organization not found");
+  return okResponse("gtm_crm", op, { org: linkToRecord(link), source: "sidecar" });
 }
 
-function handleContactOps(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject, nowMs: number): ToolResponse {
+async function handleContactOps(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  bridge: HomouBridge | null,
+  op: string,
+  args: JsonObject,
+  nowMs: number,
+): Promise<ToolResponse> {
   if (op === "contact.upsert") {
     const name = readNonEmptyString(args, "name");
-    if (!name) {
-      return errResponse("gtm_crm", op, "contact.upsert requires name");
-    }
+    if (!name) return errResponse("gtm_crm", op, "contact.upsert requires name");
     const email = readNonEmptyString(args, "email") ?? null;
     const xHandle = readNonEmptyString(args, "x_handle") ?? null;
-    const orgId = readNonEmptyString(args, "org_id") ?? null;
-    const suppressed = isTargetSuppressed(ctx.db, ws.id, [{ value: email, kind: "email" }, { value: xHandle, kind: "handle" }]);
-    const existing = email
-      ? queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE workspace_id = ? AND lower(email) = lower(?) AND deleted_at IS NULL", ws.id, email)
-      : readNonEmptyString(args, "id")
-        ? queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ? AND workspace_id = ?", readNonEmptyString(args, "id") ?? "", ws.id)
-        : undefined;
-
-    const title = readNonEmptyString(args, "title") ?? existing?.title ?? null;
-    const role = readNonEmptyString(args, "role") ?? existing?.role ?? "buyer";
-    const lineLevel = readNonEmptyString(args, "line_level") ?? existing?.line_level ?? null;
-    const emailStatus = readNonEmptyString(args, "email_status") ?? existing?.email_status ?? (email ? "published" : "unknown");
-    const catchAll = readBoolean(args, "catch_all") !== undefined ? (readBoolean(args, "catch_all") ? 1 : 0) : (existing?.catch_all ?? 0);
-    const linkedinUrl = readNonEmptyString(args, "linkedin_url") ?? existing?.linkedin_url ?? null;
-    const timezone = readNonEmptyString(args, "timezone") ?? existing?.timezone ?? null;
+    const orgId = readNonEmptyString(args, "org_id") ?? readNonEmptyString(args, "homou_company_id") ?? null;
+    const title = readNonEmptyString(args, "title") ?? null;
+    const emailStatus = readNonEmptyString(args, "email_status") ?? (email ? "published" : "unknown");
     const holds = readStringArray(args, "holds");
-    const readiness = suppressed ? "fenced" : (readNonEmptyString(args, "readiness") ?? existing?.readiness ?? (email ? "ready" : "needs_email"));
-    const restriction = suppressed ? "do_not_contact" : (readNonEmptyString(args, "restriction") ?? existing?.restriction ?? "none");
+    const suppressed = isTargetSuppressed(ctx.db, ws.id, [
+      { value: email, kind: "email" },
+      { value: xHandle, kind: "handle" },
+    ]);
+    const readiness = suppressed ? "fenced" : (readNonEmptyString(args, "readiness") ?? (email ? "ready" : "needs_email"));
+    const restriction = suppressed ? "do_not_contact" : (readNonEmptyString(args, "restriction") ?? "none");
+    const localKey = email ? email.toLowerCase() : slugify(`${name}-${orgId ?? "solo"}`);
+    const existing = findEntityLink(ctx.db, ws.id, "contact", readNonEmptyString(args, "id") ?? localKey);
 
-    if (existing) {
-      ctx.db
-        .prepare("UPDATE contacts SET org_id = COALESCE(?, org_id), name = ?, title = ?, role = ?, line_level = ?, email = ?, email_status = ?, catch_all = ?, linkedin_url = ?, x_handle = ?, timezone = ?, readiness = ?, holds_json = ?, restriction = ?, updated_at = ? WHERE id = ?")
-        .run(orgId, name, title, role, lineLevel, email, emailStatus, catchAll, linkedinUrl, xHandle ?? existing.x_handle, timezone, readiness, holds.length > 0 ? JSON.stringify(holds) : existing.holds_json, restriction, nowMs, existing.id);
-      indexFtsEntity(ctx.db, ws.id, "contact", existing.id, name, `${title ?? ""} ${email ?? ""}`);
-      recordOutboxOp(ctx, ws.id, "patch", "contacts", existing.id, { name, email, readiness });
-      return okResponse("gtm_crm", op, { contact: queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ?", existing.id), created: false, suppressed });
+    let homouId = existing?.homou_id ?? createUlid(nowMs);
+    let homouDelegated = false;
+    if (bridge) {
+      const { firstName, lastName } = splitName(name);
+      const safeEmail = emailStatus === "inferred_only" ? undefined : (email ?? undefined);
+      const payload: Record<string, unknown> = {
+        firstName,
+        lastName,
+        ...(safeEmail ? { email: safeEmail } : {}),
+        ...(orgId ? { companyId: orgId } : {}),
+        ...(suppressed ? { dnd: { all: true, email: true } } : {}),
+        custom: {
+          gtm_email_status: emailStatus,
+          ...(emailStatus === "inferred_only" && email ? { gtm_inferred_email: email } : {}),
+          ...(title ? { title } : {}),
+          ...(xHandle ? { gtm_x_handle: xHandle } : {}),
+          gtm_readiness: readiness,
+          gtm_holds: holds,
+          gtm_restriction: restriction,
+        },
+      };
+      const res = existing
+        ? await bridge.updateContact(existing.homou_id, payload)
+        : await bridge.createContact(payload);
+      if (res.ok) {
+        homouDelegated = true;
+        homouId = extractRemoteId(res.data) ?? homouId;
+      }
     }
 
-    const id = createUlid(nowMs);
-    ctx.db
-      .prepare("INSERT INTO contacts (id, workspace_id, org_id, name, title, role, line_level, email, email_status, catch_all, linkedin_url, x_handle, timezone, readiness, holds_json, restriction, source_observed_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, ws.id, orgId, name, title, role, lineLevel, email, emailStatus, catchAll, linkedinUrl, xHandle, timezone, readiness, JSON.stringify(holds), restriction, nowMs, nowMs);
-    indexFtsEntity(ctx.db, ws.id, "contact", id, name, `${title ?? ""} ${email ?? ""}`);
-    recordOutboxOp(ctx, ws.id, "patch", "contacts", id, { name, email, readiness });
-    return okResponse("gtm_crm", op, { contact: queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ?", id), created: true, suppressed });
+    const link = upsertEntityLink(ctx.db, {
+      workspaceId: ws.id,
+      localKind: "contact",
+      localKey,
+      homouTable: "contacts",
+      homouId,
+      metadata: {
+        name,
+        org_id: orgId,
+        title,
+        email: emailStatus === "inferred_only" ? null : email,
+        inferred_email: emailStatus === "inferred_only" ? email : null,
+        email_status: emailStatus,
+        x_handle: xHandle,
+        readiness,
+        holds,
+        restriction,
+      },
+      nowMs,
+    });
+    indexFtsGtm(ctx.db, ws.id, "contact", homouId, name, `${title ?? ""} ${email ?? ""}`);
+    recordOutboxOp(ctx, ws.id, "patch", "entity_links", link.id, {
+      local_kind: "contact",
+      local_key: localKey,
+      homou_table: "contacts",
+      homou_id: homouId,
+      metadata_json: link.metadata_json,
+    });
+    return okResponse("gtm_crm", op, { contact: linkToRecord(link), created: !existing, suppressed, homouDelegated });
   }
 
   if (op === "contact.list") {
-    const readiness = readNonEmptyString(args, "readiness");
-    const pipelineSlug = readNonEmptyString(args, "pipeline_slug");
     const limit = readNumber(args, "limit") ?? 100;
-    const clauses: string[] = ["workspace_id = ?", "deleted_at IS NULL"];
-    const params: Array<string | number> = [ws.id];
-    if (readiness) {
-      clauses.push("readiness = ?");
-      params.push(readiness);
+    const readiness = readNonEmptyString(args, "readiness");
+    if (bridge && !readiness) {
+      const res = await bridge.listContacts({ limit });
+      if (res.ok) {
+        return okResponse("gtm_crm", op, { contacts: res.data ?? [], source: "homou" });
+      }
     }
-    if (pipelineSlug && pipelineSlug !== "all") {
-      clauses.push(
-        `EXISTS (
-          SELECT 1 FROM pipeline_entries pe
-          WHERE pe.workspace_id = contacts.workspace_id AND pe.pipeline_slug = ? AND pe.deleted_at IS NULL
-            AND (pe.contact_id = contacts.id OR (contacts.org_id IS NOT NULL AND pe.org_id = contacts.org_id))
-        )`,
-      );
-      params.push(pipelineSlug);
-    }
-    params.push(limit);
-    const contacts = queryAll<ContactRow>(
-      ctx.db,
-      `SELECT * FROM contacts WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
-      ...params,
-    );
-    return okResponse("gtm_crm", op, { contacts });
+    const links = listEntityLinks(ctx.db, ws.id, "contact", limit).map(linkToRecord);
+    const filtered = readiness ? links.filter((c) => c["readiness"] === readiness) : links;
+    return okResponse("gtm_crm", op, { contacts: filtered, source: "sidecar" });
   }
 
   const id = readNonEmptyString(args, "id");
-  if (!id) {
-    return errResponse("gtm_crm", op, "contact.get requires id");
+  if (!id) return errResponse("gtm_crm", op, "contact.get requires id");
+  if (bridge) {
+    const res = await bridge.getContact(id);
+    if (res.ok) return okResponse("gtm_crm", op, { contact: res.data, source: "homou" });
   }
-  const contact = queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL", id, ws.id);
-  if (!contact) {
-    return errResponse("gtm_crm", op, "Contact not found");
-  }
-  return okResponse("gtm_crm", op, { contact });
+  const link = findEntityLink(ctx.db, ws.id, "contact", id);
+  if (!link) return errResponse("gtm_crm", op, "Contact not found");
+  return okResponse("gtm_crm", op, { contact: linkToRecord(link), source: "sidecar" });
 }
 
-function handleEntryOps(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject, nowMs: number): ToolResponse {
+async function handleEntryOps(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  bridge: HomouBridge | null,
+  op: string,
+  args: JsonObject,
+  nowMs: number,
+): Promise<ToolResponse> {
+  const pipelineSlug = slugify(readNonEmptyString(args, "pipeline_slug") ?? "default");
+  const stage = readNonEmptyString(args, "stage") ?? "research";
+  const orgId = readNonEmptyString(args, "org_id") ?? readNonEmptyString(args, "homou_company_id") ?? null;
+  const contactId = readNonEmptyString(args, "contact_id") ?? readNonEmptyString(args, "homou_contact_id") ?? null;
+  const explicitId = readNonEmptyString(args, "id");
+
   if (op === "entry.upsert") {
     const title = readNonEmptyString(args, "title");
-    const stage = readNonEmptyString(args, "stage") ?? "researching";
-    if (!title) {
-      return errResponse("gtm_crm", op, "entry.upsert requires title");
+    if (!title) return errResponse("gtm_crm", op, "entry.upsert requires title");
+    const localKey = explicitId ?? `${pipelineSlug}:${orgId ?? slugify(title)}`;
+    const existing = findEntityLink(ctx.db, ws.id, "entry", localKey);
+    let homouId = existing?.homou_id ?? createUlid(nowMs);
+    let homouDelegated = false;
+
+    if (bridge) {
+      const payload: Record<string, unknown> = {
+        name: title,
+        ...(orgId ? { companyId: orgId } : {}),
+        ...(contactId ? { contactId } : {}),
+        ...(readNumber(args, "value_cents") !== undefined
+          ? { valueCents: Math.max(0, Math.trunc(readNumber(args, "value_cents") ?? 0)) }
+          : {}),
+      };
+      const res = existing
+        ? await bridge.updateOpportunity(existing.homou_id, payload)
+        : await bridge.createOpportunity(payload);
+      if (res.ok) {
+        homouDelegated = true;
+        homouId = extractRemoteId(res.data) ?? homouId;
+      }
     }
-    const id = readNonEmptyString(args, "id") ?? createUlid(nowMs);
-    const pipelineSlug = slugify(readNonEmptyString(args, "pipeline_slug") ?? "default");
-    const existing = queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ? AND workspace_id = ?", id, ws.id);
-    if (existing) {
-      ctx.db
-        .prepare("UPDATE pipeline_entries SET title = ?, pipeline_slug = ?, stage = ?, stage_type = ?, priority = ?, score = ?, value_cents = ?, next_step = ?, deadline_at = ?, updated_at = ? WHERE id = ?")
-        .run(title, pipelineSlug, stage, readNonEmptyString(args, "stage_type") ?? existing.stage_type, readNonEmptyString(args, "priority") ?? existing.priority, readNumber(args, "score") ?? existing.score, readNumber(args, "value_cents") ?? existing.value_cents, readNonEmptyString(args, "next_step") ?? existing.next_step, readNumber(args, "deadline_at") ?? existing.deadline_at, nowMs, existing.id);
-      recordOutboxOp(ctx, ws.id, "patch", "pipeline_entries", existing.id, { stage, title });
-      return okResponse("gtm_crm", op, { entry: queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ?", existing.id), created: false });
-    }
-    ctx.db
-      .prepare("INSERT INTO pipeline_entries (id, workspace_id, pipeline_slug, segment_id, org_id, contact_id, title, stage, stage_type, priority, score, value_cents, eligibility_verdict, deadline_at, next_step, next_action_on, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, ws.id, pipelineSlug, readNonEmptyString(args, "segment_id") ?? null, readNonEmptyString(args, "org_id") ?? null, readNonEmptyString(args, "contact_id") ?? null, title, stage, readNonEmptyString(args, "stage_type") ?? "open", readNonEmptyString(args, "priority") ?? "P2", readNumber(args, "score") ?? 50, readNumber(args, "value_cents") ?? 0, readNonEmptyString(args, "eligibility_verdict") ?? null, readNumber(args, "deadline_at") ?? null, readNonEmptyString(args, "next_step") ?? null, readNonEmptyString(args, "next_action_on") ?? null, nowMs);
-    recordOutboxOp(ctx, ws.id, "patch", "pipeline_entries", id, { stage, title });
-    return okResponse("gtm_crm", op, { entry: queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ?", id), created: true });
+
+    const link = upsertEntityLink(ctx.db, {
+      workspaceId: ws.id,
+      localKind: "entry",
+      localKey,
+      homouTable: "opportunities",
+      homouId,
+      metadata: {
+        title,
+        pipeline_slug: pipelineSlug,
+        stage,
+        org_id: orgId,
+        contact_id: contactId,
+        segment_id: readNonEmptyString(args, "segment_id") ?? null,
+        score: readNumber(args, "score") ?? 50,
+        value_cents: readNumber(args, "value_cents") ?? 0,
+        deadline_at: readNumber(args, "deadline_at") ?? null,
+      },
+      nowMs,
+    });
+    return okResponse("gtm_crm", op, { entry: linkToRecord(link), created: !existing, homouDelegated });
   }
 
-  const id = readNonEmptyString(args, "id");
-  const orgId = readNonEmptyString(args, "org_id");
-  const stage = readNonEmptyString(args, "stage");
-  if ((!id && !orgId) || !stage) {
+  if (!explicitId && !orgId) {
     return errResponse("gtm_crm", op, `${op} requires (id or org_id) and stage`);
   }
-  const pipelineSlug = slugify(readNonEmptyString(args, "pipeline_slug") ?? "default");
-  const stageType =
-    readNonEmptyString(args, "stage_type") ??
-    (stage === "won" || stage === "committed" || stage === "offer"
-      ? "won"
-      : stage === "lost" || stage === "passed" || stage === "closed"
-        ? "lost"
-        : stage === "parked"
-          ? "parked"
-          : "open");
-
-  const existing = id
-    ? queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL", id, ws.id)
-    : queryOne<PipelineEntryRow>(
-        ctx.db,
-        "SELECT * FROM pipeline_entries WHERE workspace_id = ? AND org_id = ? AND pipeline_slug = ? AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1",
-        ws.id,
-        orgId ?? "",
-        pipelineSlug,
-      );
-
-  if (!existing) {
-    if (!orgId) {
-      return errResponse("gtm_crm", op, "Pipeline entry not found");
-    }
-    const org = queryOne<OrgRow>(ctx.db, "SELECT * FROM orgs WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL", orgId, ws.id);
-    if (!org) {
-      return errResponse("gtm_crm", op, "Organization not found");
-    }
-    const newId = createUlid(nowMs);
-    ctx.db
-      .prepare(
-        `INSERT INTO pipeline_entries (
-          id, workspace_id, pipeline_slug, segment_id, org_id, contact_id, title, stage, stage_type,
-          priority, score, closed_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'P2', 50, ?, ?)`,
-      )
-      .run(
-        newId,
-        ws.id,
-        pipelineSlug,
-        readNonEmptyString(args, "segment_id") ?? null,
-        org.id,
-        readNonEmptyString(args, "contact_id") ?? null,
-        readNonEmptyString(args, "title") ?? org.name,
-        stage,
-        stageType,
-        stageType === "won" || stageType === "lost" ? nowMs : null,
-        nowMs,
-      );
-    recordOutboxOp(ctx, ws.id, "patch", "pipeline_entries", newId, { stage, stage_type: stageType, pipeline_slug: pipelineSlug });
-    return okResponse("gtm_crm", op, {
-      entry: queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ?", newId),
-      created: true,
+  const refKey = explicitId ?? `${pipelineSlug}:${orgId}`;
+  const existing = findEntityLink(ctx.db, ws.id, "entry", refKey);
+  const homouId = existing?.homou_id ?? createUlid(nowMs);
+  let homouDelegated = false;
+  if (bridge && existing) {
+    const res = await bridge.updateOpportunity(existing.homou_id, {
+      status: stage === "won" ? "won" : stage === "lost" ? "lost" : "open",
     });
+    homouDelegated = res.ok;
   }
-
-  ctx.db
-    .prepare("UPDATE pipeline_entries SET stage = ?, stage_type = ?, closed_at = ?, updated_at = ? WHERE id = ?")
-    .run(stage, stageType, stageType === "won" || stageType === "lost" ? nowMs : null, nowMs, existing.id);
-  recordOutboxOp(ctx, ws.id, "patch", "pipeline_entries", existing.id, { stage, stage_type: stageType });
-  return okResponse("gtm_crm", op, {
-    entry: queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ?", existing.id),
-    created: false,
+  const prevMeta = existing ? parseJsonObject(existing.metadata_json) : {};
+  const link = upsertEntityLink(ctx.db, {
+    workspaceId: ws.id,
+    localKind: "entry",
+    localKey: existing?.local_key ?? refKey,
+    homouTable: "opportunities",
+    homouId,
+    metadata: {
+      ...prevMeta,
+      pipeline_slug: pipelineSlug,
+      stage,
+      ...(orgId ? { org_id: orgId } : {}),
+      ...(contactId ? { contact_id: contactId } : {}),
+    },
+    nowMs,
   });
+  return okResponse("gtm_crm", op, { entry: linkToRecord(link), created: !existing, homouDelegated });
 }
 
-function handleImportJson(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject, nowMs: number): ToolResponse {
-  const rawItems = args["items"];
-  if (!Array.isArray(rawItems)) {
-    return errResponse("gtm_crm", "import.json", "import.json requires items array");
-  }
-  let orgsCreated = 0;
-  let contactsCreated = 0;
-  let entriesCreated = 0;
-  for (const rawItem of rawItems) {
-    if (!isJsonObject(rawItem)) {
-      continue;
-    }
-    const orgName = readNonEmptyString(rawItem, "org_name") ?? readNonEmptyString(rawItem, "company");
-    let orgId: string | undefined;
-    if (orgName) {
-      const res = handleOrgOps(ctx, ws, "org.upsert", {
-        name: orgName,
-        domain: readString(rawItem, "domain") ?? "",
-        website: readString(rawItem, "website") ?? "",
-        location: readString(rawItem, "location") ?? "",
-      }, nowMs);
-      if (res.ok && res.data && isJsonObject(res.data["org"])) {
-        orgId = readNonEmptyString(res.data["org"], "id");
-        if (res.data["created"] === true) orgsCreated += 1;
-      }
-    }
-    const contactName = readNonEmptyString(rawItem, "contact_name") ?? readNonEmptyString(rawItem, "name");
-    let contactId: string | undefined;
-    if (contactName) {
-      const res = handleContactOps(ctx, ws, "contact.upsert", {
-        org_id: orgId ?? "",
-        name: contactName,
-        email: readString(rawItem, "email") ?? "",
-        title: readString(rawItem, "title") ?? "",
-      }, nowMs);
-      if (res.ok && res.data && isJsonObject(res.data["contact"])) {
-        contactId = readNonEmptyString(res.data["contact"], "id");
-        if (res.data["created"] === true) contactsCreated += 1;
-      }
-    }
-    const pipelineSlug = readNonEmptyString(rawItem, "pipeline_slug");
-    if (pipelineSlug) {
-      const res = handleEntryOps(ctx, ws, "entry.upsert", {
-        pipeline_slug: pipelineSlug,
-        org_id: orgId ?? "",
-        contact_id: contactId ?? "",
-        title: readNonEmptyString(rawItem, "title") ?? orgName ?? contactName ?? "Imported Entry",
-        stage: readNonEmptyString(rawItem, "stage") ?? "researching",
-      }, nowMs);
-      if (res.ok && res.data && res.data["created"] === true) entriesCreated += 1;
-    }
-  }
-  return okResponse("gtm_crm", "import.json", { imported: rawItems.length, orgsCreated, contactsCreated, entriesCreated });
-}
-
-export function runCrmTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runCrmTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "workbook.query";
   const ws = resolveWorkspace(ctx.db, args);
-  if (!ws) {
-    return errResponse("gtm_crm", op, "Workspace not found");
-  }
+  if (!ws) return errResponse("gtm_crm", op, "Workspace not found");
+  const bridge = resolveHomouBridge(ctx, ws, args);
   const nowMs = Date.now();
 
   if (op === "org.upsert" || op === "org.list" || op === "org.get") {
-    return handleOrgOps(ctx, ws, op, args, nowMs);
+    return handleOrgOps(ctx, ws, bridge, op, args, nowMs);
   }
   if (op === "contact.upsert" || op === "contact.list" || op === "contact.get") {
-    return handleContactOps(ctx, ws, op, args, nowMs);
+    return handleContactOps(ctx, ws, bridge, op, args, nowMs);
   }
   if (op === "entry.upsert" || op === "entry.advance" || op === "entry.set_stage") {
-    return handleEntryOps(ctx, ws, op, args, nowMs);
+    return handleEntryOps(ctx, ws, bridge, op, args, nowMs);
   }
+
   if (op === "import.json") {
-    return handleImportJson(ctx, ws, args, nowMs);
-  }
-  if (op === "workbook.query") {
-    const pipelineSlug = readNonEmptyString(args, "pipeline_slug");
-    const segmentId = readNonEmptyString(args, "segment_id");
-    const readiness = readNonEmptyString(args, "readiness");
-    const stage = readNonEmptyString(args, "stage");
-    const q = readNonEmptyString(args, "q") ?? readNonEmptyString(args, "query");
-    const page = readNumber(args, "page");
-    const limit = readNumber(args, "limit");
-    const result = queryWorkbookRecords(ctx.db, {
-      workspaceId: ws.id,
-      ...(pipelineSlug ? { pipelineSlug } : {}),
-      ...(segmentId ? { segmentId } : {}),
-      ...(readiness ? { readiness } : {}),
-      ...(stage ? { stage } : {}),
-      ...(q ? { q } : {}),
-      ...(page !== undefined ? { page } : {}),
-      ...(limit !== undefined ? { limit } : {}),
-    });
-    return okResponse("gtm_crm", op, {
-      items: result.items,
-      rows: result.items,
-      total: result.total,
-      page: result.page,
-      limit: result.limit,
-      totalPages: result.totalPages,
-    });
-  }
-  if (op === "search") {
-    const query = readNonEmptyString(args, "query");
-    if (!query) {
-      return errResponse("gtm_crm", op, "search requires query");
+    const rawItems = args["items"];
+    if (!Array.isArray(rawItems)) return errResponse("gtm_crm", op, "import.json requires items array");
+    let orgsCreated = 0;
+    let contactsCreated = 0;
+    let entriesCreated = 0;
+    for (const rawItem of rawItems) {
+      if (!isJsonObject(rawItem)) continue;
+      let orgId: string | undefined;
+      const orgName = readNonEmptyString(rawItem, "org_name") ?? readNonEmptyString(rawItem, "company");
+      if (orgName) {
+        const res = await handleOrgOps(ctx, ws, bridge, "org.upsert", {
+          name: orgName,
+          domain: readString(rawItem, "domain") ?? "",
+          website: readString(rawItem, "website") ?? "",
+          location: readString(rawItem, "location") ?? "",
+        }, nowMs);
+        if (res.ok && res.data && isJsonObject(res.data["org"])) {
+          orgId = readNonEmptyString(res.data["org"], "id");
+          if (res.data["created"] === true) orgsCreated += 1;
+        }
+      }
+      let contactId: string | undefined;
+      const contactName = readNonEmptyString(rawItem, "contact_name") ?? readNonEmptyString(rawItem, "name");
+      if (contactName) {
+        const res = await handleContactOps(ctx, ws, bridge, "contact.upsert", {
+          org_id: orgId ?? "",
+          name: contactName,
+          email: readString(rawItem, "email") ?? "",
+          title: readString(rawItem, "title") ?? "",
+        }, nowMs);
+        if (res.ok && res.data && isJsonObject(res.data["contact"])) {
+          contactId = readNonEmptyString(res.data["contact"], "id");
+          if (res.data["created"] === true) contactsCreated += 1;
+        }
+      }
+      const pipelineSlug = readNonEmptyString(rawItem, "pipeline_slug");
+      if (pipelineSlug) {
+        const res = await handleEntryOps(ctx, ws, bridge, "entry.upsert", {
+          pipeline_slug: pipelineSlug,
+          org_id: orgId ?? "",
+          contact_id: contactId ?? "",
+          title: readNonEmptyString(rawItem, "title") ?? orgName ?? contactName ?? "Imported Entry",
+          stage: readNonEmptyString(rawItem, "stage") ?? "research",
+        }, nowMs);
+        if (res.ok && res.data && res.data["created"] === true) entriesCreated += 1;
+      }
     }
+    return okResponse("gtm_crm", op, { imported: rawItems.length, orgsCreated, contactsCreated, entriesCreated });
+  }
+
+  if (op === "workbook.query") {
+    const page = Math.max(1, Math.trunc(readNumber(args, "page") ?? 1));
+    const limit = Math.min(200, Math.max(1, Math.trunc(readNumber(args, "limit") ?? 25)));
+    const q = (readNonEmptyString(args, "q") ?? readNonEmptyString(args, "query") ?? "").toLowerCase();
+    const pipelineSlug = readNonEmptyString(args, "pipeline_slug");
+    const stage = readNonEmptyString(args, "stage");
+    const readiness = readNonEmptyString(args, "readiness");
+
+    const orgs = listEntityLinks(ctx.db, ws.id, "org", 1000).map(linkToRecord);
+    const contacts = listEntityLinks(ctx.db, ws.id, "contact", 1000).map(linkToRecord);
+    const entries = listEntityLinks(ctx.db, ws.id, "entry", 1000).map(linkToRecord);
+
+    const items = orgs
+      .map((org) => {
+        const orgId = readNonEmptyString(org, "id") ?? "";
+        const orgContacts = contacts.filter((c) => c["org_id"] === orgId);
+        const orgEntries = entries.filter((e) => e["org_id"] === orgId);
+        return {
+          org,
+          primaryContact: orgContacts[0] ?? null,
+          entries: orgEntries,
+          readiness: orgContacts[0]?.["readiness"] ?? "needs_contact",
+          stage: orgEntries[0]?.["stage"] ?? null,
+        };
+      })
+      .filter((item) => {
+        if (pipelineSlug && pipelineSlug !== "all" && !item.entries.some((e) => e["pipeline_slug"] === pipelineSlug)) {
+          return false;
+        }
+        if (stage && !item.entries.some((e) => e["stage"] === stage)) {
+          return false;
+        }
+        if (readiness && item.readiness !== readiness) {
+          return false;
+        }
+        if (q) {
+          const hay = JSON.stringify(item).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+    const total = items.length;
+    const start = (page - 1) * limit;
+    const paged = items.slice(start, start + limit);
+    return okResponse("gtm_crm", op, {
+      items: paged,
+      rows: paged,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
+  }
+
+  if (op === "search") {
+    const query = readNonEmptyString(args, "query") ?? readNonEmptyString(args, "q");
+    if (!query) return errResponse("gtm_crm", op, "search requires query");
     const sanitized = query.replaceAll(/["'*]/g, " ").trim();
     const limit = readNumber(args, "limit") ?? 25;
-    const hits = queryAll<{ entity_type: string; entity_id: string; title: string; body: string }>(
-      ctx.db,
-      "SELECT entity_type, entity_id, title, body FROM fts_entities WHERE workspace_id = ? AND fts_entities MATCH ? LIMIT ?",
-      ws.id,
-      sanitized,
-      limit,
-    );
-    return okResponse("gtm_crm", op, { query, hits });
+    const localHits = sanitized
+      ? queryAll<{ entity_type: string; entity_id: string; title: string; body: string }>(
+          ctx.db,
+          "SELECT entity_type, entity_id, title, body FROM fts_gtm WHERE workspace_id = ? AND fts_gtm MATCH ? LIMIT ?",
+          ws.id,
+          sanitized,
+          limit,
+        )
+      : [];
+    let homouHits: unknown = null;
+    if (bridge) {
+      const remote = await bridge.search(query);
+      if (remote.ok) homouHits = remote.data ?? null;
+    }
+    return okResponse("gtm_crm", op, { query, hits: localHits, homouHits });
   }
 
   return errResponse("gtm_crm", op, `Unsupported gtm_crm op "${op}"`);

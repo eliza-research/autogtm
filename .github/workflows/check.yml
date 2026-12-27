@@ -30,11 +30,10 @@ jobs:
             .cache/eslint
             .cache/stylelint
             .turbo/cache
-          key: static-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'eslint.config.js', 'stylelint.config.js', 'packages/design-system/tokens.json') }}-${{ github.sha }}
-          restore-keys: static-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'eslint.config.js', 'stylelint.config.js', 'packages/design-system/tokens.json') }}-
+          key: static-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'eslint.config.js', 'stylelint.config.js') }}-${{ github.sha }}
+          restore-keys: static-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'eslint.config.js', 'stylelint.config.js') }}-
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
       - run: pnpm lint
-      - run: pnpm exec spec tasks @autogtm/design-system#check
       - run: pnpm exec vibestack qa status --summary
       - if: >-
           success() && steps.static-cache.outputs.cache-primary-key != '' && steps.static-cache.outputs.cache-hit != 'true' &&
@@ -57,20 +56,11 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - id: playwright-cache
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
-          restore-keys: playwright-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium
-      - name: Run build, typecheck, unit, browser, and Cloudflare workerd deploy tests
+      - name: Run build, typecheck, and unit/integration tests
         env:
           VITEST_MAX_WORKERS: "3"
-        run: pnpm exec spec tasks build typecheck test test:browser @autogtm/app#test:deploy
+        run: pnpm exec spec tasks build typecheck test
 
   check:
     runs-on: ubuntu-latest
@@ -88,13 +78,6 @@ jobs:
           path: ~/.cache/vibestack
           key: vibestack-formal-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
           restore-keys: vibestack-formal-${{ runner.os }}-${{ runner.arch }}-
-      - id: playwright-cache
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
-          restore-keys: playwright-${{ runner.os }}-${{ runner.arch }}-
       - id: spec-cache
         continue-on-error: true
         uses: actions/cache/restore@v6
@@ -105,9 +88,7 @@ jobs:
           key: spec-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'spec/**') }}-${{ github.sha }}
           restore-keys: spec-cache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml', 'spec/**') }}-
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium
-      - name: Verify formal specs, proofs, citations, Bombadil explore, and frozen review lock
+      - name: Verify formal specs, proofs, citations, and frozen review lock
         run: pnpm check --frozen --skip-tests
       - if: >-
           success() && steps.spec-cache.outputs.cache-primary-key != '' && steps.spec-cache.outputs.cache-hit != 'true' &&
@@ -132,17 +113,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - id: playwright-cache
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
-          restore-keys: playwright-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --strict-peer-dependencies --prefer-offline
-      - if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium
-      - run: pnpm --filter @autogtm/app build
       - run: pnpm exec vibestack qa run --summary
         env:
           VITEST_MAX_WORKERS: "2"

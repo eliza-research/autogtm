@@ -193,7 +193,7 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     ctx.db
       .prepare(
         `INSERT INTO signals (
-          id, workspace_id, pipeline_slug, org_id, contact_id, kind, lane, tier, score, source_adapter, external_id,
+          id, workspace_id, pipeline_slug, homou_company_id, homou_contact_id, kind, lane, tier, score, source_adapter, external_id,
           source_url, summary, evidence_json, status, observed_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, 'content_engager', 'opening', 'hot', ?, 'content_studio', ?, ?, ?, ?, 'new', ?, ?)`,
       )
@@ -201,8 +201,8 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
         signalId,
         ws.id,
         pipelineSlug,
-        readNonEmptyString(args, "org_id") ?? null,
-        readNonEmptyString(args, "contact_id") ?? null,
+        readNonEmptyString(args, "homou_company_id") ?? readNonEmptyString(args, "org_id") ?? null,
+        readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? null,
         readNumber(args, "score") ?? 85,
         externalId,
         readNonEmptyString(args, "source_url") ?? null,

@@ -5,8 +5,8 @@ description: Enable and operate AutoGTM v2's Cloudflare multiplayer auto-sync (`
 
 # Step 09 — Multiplayer Cloudflare Auto-Sync & Claim Leases (`09-gtm-sync`)
 
-**Primary Tool:** `gtm_sync` (`gtm sync ...`)  
-**Module Tier:** Toggleable (`sync` module — local-only by default; enable whenever collaborating across devices, teammates, or parallel agents)
+**Primary Tool:** `gtm_sync` (`gtm sync ...`) + native Homou MCP (`homou_locks_blocklist`, `homou_admin`)  
+**Module Tier:** Toggleable (`sync` module — local-first Option C Cloudflare `ProjectSyncDO` v2.1 + R2 under `~/.autogtm/gtm.sqlite`, encrypted secret persistence in `~/.autogtm/secrets.enc`, HLC pull materializer, `sync.watch` WS listener, and remote-by-default `contact:<id>` / `duty:dispatch` Claim Leases)
 
 ## When to Use
 - Enabling real-time background sync on a local project across your own machines, teammates, or parallel AI agents.
@@ -62,13 +62,15 @@ pnpm gtm sync join <project_id> <secret_key>
 # With custom self-hosted Cloudflare endpoint:
 pnpm gtm sync join <project_id> <secret_key> --url https://sync.yourdomain.com
 
-# 4. Check sync status, push local outbox deltas, or pull remote deltas/suppressions/leases
+# 4. Check sync status, push outbox deltas, pull & materialize HLC deltas, or watch live WS frames (head/suppress/lease)
 pnpm gtm sync status --workspace-id <slug>
-pnpm gtm sync push --workspace-id <slug> --secret-key <secret_key>
-pnpm gtm sync pull --workspace-id <slug> --secret-key <secret_key> --since 0
+pnpm gtm sync push --workspace-id <slug>
+pnpm gtm sync pull --workspace-id <slug> --since 0
+pnpm gtm sync watch --workspace-id <slug>
 
-# 5. Acquire, renew, and release atomic Contact Claim Leases
+# 5. Acquire, renew, and release atomic Claim Leases (defaults to remote: true when synced; supports contact:<id> & duty:dispatch)
 pnpm gtm sync lease.acquire --workspace-id <slug> --contact-id <contact_id> --owner-id "alice@alphacompute"
+pnpm gtm sync lease.acquire --workspace-id <slug> --target-key duty:dispatch --owner-id "machine-a" --ttl-seconds 120
 pnpm gtm sync lease.renew --workspace-id <slug> --contact-id <contact_id> --owner-id "alice@alphacompute" --fencing-token 1
 pnpm gtm sync lease.release --workspace-id <slug> --contact-id <contact_id> --owner-id "alice@alphacompute"
 ```
@@ -78,8 +80,8 @@ pnpm gtm sync lease.release --workspace-id <slug> --contact-id <contact_id> --ow
 - `{"op": "config", "workspace_id": "<slug>", "url": "https://sync.yourdomain.com", "mode": "cloud|cloud_e2e|local"}`
 - `{"op": "join", "project_id": "...", "secret_key": "...", "url": "https://autogtm.xyz"}`
 - `{"op": "status", "workspace_id": "<slug>"}`
-- `{"op": "push" | "pull", "workspace_id": "<slug>", "secret_key": "...", "since": 0}`
-- `{"op": "lease.acquire" | "lease.renew" | "lease.release", "workspace_id": "<slug>", "contact_id": "...", "owner_id": "...", "fencing_token": 1}`
+- `{"op": "push" | "pull" | "watch", "workspace_id": "<slug>", "since": 0}`
+- `{"op": "lease.acquire" | "lease.renew" | "lease.release", "workspace_id": "<slug>", "target_key": "contact:<id>|duty:dispatch", "owner_id": "...", "fencing_token": 1}`
 
 ## Verification & Exit Criteria
 - [ ] `gtm sync status` reports `connected` against `https://autogtm.xyz` (or configured custom `--url`) with `pending_outbox: 0`.

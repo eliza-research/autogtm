@@ -116,6 +116,9 @@ export interface WorkspaceRow {
   slug: string;
   name: string;
   domain: string | null;
+  homou_url: string | null;
+  homou_profile_dir: string | null;
+  homou_token_ref: string | null;
   brief_json: string;
   modules_json: string;
   safety_json: string;
@@ -162,84 +165,12 @@ export interface ClaimRow {
   deleted_at: number | null;
 }
 
-export interface OrgRow {
-  id: string;
-  workspace_id: string;
-  canonical_domain: string | null;
-  name: string;
-  aliases_json: string;
-  kind: string;
-  website: string | null;
-  location: string | null;
-  size_band: string | null;
-  external_ids_json: string;
-  sources_json: string;
-  dossier_md: string | null;
-  custom_json: string;
-  updated_at: number;
-  deleted_at: number | null;
-}
-
-export interface ContactRow {
-  id: string;
-  workspace_id: string;
-  org_id: string | null;
-  name: string;
-  title: string | null;
-  role: string;
-  line_level: string | null;
-  email: string | null;
-  email_status: string;
-  inferred_email: string | null;
-  catch_all: number;
-  phones_json: string;
-  linkedin_url: string | null;
-  x_handle: string | null;
-  profiles_json: string;
-  timezone: string | null;
-  readiness: string;
-  holds_json: string;
-  restriction: string;
-  source_observed_at: number | null;
-  custom_json: string;
-  updated_at: number;
-  deleted_at: number | null;
-}
-
-export interface PipelineEntryRow {
-  id: string;
-  workspace_id: string;
-  pipeline_slug: string;
-  segment_id: string | null;
-  org_id: string | null;
-  contact_id: string | null;
-  title: string;
-  stage: string;
-  stage_type: "open" | "won" | "lost" | "parked";
-  priority: "P0" | "P1" | "P2" | "P3";
-  score: number;
-  value_cents: number;
-  currency: string;
-  owner_id: string | null;
-  eligibility_verdict: "go" | "conditional" | "no_go" | null;
-  deadline_at: number | null;
-  next_step: string | null;
-  next_action_on: string | null;
-  qualification_json: string;
-  notes_md: string | null;
-  custom_json: string;
-  closed_at: number | null;
-  close_reason: string | null;
-  updated_at: number;
-  deleted_at: number | null;
-}
-
 export interface SignalRow {
   id: string;
   workspace_id: string;
   pipeline_slug: string;
-  org_id: string | null;
-  contact_id: string | null;
+  homou_company_id: string | null;
+  homou_contact_id: string | null;
   segment_id: string | null;
   kind: string;
   lane: "hook" | "trigger" | "opening";
@@ -261,12 +192,13 @@ export interface SignalRow {
 export interface EnrichmentRunRow {
   id: string;
   workspace_id: string;
-  org_id: string | null;
-  contact_id: string | null;
+  homou_company_id: string | null;
+  homou_contact_id: string | null;
   waterfall_tier: "0_cache" | "1_repo_csv" | "2_public_dns_mx" | "3_agent_research" | "4_byok_api";
   provider: string;
   status: "dry_run" | "hit" | "miss" | "error" | "budget_capped";
   fields_written_json: string;
+  holds_json: string;
   credits_used: number;
   cost_cents: number;
   provenance_url: string | null;
@@ -280,8 +212,11 @@ export interface OutreachDraftRow {
   workspace_id: string;
   pipeline_slug: string;
   segment_id: string | null;
-  org_id: string | null;
-  contact_id: string | null;
+  homou_company_id: string | null;
+  homou_contact_id: string | null;
+  homou_approval_id: string | null;
+  recipient_email: string | null;
+  recipient_handle: string | null;
   signal_id: string | null;
   sequence_key: string | null;
   touch_number: number;
@@ -304,30 +239,6 @@ export interface OutreachDraftRow {
   created_by: string;
   updated_at: number;
   deleted_at: number | null;
-}
-
-export interface MessageRow {
-  id: string;
-  workspace_id: string;
-  thread_key: string;
-  org_id: string | null;
-  contact_id: string | null;
-  draft_id: string | null;
-  channel: string;
-  direction: "inbound" | "outbound" | "event";
-  event_type: string;
-  external_msg_id: string | null;
-  from_addr: string;
-  to_addr: string | null;
-  subject: string | null;
-  body_text: string;
-  triage_bucket: string | null;
-  thread_status: string | null;
-  ooo_resume_on: string | null;
-  metadata_json: string;
-  actor_id: string;
-  occurred_at: number;
-  created_at: number;
 }
 
 export interface ContentItemRow {
@@ -370,10 +281,21 @@ export interface SuppressionRow {
   created_at: number;
 }
 
+export interface EntityLinkRow {
+  id: string;
+  workspace_id: string;
+  local_kind: string;
+  local_key: string;
+  homou_table: string;
+  homou_id: string;
+  metadata_json: string;
+  updated_at: number;
+}
+
 export interface SyncRecordRow {
   id: string;
   workspace_id: string;
-  record_kind: "cursor" | "outbox_op" | "field_clock" | "lease_cache" | "local_sender" | "artifact_ref";
+  record_kind: "cursor" | "outbox_op" | "field_clock" | "lease_cache" | "local_sender" | "artifact_ref" | "secret_ref";
   record_key: string;
   server_seq: number | null;
   hlc: string | null;
@@ -403,6 +325,38 @@ export interface SyncOp {
   encrypted?: boolean;
 }
 
+export interface SyncPullApplyReport {
+  opsApplied: number;
+  opsSkippedStale: number;
+  suppressionsApplied: number;
+  leasesUpdated: number;
+}
+
+export interface SyncWatchFrame {
+  type: "head" | "suppress" | "lease";
+  projectId?: string;
+  headSeq?: number;
+  targetHash?: string;
+  targetHashes?: string[];
+  reason?: string;
+  kind?: string;
+  targetKey?: string;
+  lease?: {
+    ownerId: string;
+    fencingToken: number;
+    expiresAt: number;
+  } | null;
+}
+
+export interface SyncWatchSummary {
+  url: string;
+  attempts: number;
+  framesReceived: number;
+  pullsTriggered: number;
+  suppressionsApplied: number;
+  leasesUpdated: number;
+}
+
 export interface ClaimsLintFinding {
   code: string;
   polarity: "dont_say" | "say" | "review";
@@ -422,178 +376,24 @@ export interface ClaimsLintResult {
 export interface SyncKeys {
   authToken: string;
   e2eKey: Uint8Array;
+  edgeToken: string;
+  edgeAuthHash: string;
 }
 
-export interface FunnelMetrics {
-  marketsActive: number;
-  marketsTesting: number;
-  marketsPaused: number;
-  marketsIgnored: number;
-  orgsTotal: number;
-  contactsTotal: number;
-  contactsReady: number;
-  contactsHeld: number;
-  contactsFenced: number;
-  draftsPending: number;
-  draftsApproved: number;
-  draftsSent: number;
-  repliesTotal: number;
-  needsReply: number;
-  signalsNew: number;
-  deadlinesUpcoming: number;
-  contentTotal: number;
+export interface HomouBridgeConfig {
+  baseUrl: string;
+  token?: string;
+  fetchImpl?: typeof fetch;
 }
 
-export interface TrackSummary {
-  slug: string;
-  name: string;
-  status: PipelineStatus;
-  goal: string | null;
-  stages: string[];
-  marketsCount: number;
-  orgsCount: number;
-  contactsReady: number;
-  draftsPending: number;
-  signalsCount: number;
+export interface HomouApiResponse<T = unknown> {
+  ok: boolean;
+  status: number;
+  data?: T;
+  error?: string;
 }
 
-export interface ReadinessBreakdown {
-  ready: number;
-  enriching: number;
-  held: number;
-  fenced: number;
-  holdCodeCounts: Record<string, number>;
-}
-
-export interface EnrichmentSummary {
-  freeRuns: number;
-  paidRuns: number;
-  totalRuns: number;
-  costCents: number;
-  budgetCapCents: number;
-}
-
-export interface MarketSummaryRow extends SegmentRow {
-  orgsCount: number;
-  readyCount: number;
-  heldCount: number;
-  draftsCount: number;
-}
-
-export interface DeadlineItem {
-  id: string;
-  source: "entry" | "signal";
-  pipelineSlug: string;
-  orgId: string | null;
-  title: string;
-  deadlineAt: number;
-  stage: string | null;
-  eligibilityVerdict: string | null;
-  sourceUrl: string | null;
-}
-
-export interface WorkbookQueryParams {
-  workspaceId?: string;
-  pipelineSlug?: string;
-  segmentId?: string;
-  readiness?: string;
-  stage?: string;
-  q?: string;
-  page?: number;
-  limit?: number;
-}
-
-export interface WorkbookPipelineBadge {
-  entryId: string;
-  pipelineSlug: string;
-  stage: string;
-  stageType: PipelineEntryRow["stage_type"];
-  priority: PipelineEntryRow["priority"];
-  score: number;
-  segmentId: string | null;
-}
-
-export interface WorkbookItem {
-  org: OrgRow;
-  primaryContact: ContactRow | null;
-  primaryEntry: PipelineEntryRow | null;
-  pipelines: WorkbookPipelineBadge[];
-  segmentId: string | null;
-  segmentName: string | null;
-  segmentStatus: MarketStatus | null;
-  readiness: string;
-  holdCodes: string[];
-  holdCode: string | null;
-  stage: string | null;
-  fitScore: number;
-  channels: {
-    email: string | null;
-    emailStatus: string | null;
-    linkedinUrl: string | null;
-    xHandle: string | null;
-    website: string | null;
-  };
-  leaseOwner: string | null;
-  lastActivityAt: number;
-}
-
-export interface WorkbookQueryResult {
-  items: WorkbookItem[];
-  total: number;
-  page: number;
-  limit: number;
-  totalPages: number;
-}
-
-export interface DashboardCounts {
-  segments: number;
-  orgs: number;
-  contacts: number;
-  readyContacts: number;
-  openEntries: number;
-  pendingDrafts: number;
-  approvedDrafts: number;
-  blockedDrafts: number;
-  hotReplies: number;
-  newSignals: number;
-  contentItems: number;
-  suppressions: number;
-  activeLeases: number;
-  freeEnrichRuns: number;
-  paidEnrichRuns: number;
-  enrichSpendCents: number;
-}
-
-export interface DashboardSnapshot {
-  workspace: WorkspaceRow;
-  pipelineSlug: string | null;
-  modules: WorkspaceModulesConfig;
-  safety: SafetyConfig;
-  counts: DashboardCounts;
-  funnel: FunnelMetrics;
-  tracks: TrackSummary[];
-  readinessBreakdown: ReadinessBreakdown;
-  enrichmentSummary: EnrichmentSummary;
-  markets: MarketSummaryRow[];
-  approvals: OutreachDraftRow[];
-  deadlines: DeadlineItem[];
-  inbox: MessageRow[];
-  content: ContentItemRow[];
-  segments: SegmentRow[];
-  claims: ClaimRow[];
-  orgs: OrgRow[];
-  contacts: ContactRow[];
-  entries: PipelineEntryRow[];
-  signals: SignalRow[];
-  enrichmentRuns: EnrichmentRunRow[];
-  drafts: OutreachDraftRow[];
-  messages: MessageRow[];
-  contentItems: ContentItemRow[];
-  suppressions: SuppressionRow[];
-  leases: ClaimLeaseRow[];
-}
-
-export type ToolName =
+export type GtmToolName =
   | "gtm_setup"
   | "gtm_markets"
   | "gtm_crm"
@@ -603,6 +403,10 @@ export type ToolName =
   | "gtm_inbox"
   | "gtm_content"
   | "gtm_sync";
+
+export type HomouToolName = "homou_call";
+
+export type ToolName = GtmToolName | HomouToolName;
 
 export interface ToolDefinition {
   name: ToolName;
@@ -620,26 +424,68 @@ export interface ToolResponse {
   error?: string;
 }
 
-export interface MigrateV1Options {
+export interface MigrateToHomouOptions {
   sourceDbPath: string;
-  targetDbPath: string;
+  targetDbPath?: string;
+  workspaceSlug?: string;
+  homouUrl?: string;
+  homouToken?: string;
+  homouProfilesRoot?: string;
   dryRun?: boolean;
+  fetchImpl?: typeof fetch;
 }
 
-export interface MigrateV1Report {
+export interface WorkspaceMigrationCounts {
+  slug: string;
+  workspaceId: string;
+  homouProfileDir: string;
+  homouUrl: string | null;
+  segments: number;
+  claims: number;
+  standingAnswers: number;
+  signals: number;
+  deadlineSignals: number;
+  draftsTotal: number;
+  draftsBlockedKeptInSidecar: number;
+  draftsPendingKeptInSidecar: number;
+  contentItems: number;
+  orgsSource: number;
+  dossierNotes: number;
+  contactsSource: number;
+  inferredEmailsKeptCustomOnly: number;
+  entriesSource: number;
+  activeOpenDeals: number;
+  deadlineEntries: number;
+  promotedDealsDeduplicated: number;
+  pushedToHomou: boolean;
+  homouCompaniesPushed: number;
+  homouContactsPushed: number;
+  homouDealsPushed: number;
+  homouNotesPushed: number;
+  homouTasksPushed: number;
+  homouSmartListsPushed: number;
+  homouBlocklistPushed: number;
+}
+
+export interface MigrateToHomouReport {
   sourceDbPath: string;
   targetDbPath: string;
   dryRun: boolean;
-  sourceBytes: number;
-  targetBytes: number;
-  workspaces: number;
-  segments: number;
-  orgs: number;
-  contacts: number;
-  entries: number;
-  signals: number;
-  drafts: number;
-  messages: number;
-  suppressions: number;
-  skippedCollections: string[];
+  workspaces: WorkspaceMigrationCounts[];
+  totals: {
+    workspaces: number;
+    segments: number;
+    claims: number;
+    signals: number;
+    drafts: number;
+    draftsBlockedKeptInSidecar: number;
+    contentItems: number;
+    suppressions: number;
+    orgs: number;
+    contacts: number;
+    inferredEmailsKeptCustomOnly: number;
+    entriesTotal: number;
+    promotedDealsDeduplicated: number;
+    entityLinks: number;
+  };
 }

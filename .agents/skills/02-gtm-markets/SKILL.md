@@ -6,7 +6,8 @@ description: Discover and validate target markets before building lead lists. De
 # Step 02 — Target Markets, Validation & Claims (`02-gtm-markets`)
 
 **Primary Tool:** `gtm_markets` (`gtm markets ...`)  
-**Module Tier:** Core (`claims` and `scoreboard` features activate when those modules are enabled)
+**Homou Companion:** `homou_lists_fields` (segment tags `seg:<slug>`) + `homou_knowledge_files` (mirror verified `standing_answer` claims into Homou Knowledge so Homou Ask AI stays accurate)  
+**Module Tier:** Core (`claims` and `scoreboard` features activate when those modules are enabled; stored in `~/.autogtm/gtm.sqlite` and enforced before Homou staging via `canStageToHomou`)
 
 ## When to Use
 - Immediately after `01-gtm-setup` on any new project or new offer/angle.

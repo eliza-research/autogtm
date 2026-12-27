@@ -10,31 +10,25 @@ export type {
   ClaimRow,
   ClaimsLintFinding,
   ClaimsLintResult,
-  ContactRow,
   ContentItemRow,
   CoreModule,
-  DashboardCounts,
-  DashboardSnapshot,
-  DeadlineItem,
   EnrichTier,
   EnrichmentRunRow,
-  EnrichmentSummary,
-  FunnelMetrics,
+  EntityLinkRow,
+  GtmToolName,
+  HomouApiResponse,
+  HomouBridgeConfig,
+  HomouToolName,
   MarketStatus,
-  MarketSummaryRow,
-  MessageRow,
-  MigrateV1Options,
-  MigrateV1Report,
+  MigrateToHomouOptions,
+  MigrateToHomouReport,
   ModuleName,
   ModulePresetDefinition,
   OptionalModule,
-  OrgRow,
   OutreachDraftRow,
   PipelineDef,
   PipelineDefinition,
-  PipelineEntryRow,
   PipelineStatus,
-  ReadinessBreakdown,
   ReplyKind,
   SafetyConfig,
   SegmentRow,
@@ -42,17 +36,16 @@ export type {
   SuppressionRow,
   SyncKeys,
   SyncOp,
+  SyncPullApplyReport,
   SyncRecordRow,
+  SyncWatchFrame,
+  SyncWatchSummary,
   ToolDefinition,
   ToolName,
   ToolResponse,
-  TrackSummary,
   WaveOutcome,
-  WorkbookItem,
-  WorkbookPipelineBadge,
-  WorkbookQueryParams,
-  WorkbookQueryResult,
   WorkspaceLabels,
+  WorkspaceMigrationCounts,
   WorkspaceModulesConfig,
   WorkspaceRow,
 } from "./core/types.ts";
@@ -72,28 +65,39 @@ export {
   createInMemoryDatabase,
   defaultDbPath,
   ensureSchemaMigrations,
+  findEntityLink,
+  indexFtsGtm,
+  listEntityLinks,
   openDatabase,
   parseSafetyConfig,
   parseWorkspaceModules,
+  upsertEntityLink,
 } from "./db/database.ts";
 export type { GtmDatabase } from "./db/database.ts";
-export { buildDashboardSnapshot, queryWorkbookRecords } from "./db/analytics.ts";
-export { CANONICAL_TABLES, SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./db/schema.ts";
-export { migrateV1Database } from "./db/migrate-v1.ts";
+export { CANONICAL_TABLES, SCHEMA_DDL, SCHEMA_INDEXES_DDL, SIDECAR_TABLES } from "./db/schema.ts";
 export {
-  ingestRealProjects,
-  normalizeCanonicalOrgDomain,
-  normalizeEmailAddress,
-  parseCsvRecords,
-  sanitizeMojibake,
-} from "./db/ingest-repos.ts";
-export type {
-  IngestRealProjectsOptions,
-  IngestRealProjectsReport,
-  ProjectIngestCounts,
-} from "./db/ingest-repos.ts";
-export { seedDemoWorkspace } from "./db/seed-demo.ts";
-export type { SeedDemoResult } from "./db/seed-demo.ts";
+  deterministicUuidV5,
+  isActiveOpenDeal,
+  migrateToHomou,
+  shouldPromoteEntryToHomou,
+} from "./db/migrate-to-homou.ts";
+export { createHomouBridge } from "./homou/bridge.ts";
+export type { HomouBridge, HomouRequestOptions, HttpMethod } from "./homou/bridge.ts";
+export { applyPulledSyncData } from "./sync/applier.ts";
+export {
+  defaultSecretsPath,
+  deleteEncryptedSecret,
+  listEncryptedSecretRefs,
+  loadEncryptedSecret,
+  saveEncryptedSecret,
+} from "./sync/secrets.ts";
+export {
+  buildSyncWsUrl,
+  computeReconnectDelayMs,
+  parseSyncWatchFrame,
+  runSyncWatch,
+} from "./sync/watch.ts";
+export type { SyncWatchOptions, SyncWebSocketFactory, SyncWebSocketLike } from "./sync/watch.ts";
 export { createEngine, executeTool } from "./engine.ts";
 export type { AutoGtmEngine, EngineOptions } from "./engine.ts";
 export { isToolName, TOOL_DEFINITIONS } from "./tools/registry.ts";

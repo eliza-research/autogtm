@@ -2,6 +2,9 @@
 import {
   extractBearerToken,
   isRecord,
+  isValidSha256Hex,
+  parseEdgeEventRequest,
+  parseEdgeRegisterRequest,
   parseLeaseAcquireRequest,
   parseLeaseReleaseRequest,
   parseLeaseRenewRequest,
@@ -9,6 +12,7 @@ import {
   sha256Hex,
   type WsHeadNotification,
   type WsLeaseNotification,
+  type WsSuppressNotification,
 } from "./protocol.ts";
 import { ProjectSyncStore, type SqlExecutor } from "./store.ts";
 
@@ -128,7 +132,7 @@ export class ProjectSyncDO {
     return this.#store;
   }
 
-  #broadcast(message: WsHeadNotification | WsLeaseNotification): void {
+  #broadcast(message: WsHeadNotification | WsLeaseNotification | WsSuppressNotification): void {
     const encoded = JSON.stringify(message);
     for (const socket of this.#state.getWebSockets()) {
       try {
@@ -151,6 +155,28 @@ export class ProjectSyncDO {
     if (!verdict.ok) {
       return jsonResponse({ ok: false, error: "unauthorized" }, 401);
     }
+    return null;
+  }
+
+  async #authenticateEdge(request: Request): Promise<Response | null> {
+    const token = extractBearerToken(request.headers.get("authorization"));
+    if (!token) {
+      return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+    }
+    const tokenHash = await sha256Hex(token);
+    if (!this.#store.verifyEdgeAuth(tokenHash)) {
+      return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+    }
+    return null;
+  }
+
+  #applyOptionalEdgeHashHeader(request: Request): Response | null {
+    const headerHash = request.headers.get("x-autogtm-edge-hash")?.trim();
+    if (!headerHash) return null;
+    if (!isValidSha256Hex(headerHash)) {
+      return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);
+    }
+    this.#store.setEdgeAuthHash(headerHash.toLowerCase());
     return null;
   }
 
@@ -178,16 +204,26 @@ export class ProjectSyncDO {
       }
       const authError = await this.#authenticate(request, true);
       if (authError) return authError;
+      const edgeHeaderError = this.#applyOptionalEdgeHashHeader(request);
+      if (edgeHeaderError) return edgeHeaderError;
       const body = await readJsonBody(request);
       const parsed = parsePushRequest(body, request.headers.get("x-autogtm-device"));
       if (!parsed) {
         return jsonResponse({ ok: false, error: "invalid_push_payload" }, 400);
       }
-      const result = this.#store.pushOps(parsed.ops, this.#now());
-      if (result.accepted > 0) {
-        this.#broadcast({ type: "head", headSeq: result.headSeq, projectId });
+      const result = this.#store.pushOpsWithMeta(parsed.ops, this.#now());
+      if (result.newSuppressions.length > 0) {
+        this.#broadcast({
+          type: "suppress",
+          projectId,
+          headSeq: result.response.headSeq,
+          targetHashes: result.newSuppressions,
+        });
       }
-      return jsonResponse(result, 200);
+      if (result.response.accepted > 0) {
+        this.#broadcast({ type: "head", headSeq: result.response.headSeq, projectId });
+      }
+      return jsonResponse(result.response, 200);
     }
 
     if (pathname === "/pull") {
@@ -198,9 +234,66 @@ export class ProjectSyncDO {
       if (authError) return authError;
       const sinceParam = url.searchParams.get("since");
       const limitParam = url.searchParams.get("limit");
+      const sinceSuppressionParam = url.searchParams.get("sinceSuppressionSeq");
       const since = sinceParam !== null ? Number.parseInt(sinceParam, 10) : 0;
       const limit = limitParam !== null ? Number.parseInt(limitParam, 10) : undefined;
-      return jsonResponse(this.#store.pull(projectId, since, limit, this.#now()), 200);
+      const sinceSuppressionSeq =
+        sinceSuppressionParam !== null ? Number.parseInt(sinceSuppressionParam, 10) : undefined;
+      return jsonResponse(
+        this.#store.pull(projectId, since, limit, this.#now(), sinceSuppressionSeq),
+        200,
+      );
+    }
+
+    if (pathname === "/edge/register") {
+      if (request.method !== "POST") {
+        return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+      }
+      const authError = await this.#authenticate(request, true);
+      if (authError) return authError;
+      const headerHash = request.headers.get("x-autogtm-edge-hash")?.trim();
+      if (headerHash && headerHash.length > 0) {
+        if (!isValidSha256Hex(headerHash)) {
+          return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);
+        }
+        this.#store.setEdgeAuthHash(headerHash.toLowerCase());
+        return jsonResponse({ ok: true, edgeRegistered: true }, 200);
+      }
+      const parsed = parseEdgeRegisterRequest(await readJsonBody(request));
+      if (!parsed) {
+        return jsonResponse({ ok: false, error: "invalid_edge_register_payload" }, 400);
+      }
+      const resolvedHash = parsed.edgeAuthHash ?? (parsed.edgeToken ? await sha256Hex(parsed.edgeToken) : null);
+      if (!resolvedHash) {
+        return jsonResponse({ ok: false, error: "invalid_edge_register_payload" }, 400);
+      }
+      this.#store.setEdgeAuthHash(resolvedHash);
+      return jsonResponse({ ok: true, edgeRegistered: true }, 200);
+    }
+
+    if (pathname === "/edge/events") {
+      if (request.method !== "POST") {
+        return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+      }
+      const authError = await this.#authenticateEdge(request);
+      if (authError) return authError;
+      const parsed = parseEdgeEventRequest(await readJsonBody(request));
+      if (!parsed) {
+        return jsonResponse({ ok: false, error: "invalid_edge_event" }, 400);
+      }
+      const result = this.#store.applyEdgeEvent(parsed, this.#now());
+      if (result.newSuppressions.length > 0) {
+        this.#broadcast({
+          type: "suppress",
+          projectId,
+          headSeq: result.response.headSeq,
+          targetHashes: result.newSuppressions,
+        });
+      }
+      if (result.opAccepted) {
+        this.#broadcast({ type: "head", headSeq: result.response.headSeq, projectId });
+      }
+      return jsonResponse(result.response, 200);
     }
 
     if (pathname === "/leases/acquire") {

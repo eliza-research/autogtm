@@ -61,33 +61,41 @@ Optional Quick-Start Presets (pre-configure optional modules, labels, and starte
 - `creator` → enables `signals, content, scoreboard` (`Brand & Community / Collaborator / Collab`)
 - `fundraise` → enables `signals, claims, events, multi_pipeline, sync` (`Fund & Partner / Decision Maker / Track`)
 
-### 5. Configure Multi-Track Pipelines, Initialize Workspace & Wire Agents
-- One project = one product/business. Add campaign tracks (`pipelines`) inside the project using `pipeline.upsert` (e.g., `gpu-sales`, `capital`, `events`), and pause/resume tracks cleanly via `pipeline.set_status`.
-- Create the project with `armed: false`, `autoSend: false`.
-- To connect Claude Code, Codex, Cursor, Antigravity, or ChatGPT, run `gtm setup connect --client all` to print exact MCP config blocks.
-- To ingest real local GTM repos into `~/.autogtm/v2.sqlite`, run `gtm ingest --db ~/.autogtm/v2.sqlite`.
+### 5. Connect Homou Profile, Configure Multi-Track Pipelines & Wire Dual MCP Servers
+- **Homou Is the Canonical CRM & UI:** Each project pairs with 1 local Homou profile (`~/.homou/profiles/<slug>`, `http://127.0.0.1:4747` via `X-CRM: 1` or remote team Homou via `Bearer hm_live_*`). Attach it with `gtm setup homou.connect` (tokens are encrypted in `~/.autogtm/secrets.enc`).
+- **One project = one business:** Add campaign tracks (`pipelines`) inside the project using `pipeline.upsert` (e.g., `gpu-sales`, `capital`, `events`), and pause/resume tracks cleanly via `pipeline.set_status`.
+- Create the project in `~/.autogtm/gtm.sqlite` with `armed: false`, `autoSend: false`.
+- **Dual MCP Wiring:** Run `pnpm gtm setup connect --client all` to print side-by-side MCP configs wiring **BOTH** `homou` (native 14-tool CRM/inbox/automations/deliverability MCP via `homou mcp` or `POST /api/mcp`) AND `autogtm` (9 `gtm_*` tools + `homou_call` via `gtm mcp`) for Claude Code, Codex, Cursor, Antigravity, Windsurf, or ChatGPT.
+- **Zero-Loss Migration from Legacy `v2.sqlite`:** Run `pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run` (read-only parity check), then push to live Homou profiles with `--workspace <slug> --homou-url http://127.0.0.1:4747`.
 
 ## Exact CLI / MCP Tool Calls
 
 ```sh
-# 1. Inspect existing projects or daily standup (optionally scoped to one track)
+# 1. Inspect existing projects or daily standup (fetches live Homou Today when connected)
 pnpm gtm setup list
 pnpm gtm setup today --workspace-id <slug>
 pnpm gtm setup today --workspace-id <slug> --pipeline-slug gpu-sales
 
-# 2. Initialize a new project (with optional preset)
+# 2. Initialize a new project linked to a local Homou profile
 pnpm gtm setup init \
   --slug alpha-compute \
   --name "Alpha Compute" \
   --domain alphacompute.ai \
-  --preset product
+  --preset product \
+  --homou-url http://127.0.0.1:4747
 
-# 3. Toggle any optional module or apply a preset later (zero data loss)
+# 3. Attach or update a Homou server URL & encrypted API token later
+pnpm gtm setup homou.connect \
+  --workspace-id alpha-compute \
+  --homou-url http://127.0.0.1:4747 \
+  --homou-token hm_live_...
+
+# 4. Toggle any optional module or apply a preset later (zero data loss)
 pnpm gtm setup modules.enable --workspace-id alpha-compute --module content
 pnpm gtm setup modules.disable --workspace-id alpha-compute --module events
 pnpm gtm setup preset.apply --workspace-id alpha-compute --preset product
 
-# 4. Create, update, pause/resume, or list campaign tracks (pipelines) inside a project
+# 5. Create, update, pause/resume, or list campaign tracks (pipelines) inside a project
 pnpm gtm setup pipeline.upsert \
   --workspace-id alpha-compute \
   --slug capital \
@@ -99,19 +107,18 @@ pnpm gtm setup pipeline.upsert \
 pnpm gtm setup pipeline.set_status --workspace-id alpha-compute --slug capital --status paused
 pnpm gtm setup pipeline.list --workspace-id alpha-compute
 
-# 5. Wire local AI agents (Claude Code, Codex, Cursor, Antigravity, ChatGPT) & ingest real repos
+# 6. Wire BOTH Homou + AutoGTM MCP servers side-by-side & migrate legacy v2.sqlite
 pnpm gtm setup connect --client all
-pnpm gtm ingest --db ~/.autogtm/v2.sqlite
+pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
 ```
 
 **MCP Equivalent (`gtm_setup`):**
 - `{"op": "list"}` / `{"op": "today", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales"}`
-- `{"op": "init", "slug": "...", "name": "...", "domain": "...", "preset": "product", "brief": {"offer": "...", "proof": "..."}}`
+- `{"op": "init", "slug": "...", "name": "...", "domain": "...", "preset": "product", "homou_url": "http://127.0.0.1:4747"}`
+- `{"op": "homou.connect", "workspace_id": "<slug>", "homou_url": "http://127.0.0.1:4747", "homou_token": "hm_live_..."}`
 - `{"op": "modules.enable" | "modules.disable", "workspace_id": "<slug>", "module": "content"}`
 - `{"op": "preset.apply", "workspace_id": "<slug>", "preset": "product"}`
-- `{"op": "pipeline.upsert", "workspace_id": "<slug>", "slug": "capital", "name": "Capital", "status": "active", "goal": "...", "stages": ["target", "intro", "pitched", "won", "passed"]}`
-- `{"op": "pipeline.set_status", "workspace_id": "<slug>", "slug": "capital", "status": "paused"}`
-- `{"op": "pipeline.list", "workspace_id": "<slug>"}`
+- `{"op": "pipeline.upsert" | "pipeline.set_status" | "pipeline.list", "workspace_id": "<slug>", ...}`
 - `{"op": "connect", "client": "all"}`
 
 ## Verification & Exit Criteria

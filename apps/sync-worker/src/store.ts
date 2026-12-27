@@ -6,6 +6,8 @@ import {
   isRecord,
   MAX_PULL_LIMIT,
   timingSafeEqual,
+  type EdgeEventRequest,
+  type EdgeEventResponse,
   type LeaseAcquireRequest,
   type LeaseRecord,
   type LeaseReleaseRequest,
@@ -44,6 +46,21 @@ export type LeaseRenewResult =
 export type LeaseReleaseResult =
   | { readonly ok: true; readonly status: 200 }
   | { readonly ok: false; readonly status: 409; readonly error: "lease_held"; readonly lease: LeaseRecord };
+
+export interface PushOpsResult {
+  readonly response: PushResponse;
+  readonly newSuppressions: readonly string[];
+}
+
+export interface EdgeEventApplyResult {
+  readonly response: EdgeEventResponse;
+  readonly opAccepted: boolean;
+  readonly newSuppressions: readonly string[];
+}
+
+const DUTY_LEASE_PREFIX = "duty:";
+const CONTACT_LEASE_PREFIX = "contact:";
+const ORG_LEASE_PREFIX = "org:";
 
 const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS meta (
@@ -220,6 +237,26 @@ export class ProjectSyncStore {
     return this.#getMeta("auth_hash") !== null;
   }
 
+  setEdgeAuthHash(edgeTokenHashHex: string): void {
+    this.#setMeta("edge_auth_hash", edgeTokenHashHex.toLowerCase());
+  }
+
+  getEdgeAuthHash(): string | null {
+    return this.#getMeta("edge_auth_hash");
+  }
+
+  verifyEdgeAuth(tokenHashHex: string): boolean {
+    const primary = this.#getMeta("auth_hash");
+    if (primary !== null && timingSafeEqual(primary, tokenHashHex)) {
+      return true;
+    }
+    const edge = this.#getMeta("edge_auth_hash");
+    if (edge !== null && timingSafeEqual(edge, tokenHashHex)) {
+      return true;
+    }
+    return false;
+  }
+
   getHeadSeq(): number {
     const rows = this.#sql.exec("SELECT COALESCE(MAX(seq), 0) AS head_seq FROM ops").toArray();
     const first = rows[0];
@@ -239,6 +276,28 @@ export class ProjectSyncStore {
       .exec("SELECT 1 AS present FROM suppressions WHERE target_hash = ?", targetHash)
       .toArray();
     return rows.length > 0;
+  }
+
+  #isLeaseTargetSuppressed(targetKey: string): boolean {
+    if (targetKey.startsWith(DUTY_LEASE_PREFIX)) {
+      return false;
+    }
+    if (this.#isSuppressed(targetKey)) {
+      return true;
+    }
+    if (targetKey.startsWith(CONTACT_LEASE_PREFIX)) {
+      const targetHash = targetKey.slice(CONTACT_LEASE_PREFIX.length);
+      if (targetHash.length > 0 && this.#isSuppressed(targetHash)) {
+        return true;
+      }
+    }
+    if (targetKey.startsWith(ORG_LEASE_PREFIX)) {
+      const targetHash = targetKey.slice(ORG_LEASE_PREFIX.length);
+      if (targetHash.length > 0 && this.#isSuppressed(targetHash)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   #applyPatchFields(op: SyncOp, seq: number): void {
@@ -281,9 +340,10 @@ export class ProjectSyncStore {
     }
   }
 
-  #applySuppression(op: SyncOp, seq: number, nowMs: number): void {
+  #applySuppression(op: SyncOp, seq: number, nowMs: number): string | null {
     const targetHash = op.targetHash ?? op.entityId;
-    if (!targetHash) return;
+    if (!targetHash) return null;
+    const existed = this.#isSuppressed(targetHash);
     const reason = op.reason ?? "stop";
     this.#sql.exec(
       `INSERT OR IGNORE INTO suppressions (target_hash, reason, hlc, device_id, seq, created_at)
@@ -295,11 +355,13 @@ export class ProjectSyncStore {
       seq,
       nowMs,
     );
+    return existed ? null : targetHash;
   }
 
-  pushOps(ops: readonly SyncOp[], nowMs: number = Date.now()): PushResponse {
+  pushOpsWithMeta(ops: readonly SyncOp[], nowMs: number = Date.now()): PushOpsResult {
     let accepted = 0;
     let duplicates = 0;
+    const newSuppressions: string[] = [];
     for (const op of ops) {
       const duplicateRows = this.#sql
         .exec("SELECT seq FROM ops WHERE op_id = ?", op.opId)
@@ -334,28 +396,112 @@ export class ProjectSyncStore {
       if (op.kind === "patch") {
         this.#applyPatchFields(op, seq);
       } else if (op.kind === "suppress") {
-        this.#applySuppression(op, seq, nowMs);
+        const addedHash = this.#applySuppression(op, seq, nowMs);
+        if (addedHash !== null) {
+          newSuppressions.push(addedHash);
+        }
       }
       accepted += 1;
     }
     return {
-      ok: true,
-      headSeq: this.getHeadSeq(),
-      accepted,
-      duplicates,
+      response: {
+        ok: true,
+        headSeq: this.getHeadSeq(),
+        accepted,
+        duplicates,
+      },
+      newSuppressions,
     };
   }
 
-  pull(projectId: string, since: number, limit?: number, nowMs: number = Date.now()): PullResponse {
+  pushOps(ops: readonly SyncOp[], nowMs: number = Date.now()): PushResponse {
+    return this.pushOpsWithMeta(ops, nowMs).response;
+  }
+
+  applyEdgeEvent(event: EdgeEventRequest, nowMs: number = Date.now()): EdgeEventApplyResult {
+    const eventTimeMs = event.occurredAt ?? nowMs;
+    const hlc = `${new Date(eventTimeMs).toISOString()}-0000-edge`;
+    const opId = `edge:${event.eventId}`;
+
+    if (event.kind === "unsubscribe" || event.kind === "bounce") {
+      const targetHash = event.targetHash ?? "";
+      const reason = event.reason ?? event.kind;
+      const op: SyncOp = {
+        opId,
+        kind: "suppress",
+        entityTable: "suppressions",
+        entityId: targetHash,
+        hlc,
+        deviceId: "edge",
+        targetHash,
+        reason,
+        ...(event.payload ? { payload: event.payload } : {}),
+      };
+      const pushed = this.pushOpsWithMeta([op], nowMs);
+      return {
+        response: {
+          ok: true,
+          headSeq: pushed.response.headSeq,
+          suppressed: true,
+        },
+        opAccepted: pushed.response.accepted > 0,
+        newSuppressions: pushed.newSuppressions,
+      };
+    }
+
+    const op: SyncOp = {
+      opId,
+      kind: "append",
+      entityTable: "edge_events",
+      entityId: event.eventId,
+      hlc,
+      deviceId: "edge",
+      ...(event.targetHash ? { targetHash: event.targetHash } : {}),
+      ...(event.reason ? { reason: event.reason } : {}),
+      payload: {
+        eventId: event.eventId,
+        kind: event.kind,
+        ...(event.targetHash ? { targetHash: event.targetHash } : {}),
+        ...(event.reason ? { reason: event.reason } : {}),
+        ...(event.payload ? { payload: event.payload } : {}),
+        occurredAt: eventTimeMs,
+      },
+    };
+    const pushed = this.pushOpsWithMeta([op], nowMs);
+    return {
+      response: {
+        ok: true,
+        headSeq: pushed.response.headSeq,
+        accepted: true,
+      },
+      opAccepted: pushed.response.accepted > 0,
+      newSuppressions: [],
+    };
+  }
+
+  pull(
+    projectId: string,
+    since: number,
+    limit?: number,
+    nowMs: number = Date.now(),
+    sinceSuppressionSeq?: number,
+  ): PullResponse {
     const safeSince = Number.isFinite(since) && since > 0 ? Math.trunc(since) : 0;
     const rawLimit = limit !== undefined && Number.isFinite(limit) ? Math.trunc(limit) : DEFAULT_PULL_LIMIT;
     const safeLimit = Math.min(Math.max(rawLimit, 1), MAX_PULL_LIMIT);
+    const safeSinceSuppressionSeq =
+      sinceSuppressionSeq !== undefined && Number.isFinite(sinceSuppressionSeq) && sinceSuppressionSeq > 0
+        ? Math.trunc(sinceSuppressionSeq)
+        : 0;
     const opRows = this.#sql
       .exec("SELECT * FROM ops WHERE seq > ? ORDER BY seq ASC LIMIT ?", safeSince, safeLimit)
       .toArray();
-    const suppressionRows = this.#sql
-      .exec("SELECT * FROM suppressions ORDER BY seq ASC")
-      .toArray();
+    const suppressionRows =
+      safeSinceSuppressionSeq > 0
+        ? this.#sql
+            .exec("SELECT * FROM suppressions WHERE seq > ? ORDER BY seq ASC", safeSinceSuppressionSeq)
+            .toArray()
+        : this.#sql.exec("SELECT * FROM suppressions ORDER BY seq ASC").toArray();
     const leaseRows = this.#sql
       .exec("SELECT * FROM leases WHERE expires_at > ? ORDER BY target_key ASC", nowMs)
       .toArray();
@@ -385,7 +531,7 @@ export class ProjectSyncStore {
   }
 
   acquireLease(input: LeaseAcquireRequest, nowMs: number = Date.now()): LeaseAcquireResult {
-    if (this.#isSuppressed(input.targetKey)) {
+    if (this.#isLeaseTargetSuppressed(input.targetKey)) {
       return { ok: false, status: 403, error: "suppressed", targetKey: input.targetKey };
     }
     const existingRows = this.#sql

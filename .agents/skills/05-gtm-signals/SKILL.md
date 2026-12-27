@@ -5,8 +5,8 @@ description: Capture, score, and route live buying signals, switching-pain queri
 
 # Step 05 — Intent Signals, Triggers & Deadlines (`05-gtm-signals`)
 
-**Primary Tool:** `gtm_signals` (`gtm signals ...`)  
-**Module Tier:** Toggleable (`signals` and/or `events` module — if disabled, offer to enable via `gtm_setup` or skip straight to `06-gtm-outreach`)
+**Primary Tool:** `gtm_signals` (`gtm signals ...`) + native Homou MCP (`homou_companies`, `homou_tasks_notes`)  
+**Module Tier:** Toggleable (`signals` and/or `events` module — signals & T-21d deadlines live in `~/.autogtm/gtm.sqlite` `signals` linked via `homou_company_id`/`homou_contact_id`; `event.upsert` also creates due-dated Homou tasks when `homou_url` is connected)
 
 ## When to Use
 - Finding accounts that have a **reason to care this week** instead of blasting cold lists (field evidence shows signal-driven outreach outperforms generic cold email by 10–25x).

@@ -2,13 +2,14 @@
 import {
   approvalValid,
   canDispatch,
+  canStageToHomou,
   claimsLintPassed,
   leaseOwnedBy,
   marketEligibleForOutreach,
   outreachDefaultSafe,
   suppressionPersists,
 } from "../../gen/engine.ts";
-import { readBoolean, readNonEmptyString, readNumber, readString } from "../core/json.ts";
+import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import {
   computeCopySha256,
@@ -17,7 +18,6 @@ import {
   verifyApprovalToken,
 } from "../core/safety.ts";
 import type {
-  ContactRow,
   OutreachDraftRow,
   SafetyConfig,
   SegmentRow,
@@ -26,7 +26,7 @@ import type {
   WorkspaceRow,
 } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { parseSafetyConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { findEntityLink, parseSafetyConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
 import {
   errResponse,
@@ -35,28 +35,55 @@ import {
   isTargetSuppressed,
   okResponse,
   recordOutboxOp,
+  resolveHomouBridge,
   resolveWorkspace,
 } from "./context.ts";
 
-function checkContactSuppressed(ctx: EngineContext, workspaceId: string, contact: ContactRow | undefined): boolean {
-  if (!contact) {
-    return false;
+function resolveRecipientHints(
+  ctx: EngineContext,
+  workspaceId: string,
+  contactId: string | null | undefined,
+  explicitEmail?: string | null,
+  explicitHandle?: string | null,
+): { email: string | null; handle: string | null; dnc: boolean; companyId: string | null } {
+  let email = explicitEmail ?? null;
+  let handle = explicitHandle ?? null;
+  let dnc = false;
+  let companyId: string | null = null;
+  if (contactId) {
+    const link = findEntityLink(ctx.db, workspaceId, "contact", contactId);
+    if (link) {
+      const meta = parseJsonObject(link.metadata_json);
+      email = email ?? readNonEmptyString(meta, "email") ?? null;
+      handle = handle ?? readNonEmptyString(meta, "x_handle") ?? null;
+      companyId = readNonEmptyString(meta, "org_id") ?? null;
+      if (meta["restriction"] === "do_not_contact") {
+        dnc = true;
+      }
+    }
   }
-  const hasDnc = contact.restriction === "do_not_contact";
-  const inTable = isTargetSuppressed(ctx.db, workspaceId, [
-    { value: contact.email, kind: "email" },
-    { value: contact.x_handle, kind: "handle" },
-  ]);
-  return suppressionPersists(inTable, hasDnc);
+  return { email, handle, dnc, companyId };
 }
 
-function checkSegmentEligible(
+function checkRecipientSuppressed(
+  ctx: EngineContext,
+  workspaceId: string,
+  hints: { email: string | null; handle: string | null; dnc: boolean },
+): boolean {
+  const inTable = isTargetSuppressed(ctx.db, workspaceId, [
+    { value: hints.email, kind: "email" },
+    { value: hints.handle, kind: "handle" },
+  ]);
+  return suppressionPersists(inTable, hints.dnc);
+}
+
+function checkSegmentEligibility(
   ctx: EngineContext,
   workspaceId: string,
   segmentId: string | null | undefined,
-): { eligible: boolean; segment: SegmentRow | undefined } {
+): { eligible: boolean; status: string; segment: SegmentRow | undefined } {
   if (!segmentId) {
-    return { eligible: true, segment: undefined };
+    return { eligible: true, status: "active", segment: undefined };
   }
   const segment = queryOne<SegmentRow>(
     ctx.db,
@@ -65,38 +92,104 @@ function checkSegmentEligible(
     workspaceId,
   );
   if (!segment) {
-    return { eligible: true, segment: undefined };
+    return { eligible: true, status: "active", segment: undefined };
   }
-  return { eligible: marketEligibleForOutreach(segment.status), segment };
+  return { eligible: marketEligibleForOutreach(segment.status), status: segment.status, segment };
 }
 
-function stageDraft(
+async function maybeStageToHomou(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  modules: WorkspaceModulesConfig,
+  draft: OutreachDraftRow,
+  args: JsonObject,
+  nowMs: number,
+): Promise<{ staged: boolean; homouApprovalId: string | null; error?: string }> {
+  const bridge = resolveHomouBridge(ctx, ws, args);
+  if (!bridge) {
+    return { staged: false, homouApprovalId: null, error: "Homou URL not configured" };
+  }
+  const segCheck = checkSegmentEligibility(ctx, ws.id, draft.segment_id);
+  const hints = resolveRecipientHints(ctx, ws.id, draft.homou_contact_id, draft.recipient_email, draft.recipient_handle);
+  const suppressed = checkRecipientSuppressed(ctx, ws.id, hints);
+  const claims = getWorkspaceClaims(ctx.db, ws.id);
+  const lint = lintCopyAgainstClaims(`${draft.subject ?? ""}\n${draft.body}`, claims, modules.enabled.claims);
+  const claimsBlocked = !claimsLintPassed(modules.enabled.claims, lint.dontSayHits, lint.reviewPending);
+  const requester = readNonEmptyString(args, "owner_id") ?? draft.approved_by ?? ctx.actorId;
+  let leaseOwned = !modules.enabled.sync;
+  if (modules.enabled.sync && draft.homou_contact_id) {
+    const lease = getActiveLease(ctx.db, ws.id, `contact:${draft.homou_contact_id}`, nowMs);
+    leaseOwned = lease !== null && leaseOwnedBy(lease.ownerId, requester, !lease.active);
+  }
+  if (!canStageToHomou(segCheck.status, suppressed, modules.enabled.claims, claimsBlocked, modules.enabled.sync, leaseOwned)) {
+    return {
+      staged: false,
+      homouApprovalId: null,
+      error: "Blocked by canStageToHomou (requires active market, clean claims, non-suppressed recipient, and active lease when synced)",
+    };
+  }
+  const homouTool = draft.channel === "sms" ? "send_sms" : "send_email";
+  const toolInput: Record<string, unknown> =
+    homouTool === "send_sms"
+      ? {
+          ...(draft.homou_contact_id ? { contactId: draft.homou_contact_id } : {}),
+          body: draft.body,
+        }
+      : {
+          ...(draft.homou_contact_id ? { contactId: draft.homou_contact_id } : {}),
+          subject: draft.subject && draft.subject.trim().length > 0 ? draft.subject : "(no subject)",
+          body: draft.body,
+        };
+  const res = await bridge.stageApproval({
+    tool: homouTool,
+    ...(draft.homou_contact_id ? { contactId: draft.homou_contact_id } : {}),
+    input: toolInput,
+    summary: `AutoGTM draft ${draft.id} (${draft.pipeline_slug}, sha256:${draft.copy_sha256.slice(0, 12)})`,
+  });
+  if (!res.ok) {
+    return { staged: false, homouApprovalId: null, error: res.error ?? "Homou approval staging failed" };
+  }
+  const approvalId = isJsonObject(res.data) ? (readNonEmptyString(res.data, "id") ?? null) : null;
+  if (approvalId) {
+    ctx.db
+      .prepare("UPDATE outreach_drafts SET homou_approval_id = ?, status = 'staged', updated_at = ? WHERE id = ?")
+      .run(approvalId, nowMs, draft.id);
+    recordOutboxOp(ctx, ws.id, "patch", "outreach_drafts", draft.id, { homou_approval_id: approvalId, status: "staged" });
+  }
+  return { staged: true, homouApprovalId: approvalId };
+}
+
+async function stageDraft(
   ctx: EngineContext,
   ws: WorkspaceRow,
   modules: WorkspaceModulesConfig,
   safety: SafetyConfig,
   args: JsonObject,
   nowMs: number,
-): ToolResponse {
+): Promise<ToolResponse> {
   const body = readNonEmptyString(args, "body");
   if (!body) {
     return errResponse("gtm_outreach", "draft.stage", "draft.stage requires body");
   }
-  const contactId = readNonEmptyString(args, "contact_id") ?? null;
-  const contact = contactId
-    ? queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ? AND workspace_id = ?", contactId, ws.id)
-    : undefined;
-  if (checkContactSuppressed(ctx, ws.id, contact)) {
+  const contactId = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? null;
+  const hints = resolveRecipientHints(
+    ctx,
+    ws.id,
+    contactId,
+    readNonEmptyString(args, "recipient_email") ?? readNonEmptyString(args, "email") ?? null,
+    readNonEmptyString(args, "recipient_handle") ?? null,
+  );
+  if (checkRecipientSuppressed(ctx, ws.id, hints)) {
     return errResponse("gtm_outreach", "draft.stage", "Contact is under sticky global STOP suppression and cannot be drafted");
   }
   const segmentId = readNonEmptyString(args, "segment_id") ?? null;
-  const { eligible, segment } = checkSegmentEligible(ctx, ws.id, segmentId);
-  if (!eligible && segment) {
-    const detail = segment.ignored_reason ? ` (${segment.ignored_reason})` : "";
+  const segCheck = checkSegmentEligibility(ctx, ws.id, segmentId);
+  if (!segCheck.eligible && segCheck.segment) {
+    const detail = segCheck.segment.ignored_reason ? ` (${segCheck.segment.ignored_reason})` : "";
     return errResponse(
       "gtm_outreach",
       "draft.stage",
-      `Cannot stage outreach for ${segment.status} market "${segment.name}"${detail}`,
+      `Cannot stage outreach for ${segCheck.segment.status} market "${segCheck.segment.name}"${detail}`,
     );
   }
   const subject = readNonEmptyString(args, "subject") ?? null;
@@ -111,19 +204,21 @@ function stageDraft(
   ctx.db
     .prepare(
       `INSERT INTO outreach_drafts (
-        id, workspace_id, pipeline_slug, segment_id, org_id, contact_id, signal_id, sequence_key,
-        touch_number, cadence_mode, channel, copy_variant, subject, body, claim_citations_json,
-        lint_status, lint_findings_json, copy_sha256, status, scheduled_for, expires_at,
-        created_by, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, workspace_id, pipeline_slug, segment_id, homou_company_id, homou_contact_id, recipient_email,
+        recipient_handle, signal_id, sequence_key, touch_number, cadence_mode, channel, copy_variant,
+        subject, body, claim_citations_json, lint_status, lint_findings_json, copy_sha256, status,
+        scheduled_for, expires_at, created_by, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
       ws.id,
-      readNonEmptyString(args, "pipeline_slug") ?? segment?.pipeline_slug ?? "default",
+      readNonEmptyString(args, "pipeline_slug") ?? segCheck.segment?.pipeline_slug ?? "default",
       segmentId,
-      readNonEmptyString(args, "org_id") ?? contact?.org_id ?? null,
+      readNonEmptyString(args, "homou_company_id") ?? readNonEmptyString(args, "org_id") ?? hints.companyId,
       contactId,
+      hints.email,
+      hints.handle,
       readNonEmptyString(args, "signal_id") ?? null,
       readNonEmptyString(args, "sequence_key") ?? null,
       readNumber(args, "touch_number") ?? 1,
@@ -143,12 +238,20 @@ function stageDraft(
       nowMs,
     );
 
-  const draft = queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", id);
+  let draft = queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", id);
   recordOutboxOp(ctx, ws.id, "patch", "outreach_drafts", id, { status, lint_status: lint.status, copy_sha256: copySha256 });
+
+  let homouStage: { staged: boolean; homouApprovalId: string | null; error?: string } | undefined;
+  if (draft && readBoolean(args, "stage_homou") === true && lint.status !== "blocked") {
+    homouStage = await maybeStageToHomou(ctx, ws, modules, draft, args, nowMs);
+    draft = queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", id);
+  }
+
   return okResponse("gtm_outreach", "draft.stage", {
     draft,
     lint,
     defaultSafe: outreachDefaultSafe(safety.armed, safety.autoSend),
+    ...(homouStage ? { homouStage } : {}),
   });
 }
 
@@ -183,8 +286,8 @@ function editDraft(
     .prepare(
       `UPDATE outreach_drafts
        SET subject = ?, body = ?, claim_citations_json = ?, lint_status = ?, lint_findings_json = ?,
-           copy_sha256 = ?, status = ?, approval_token_sig = NULL, approved_by = NULL,
-           approved_at = NULL, updated_at = ?
+           copy_sha256 = ?, status = ?, homou_approval_id = NULL, approval_token_sig = NULL,
+           approved_by = NULL, approved_at = NULL, updated_at = ?
        WHERE id = ?`,
     )
     .run(nextSubject, nextBody, JSON.stringify(lint.citations), lint.status, JSON.stringify(lint.findings), nextHash, nextStatus, nowMs, existing.id);
@@ -222,13 +325,11 @@ function approveDraft(
   if (!draft) {
     return errResponse("gtm_outreach", "draft.approve", "Draft not found");
   }
-  const contact = draft.contact_id
-    ? queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ? AND workspace_id = ?", draft.contact_id, ws.id)
-    : undefined;
-  if (checkContactSuppressed(ctx, ws.id, contact)) {
+  const hints = resolveRecipientHints(ctx, ws.id, draft.homou_contact_id, draft.recipient_email, draft.recipient_handle);
+  if (checkRecipientSuppressed(ctx, ws.id, hints)) {
     return errResponse("gtm_outreach", "draft.approve", "Cannot approve draft: recipient is suppressed");
   }
-  const segCheck = checkSegmentEligible(ctx, ws.id, draft.segment_id);
+  const segCheck = checkSegmentEligibility(ctx, ws.id, draft.segment_id);
   if (!segCheck.eligible && segCheck.segment) {
     return errResponse(
       "gtm_outreach",
@@ -246,8 +347,8 @@ function approveDraft(
   }
   const approver = readNonEmptyString(args, "approved_by") ?? readNonEmptyString(args, "owner_id") ?? ctx.actorId;
   let leaseToken: number | null = draft.lease_fencing_token;
-  if (modules.enabled.sync && draft.contact_id) {
-    const lease = getActiveLease(ctx.db, ws.id, `contact:${draft.contact_id}`, nowMs);
+  if (modules.enabled.sync && draft.homou_contact_id) {
+    const lease = getActiveLease(ctx.db, ws.id, `contact:${draft.homou_contact_id}`, nowMs);
     if (lease && lease.active && !leaseOwnedBy(lease.ownerId, approver, false)) {
       return errResponse("gtm_outreach", "draft.approve", `Contact lease is held by ${lease.ownerId}`, { lease });
     }
@@ -304,26 +405,31 @@ function dispatchCheck(
   const editedAfterApproval = draft.copy_sha256 !== currentHash || !signed;
   const expired = draft.expires_at !== null && draft.expires_at <= nowMs;
   const approvalOk = approvalValid(draft.approval_token_sig !== null && signed, editedAfterApproval, expired);
-  const contact = draft.contact_id
-    ? queryOne<ContactRow>(ctx.db, "SELECT * FROM contacts WHERE id = ? AND workspace_id = ?", draft.contact_id, ws.id)
-    : undefined;
-  const suppressed = checkContactSuppressed(ctx, ws.id, contact);
+  const hints = resolveRecipientHints(ctx, ws.id, draft.homou_contact_id, draft.recipient_email, draft.recipient_handle);
+  const suppressed = checkRecipientSuppressed(ctx, ws.id, hints);
   const claims = getWorkspaceClaims(ctx.db, ws.id);
   const lint = lintCopyAgainstClaims(`${draft.subject ?? ""}\n${draft.body}`, claims, modules.enabled.claims);
   const claimsBlocked = !claimsLintPassed(modules.enabled.claims, lint.dontSayHits, lint.reviewPending);
   const syncEnabled = modules.enabled.sync;
   let leaseOwned = !syncEnabled;
-  if (syncEnabled && draft.contact_id) {
-    const lease = getActiveLease(ctx.db, ws.id, `contact:${draft.contact_id}`, nowMs);
+  if (syncEnabled && draft.homou_contact_id) {
+    const lease = getActiveLease(ctx.db, ws.id, `contact:${draft.homou_contact_id}`, nowMs);
     leaseOwned = lease !== null && leaseOwnedBy(lease.ownerId, requester, !lease.active);
   }
-  const segCheck = checkSegmentEligible(ctx, ws.id, draft.segment_id);
-  const marketEligible = segCheck.eligible;
+  const segCheck = checkSegmentEligibility(ctx, ws.id, draft.segment_id);
+  const homouStageAllowed = canStageToHomou(
+    segCheck.status,
+    suppressed,
+    modules.enabled.claims,
+    claimsBlocked,
+    syncEnabled,
+    leaseOwned,
+  );
   const allowed =
-    marketEligible &&
+    segCheck.eligible &&
     canDispatch(armed, autoSend, approvalOk, suppressed, modules.enabled.claims, claimsBlocked, syncEnabled, leaseOwned);
   const reasons: string[] = [];
-  if (!marketEligible && segCheck.segment) reasons.push(`market "${segCheck.segment.name}" is ${segCheck.segment.status}`);
+  if (!segCheck.eligible && segCheck.segment) reasons.push(`market "${segCheck.segment.name}" is ${segCheck.segment.status}`);
   if (autoSend) reasons.push("autoSend is forbidden");
   if (!armed) reasons.push("workspace is disarmed (armed=false)");
   if (!approvalOk) reasons.push("fresh valid human approval signature required");
@@ -334,12 +440,23 @@ function dispatchCheck(
   return okResponse("gtm_outreach", "dispatch.check", {
     draft_id: draft.id,
     allowed,
+    homouStageAllowed,
     reasons,
-    checks: { armed, autoSend, approvalOk, suppressed, marketEligible, claimsEnabled: modules.enabled.claims, claimsBlocked, syncEnabled, leaseOwned },
+    checks: {
+      armed,
+      autoSend,
+      approvalOk,
+      suppressed,
+      marketEligible: segCheck.eligible,
+      claimsEnabled: modules.enabled.claims,
+      claimsBlocked,
+      syncEnabled,
+      leaseOwned,
+    },
   });
 }
 
-export function runOutreachTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runOutreachTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "draft.list";
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) {
@@ -354,19 +471,44 @@ export function runOutreachTool(ctx: EngineContext, args: JsonObject): ToolRespo
   if (op === "draft.approve") return approveDraft(ctx, ws, modules, args, nowMs);
   if (op === "dispatch.check") return dispatchCheck(ctx, ws, modules, safety, args, nowMs);
 
+  if (op === "draft.stage_homou") {
+    const id = readNonEmptyString(args, "id") ?? readNonEmptyString(args, "draft_id");
+    if (!id) return errResponse("gtm_outreach", op, "draft.stage_homou requires id");
+    const draft = queryOne<OutreachDraftRow>(
+      ctx.db,
+      "SELECT * FROM outreach_drafts WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL",
+      id,
+      ws.id,
+    );
+    if (!draft) return errResponse("gtm_outreach", op, "Draft not found");
+    const staged = await maybeStageToHomou(ctx, ws, modules, draft, args, nowMs);
+    if (!staged.staged) {
+      return errResponse("gtm_outreach", op, staged.error ?? "Unable to stage draft to Homou");
+    }
+    const updated = queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", draft.id);
+    return okResponse("gtm_outreach", op, { draft: updated, homouApprovalId: staged.homouApprovalId });
+  }
+
   if (op === "draft.hold" || op === "draft.skip") {
     const id = readNonEmptyString(args, "id") ?? readNonEmptyString(args, "draft_id");
     if (!id) {
       return errResponse("gtm_outreach", op, `${op} requires id`);
     }
-    const existing = queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL", id, ws.id);
+    const existing = queryOne<OutreachDraftRow>(
+      ctx.db,
+      "SELECT * FROM outreach_drafts WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL",
+      id,
+      ws.id,
+    );
     if (!existing) {
       return errResponse("gtm_outreach", op, "Draft not found");
     }
     const nextStatus = op === "draft.hold" ? "paused_gate" : "skipped";
     ctx.db.prepare("UPDATE outreach_drafts SET status = ?, updated_at = ? WHERE id = ?").run(nextStatus, nowMs, existing.id);
     recordOutboxOp(ctx, ws.id, "patch", "outreach_drafts", existing.id, { status: nextStatus });
-    return okResponse("gtm_outreach", op, { draft: queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", existing.id) });
+    return okResponse("gtm_outreach", op, {
+      draft: queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", existing.id),
+    });
   }
 
   if (op === "draft.list") {

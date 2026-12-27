@@ -1,51 +1,9 @@
 {
   "version": 1,
   "specs": {
-    "spec/app/index.md": {
-      "@document": [
-        "0dc7037d6148"
-      ],
-      "## Story: Navigate and operate the unified workspace": [
-        "f367a1a5c3ed"
-      ],
-      "Story: Navigate and operate the unified workspace / The workspace opens on Today with safe defaults": [
-        "672256fa3393",
-        "501ade55cd9e"
-      ],
-      "Story: Navigate and operate the unified workspace / Opening a surface switches only to an enabled, different surface": [
-        "e3b0c44298fc",
-        "bdcd6b7d2fe8",
-        "28eb94145b69"
-      ],
-      "Story: Navigate and operate the unified workspace / Returning home goes back to Today": [
-        "e3b0c44298fc",
-        "bdae10253df1",
-        "28eb94145b69"
-      ],
-      "Story: Navigate and operate the unified workspace / Switching projects resets to Today and stays unarmed": [
-        "e3b0c44298fc",
-        "bb65078b0f22",
-        "28eb94145b69"
-      ],
-      "Story: Navigate and operate the unified workspace / Toggling an optional module keeps the active surface valid": [
-        "f38fd9fbd45b",
-        "fe1d2e984741",
-        "28eb94145b69"
-      ],
-      "Story: Navigate and operate the unified workspace / Approving a draft moves one pending item without arming auto-send": [
-        "e3b0c44298fc",
-        "5740f0e7ff30",
-        "28eb94145b69"
-      ],
-      "Story: Navigate and operate the unified workspace / Workspace invariants hold on every reachable state": [
-        "e3b0c44298fc",
-        "e42de2d3b450",
-        "885eaf329713"
-      ]
-    },
     "spec/engine/index.md": {
       "@document": [
-        "e5ab58d37c50"
+        "7cb988af0533"
       ],
       "## Story: Enforce outreach safety": [
         "ce3c0d50d766"
@@ -77,6 +35,11 @@
         "8f3a7e6b371f",
         "64dd6895e84e"
       ],
+      "Story: Enforce outreach safety / Homou approval staging requires clean claims, active market, non-suppression, and lease": [
+        "dd4526908c6e",
+        "788c2636b3d9",
+        "6b3b1bb96dca"
+      ],
       "## Story: Configure composable project modules": [
         "9fc2c3de2380"
       ],
@@ -98,7 +61,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "4c8f6f4b91c1"
+        "552f1b8fae6e"
       ]
     }
   },

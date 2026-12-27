@@ -6,10 +6,14 @@ import {
   DEFAULT_SYNC_HOST,
   deriveAuthToken,
   deriveE2EKeyBytes,
+  deriveEdgeToken,
+  DUTY_DISPATCH_TARGET_KEY,
   handleSyncRequest,
+  parseEdgeEventRequest,
   ProjectSyncDO,
   sha256Hex,
   SYNC_AUTH_INFO,
+  SYNC_EDGE_INFO,
   SYNC_PROTOCOL_VERSION,
   SYNC_SERVICE_NAME,
   timingSafeEqual,
@@ -812,5 +816,444 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     expect(pullRes.suppressions[0]?.reason).toBe("unsubscribe");
     expect(pullRes.ops[2]?.encrypted).toBe(true);
     expect(pullRes.ops[2]?.ciphertext).toBe("e2e1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB==:Q0lQSEVSVEVYVA==");
+  });
+
+  it("derives HKDF-SHA256 edge tokens and strictly validates edge event payloads", async () => {
+    const projectId = "proj_edge_hkdf";
+    const secretKey = "agtm_sec_edge_derivation_key";
+    const edgeToken = await deriveEdgeToken(projectId, secretKey);
+    const nodeDerived = Buffer.from(
+      hkdfSync("sha256", secretKey, projectId, SYNC_EDGE_INFO, 32),
+    ).toString("hex");
+    expect(edgeToken).toBe(nodeDerived);
+
+    const authToken = await deriveAuthToken(secretKey, projectId);
+    expect(edgeToken).not.toBe(authToken);
+
+    expect(
+      parseEdgeEventRequest({
+        eventId: "ev_unsub_1",
+        kind: "unsubscribe",
+        targetHash: "a".repeat(64),
+        reason: "one_click_unsubscribe",
+        occurredAt: 1_750_000_000_000,
+      }),
+    ).toEqual({
+      eventId: "ev_unsub_1",
+      kind: "unsubscribe",
+      targetHash: "a".repeat(64),
+      reason: "one_click_unsubscribe",
+      occurredAt: 1_750_000_000_000,
+    });
+
+    expect(
+      parseEdgeEventRequest({
+        eventId: "ev_booking_1",
+        kind: "booking",
+        payload: { calendarId: "cal_1", slot: "2026-12-27T17:00:00Z" },
+      }),
+    ).toEqual({
+      eventId: "ev_booking_1",
+      kind: "booking",
+      payload: { calendarId: "cal_1", slot: "2026-12-27T17:00:00Z" },
+    });
+
+    expect(parseEdgeEventRequest({ eventId: "ev_bad_1", kind: "unsubscribe" })).toBeNull();
+    expect(parseEdgeEventRequest({ eventId: "ev_bad_2", kind: "bounce" })).toBeNull();
+    expect(parseEdgeEventRequest({ eventId: "ev_bad_3", kind: "unknown" })).toBeNull();
+    expect(parseEdgeEventRequest({ eventId: "", kind: "booking" })).toBeNull();
+    expect(parseEdgeEventRequest({ eventId: "ev_bad_4", kind: "booking", payload: "not_object" })).toBeNull();
+    expect(parseEdgeEventRequest({ eventId: "ev_bad_5", kind: "booking", occurredAt: -5 })).toBeNull();
+  });
+
+  // spec/engine/index.md, "Story: Enforce outreach safety / Sticky global STOP blocks outreach forever"
+  it("registers edge auth, ingests edge unsubscribe/bounce/booking events, broadcasts WS suppress, and blocks contact:<hash> leases", async () => {
+    const harness = createHarness();
+    const projectId = "proj_edge_events";
+    const secret = "agtm_sec_edge_events_secret";
+    const wrongSecret = "agtm_sec_wrong_edge_secret";
+    const primaryHeaders = await authHeaders(secret, projectId, "dev_primary");
+    const edgeToken = await deriveEdgeToken(projectId, secret);
+    const wrongEdgeToken = await deriveEdgeToken(projectId, wrongSecret);
+    const edgeAuthHash = await sha256Hex(edgeToken);
+    const unsubHash = await sha256Hex("unsub@example.com");
+    const bounceHash = await sha256Hex("bounce@example.com");
+
+    const preRegisterEvent = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_pre_1",
+        kind: "unsubscribe",
+        targetHash: unsubHash,
+      }),
+    });
+    expect(preRegisterEvent.status).toBe(401);
+
+    const registerRes = await harness.request(`/v2/workspaces/${projectId}/edge/register`, {
+      method: "POST",
+      headers: primaryHeaders,
+      body: JSON.stringify({ edgeAuthHash }),
+    });
+    expect(registerRes.status).toBe(200);
+    expect(await registerRes.json()).toEqual({ ok: true, edgeRegistered: true });
+
+    const wrongRegisterRes = await harness.request(`/v2/workspaces/${projectId}/edge/register`, {
+      method: "POST",
+      headers: await authHeaders(wrongSecret, projectId, "dev_evil"),
+      body: JSON.stringify({ edgeAuthHash }),
+    });
+    expect(wrongRegisterRes.status).toBe(401);
+
+    const edgeCannotPull = await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, {
+      headers: { authorization: `Bearer ${edgeToken}` },
+    });
+    expect(edgeCannotPull.status).toBe(401);
+
+    const edgeCannotPush = await harness.request(`/v2/workspaces/${projectId}/push`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ deviceId: "edge", ops: [] }),
+    });
+    expect(edgeCannotPush.status).toBe(401);
+
+    const wsRes = await harness.request(`/v2/workspaces/${projectId}/ws`, {
+      headers: {
+        ...primaryHeaders,
+        upgrade: "websocket",
+      },
+    });
+    expect(wsRes.status).toBe(200);
+
+    const wrongTokenEvent = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${wrongEdgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_wrong_token",
+        kind: "unsubscribe",
+        targetHash: unsubHash,
+      }),
+    });
+    expect(wrongTokenEvent.status).toBe(401);
+
+    const unsubRes = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_unsub_1",
+        kind: "unsubscribe",
+        targetHash: unsubHash,
+        reason: "rfc8058_one_click",
+      }),
+    });
+    expect(unsubRes.status).toBe(200);
+    expect(await unsubRes.json()).toEqual({ ok: true, headSeq: 1, suppressed: true });
+
+    const sockets = harness.getSockets(projectId);
+    expect(sockets[0]?.sent).toEqual([
+      JSON.stringify({
+        type: "suppress",
+        projectId,
+        headSeq: 1,
+        targetHashes: [unsubHash],
+      }),
+      JSON.stringify({
+        type: "head",
+        headSeq: 1,
+        projectId,
+      }),
+    ]);
+
+    const unsubDupRes = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_unsub_1",
+        kind: "unsubscribe",
+        targetHash: unsubHash,
+        reason: "rfc8058_one_click",
+      }),
+    });
+    expect(unsubDupRes.status).toBe(200);
+    expect(await unsubDupRes.json()).toEqual({ ok: true, headSeq: 1, suppressed: true });
+    expect(sockets[0]?.sent).toHaveLength(2);
+
+    const revertAttempt = await harness.request(`/v2/workspaces/${projectId}/push`, {
+      method: "POST",
+      headers: primaryHeaders,
+      body: JSON.stringify({
+        deviceId: "dev_primary",
+        ops: [
+          {
+            opId: "op_revert_edge_unsub",
+            kind: "patch",
+            entityTable: "suppressions",
+            entityId: unsubHash,
+            hlc: "2026-12-26T23:30:00.000Z-0001-dev_primary",
+            deviceId: "dev_primary",
+            fields: { active: false, removed: true },
+          },
+        ],
+      }),
+    });
+    expect(revertAttempt.status).toBe(200);
+
+    const contactLeaseRefused = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
+      method: "POST",
+      headers: primaryHeaders,
+      body: JSON.stringify({ targetKey: `contact:${unsubHash}`, ownerId: "agent_a" }),
+    });
+    expect(contactLeaseRefused.status).toBe(403);
+    expect(await contactLeaseRefused.json()).toEqual({
+      ok: false,
+      error: "suppressed",
+      targetKey: `contact:${unsubHash}`,
+    });
+
+    const bounceRes = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_bounce_1",
+        kind: "bounce",
+        targetHash: bounceHash,
+      }),
+    });
+    expect(bounceRes.status).toBe(200);
+    expect(await bounceRes.json()).toEqual({ ok: true, headSeq: 3, suppressed: true });
+
+    const bookingRes = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_booking_1",
+        kind: "booking",
+        payload: { contactEmail: "buyer@example.com", slot: "2026-12-28T16:00:00Z" },
+      }),
+    });
+    expect(bookingRes.status).toBe(200);
+    expect(await bookingRes.json()).toEqual({ ok: true, headSeq: 4, accepted: true });
+
+    const pullAll = (await (
+      await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, { headers: primaryHeaders })
+    ).json()) as PullResponse;
+    expect(pullAll.suppressions.map((item) => [item.targetHash, item.reason])).toEqual([
+      [unsubHash, "rfc8058_one_click"],
+      [bounceHash, "bounce"],
+    ]);
+    const bookingOp = pullAll.ops.find((op) => op.opId === "edge:ev_booking_1");
+    expect(bookingOp?.kind).toBe("append");
+    expect(bookingOp?.entityTable).toBe("edge_events");
+
+    const pullIncrementalSuppressions = (await (
+      await harness.request(`/v2/workspaces/${projectId}/pull?since=0&sinceSuppressionSeq=1`, {
+        headers: primaryHeaders,
+      })
+    ).json()) as PullResponse;
+    expect(pullIncrementalSuppressions.suppressions.map((item) => item.targetHash)).toEqual([bounceHash]);
+  });
+
+  it("supports X-AutoGTM-Edge-Hash registration on push and broadcasts WS suppress on /push suppress ops", async () => {
+    const harness = createHarness();
+    const projectId = "proj_push_edge_hdr";
+    const secret = "agtm_sec_push_edge_hdr";
+    const edgeToken = await deriveEdgeToken(projectId, secret);
+    const edgeHash = await sha256Hex(edgeToken);
+    const primaryHeaders = await authHeaders(secret, projectId, "dev_primary");
+    const stopHash = await sha256Hex("stop-via-push@example.com");
+
+    const wsRes = await harness.request(`/v2/workspaces/${projectId}/ws`, {
+      headers: {
+        ...primaryHeaders,
+        upgrade: "websocket",
+      },
+    });
+    expect(wsRes.status).toBe(200);
+
+    const pushRes = await harness.request(`/v2/workspaces/${projectId}/push`, {
+      method: "POST",
+      headers: {
+        ...primaryHeaders,
+        "x-autogtm-edge-hash": edgeHash,
+      },
+      body: JSON.stringify({
+        deviceId: "dev_primary",
+        ops: [
+          {
+            opId: "op_push_stop_1",
+            kind: "suppress",
+            entityTable: "suppressions",
+            entityId: stopHash,
+            targetHash: stopHash,
+            reason: "stop_reply",
+            hlc: "2026-12-26T23:31:00.000Z-0001-dev_primary",
+            deviceId: "dev_primary",
+          },
+        ],
+      }),
+    });
+    expect(pushRes.status).toBe(200);
+    expect(await pushRes.json()).toEqual({ ok: true, headSeq: 1, accepted: 1, duplicates: 0 });
+
+    const sockets = harness.getSockets(projectId);
+    expect(sockets[0]?.sent).toEqual([
+      JSON.stringify({
+        type: "suppress",
+        projectId,
+        headSeq: 1,
+        targetHashes: [stopHash],
+      }),
+      JSON.stringify({
+        type: "head",
+        headSeq: 1,
+        projectId,
+      }),
+    ]);
+
+    const edgeEventRes = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_booking_after_hdr",
+        kind: "booking",
+        payload: { source: "edge_widget" },
+      }),
+    });
+    expect(edgeEventRes.status).toBe(200);
+    expect(await edgeEventRes.json()).toEqual({ ok: true, headSeq: 2, accepted: true });
+  });
+
+  // spec/engine/index.md, "Story: Enforce outreach safety / Contact Claim Leases prevent double-touching across teammates"
+  it("coordinates single-leader duty:dispatch lease acquire, 409 contention, renew, TTL takeover, and release without suppression blocks", async () => {
+    const harness = createHarness();
+    const projectId = "proj_duty_dispatch";
+    const secret = "agtm_sec_duty_dispatch";
+    const peerA = await authHeaders(secret, projectId, "peer_a");
+    const peerB = await authHeaders(secret, projectId, "peer_b");
+
+    await harness.request(`/v2/workspaces/${projectId}/push`, {
+      method: "POST",
+      headers: peerA,
+      body: JSON.stringify({
+        deviceId: "peer_a",
+        ops: [
+          {
+            opId: "op_suppress_duty_attempt",
+            kind: "suppress",
+            entityTable: "suppressions",
+            entityId: DUTY_DISPATCH_TARGET_KEY,
+            targetHash: DUTY_DISPATCH_TARGET_KEY,
+            reason: "malformed_attempt",
+            hlc: "2026-12-26T23:32:00.000Z-0001-peer_a",
+            deviceId: "peer_a",
+          },
+        ],
+      }),
+    });
+
+    const acquireA = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
+      method: "POST",
+      headers: peerA,
+      body: JSON.stringify({ targetKey: DUTY_DISPATCH_TARGET_KEY, ownerId: "peer_a", ttlSeconds: 120 }),
+    });
+    expect(acquireA.status).toBe(200);
+    const leaseA = (await acquireA.json()) as { ok: true; lease: LeaseRecord };
+    expect(leaseA.lease.targetKey).toBe("duty:dispatch");
+    expect(leaseA.lease.ownerId).toBe("peer_a");
+    expect(leaseA.lease.fencingToken).toBe(1);
+
+    const contendB = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
+      method: "POST",
+      headers: peerB,
+      body: JSON.stringify({ targetKey: DUTY_DISPATCH_TARGET_KEY, ownerId: "peer_b", ttlSeconds: 120 }),
+    });
+    expect(contendB.status).toBe(409);
+    const conflictB = (await contendB.json()) as { ok: false; error: string; lease: LeaseRecord };
+    expect(conflictB.error).toBe("lease_held");
+    expect(conflictB.lease.ownerId).toBe("peer_a");
+
+    harness.advanceClock(30_000);
+    const renewA = await harness.request(`/v2/workspaces/${projectId}/leases/renew`, {
+      method: "POST",
+      headers: peerA,
+      body: JSON.stringify({
+        targetKey: DUTY_DISPATCH_TARGET_KEY,
+        ownerId: "peer_a",
+        fencingToken: 1,
+        ttlSeconds: 120,
+      }),
+    });
+    expect(renewA.status).toBe(200);
+    const renewedA = (await renewA.json()) as { ok: true; lease: LeaseRecord };
+    expect(renewedA.lease.fencingToken).toBe(1);
+    expect(renewedA.lease.expiresAt).toBeGreaterThan(leaseA.lease.expiresAt);
+
+    harness.advanceClock(121_000);
+    const takeoverB = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
+      method: "POST",
+      headers: peerB,
+      body: JSON.stringify({ targetKey: DUTY_DISPATCH_TARGET_KEY, ownerId: "peer_b", ttlSeconds: 120 }),
+    });
+    expect(takeoverB.status).toBe(200);
+    const leaseB = (await takeoverB.json()) as { ok: true; lease: LeaseRecord };
+    expect(leaseB.lease.ownerId).toBe("peer_b");
+    expect(leaseB.lease.fencingToken).toBe(2);
+
+    const staleRenewA = await harness.request(`/v2/workspaces/${projectId}/leases/renew`, {
+      method: "POST",
+      headers: peerA,
+      body: JSON.stringify({
+        targetKey: DUTY_DISPATCH_TARGET_KEY,
+        ownerId: "peer_a",
+        fencingToken: 1,
+        ttlSeconds: 120,
+      }),
+    });
+    expect(staleRenewA.status).toBe(409);
+
+    const releaseB = await harness.request(`/v2/workspaces/${projectId}/leases/release`, {
+      method: "POST",
+      headers: peerB,
+      body: JSON.stringify({
+        targetKey: DUTY_DISPATCH_TARGET_KEY,
+        ownerId: "peer_b",
+        fencingToken: 2,
+      }),
+    });
+    expect(releaseB.status).toBe(200);
+    expect(await releaseB.json()).toEqual({ ok: true });
+
+    const reacquireA = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
+      method: "POST",
+      headers: peerA,
+      body: JSON.stringify({ targetKey: DUTY_DISPATCH_TARGET_KEY, ownerId: "peer_a", ttlSeconds: 120 }),
+    });
+    expect(reacquireA.status).toBe(200);
+    const leaseA2 = (await reacquireA.json()) as { ok: true; lease: LeaseRecord };
+    expect(leaseA2.lease.fencingToken).toBe(3);
   });
 });

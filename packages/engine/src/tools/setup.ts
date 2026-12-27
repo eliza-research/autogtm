@@ -1,4 +1,6 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { canToggleModule, isCoreModule, isOptionalModule, moduleActive, outreachDefaultSafe } from "../../gen/engine.ts";
 import { normalizeDomain, parseJsonObject, readNonEmptyString, readObject, readString, readStringArray, slugify } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
@@ -6,30 +8,48 @@ import { CORE_MODULES, DEFAULT_SYNC_URL, MODULE_PRESETS, OPTIONAL_MODULES } from
 import type { OptionalModule, PipelineDefinition, PipelineStatus, ToolResponse, WorkspaceModulesConfig, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { defaultModulesConfig, parseSafetyConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, recordOutboxOp, resolveWorkspace } from "./context.ts";
+import { errResponse, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
-function buildMcpConnectConfig(client: string, dbPath?: string): Record<string, unknown> {
-  const env = dbPath ? { AUTOGTM_DB: dbPath } : {};
-  const serverEntry = {
+function buildMcpConnectConfig(client: string, dbPath?: string, homouUrl?: string): Record<string, unknown> {
+  const autogtmEnv = dbPath ? { AUTOGTM_DB: dbPath } : {};
+  const homouEnv = homouUrl ? { CRM_URL: homouUrl } : { CRM_URL: "http://127.0.0.1:4747" };
+  const autogtmEntry = {
     command: "gtm",
     args: ["mcp"],
-    env,
+    env: autogtmEnv,
+  };
+  const homouEntry = {
+    command: "homou",
+    args: ["mcp"],
+    env: homouEnv,
   };
   if (client === "codex") {
     return {
       client: "codex",
       configPath: "~/.codex/config.toml",
-      snippet: `[mcp_servers.autogtm]\ncommand = "gtm"\nargs = ["mcp"]`,
-      mcpServers: { autogtm: serverEntry },
+      snippet: [
+        `[mcp_servers.homou]`,
+        `command = "homou"`,
+        `args = ["mcp"]`,
+        ``,
+        `[mcp_servers.autogtm]`,
+        `command = "gtm"`,
+        `args = ["mcp"]`,
+      ].join("\n"),
+      mcpServers: { homou: homouEntry, autogtm: autogtmEntry },
     };
   }
   if (client === "chatgpt") {
     return {
       client: "chatgpt",
       transport: "streamable_http",
-      endpoint: `${DEFAULT_SYNC_URL}/v2/mcp`,
-      note: "Connect via remote Streamable HTTP MCP with workspace project_id + HKDF auth token.",
+      endpoints: {
+        homou: `${homouUrl ?? "https://your-homou-host"}/api/mcp`,
+        autogtm: `${DEFAULT_SYNC_URL}/v2/mcp`,
+      },
+      note: "Connect Homou native Streamable HTTP MCP (Bearer hm_live_*) alongside AutoGTM GTM MCP side-by-side.",
     };
   }
   const pathByClient: Record<string, string> = {
@@ -42,7 +62,7 @@ function buildMcpConnectConfig(client: string, dbPath?: string): Record<string, 
   return {
     client,
     configPath: pathByClient[client] ?? "~/.mcp.json",
-    mcpServers: { autogtm: serverEntry },
+    mcpServers: { homou: homouEntry, autogtm: autogtmEntry },
   };
 }
 
@@ -148,7 +168,7 @@ function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
   });
 }
 
-function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): ToolResponse {
+async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): Promise<ToolResponse> {
   const modules = parseWorkspaceModules(ws.modules_json);
   const safety = parseSafetyConfig(ws.safety_json);
   const brief = parseJsonObject(ws.brief_json);
@@ -177,24 +197,6 @@ function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
         "SELECT COUNT(*) as c FROM outreach_drafts WHERE workspace_id = ? AND lint_status = 'blocked' AND deleted_at IS NULL",
         ws.id,
       )?.c ?? 0);
-  const hotReplies =
-    queryOne<{ c: number }>(
-      ctx.db,
-      "SELECT COUNT(*) as c FROM messages WHERE workspace_id = ? AND thread_status IN ('hot', 'needs_reply')",
-      ws.id,
-    )?.c ?? 0;
-  const openEntries = pipelineSlug
-    ? (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM pipeline_entries WHERE workspace_id = ? AND pipeline_slug = ? AND stage_type = 'open' AND deleted_at IS NULL",
-        ws.id,
-        pipelineSlug,
-      )?.c ?? 0)
-    : (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM pipeline_entries WHERE workspace_id = ? AND stage_type = 'open' AND deleted_at IS NULL",
-        ws.id,
-      )?.c ?? 0);
   const newSignals = pipelineSlug
     ? (queryOne<{ c: number }>(
         ctx.db,
@@ -207,14 +209,37 @@ function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
         "SELECT COUNT(*) as c FROM signals WHERE workspace_id = ? AND status = 'new' AND deleted_at IS NULL",
         ws.id,
       )?.c ?? 0);
+  const linkedEntries =
+    queryOne<{ c: number }>(
+      ctx.db,
+      "SELECT COUNT(*) as c FROM entity_links WHERE workspace_id = ? AND local_kind = 'entry'",
+      ws.id,
+    )?.c ?? 0;
+  const hotReplies =
+    queryOne<{ c: number }>(
+      ctx.db,
+      "SELECT COUNT(*) as c FROM entity_links WHERE workspace_id = ? AND local_kind = 'thread_message' AND metadata_json LIKE '%\"thread_status\":\"hot\"%'",
+      ws.id,
+    )?.c ?? 0;
   const suppressions = queryOne<{ c: number }>(ctx.db, "SELECT COUNT(*) as c FROM suppressions")?.c ?? 0;
 
-  const summaryLine = `${pendingDrafts} drafts await OK · ${hotReplies} hot replies · ${openEntries} open entries · ${newSignals} new signals`;
+  let homouConnected = false;
+  let homouToday: unknown = null;
+  const bridge = resolveHomouBridge(ctx, ws, args);
+  if (bridge) {
+    const liveToday = await bridge.getToday();
+    if (liveToday.ok) {
+      homouConnected = true;
+      homouToday = liveToday.data ?? null;
+    }
+  }
+
+  const summaryLine = `${pendingDrafts} drafts await OK · ${hotReplies} hot replies · ${linkedEntries} tracked deals · ${newSignals} new signals`;
   const nextAction =
     hotReplies > 0
-      ? "Triage hot inbox replies first via gtm_inbox"
+      ? "Triage hot inbox replies first via gtm_inbox / homou_inbox"
       : pendingDrafts > 0
-        ? "Review and approve pending outreach drafts via gtm_outreach"
+        ? "Review and approve pending outreach drafts via gtm_outreach / homou_approvals"
         : newSignals > 0
           ? "Promote fresh high-intent signals via gtm_signals"
           : "Source or enrich target accounts via gtm_crm / gtm_enrich";
@@ -225,6 +250,8 @@ function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
       slug: ws.slug,
       name: ws.name,
       domain: ws.domain,
+      homou_url: ws.homou_url,
+      homou_profile_dir: ws.homou_profile_dir,
       sync_mode: ws.sync_mode,
       sync_url: ws.sync_url,
     },
@@ -233,20 +260,25 @@ function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
     coreModules: [...CORE_MODULES],
     modules,
     safety,
+    homou: {
+      configured: bridge !== null,
+      connected: homouConnected,
+      today: homouToday,
+    },
     summaryLine,
     nextAction,
     counts: {
       pendingDrafts,
       blockedDrafts,
       hotReplies,
-      openEntries,
+      linkedEntries,
       newSignals,
       suppressions,
     },
   });
 }
 
-export function runSetupTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "status";
 
   if (op === "list") {
@@ -260,6 +292,8 @@ export function runSetupTool(ctx: EngineContext, args: JsonObject): ToolResponse
         slug: ws.slug,
         name: ws.name,
         domain: ws.domain,
+        homou_url: ws.homou_url,
+        homou_profile_dir: ws.homou_profile_dir,
         sync_mode: ws.sync_mode,
         sync_url: ws.sync_url,
         modules: parseWorkspaceModules(ws.modules_json),
@@ -301,17 +335,29 @@ export function runSetupTool(ctx: EngineContext, args: JsonObject): ToolResponse
       return errResponse("gtm_setup", op, "Safety default violated");
     }
 
+    const homouUrl = readNonEmptyString(args, "homou_url") ?? null;
+    const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? join(homedir(), ".homou", "profiles", slug);
+    const homouToken = readNonEmptyString(args, "homou_token");
+    const homouTokenRef = homouToken ? `homou:${id}` : null;
+    if (homouToken && homouTokenRef) {
+      saveEncryptedSecret(homouTokenRef, homouToken, ctx.secretsPath);
+    }
+
     ctx.db
       .prepare(
         `INSERT INTO workspaces (
-          id, slug, name, domain, brief_json, modules_json, safety_json, sync_mode, sync_url, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'local', ?, ?, ?)`,
+          id, slug, name, domain, homou_url, homou_profile_dir, homou_token_ref,
+          brief_json, modules_json, safety_json, sync_mode, sync_url, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', ?, ?, ?)`,
       )
       .run(
         id,
         slug,
         name,
         domain,
+        homouUrl,
+        homouProfileDir,
+        homouTokenRef,
         JSON.stringify(brief),
         JSON.stringify(modules),
         JSON.stringify(safety),
@@ -333,16 +379,41 @@ export function runSetupTool(ctx: EngineContext, args: JsonObject): ToolResponse
   if (op === "connect") {
     const requested = readNonEmptyString(args, "client") ?? "all";
     const dbPath = readNonEmptyString(args, "db");
+    const homouUrl = readNonEmptyString(args, "homou_url");
     const targets =
       requested === "all" ? ["claude", "codex", "cursor", "antigravity", "chatgpt"] : [requested.toLowerCase()];
     return okResponse("gtm_setup", op, {
-      targets: targets.map((client) => buildMcpConnectConfig(client, dbPath)),
+      targets: targets.map((client) => buildMcpConnectConfig(client, dbPath, homouUrl)),
     });
   }
 
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) {
     return errResponse("gtm_setup", op, "No workspace found; run gtm_setup init first");
+  }
+
+  if (op === "homou.connect") {
+    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? ws.homou_url ?? "http://127.0.0.1:4747";
+    const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? ws.homou_profile_dir ?? join(homedir(), ".homou", "profiles", ws.slug);
+    const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
+    const homouTokenRef = homouToken ? `homou:${ws.id}` : ws.homou_token_ref;
+    if (homouToken && homouTokenRef) {
+      saveEncryptedSecret(homouTokenRef, homouToken, ctx.secretsPath);
+    }
+    const nowMs = Date.now();
+    ctx.db
+      .prepare("UPDATE workspaces SET homou_url = ?, homou_profile_dir = ?, homou_token_ref = ?, updated_at = ? WHERE id = ?")
+      .run(homouUrl, homouProfileDir, homouTokenRef, nowMs, ws.id);
+    const updated = queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ?", ws.id);
+    const bridge = updated ? resolveHomouBridge(ctx, updated) : null;
+    const ping = bridge ? await bridge.ping() : { ok: false, status: 0 };
+    return okResponse("gtm_setup", op, {
+      workspace_id: ws.id,
+      homou_url: homouUrl,
+      homou_profile_dir: homouProfileDir,
+      has_token: Boolean(homouTokenRef),
+      reachable: ping.ok,
+    });
   }
 
   if (op === "modules.enable" || op === "modules.disable") {

@@ -3,13 +3,13 @@ import { marketEligibleForOutreach } from "../../gen/engine.ts";
 import { readNonEmptyString, readNumber, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { computeCopySha256, lintCopyAgainstClaims } from "../core/safety.ts";
-import type { OutreachDraftRow, PipelineEntryRow, SegmentRow, SignalRow, ToolResponse } from "../core/types.ts";
+import type { OutreachDraftRow, SegmentRow, SignalRow, ToolResponse } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { indexFtsGtm, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, getWorkspaceClaims, okResponse, recordOutboxOp, resolveWorkspace } from "./context.ts";
+import { errResponse, getWorkspaceClaims, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
-export function runSignalsTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "list";
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) {
@@ -42,19 +42,22 @@ export function runSignalsTool(ctx: EngineContext, args: JsonObject): ToolRespon
       ? queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ? AND workspace_id = ?", segmentId, ws.id)
       : undefined;
     const pipelineSlug = readNonEmptyString(args, "pipeline_slug") ?? seg?.pipeline_slug ?? "default";
+    const homouCompanyId = readNonEmptyString(args, "homou_company_id") ?? readNonEmptyString(args, "org_id") ?? null;
+    const homouContactId = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? null;
     ctx.db
       .prepare(
         `INSERT INTO signals (
-          id, workspace_id, pipeline_slug, org_id, contact_id, segment_id, kind, lane, tier, score, source_adapter,
-          external_id, source_url, repeat_query, summary, evidence_json, status, observed_at, expires_at, updated_at
+          id, workspace_id, pipeline_slug, homou_company_id, homou_contact_id, segment_id, kind, lane, tier, score,
+          source_adapter, external_id, source_url, repeat_query, summary, evidence_json, status, observed_at,
+          expires_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
       )
       .run(
         id,
         ws.id,
         pipelineSlug,
-        readNonEmptyString(args, "org_id") ?? null,
-        readNonEmptyString(args, "contact_id") ?? null,
+        homouCompanyId,
+        homouContactId,
         segmentId,
         readNonEmptyString(args, "kind") ?? "switching_pain",
         readNonEmptyString(args, "lane") ?? "trigger",
@@ -70,6 +73,7 @@ export function runSignalsTool(ctx: EngineContext, args: JsonObject): ToolRespon
         readNumber(args, "expires_at") ?? null,
         nowMs,
       );
+    indexFtsGtm(ctx.db, ws.id, "signal", id, summary, `${sourceAdapter} ${readNonEmptyString(args, "repeat_query") ?? ""}`);
     const signal = queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ?", id);
     recordOutboxOp(ctx, ws.id, "patch", "signals", id, { summary, pipeline_slug: pipelineSlug, source_adapter: sourceAdapter });
     return okResponse("gtm_signals", op, { signal, duplicate: false });
@@ -133,11 +137,7 @@ export function runSignalsTool(ctx: EngineContext, args: JsonObject): ToolRespon
         ws.id,
       );
       if (seg && !marketEligibleForOutreach(seg.status)) {
-        return errResponse(
-          "gtm_signals",
-          op,
-          `Cannot stage outreach for ${seg.status} market "${seg.name}"`,
-        );
+        return errResponse("gtm_signals", op, `Cannot stage outreach for ${seg.status} market "${seg.name}"`);
       }
     }
     const channel = readNonEmptyString(args, "channel") ?? "email";
@@ -154,7 +154,7 @@ export function runSignalsTool(ctx: EngineContext, args: JsonObject): ToolRespon
     ctx.db
       .prepare(
         `INSERT INTO outreach_drafts (
-          id, workspace_id, pipeline_slug, segment_id, org_id, contact_id, signal_id, channel,
+          id, workspace_id, pipeline_slug, segment_id, homou_company_id, homou_contact_id, signal_id, channel,
           subject, body, claim_citations_json, lint_status, lint_findings_json, copy_sha256,
           status, created_by, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -164,8 +164,8 @@ export function runSignalsTool(ctx: EngineContext, args: JsonObject): ToolRespon
         ws.id,
         readNonEmptyString(args, "pipeline_slug") ?? signal.pipeline_slug ?? "default",
         signal.segment_id,
-        signal.org_id,
-        readNonEmptyString(args, "contact_id") ?? signal.contact_id,
+        signal.homou_company_id,
+        readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? signal.homou_contact_id,
         signal.id,
         channel,
         subject,
@@ -192,39 +192,44 @@ export function runSignalsTool(ctx: EngineContext, args: JsonObject): ToolRespon
     const id = readNonEmptyString(args, "id") ?? createUlid(nowMs);
     const deadlineAt = readNumber(args, "deadline_at") ?? null;
     const verdict = readNonEmptyString(args, "eligibility_verdict") ?? "conditional";
-    const stage = readNonEmptyString(args, "stage") ?? "evaluating";
     const pipelineSlug = readNonEmptyString(args, "pipeline_slug") ?? "events";
-    const existing = queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ? AND workspace_id = ?", id, ws.id);
+    const homouCompanyId = readNonEmptyString(args, "homou_company_id") ?? readNonEmptyString(args, "org_id") ?? null;
+    const evidence = {
+      eligibility_verdict: verdict,
+      deadline_at: deadlineAt,
+      stage: readNonEmptyString(args, "stage") ?? "evaluating",
+      next_step: readNonEmptyString(args, "next_step") ?? null,
+    };
+    const existing = queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ? AND workspace_id = ?", id, ws.id);
     if (existing) {
       ctx.db
         .prepare(
-          "UPDATE pipeline_entries SET title = ?, pipeline_slug = ?, stage = ?, eligibility_verdict = ?, deadline_at = ?, updated_at = ? WHERE id = ?",
+          "UPDATE signals SET summary = ?, pipeline_slug = ?, homou_company_id = ?, evidence_json = ?, expires_at = ?, updated_at = ? WHERE id = ?",
         )
-        .run(title, pipelineSlug, stage, verdict, deadlineAt, nowMs, id);
+        .run(title, pipelineSlug, homouCompanyId, JSON.stringify(evidence), deadlineAt, nowMs, id);
     } else {
       ctx.db
         .prepare(
-          `INSERT INTO pipeline_entries (
-            id, workspace_id, pipeline_slug, org_id, title, stage, stage_type, priority,
-            eligibility_verdict, deadline_at, next_step, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 'open', 'P1', ?, ?, ?, ?)`,
+          `INSERT INTO signals (
+            id, workspace_id, pipeline_slug, homou_company_id, kind, lane, tier, score, source_adapter,
+            summary, evidence_json, status, observed_at, expires_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'event_deadline', 'opening', 'hot', 85, 'events', ?, ?, 'new', ?, ?, ?)`,
         )
-        .run(
-          id,
-          ws.id,
-          pipelineSlug,
-          readNonEmptyString(args, "org_id") ?? null,
-          title,
-          stage,
-          verdict,
-          deadlineAt,
-          readNonEmptyString(args, "next_step") ?? null,
-          nowMs,
-        );
+        .run(id, ws.id, pipelineSlug, homouCompanyId, title, JSON.stringify(evidence), nowMs, deadlineAt, nowMs);
     }
-    const entry = queryOne<PipelineEntryRow>(ctx.db, "SELECT * FROM pipeline_entries WHERE id = ?", id);
-    recordOutboxOp(ctx, ws.id, "patch", "pipeline_entries", id, { title, deadline_at: deadlineAt, eligibility_verdict: verdict });
-    return okResponse("gtm_signals", op, { event: entry });
+    let homouTaskCreated = false;
+    const bridge = resolveHomouBridge(ctx, ws, args);
+    if (bridge && deadlineAt) {
+      const taskRes = await bridge.createTask({
+        title: `[Deadline] ${title}`,
+        dueAt: deadlineAt,
+        ...(homouCompanyId ? { companyId: homouCompanyId } : {}),
+      });
+      homouTaskCreated = taskRes.ok;
+    }
+    const event = queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ?", id);
+    recordOutboxOp(ctx, ws.id, "patch", "signals", id, { summary: title, expires_at: deadlineAt, kind: "event_deadline" });
+    return okResponse("gtm_signals", op, { event, homouTaskCreated });
   }
 
   return errResponse("gtm_signals", op, `Unsupported gtm_signals op "${op}"`);

@@ -1,10 +1,11 @@
 # AutoGTM v2
 
-> **One Universal GTM Pipeline. 9 Modular Skills. 9 Orthogonal Tools. Zero Autonomous Sends.**
+> **Thin Agentic GTM OS + Homou CRM Substrate. 9 Modular Skills. Zero Autonomous Sends.**
 
-AutoGTM v2 is a **local-first, agent-native, multiplayer Go-To-Market Operating System**. Whether you are launching a product, winning agency retainers, finding a job, growing a content brand, or fundraising, every motion runs through the exact same universal pipeline: *"Which markets want this, and who inside them?"*
+AutoGTM v2 is a **thin, local-first, agent-native, multiplayer Go-To-Market Operating System** built to pair seamlessly with **[Homou](https://github.com/tyleruenaka/homou)** as the canonical CRM, Inbox, Cold-Email Automations, Deliverability, and Desktop/Web UI engine.
 
-All customer data lives locally in SQLite (`~/.autogtm/v2.sqlite`, WAL mode) with zero external database setup. Optional real-time multiplayer sync runs on Cloudflare Workers + Durable Objects (`https://autogtm.xyz` by default, or your own self-hosted Worker via `pnpm deploy`).
+- **Homou (Canonical CRM & UI Substrate):** Runs locally per business (`~/.homou/profiles/<slug>`, `http://127.0.0.1:4747`) with Electron + React 19 UI, multi-mailbox Gmail OAuth + SPF/DKIM/DMARC deliverability, React Flow cold-email automations, unified Email/SMS/Call inbox, `/review` human approval queue, and native MCP (`homou mcp` stdio + `POST /api/mcp` HTTP, 14 domain tools + `homou_request`).
+- **AutoGTM v2 (Thin Agentic GTM Brain & Sync Plane):** Stores GTM strategy, compliance, enrichment provenance, signals, content calendars, global `STOP` suppressions, and Homou entity links in a lean 9-table local SQLite sidecar (`~/.autogtm/gtm.sqlite` + `_sync` + `fts_gtm`), exposes 10 MCP tools (`9 gtm_*` + `homou_call`) + `HomouBridge`, and runs real-time local-first Cloudflare multiplayer sync (`https://autogtm.xyz` default or self-hosted Alchemy v2 via `pnpm deploy`).
 
 ---
 
@@ -17,106 +18,79 @@ pnpm install
 pnpm gen
 pnpm build
 
-# Launch the local loopback console against your real v2 SQLite database:
-pnpm console --db ~/.autogtm/v2.sqlite
+# Wire BOTH Homou native MCP + AutoGTM GTM MCP side-by-side in your AI agent:
+pnpm gtm setup connect --client all
 
-# Or ingest real local GTM repos into ~/.autogtm/v2.sqlite first:
-pnpm gtm ingest --db ~/.autogtm/v2.sqlite
+# Initialize a project linked to a local Homou profile:
+pnpm gtm setup init \
+  --name "Alpha Compute" \
+  --slug alpha-compute \
+  --preset product \
+  --homou-url http://127.0.0.1:4747
 
-# Or seed a demo workspace into a scratch DB:
-pnpm gtm seed-demo --db /tmp/autogtm-demo.sqlite
-pnpm console --db /tmp/autogtm-demo.sqlite
-```
+# Dry-run or execute zero-loss migration from legacy ~/.autogtm/v2.sqlite into ~/.autogtm/gtm.sqlite + Homou:
+pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
+pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --workspace alpha-compute --homou-url http://127.0.0.1:4747
 
-Operate AutoGTM from any AI coding agent (Claude Code, Codex, ChatGPT, Antigravity, Cursor, Windsurf) or directly from the CLI:
-
-```bash
-pnpm gtm --help                                       # All 9 domain nouns & runtime commands
-pnpm gtm setup --help                                 # Per-noun ops, flags & examples
-pnpm gtm setup init --name "Alpha Compute" --slug alpha-compute --preset product
-pnpm gtm setup connect --client all                   # Print MCP configs for Claude Code / Codex / Cursor / Antigravity / ChatGPT
-pnpm gtm setup today --workspace-id alpha-compute     # Live 1-line ground truth & next bounded play
-pnpm gtm sync share --workspace-id alpha-compute      # Share via project_id + secret_key
-pnpm gtm sync join <project_id> <secret_key>          # Join a shared project on another machine
-pnpm mcp                                              # Start stdio JSON-RPC 2.0 MCP server (9 tools)
+# Daily standup, sync, and stdio MCP server:
+pnpm gtm setup today --workspace-id alpha-compute
+pnpm gtm sync share --workspace-id alpha-compute --e2e true
+pnpm gtm sync join <project_id> <secret_key>
+pnpm mcp
 ```
 
 ---
 
-## One Universal Pipeline + Composable Feature Modules
+## Architecture: Thin AutoGTM Sidecar + Homou CRM
 
-AutoGTM v2 eliminates rigid vertical mode forks. Every project runs the same core pipeline and toggles optional modules in `project.json`:
-
-- **Core (Always On):**
-  - `markets` — Target ICP segments, Stage-0 Demand Check, AEO/ACO audits
-  - `crm` — Canonical organizations & contacts, workbook views, stages, holds, suppressions
-  - `outreach_inbox` — Copy drafting, human-gated approval queue, unified inbox triage, OOO vs. live-reply wave pause
-- **Optional (Toggle per Project):**
-  - `signals` — Live intent triggers, switching-signal monitors, `repeat_query` feeds
-  - `content` — Weekly editorial calendar, Main Post + First Reply split, Standing Answers, engager harvesting
-  - `claims` — *Say / Don't Say* truth register enforced as a live blocker across outreach, inbox, and content
-  - `events` — Conferences, CfPs, grants, T-21d deadlines, eligibility verdicts
-  - `scoreboard` — Go/No-Go validation metrics, 14-day bets, expiring `LEARNED` lessons
-  - `multi_pipeline` — One canonical organization participating across multiple named pipelines
-  - `sync` — Cloudflare multiplayer auto-sync + atomic Contact Claim Leases
+| Layer | Owned By | Storage / Transport |
+| :--- | :--- | :--- |
+| **CRM, Inbox, Cold-Email Automations, Deliverability, Calendars, Desktop/Web UI** | **Homou** | `~/.homou/profiles/<slug>/crm.db` (60 tables) · `homou mcp` (14 tools) · HTTP `:4747` (`X-CRM: 1` or `Bearer hm_live_*`) |
+| **Markets, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (9 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (9 `gtm_*` + `homou_call`) · `HomouBridge` |
+| **Multiplayer Local-First Delta Sync, Atomic Claim Leases & Instant Edge `STOP`** | **AutoGTM SyncWorker (`apps/sync-worker`)** | Cloudflare Worker + per-project `ProjectSyncDO` SQLite DO + R2 (`autogtm.xyz` default / Alchemy v2 self-host) |
 
 ---
 
-## 9 Modular Skills & 9 Orthogonal Tools
+## 9 Modular Skills & Tools
 
-Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills/) with one CLI / MCP tool:
+Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills/) with its AutoGTM tool and native Homou MCP companion:
 
-| Step | Skill | Tool | Scope |
-| :-: | :--- | :--- | :--- |
-| **01** | [`01-gtm-setup`](.agents/skills/01-gtm-setup/SKILL.md) | `gtm_setup` | Init, repo scan, module toggles, daily `Today` standup, agent connect |
-| **02** | [`02-gtm-markets`](.agents/skills/02-gtm-markets/SKILL.md) | `gtm_markets` | ICP segments, Stage-0 Demand Check, AEO/ACO audit, Claims, Scoreboard |
-| **03** | [`03-gtm-sourcing`](.agents/skills/03-gtm-sourcing/SKILL.md) | `gtm_crm` | Canonical org/contact CRM, diff imports, workbook views, suppressions |
-| **04** | [`04-gtm-enrichment`](.agents/skills/04-gtm-enrichment/SKILL.md) | `gtm_enrich` | Free-first waterfall (`cache → repo → DNS/MX → agent → budgeted BYOK`) |
-| **05** | [`05-gtm-signals`](.agents/skills/05-gtm-signals/SKILL.md) | `gtm_signals` | Intent triggers (`hook`/`trigger`/`opening`), watchers, T-21d events |
-| **06** | [`06-gtm-outreach`](.agents/skills/06-gtm-outreach/SKILL.md) | `gtm_outreach` | 3-line & 4-step copy, KISS waves, Claims lint, signed approval queue |
-| **07** | [`07-gtm-inbox`](.agents/skills/07-gtm-inbox/SKILL.md) | `gtm_inbox` | Multi-channel triage, OOO deferral vs. live-reply pause, sticky `STOP` |
-| **08** | [`08-gtm-content`](.agents/skills/08-gtm-content/SKILL.md) | `gtm_content` | Editorial calendar, Main Post + First Reply, Standing Answers, engagers |
-| **09** | [`09-gtm-sync`](.agents/skills/09-gtm-sync/SKILL.md) | `gtm_sync` | Cloudflare auto-sync (`autogtm.xyz` / custom URL), Claim Leases |
+| Step | Skill | AutoGTM Tool | Homou Companion | Scope |
+| :-: | :--- | :--- | :--- | :--- |
+| **01** | [`01-gtm-setup`](.agents/skills/01-gtm-setup/SKILL.md) | `gtm_setup` | `homou_admin` | Init, Homou profile connect, module toggles, daily `Today`, dual MCP wiring |
+| **02** | [`02-gtm-markets`](.agents/skills/02-gtm-markets/SKILL.md) | `gtm_markets` | `homou_lists_fields`, `homou_knowledge_files` | ICP segments, market lifecycle, Demand/AEO scores, Claims Register, Scoreboard |
+| **03** | [`03-gtm-sourcing`](.agents/skills/03-gtm-sourcing/SKILL.md) | `gtm_crm` | `homou_companies`, `homou_contacts`, `homou_deals` | Homou-backed canonical orgs/contacts/deals, `entity_links`, imports, global STOPs |
+| **04** | [`04-gtm-enrichment`](.agents/skills/04-gtm-enrichment/SKILL.md) | `gtm_enrich` | `homou_contacts`, `homou_tasks_notes` | Free-first waterfall (`0_cache → 4_byok_api`), typed holds, Homou writeback |
+| **05** | [`05-gtm-signals`](.agents/skills/05-gtm-signals/SKILL.md) | `gtm_signals` | `homou_companies`, `homou_tasks_notes` | Intent triggers (`hook`/`trigger`/`opening`), watchers, T-21d deadlines → tasks |
+| **06** | [`06-gtm-outreach`](.agents/skills/06-gtm-outreach/SKILL.md) | `gtm_outreach` | `homou_approvals`, `homou_automations`, `homou_mailboxes` | Copy drafting, Claims lint, `canStageToHomou` → Homou `/api/ai/approvals` |
+| **07** | [`07-gtm-inbox`](.agents/skills/07-gtm-inbox/SKILL.md) | `gtm_inbox` | `homou_inbox`, `homou_locks_blocklist` | Reply triage, LiveReply vs OOO guard, sticky global `STOP` → Homou `blocklist` |
+| **08** | [`08-gtm-content`](.agents/skills/08-gtm-content/SKILL.md) | `gtm_content` | `homou_contacts`, `homou_knowledge_files` | Editorial calendar, Main Post + First Reply, Standing Answers, engagers → signals |
+| **09** | [`09-gtm-sync`](.agents/skills/09-gtm-sync/SKILL.md) | `gtm_sync` | `homou_locks_blocklist`, `homou_admin` | Cloudflare auto-sync (`autogtm.xyz`), HLC pull applier, WS watch, remote Claim Leases |
 
 See [`AGENTS.md`](AGENTS.md) for the full agent operating manual.
 
 ---
 
-## Multiplayer Auto-Sync (`autogtm.xyz` & Self-Hosted Cloudflare)
-
-- **Default Managed Endpoint:** `https://autogtm.xyz` (Cloudflare Worker + per-project SQLite Durable Object `ProjectSyncDO` + R2 CAS).
-- **2-Credential Sharing:** Share or join any project with just `project_id` + `secret_key` (`pnpm gtm sync share --workspace-id <slug>` / `pnpm gtm sync join <project_id> <secret_key>`).
-- **Custom Self-Host Override:** Deploy `apps/sync-worker` to your own Cloudflare account (`pnpm deploy`) and point any project with `pnpm gtm sync config --workspace-id <slug> --url https://sync.yourdomain.com`.
-- **Optional Zero-Knowledge E2E (`--e2e`):** Derives separate `auth_key` and `e2e_key` via HKDF-SHA256 and encrypts op payloads client-side with AES-256-GCM while still enforcing SHA-256 suppressions and atomic Claim Leases.
-
----
-
-## Local-First Safety Invariants
-
-Formally specified in [`spec/engine/index.md`](spec/engine/index.md) and [`spec/app/index.md`](spec/app/index.md):
+## Formally Verified Safety Invariants (`spec/engine/index.md`)
 
 1. **Zero Autonomous Sends (`armed = false`, `autoSend = false`):** Every outbound email, DM, or post requires a fresh human-signed approval receipt. Editing an approved draft invalidates its signature.
-2. **Active-Market Outreach Guard (`marketEligibleForOutreach`):** Only markets with status `active` can be targeted for outreach; `ignored`, `paused`, and `testing` markets are blocked automatically.
-3. **Sticky Global `STOP` Fence:** `STOP`, unsubscribe, hard bounce, or `gdpr_forget` writes an irreversible SHA-256 digest into `suppressions` that blocks future drafting and dispatch forever.
-4. **Claims Truth Guard:** Enabled `dont_say` rules block approval and dispatch until resolved.
-5. **Free-First, Budget-Capped Enrichment:** Zero-cost tiers always precede paid BYOK adapters; paid calls require a cost preview within the project budget cap.
-6. **Contact Claim Leases:** Synced projects require an active, non-conflicting claim lease before dispatch so teammates and parallel agents never double-touch a prospect.
-7. **Secret Hygiene:** API keys, OAuth tokens, and `secret_key` live strictly in OS Keychain / `.env.local` and never enter Git or cloud sync.
+2. **Homou Staging Guard (`canStageToHomou`):** Staging into Homou `/api/ai/approvals` requires an `active` market, non-suppressed recipient, clean Claims Truth Guard (when `claims` is enabled), and an active Contact Claim Lease (when `sync` is enabled).
+3. **Sticky Global `STOP` Fence:** `STOP`, unsubscribe, hard bounce, `competitor_conflict`, or `gdpr_forget` writes an irreversible SHA-256 digest into `suppressions` and mirrors across all Homou profiles' `blocklist`.
+4. **Free-First, Budget-Capped Enrichment:** Zero-cost tiers always precede paid BYOK adapters; paid calls require a cost preview within the project budget cap; `inferred_only` emails never enter Homou's primary `contacts.email`.
+5. **Multiplayer Sync & Claim Leases:** Synced workspaces persist secrets encrypted in `~/.autogtm/secrets.enc`, materialize pulled HLC field deltas transactionally, listen to WS `head` / `suppress` / `lease` frames via `gtm sync watch`, and default `lease.acquire` to `remote: true` for both `contact:<id>` and `duty:dispatch`.
 
 ---
 
 ## Monorepo Structure
 
 ```text
-spec/                   Formal specs (index.md, engine/index.md, app/index.md)
+spec/                   Formal specs (index.md, engine/index.md)
 packages/
-  design-system/        OKLCH sunlit & dark tokens, CSS variables, shared UI atoms
-  engine/               Local-first SQLite core, 9 domain services, MCP server
+  engine/               Thin 9-table SQLite GTM sidecar, HomouBridge, Sync client, Migrator, MCP & CLI
 apps/
-  app/                  Unified 5-surface workspace UI (Today, Markets, Signals, Inbox, Content)
-  cli/                  `gtm` CLI entrypoint & agent-connect installer
-  sync-worker/          Cloudflare Worker + Durable Object multiplayer sync service
-prototype/              Standalone HTML prototype synced with spec/app/index.md
+  cli/                  `gtm` CLI entrypoint & Alchemy v2 deploy command
+  sync-worker/          Cloudflare Worker + ProjectSyncDO v2.1 + R2 multiplayer sync service
+alchemy.run.ts          Alchemy v2 Cloudflare SyncWorker deployment config
 .agents/skills/         9 modular AutoGTM v2 skills + Vibestack engineering skills
 ```
 
@@ -127,13 +101,10 @@ prototype/              Standalone HTML prototype synced with spec/app/index.md
 Run all commands locally (keep `vibestack-remote` disabled for this repo):
 
 ```bash
-pnpm gen                 # Compile specs into gen/ across root, engine, and app
-pnpm build               # Build design-system and workspace packages
-pnpm typecheck           # Typecheck root and workspaces
+pnpm gen                 # Compile formal specs into packages/engine/gen/
+pnpm typecheck           # Typecheck root and all packages
 pnpm test                # Run Vitest unit & integration suites
-pnpm test:browser        # Run Chromium browser tests
-pnpm test:deploy         # Run local workerd deployment verification
 pnpm lint                # Run ESLint (JS/TS) and Stylelint (CSS)
-pnpm check               # Full Vibestack verification pipeline
+pnpm check               # Full Vibestack verification & formal proof pipeline
 pnpm verify              # End-to-end build, typecheck, tests, check, and lint
 ```

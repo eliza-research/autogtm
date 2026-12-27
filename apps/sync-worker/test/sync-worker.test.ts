@@ -1,244 +1,29 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { hkdfSync } from "node:crypto";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { SYNC_SERVICE_CHECK } from "@autogtm/engine";
+import { deriveSyncKeys, SYNC_SERVICE_CHECK } from "@autogtm/engine";
 import {
-  DEFAULT_SYNC_HOST,
-  deriveAuthToken,
-  deriveE2EKeyBytes,
-  deriveEdgeToken,
   DUTY_DISPATCH_TARGET_KEY,
-  handleSyncRequest,
   parseEdgeEventRequest,
-  ProjectSyncDO,
   sha256Hex,
-  SYNC_AUTH_INFO,
-  SYNC_EDGE_INFO,
   SYNC_PROTOCOL_VERSION,
   SYNC_SERVICE_NAME,
   timingSafeEqual,
-  type DurableObjectNamespaceLike,
-  type DurableObjectStateLike,
-  type HibernatedWebSocket,
   type LeaseRecord,
   type PullResponse,
   type PushResponse,
-  type R2BucketLike,
-  type R2ObjectBodyLike,
-  type SqlExecutor,
-  type SqlValue,
   type SyncOp,
-  type SyncWorkerEnv,
-  type WebSocketPairFactory,
 } from "../src/index.ts";
+import { createHarness } from "./harness.ts";
 
-function createSqliteExecutor(): SqlExecutor {
-  const db = new DatabaseSync(":memory:");
-  return {
-    exec(query: string, ...bindings: readonly SqlValue[]) {
-      const stmt = db.prepare(query);
-      const args = bindings as SQLInputValue[];
-      const normalized = query.trim().toUpperCase();
-      if (normalized.startsWith("SELECT") || normalized.includes("RETURNING")) {
-        const rows = stmt.all(...args) as Record<string, unknown>[];
-        return {
-          toArray() {
-            return rows;
-          },
-        };
-      }
-      stmt.run(...args);
-      return {
-        toArray() {
-          return [];
-        },
-      };
-    },
-  };
-}
-
-interface MockSocket extends HibernatedWebSocket {
-  readonly sent: string[];
-  closed: boolean;
-}
-
-function createMockSocket(): MockSocket {
-  const socket: MockSocket = {
-    sent: [],
-    closed: false,
-    send(message: string | ArrayBuffer) {
-      socket.sent.push(typeof message === "string" ? message : new TextDecoder().decode(message));
-    },
-    close() {
-      socket.closed = true;
-    },
-  };
-  return socket;
-}
-
-function createMockWsFactory(): {
-  readonly factory: WebSocketPairFactory;
-  readonly clients: MockSocket[];
-  readonly servers: MockSocket[];
-} {
-  const clients: MockSocket[] = [];
-  const servers: MockSocket[] = [];
-  return {
-    clients,
-    servers,
-    factory: {
-      create() {
-        const client = createMockSocket();
-        const server = createMockSocket();
-        clients.push(client);
-        servers.push(server);
-        return [client, server] as const;
-      },
-      upgradeResponse() {
-        return new Response(null, { status: 200, headers: { "x-ws-upgraded": "1" } });
-      },
-    },
-  };
-}
-
-function createMemoryR2(): R2BucketLike & { readonly objects: Map<string, { bytes: Uint8Array; contentType: string }> } {
-  const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
-  return {
-    objects,
-    async put(key, value, options) {
-      let bytes: Uint8Array;
-      if (typeof value === "string") {
-        bytes = new TextEncoder().encode(value);
-      } else if (value instanceof Uint8Array) {
-        bytes = new Uint8Array(value);
-      } else if (value instanceof ArrayBuffer) {
-        bytes = new Uint8Array(value);
-      } else {
-        const chunks: Uint8Array[] = [];
-        const reader = value.getReader();
-        for (;;) {
-          const step = await reader.read();
-          if (step.done) break;
-          chunks.push(step.value);
-        }
-        const total = chunks.reduce((sum, part) => sum + part.byteLength, 0);
-        bytes = new Uint8Array(total);
-        let offset = 0;
-        for (const part of chunks) {
-          bytes.set(part, offset);
-          offset += part.byteLength;
-        }
-      }
-      objects.set(key, {
-        bytes,
-        contentType: options?.httpMetadata?.contentType ?? "application/octet-stream",
-      });
-    },
-    get(key): Promise<R2ObjectBodyLike | null> {
-      const entry = objects.get(key);
-      if (!entry) return Promise.resolve(null);
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(entry.bytes);
-          controller.close();
-        },
-      });
-      return Promise.resolve({
-        body,
-        size: entry.bytes.byteLength,
-        httpMetadata: { contentType: entry.contentType },
-      });
-    },
-  };
-}
-
-interface TestHarness {
-  readonly env: SyncWorkerEnv;
-  readonly r2: ReturnType<typeof createMemoryR2>;
-  readonly getDO: (projectId: string) => ProjectSyncDO;
-  readonly getSockets: (projectId: string) => readonly MockSocket[];
-  readonly advanceClock: (deltaMs: number) => void;
-  readonly request: (path: string, init?: RequestInit) => Promise<Response>;
-}
-
-function createHarness(initialTimeMs = 1_750_000_000_000): TestHarness {
-  let nowMs = initialTimeMs;
-  const r2 = createMemoryR2();
-  const instances = new Map<string, ProjectSyncDO>();
-  const socketsByProject = new Map<string, MockSocket[]>();
-
-  function ensureProjectDO(projectId: string): ProjectSyncDO {
-    const existing = instances.get(projectId);
-    if (existing) return existing;
-    const wsSockets: MockSocket[] = [];
-    socketsByProject.set(projectId, wsSockets);
-    const mockWs = createMockWsFactory();
-    const state: DurableObjectStateLike = {
-      storage: { sql: createSqliteExecutor() },
-      acceptWebSocket(ws) {
-        wsSockets.push(ws as MockSocket);
-      },
-      getWebSockets() {
-        return wsSockets.filter((socket) => !socket.closed);
-      },
-    };
-    const instance = new ProjectSyncDO(state, undefined, {
-      now: () => nowMs,
-      wsFactory: mockWs.factory,
-    });
-    instances.set(projectId, instance);
-    return instance;
-  }
-
-  const namespace: DurableObjectNamespaceLike = {
-    idFromName(name: string) {
-      return name;
-    },
-    get(id: unknown) {
-      const projectId = String(id);
-      const instance = ensureProjectDO(projectId);
-      return {
-        fetch(input: Request | string, init?: RequestInit) {
-          const req = typeof input === "string" ? new Request(input, init) : input;
-          return instance.fetch(req);
-        },
-      };
-    },
-  };
-
-  const env: SyncWorkerEnv = {
-    PROJECT_SYNC: namespace,
-    AUTOGTM_BLOBS: r2,
-  };
-
-  return {
-    env,
-    r2,
-    getDO(projectId: string) {
-      return ensureProjectDO(projectId);
-    },
-    getSockets(projectId: string) {
-      return socketsByProject.get(projectId) ?? [];
-    },
-    advanceClock(deltaMs: number) {
-      nowMs += deltaMs;
-    },
-    request(path: string, init?: RequestInit) {
-      return handleSyncRequest(new Request(`${DEFAULT_SYNC_HOST}${path}`, init), env);
-    },
-  };
-}
-
-async function authHeaders(
+function authHeaders(
   secretKey: string,
   projectId: string,
   deviceId = "dev_alpha",
   extra?: Record<string, string>,
-): Promise<Record<string, string>> {
-  const token = await deriveAuthToken(secretKey, projectId);
+): Record<string, string> {
   return {
-    authorization: `Bearer ${token}`,
+    authorization: `Bearer ${deriveSyncKeys(projectId, secretKey).authToken}`,
     "x-autogtm-device": deviceId,
     "content-type": "application/json",
     ...extra,
@@ -249,13 +34,13 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
   it("matches Node HKDF-SHA256 derivation and serves health + localhost CORS", async () => {
     const projectId = "proj_alpha_01";
     const secretKey = "agtm_sec_live_test_key_9f4a";
-    const webCryptoToken = await deriveAuthToken(secretKey, projectId);
+    const { authToken } = deriveSyncKeys(projectId, secretKey);
     const nodeDerived = Buffer.from(
-      hkdfSync("sha256", secretKey, projectId, SYNC_AUTH_INFO, 32),
+      hkdfSync("sha256", secretKey, projectId, "autogtm-v2-auth", 32),
     ).toString("hex");
-    expect(webCryptoToken).toBe(nodeDerived);
-    expect(timingSafeEqual(webCryptoToken, nodeDerived)).toBe(true);
-    expect(timingSafeEqual(webCryptoToken, `${nodeDerived.slice(0, -1)}0`)).toBe(false);
+    expect(authToken).toBe(nodeDerived);
+    expect(timingSafeEqual(authToken, nodeDerived)).toBe(true);
+    expect(timingSafeEqual(authToken, `${nodeDerived.slice(0, -1)}0`)).toBe(false);
 
     const harness = createHarness();
     const healthRes = await harness.request("/health", {
@@ -290,7 +75,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const firstPush = await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(ownerSecret, projectId, "dev_owner"),
+      headers: authHeaders(ownerSecret, projectId, "dev_owner"),
       body: JSON.stringify({
         deviceId: "dev_owner",
         ops: [
@@ -312,19 +97,19 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const wrongPush = await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(wrongSecret, projectId, "dev_evil"),
+      headers: authHeaders(wrongSecret, projectId, "dev_evil"),
       body: JSON.stringify({ deviceId: "dev_evil", ops: [] }),
     });
     expect(wrongPush.status).toBe(401);
 
     const wrongPull = await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, {
-      headers: await authHeaders(wrongSecret, projectId, "dev_evil"),
+      headers: authHeaders(wrongSecret, projectId, "dev_evil"),
     });
     expect(wrongPull.status).toBe(401);
 
     const wrongLease = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
       method: "POST",
-      headers: await authHeaders(wrongSecret, projectId, "dev_evil"),
+      headers: authHeaders(wrongSecret, projectId, "dev_evil"),
       body: JSON.stringify({ targetKey: "contact_1", ownerId: "evil" }),
     });
     expect(wrongLease.status).toBe(401);
@@ -334,8 +119,8 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const harness = createHarness();
     const projectId = "proj_delta_ws";
     const secret = "agtm_sec_delta_secret";
-    const headersA = await authHeaders(secret, projectId, "dev_a");
-    const headersB = await authHeaders(secret, projectId, "dev_b");
+    const headersA = authHeaders(secret, projectId, "dev_a");
+    const headersB = authHeaders(secret, projectId, "dev_b");
 
     const wsRes = await harness.request(`/v2/workspaces/${projectId}/ws`, {
       headers: {
@@ -408,14 +193,14 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     }
   });
 
-  it("merges concurrent field-level patches across two devices using HLC LWW", async () => {
+  it("hands back every device's patch in order with its HLC, so clients can merge field by field", async () => {
     const harness = createHarness();
     const projectId = "proj_lww_merge";
     const secret = "agtm_sec_lww_secret";
 
     await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "dev_a"),
+      headers: authHeaders(secret, projectId, "dev_a"),
       body: JSON.stringify({
         deviceId: "dev_a",
         ops: [
@@ -438,7 +223,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "dev_b"),
+      headers: authHeaders(secret, projectId, "dev_b"),
       body: JSON.stringify({
         deviceId: "dev_b",
         ops: [
@@ -469,13 +254,14 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
       }),
     });
 
-    const resolved = harness.getDO(projectId).store.getResolvedEntity("contacts", "ct_1");
-    expect(resolved).toEqual({
-      name: "Ada Lovelace",
-      owner: "alice",
-      stage: "qualified",
-      title: "CTO",
-    });
+    const pullRes = (await (
+      await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, { headers: authHeaders(secret, projectId, "dev_c") })
+    ).json()) as PullResponse;
+    expect(pullRes.ops).toMatchObject([
+      { opId: "op_a_1", hlc: "2026-12-24T18:10:00.000Z-0001-dev_a", fields: { name: "Ada Lovelace", stage: "qualified", title: "VP Engineering" } },
+      { opId: "op_b_stale_stage", hlc: "2026-12-24T18:09:00.000Z-0001-dev_b", fields: { stage: "cold" } },
+      { opId: "op_b_fresh_owner", hlc: "2026-12-24T18:11:00.000Z-0001-dev_b", fields: { owner: "alice", title: "CTO" } },
+    ]);
   });
 
   // spec/engine/index.md, "Story: Enforce outreach safety / Sticky global STOP blocks outreach forever"
@@ -487,7 +273,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "dev_a"),
+      headers: authHeaders(secret, projectId, "dev_a"),
       body: JSON.stringify({
         deviceId: "dev_a",
         ops: [
@@ -507,7 +293,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "dev_b"),
+      headers: authHeaders(secret, projectId, "dev_b"),
       body: JSON.stringify({
         deviceId: "dev_b",
         ops: [
@@ -536,7 +322,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const pullRes = (await (
       await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, {
-        headers: await authHeaders(secret, projectId, "dev_b"),
+        headers: authHeaders(secret, projectId, "dev_b"),
       })
     ).json()) as PullResponse;
 
@@ -546,7 +332,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const leaseBlocked = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "dev_b"),
+      headers: authHeaders(secret, projectId, "dev_b"),
       body: JSON.stringify({ targetKey: targetHash, ownerId: "teammate_b" }),
     });
     expect(leaseBlocked.status).toBe(403);
@@ -562,8 +348,8 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const harness = createHarness();
     const projectId = "proj_leases";
     const secret = "agtm_sec_lease_secret";
-    const headersA = await authHeaders(secret, projectId, "dev_a");
-    const headersB = await authHeaders(secret, projectId, "dev_b");
+    const headersA = authHeaders(secret, projectId, "dev_a");
+    const headersB = authHeaders(secret, projectId, "dev_b");
 
     const acquireA = await harness.request(`/v2/workspaces/${projectId}/leases/acquire`, {
       method: "POST",
@@ -654,7 +440,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const mismatchRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${wrongHash}`, {
       method: "PUT",
-      headers: await authHeaders(secret, projectId, "dev_a", { "content-type": "text/plain" }),
+      headers: authHeaders(secret, projectId, "dev_a", { "content-type": "text/plain" }),
       body: payloadBytes,
     });
     expect(mismatchRes.status).toBe(400);
@@ -662,7 +448,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const putRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${validHash}`, {
       method: "PUT",
-      headers: await authHeaders(secret, projectId, "dev_a", { "content-type": "text/plain" }),
+      headers: authHeaders(secret, projectId, "dev_a", { "content-type": "text/plain" }),
       body: payloadBytes,
     });
     expect(putRes.status).toBe(200);
@@ -675,13 +461,13 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const unauthorizedGet = await harness.request(`/v2/workspaces/${projectId}/blobs/${validHash}`, {
       method: "GET",
-      headers: await authHeaders(wrongSecret, projectId, "dev_evil"),
+      headers: authHeaders(wrongSecret, projectId, "dev_evil"),
     });
     expect(unauthorizedGet.status).toBe(401);
 
     const getRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${validHash}`, {
       method: "GET",
-      headers: await authHeaders(secret, projectId, "dev_b"),
+      headers: authHeaders(secret, projectId, "dev_b"),
     });
     expect(getRes.status).toBe(200);
     expect(getRes.headers.get("content-type")).toBe("text/plain");
@@ -689,7 +475,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const missingRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${"b".repeat(64)}`, {
       method: "GET",
-      headers: await authHeaders(secret, projectId, "dev_b"),
+      headers: authHeaders(secret, projectId, "dev_b"),
     });
     expect(missingRes.status).toBe(404);
   });
@@ -698,8 +484,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const harness = createHarness();
     const projectId = "proj_e2e_zk";
     const secret = "agtm_sec_zk_secret_key";
-    const e2eKeyBytes = await deriveE2EKeyBytes(secret, projectId);
-    const keyCopy = new Uint8Array(e2eKeyBytes);
+    const keyCopy = new Uint8Array(deriveSyncKeys(projectId, secret).e2eKey);
     const aesKey = await globalThis.crypto.subtle.importKey("raw", keyCopy, "AES-GCM", false, [
       "encrypt",
       "decrypt",
@@ -717,7 +502,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const pushRes = await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "dev_e2e_a"),
+      headers: authHeaders(secret, projectId, "dev_e2e_a"),
       body: JSON.stringify({
         deviceId: "dev_e2e_a",
         ops: [
@@ -736,11 +521,10 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
       }),
     });
     expect(pushRes.status).toBe(200);
-    expect(harness.getDO(projectId).store.getResolvedEntity("contacts", "ct_secret_1")).toEqual({});
 
     const pullRes = (await (
       await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, {
-        headers: await authHeaders(secret, projectId, "dev_e2e_b"),
+        headers: authHeaders(secret, projectId, "dev_e2e_b"),
       })
     ).json()) as PullResponse;
     expect(pullRes.ops).toHaveLength(1);
@@ -766,7 +550,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const pushRes = await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "dev_engine_1"),
+      headers: authHeaders(secret, projectId, "dev_engine_1"),
       body: JSON.stringify({
         deviceId: "dev_engine_1",
         ops: [
@@ -800,16 +584,13 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     });
     expect(pushRes.status).toBe(200);
     expect(await pushRes.json()).toEqual({ ok: true, headSeq: 3, accepted: 3, duplicates: 0 });
-    expect(harness.getDO(projectId).store.getResolvedEntity("orgs", "org_eng_1")).toEqual({
-      name: "Engine Sync Org",
-      stage: "pilot",
-    });
 
     const pullRes = (await (
       await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, {
-        headers: await authHeaders(secret, projectId, "dev_engine_2"),
+        headers: authHeaders(secret, projectId, "dev_engine_2"),
       })
     ).json()) as PullResponse;
+    expect(pullRes.ops[0]).toMatchObject({ entityTable: "orgs", entityId: "org_eng_1", fields: { name: "Engine Sync Org", stage: "pilot" } });
     expect(pullRes.suppressions).toHaveLength(1);
     expect(pullRes.suppressions[0]?.targetHash).toBe(stopDigest);
     expect(pullRes.suppressions[0]?.reason).toBe("unsubscribe");
@@ -817,16 +598,16 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     expect(pullRes.ops[2]?.ciphertext).toBe("e2e1:AAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB==:Q0lQSEVSVEVYVA==");
   });
 
-  it("derives HKDF-SHA256 edge tokens and strictly validates edge event payloads", async () => {
+  it("derives HKDF-SHA256 edge tokens and strictly validates edge event payloads", () => {
     const projectId = "proj_edge_hkdf";
     const secretKey = "agtm_sec_edge_derivation_key";
-    const edgeToken = await deriveEdgeToken(projectId, secretKey);
+    const edgeToken = deriveSyncKeys(projectId, secretKey).edgeToken;
     const nodeDerived = Buffer.from(
-      hkdfSync("sha256", secretKey, projectId, SYNC_EDGE_INFO, 32),
+      hkdfSync("sha256", secretKey, projectId, "autogtm-v2-edge", 32),
     ).toString("hex");
     expect(edgeToken).toBe(nodeDerived);
 
-    const authToken = await deriveAuthToken(secretKey, projectId);
+    const authToken = deriveSyncKeys(projectId, secretKey).authToken;
     expect(edgeToken).not.toBe(authToken);
 
     expect(
@@ -871,9 +652,9 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const projectId = "proj_edge_events";
     const secret = "agtm_sec_edge_events_secret";
     const wrongSecret = "agtm_sec_wrong_edge_secret";
-    const primaryHeaders = await authHeaders(secret, projectId, "dev_primary");
-    const edgeToken = await deriveEdgeToken(projectId, secret);
-    const wrongEdgeToken = await deriveEdgeToken(projectId, wrongSecret);
+    const primaryHeaders = authHeaders(secret, projectId, "dev_primary");
+    const edgeToken = deriveSyncKeys(projectId, secret).edgeToken;
+    const wrongEdgeToken = deriveSyncKeys(projectId, wrongSecret).edgeToken;
     const edgeAuthHash = await sha256Hex(edgeToken);
     const unsubHash = await sha256Hex("unsub@example.com");
     const bounceHash = await sha256Hex("bounce@example.com");
@@ -902,7 +683,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const wrongRegisterRes = await harness.request(`/v2/workspaces/${projectId}/edge/register`, {
       method: "POST",
-      headers: await authHeaders(wrongSecret, projectId, "dev_evil"),
+      headers: authHeaders(wrongSecret, projectId, "dev_evil"),
       body: JSON.stringify({ edgeAuthHash }),
     });
     expect(wrongRegisterRes.status).toBe(401);
@@ -1077,9 +858,9 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const harness = createHarness();
     const projectId = "proj_push_edge_hdr";
     const secret = "agtm_sec_push_edge_hdr";
-    const edgeToken = await deriveEdgeToken(projectId, secret);
+    const edgeToken = deriveSyncKeys(projectId, secret).edgeToken;
     const edgeHash = await sha256Hex(edgeToken);
-    const primaryHeaders = await authHeaders(secret, projectId, "dev_primary");
+    const primaryHeaders = authHeaders(secret, projectId, "dev_primary");
     const stopHash = await sha256Hex("stop-via-push@example.com");
 
     const wsRes = await harness.request(`/v2/workspaces/${projectId}/ws`, {
@@ -1151,8 +932,8 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const harness = createHarness();
     const projectId = "proj_duty_dispatch";
     const secret = "agtm_sec_duty_dispatch";
-    const peerA = await authHeaders(secret, projectId, "peer_a");
-    const peerB = await authHeaders(secret, projectId, "peer_b");
+    const peerA = authHeaders(secret, projectId, "peer_a");
+    const peerB = authHeaders(secret, projectId, "peer_b");
 
     await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
@@ -1260,8 +1041,8 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const harness = createHarness();
     const projectId = "proj_dual_headers";
     const secret = "agtm_sec_dual_header_interop";
-    const authToken = await deriveAuthToken(secret, projectId);
-    const edgeToken = await deriveEdgeToken(projectId, secret);
+    const authToken = deriveSyncKeys(projectId, secret).authToken;
+    const edgeToken = deriveSyncKeys(projectId, secret).edgeToken;
     const edgeHash = await sha256Hex(edgeToken);
 
     const preflight = await harness.request(`/v2/workspaces/${projectId}/push`, {
@@ -1301,7 +1082,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
 
     const autogtmPush = await harness.request(`/v2/workspaces/${projectId}/push`, {
       method: "POST",
-      headers: await authHeaders(secret, projectId, "autogtm_dev_b"),
+      headers: authHeaders(secret, projectId, "autogtm_dev_b"),
       body: JSON.stringify({
         ops: [
           {
@@ -1328,11 +1109,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     expect(pullRes.ops).toHaveLength(2);
     expect(pullRes.ops[0]?.deviceId).toBe("homou_dev_a");
     expect(pullRes.ops[1]?.deviceId).toBe("autogtm_dev_b");
-    expect(harness.getDO(projectId).store.getResolvedEntity("segments", "seg_1")).toEqual({
-      name: "AI Infra",
-      status: "active",
-      demandScore: 92,
-    });
+    expect(pullRes.ops.map((op) => op.fields)).toEqual([{ name: "AI Infra", status: "active" }, { demandScore: 92 }]);
 
     const edgeRes = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
       method: "POST",

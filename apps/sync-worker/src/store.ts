@@ -1,7 +1,6 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import {
   clampLeaseTtlSeconds,
-  compareHlc,
   DEFAULT_PULL_LIMIT,
   isRecord,
   MAX_PULL_LIMIT,
@@ -83,16 +82,6 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     ciphertext TEXT,
     nonce TEXT,
     received_at INTEGER NOT NULL
-  )`,
-  `CREATE TABLE IF NOT EXISTS field_clocks (
-    entity_table TEXT NOT NULL,
-    entity_id TEXT NOT NULL,
-    field_name TEXT NOT NULL,
-    hlc TEXT NOT NULL,
-    device_id TEXT NOT NULL,
-    value_json TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    PRIMARY KEY (entity_table, entity_id, field_name)
   )`,
   `CREATE TABLE IF NOT EXISTS suppressions (
     target_hash TEXT PRIMARY KEY,
@@ -195,10 +184,6 @@ export class ProjectSyncStore {
 
   constructor(sql: SqlExecutor) {
     this.#sql = sql;
-    this.initSchema();
-  }
-
-  initSchema(): void {
     for (const statement of SCHEMA_STATEMENTS) {
       this.#sql.exec(statement);
     }
@@ -233,16 +218,8 @@ export class ProjectSyncStore {
     return { ok: false };
   }
 
-  hasClaimedAuth(): boolean {
-    return this.#getMeta("auth_hash") !== null;
-  }
-
   setEdgeAuthHash(edgeTokenHashHex: string): void {
     this.#setMeta("edge_auth_hash", edgeTokenHashHex.toLowerCase());
-  }
-
-  getEdgeAuthHash(): string | null {
-    return this.#getMeta("edge_auth_hash");
   }
 
   verifyEdgeAuth(tokenHashHex: string): boolean {
@@ -300,46 +277,6 @@ export class ProjectSyncStore {
     return false;
   }
 
-  #applyPatchFields(op: SyncOp, seq: number): void {
-    if (op.encrypted === true || !op.fields) return;
-    if (op.entityTable === "suppressions") return;
-    for (const [fieldName, fieldValue] of Object.entries(op.fields)) {
-      const existingRows = this.#sql
-        .exec(
-          "SELECT hlc, device_id FROM field_clocks WHERE entity_table = ? AND entity_id = ? AND field_name = ?",
-          op.entityTable,
-          op.entityId,
-          fieldName,
-        )
-        .toArray();
-      const existing = existingRows[0];
-      if (existing) {
-        const existingHlc = rowString(existing, "hlc");
-        const existingDevice = rowString(existing, "device_id");
-        const cmp = compareHlc(op.hlc, existingHlc);
-        if (cmp < 0 || (cmp === 0 && op.deviceId < existingDevice)) {
-          continue;
-        }
-      }
-      this.#sql.exec(
-        `INSERT INTO field_clocks (entity_table, entity_id, field_name, hlc, device_id, value_json, seq)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(entity_table, entity_id, field_name) DO UPDATE SET
-           hlc = excluded.hlc,
-           device_id = excluded.device_id,
-           value_json = excluded.value_json,
-           seq = excluded.seq`,
-        op.entityTable,
-        op.entityId,
-        fieldName,
-        op.hlc,
-        op.deviceId,
-        JSON.stringify(fieldValue),
-        seq,
-      );
-    }
-  }
-
   #applySuppression(op: SyncOp, seq: number, nowMs: number): string | null {
     const targetHash = op.targetHash ?? op.entityId;
     if (!targetHash) return null;
@@ -358,7 +295,7 @@ export class ProjectSyncStore {
     return existed ? null : targetHash;
   }
 
-  pushOpsWithMeta(ops: readonly SyncOp[], nowMs: number = Date.now()): PushOpsResult {
+  pushOps(ops: readonly SyncOp[], nowMs: number = Date.now()): PushOpsResult {
     let accepted = 0;
     let duplicates = 0;
     const newSuppressions: string[] = [];
@@ -393,9 +330,7 @@ export class ProjectSyncStore {
         )
         .toArray();
       const seq = inserted[0] ? rowNumber(inserted[0], "seq") : this.getHeadSeq();
-      if (op.kind === "patch") {
-        this.#applyPatchFields(op, seq);
-      } else if (op.kind === "suppress") {
+      if (op.kind === "suppress") {
         const addedHash = this.#applySuppression(op, seq, nowMs);
         if (addedHash !== null) {
           newSuppressions.push(addedHash);
@@ -412,10 +347,6 @@ export class ProjectSyncStore {
       },
       newSuppressions,
     };
-  }
-
-  pushOps(ops: readonly SyncOp[], nowMs: number = Date.now()): PushResponse {
-    return this.pushOpsWithMeta(ops, nowMs).response;
   }
 
   applyEdgeEvent(event: EdgeEventRequest, nowMs: number = Date.now()): EdgeEventApplyResult {
@@ -437,7 +368,7 @@ export class ProjectSyncStore {
         reason,
         ...(event.payload ? { payload: event.payload } : {}),
       };
-      const pushed = this.pushOpsWithMeta([op], nowMs);
+      const pushed = this.pushOps([op], nowMs);
       return {
         response: {
           ok: true,
@@ -467,7 +398,7 @@ export class ProjectSyncStore {
         occurredAt: eventTimeMs,
       },
     };
-    const pushed = this.pushOpsWithMeta([op], nowMs);
+    const pushed = this.pushOps([op], nowMs);
     return {
       response: {
         ok: true,
@@ -513,21 +444,6 @@ export class ProjectSyncStore {
       suppressions: suppressionRows.map(toSuppressionRecord),
       leases: leaseRows.map(toLeaseRecord),
     };
-  }
-
-  getResolvedEntity(entityTable: string, entityId: string): Record<string, unknown> {
-    const rows = this.#sql
-      .exec(
-        "SELECT field_name, value_json FROM field_clocks WHERE entity_table = ? AND entity_id = ? ORDER BY field_name ASC",
-        entityTable,
-        entityId,
-      )
-      .toArray();
-    const state: Record<string, unknown> = {};
-    for (const row of rows) {
-      state[rowString(row, "field_name")] = parseJsonSafe(rowOptionalString(row, "value_json"));
-    }
-    return state;
   }
 
   acquireLease(input: LeaseAcquireRequest, nowMs: number = Date.now()): LeaseAcquireResult {

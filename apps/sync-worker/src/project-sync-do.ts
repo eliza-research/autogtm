@@ -170,8 +170,22 @@ export class ProjectSyncDO {
     return null;
   }
 
+  #readDeviceHeader(request: Request): string | null {
+    const neutral = request.headers.get("x-sync-device")?.trim();
+    if (neutral && neutral.length > 0) return neutral;
+    const legacy = request.headers.get("x-autogtm-device")?.trim();
+    return legacy && legacy.length > 0 ? legacy : null;
+  }
+
+  #readEdgeHashHeader(request: Request): string | null {
+    const neutral = request.headers.get("x-sync-edge-hash")?.trim();
+    if (neutral && neutral.length > 0) return neutral;
+    const legacy = request.headers.get("x-autogtm-edge-hash")?.trim();
+    return legacy && legacy.length > 0 ? legacy : null;
+  }
+
   #applyOptionalEdgeHashHeader(request: Request): Response | null {
-    const headerHash = request.headers.get("x-autogtm-edge-hash")?.trim();
+    const headerHash = this.#readEdgeHashHeader(request);
     if (!headerHash) return null;
     if (!isValidSha256Hex(headerHash)) {
       return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);
@@ -207,7 +221,7 @@ export class ProjectSyncDO {
       const edgeHeaderError = this.#applyOptionalEdgeHashHeader(request);
       if (edgeHeaderError) return edgeHeaderError;
       const body = await readJsonBody(request);
-      const parsed = parsePushRequest(body, request.headers.get("x-autogtm-device"));
+      const parsed = parsePushRequest(body, this.#readDeviceHeader(request));
       if (!parsed) {
         return jsonResponse({ ok: false, error: "invalid_push_payload" }, 400);
       }
@@ -251,7 +265,7 @@ export class ProjectSyncDO {
       }
       const authError = await this.#authenticate(request, true);
       if (authError) return authError;
-      const headerHash = request.headers.get("x-autogtm-edge-hash")?.trim();
+      const headerHash = this.#readEdgeHashHeader(request);
       if (headerHash && headerHash.length > 0) {
         if (!isValidSha256Hex(headerHash)) {
           return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);

@@ -1256,4 +1256,107 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const leaseA2 = (await reacquireA.json()) as { ok: true; lease: LeaseRecord };
     expect(leaseA2.lease.fencingToken).toBe(3);
   });
+
+  it("supports brand-neutral x-sync-device and x-sync-edge-hash headers seamlessly alongside x-autogtm-* headers", async () => {
+    const harness = createHarness();
+    const projectId = "proj_dual_headers";
+    const secret = "agtm_sec_dual_header_interop";
+    const authToken = await deriveAuthToken(secret, projectId);
+    const edgeToken = await deriveEdgeToken(projectId, secret);
+    const edgeHash = await sha256Hex(edgeToken);
+
+    const preflight = await harness.request(`/v2/workspaces/${projectId}/push`, {
+      method: "OPTIONS",
+      headers: { origin: "http://127.0.0.1:4747" },
+    });
+    expect(preflight.status).toBe(204);
+    const allowedHeaders = preflight.headers.get("access-control-allow-headers") ?? "";
+    expect(allowedHeaders).toContain("X-Sync-Device");
+    expect(allowedHeaders).toContain("X-Sync-Edge-Hash");
+    expect(allowedHeaders).toContain("X-AutoGTM-Device");
+    expect(allowedHeaders).toContain("X-AutoGTM-Edge-Hash");
+
+    const neutralPush = await harness.request(`/v2/workspaces/${projectId}/push`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${authToken}`,
+        "content-type": "application/json",
+        "x-sync-device": "homou_dev_a",
+        "x-sync-edge-hash": edgeHash,
+      },
+      body: JSON.stringify({
+        ops: [
+          {
+            opId: "op_neutral_1",
+            kind: "patch",
+            entityTable: "segments",
+            entityId: "seg_1",
+            hlc: "2026-12-27T01:00:00.000Z-0001-homou_dev_a",
+            fields: { name: "AI Infra", status: "active" },
+          },
+        ],
+      }),
+    });
+    expect(neutralPush.status).toBe(200);
+    expect(await neutralPush.json()).toEqual({ ok: true, headSeq: 1, accepted: 1, duplicates: 0 });
+
+    const autogtmPush = await harness.request(`/v2/workspaces/${projectId}/push`, {
+      method: "POST",
+      headers: await authHeaders(secret, projectId, "autogtm_dev_b"),
+      body: JSON.stringify({
+        ops: [
+          {
+            opId: "op_autogtm_2",
+            kind: "patch",
+            entityTable: "segments",
+            entityId: "seg_1",
+            hlc: "2026-12-27T01:00:01.000Z-0001-autogtm_dev_b",
+            fields: { demandScore: 92 },
+          },
+        ],
+      }),
+    });
+    expect(autogtmPush.status).toBe(200);
+
+    const pullRes = (await (
+      await harness.request(`/v2/workspaces/${projectId}/pull?since=0`, {
+        headers: {
+          authorization: `Bearer ${authToken}`,
+          "x-sync-device": "homou_dev_a",
+        },
+      })
+    ).json()) as PullResponse;
+    expect(pullRes.ops).toHaveLength(2);
+    expect(pullRes.ops[0]?.deviceId).toBe("homou_dev_a");
+    expect(pullRes.ops[1]?.deviceId).toBe("autogtm_dev_b");
+    expect(harness.getDO(projectId).store.getResolvedEntity("segments", "seg_1")).toEqual({
+      name: "AI Infra",
+      status: "active",
+      demandScore: 92,
+    });
+
+    const edgeRes = await harness.request(`/v2/workspaces/${projectId}/edge/events`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${edgeToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        eventId: "ev_neutral_hdr_1",
+        kind: "booking",
+        payload: { source: "homou_booking" },
+      }),
+    });
+    expect(edgeRes.status).toBe(200);
+
+    const registerNeutral = await harness.request(`/v2/workspaces/${projectId}/edge/register`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${authToken}`,
+        "x-sync-edge-hash": edgeHash,
+      },
+    });
+    expect(registerNeutral.status).toBe(200);
+    expect(await registerNeutral.json()).toEqual({ ok: true, edgeRegistered: true });
+  });
 });

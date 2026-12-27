@@ -31,6 +31,9 @@ export function ensureSchemaMigrations(db: DatabaseSync): void {
     if (!hasColumn(db, "workspaces", "homou_url")) {
       db.exec("ALTER TABLE workspaces ADD COLUMN homou_url TEXT;");
     }
+    if (!hasColumn(db, "workspaces", "homou_project_id")) {
+      db.exec("ALTER TABLE workspaces ADD COLUMN homou_project_id TEXT;");
+    }
     if (!hasColumn(db, "workspaces", "homou_profile_dir")) {
       db.exec("ALTER TABLE workspaces ADD COLUMN homou_profile_dir TEXT;");
     }

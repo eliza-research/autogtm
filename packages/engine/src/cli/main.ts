@@ -6,6 +6,7 @@ import type { ToolName } from "../core/types.ts";
 import { defaultDbPath, openDatabase } from "../db/database.ts";
 import { migrateToHomou } from "../db/migrate-to-homou.ts";
 import { createEngine } from "../engine.ts";
+import { getHomouStatus, startHomouServer } from "../homou/launcher.ts";
 import { startMcpServer } from "../mcp/server.ts";
 import { TOOL_DEFINITIONS } from "../tools/registry.ts";
 
@@ -34,6 +35,8 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  list                  List workspaces in gtm.sqlite",
     "  status | today        Daily summary line & live Homou Today status (--workspace-id, --pipeline-slug)",
     "  homou.connect         Attach Homou URL, profile dir, and encrypted API token (--workspace-id, --homou-url, [--homou-token])",
+    "  homou.bootstrap       One-command Homou setup: ensure project, sync pipelines/segments, mint always_ask token, configure CF sync, print dual MCP",
+    "  homou.status          Check live Homou health, projects/segments counts, MCP availability, and Cloudflare sync status",
     "  modules.enable        Enable optional module (--workspace-id, --module signals|content|claims|events|scoreboard|multi_pipeline|sync)",
     "  modules.disable       Disable optional module (--workspace-id, --module <name>)",
     "  preset.apply          Apply starter module preset (--workspace-id, --preset product|agency|job_search|creator|fundraise)",
@@ -43,12 +46,12 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  connect               Print MCP configs for Claude Code, Codex, Cursor, Antigravity, ChatGPT (--client all|claude|codex|cursor|antigravity|chatgpt)",
   ],
   markets: [
-    "gtm markets — Market segments & lifecycle (active|testing|paused|ignored), demand/AEO, scoreboards, Claims Register",
+    "gtm markets — Target segments (ICP slices / PMF wedges) & lifecycle (active|testing|paused|ignored) mirrored to Homou /segments, demand/AEO, scoreboards, Claims Register",
     "",
     "Ops:",
-    "  segment.upsert        Create/update a market (--workspace-id, --name, --pipeline-slug, --icp-summary, --status active|testing|paused|ignored, --notes)",
-    "  segment.set_status    Set market lifecycle status (--workspace-id, --id|--slug, --status active|testing|paused|ignored, [--reason])",
-    "  segment.list          List markets (--workspace-id, [--pipeline-slug], [--status], [--include-ignored true|false])",
+    "  segment.upsert        Create/update a segment (--workspace-id, --name, --pipeline-slug, --icp-summary, --status active|testing|paused|ignored, --notes)",
+    "  segment.set_status    Set segment lifecycle status (--workspace-id, --id|--slug, --status active|testing|paused|ignored, [--reason])",
+    "  segment.list          List segments (--workspace-id, [--pipeline-slug], [--status], [--include-ignored true|false])",
     "  demand.record         Record Stage-0 demand & AEO scores (--workspace-id, --slug|--segment-id, --demand-score, --aeo-score, --verdict)",
     "  claim.upsert          Add/update Say/Don't Say claim (--workspace-id, --code, --polarity say|dont_say|standing_answer|lesson, --text, [--pattern-regex])",
     "  claim.list            List claims (--workspace-id, [--polarity])",
@@ -104,10 +107,16 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  config | share | join | push | pull | watch | lease.acquire | lease.renew | lease.release | status",
   ],
   homou: [
-    "gtm homou — Convenience bridge to Homou /api/* (enforces canStageToHomou + Zero Autonomous Sends)",
+    "gtm homou — Homou lifecycle, one-command bootstrap, status check, and guarded /api/* bridge",
     "",
-    "Usage: gtm homou call --method GET|POST|PATCH|PUT|DELETE --path /api/... [--body '{...}'] [--workspace-id <slug>] [--homou-url <url>]",
-    "Note: For full 14-tool native CRM MCP/CLI access, run `homou mcp` alongside `gtm mcp` (see `gtm setup connect --client all`).",
+    "Ops:",
+    "  status                Check Homou health, version, projects/segments count, MCP, and Cloudflare sync (--homou-url http://127.0.0.1:4747)",
+    "  bootstrap             Ensure project, sync pipelines & segments, create encrypted hm_live_* token (always_ask), configure CF sync, print MCP setup",
+    "                        (--workspace-id <slug> [--homou-url http://127.0.0.1:4747] [--sync-url https://autogtm.xyz])",
+    "  start                 Launch local Homou server from detected HOMOU_DIR / ../homou ([--port 4747] [--data-dir ~/.homou/default])",
+    "  call                  Guarded /api/* request (--method GET|POST|PATCH|PUT|DELETE --path /api/... [--body '{...}'])",
+    "",
+    "Note: For full 15-tool native CRM/projects/segments MCP access (`homou_projects_segments`), run `homou mcp` alongside `gtm mcp` (see `gtm setup connect --client all`).",
   ],
 };
 
@@ -139,8 +148,8 @@ export function formatCliHelp(): string {
     "  content    upsert | list | standing.upsert | standing.list | engager.promote",
     "  sync       config | share | join | push | pull | watch | lease.acquire | lease.renew | lease.release | status",
     "",
-    "Homou Bridge (`gtm homou call --method ... --path ...` — native 14-tool CRM MCP runs via `homou mcp`):",
-    "  homou      call (--method GET|POST|PATCH|PUT|DELETE --path /api/... --body '{...}')",
+    "Homou Lifecycle & Guarded Bridge (native 15-tool CRM/projects/segments MCP runs via `homou mcp`):",
+    "  homou      status | bootstrap | start | call",
     "",
     "Runtime Commands:",
     "  mcp                       Start AutoGTM stdio JSON-RPC 2.0 MCP server (10 tools: 9 gtm_* + homou_call)",
@@ -291,6 +300,55 @@ export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<C
     }
 
     if (command === "homou") {
+      const subOp = (parsed.positionals[1] ?? "").toLowerCase();
+      if (subOp === "status") {
+        const homouUrl =
+          typeof parsed.flags["homou_url"] === "string"
+            ? parsed.flags["homou_url"]
+            : typeof parsed.flags["url"] === "string"
+              ? parsed.flags["url"]
+              : undefined;
+        const homouDir = typeof parsed.flags["homou_dir"] === "string" ? parsed.flags["homou_dir"] : undefined;
+        const report = await getHomouStatus({
+          ...(homouUrl ? { homouUrl } : {}),
+          ...(homouDir ? { homouDir } : {}),
+          ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
+        });
+        const out = `${JSON.stringify({ ok: true, tool: "homou_call", op: "status", data: report }, null, 2)}\n`;
+        writeOut(out);
+        return { exitCode: report.running ? 0 : 1, output: out };
+      }
+      if (subOp === "start") {
+        const port = typeof parsed.flags["port"] === "number" ? parsed.flags["port"] : undefined;
+        const dataDir = typeof parsed.flags["data_dir"] === "string" ? parsed.flags["data_dir"] : undefined;
+        const homouDir = typeof parsed.flags["homou_dir"] === "string" ? parsed.flags["homou_dir"] : undefined;
+        const report = startHomouServer({
+          ...(port !== undefined ? { port } : {}),
+          ...(dataDir ? { dataDir } : {}),
+          ...(homouDir ? { homouDir } : {}),
+        });
+        const out = `${JSON.stringify({ ok: report.started, tool: "homou_call", op: "start", data: report }, null, 2)}\n`;
+        if (report.started) {
+          writeOut(out);
+          return { exitCode: 0, output: out };
+        }
+        writeErr(out);
+        return { exitCode: 1, output: out };
+      }
+      if (subOp === "bootstrap") {
+        const response = await engine.setup({
+          ...parsed.flags,
+          op: "homou.bootstrap",
+          ...(parsed.dbPath ? { db: parsed.dbPath } : {}),
+        });
+        const out = `${JSON.stringify(response, null, 2)}\n`;
+        if (response.ok) {
+          writeOut(out);
+          return { exitCode: 0, output: out };
+        }
+        writeErr(out);
+        return { exitCode: 1, output: out };
+      }
       const response = await engine.execute("homou_call", parsed.flags);
       const out = `${JSON.stringify(response, null, 2)}\n`;
       if (response.ok) {

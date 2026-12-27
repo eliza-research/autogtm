@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
   name TEXT NOT NULL,
   domain TEXT,
   homou_url TEXT,
+  homou_project_id TEXT,
   homou_profile_dir TEXT,
   homou_token_ref TEXT,
   brief_json TEXT NOT NULL DEFAULT '{}',

@@ -13,24 +13,92 @@ export interface HomouRequestOptions {
   contentType?: string;
 }
 
+export interface HomouProjectInput {
+  id?: string;
+  slug?: string;
+  name: string;
+  domain?: string | null;
+  description?: string | null;
+  status?: "active" | "paused" | "archived";
+}
+
+export type HomouProjectPatch = Partial<HomouProjectInput>;
+
+export interface HomouSegmentInput {
+  id?: string;
+  projectId?: string | null;
+  pipelineId?: string | null;
+  slug?: string;
+  name: string;
+  status?: "active" | "testing" | "paused" | "ignored";
+  ignoredReason?: string | null;
+  icpSummary?: string | null;
+  disqualifiers?: string | null;
+  demandScore?: number | null;
+  aeoScore?: number | null;
+  notes?: string | null;
+}
+
+export type HomouSegmentPatch = Partial<HomouSegmentInput>;
+
+export interface HomouCloudflareSyncConfigInput {
+  projectId: string;
+  secretKey?: string;
+  url?: string;
+  e2e?: boolean;
+}
+
+export interface HomouTokenCreateInput {
+  name: string;
+  scopes?: readonly string[];
+  outboundMode?: "always_ask" | "follow_user";
+}
+
 export interface HomouBridge {
   readonly baseUrl: string;
   readonly hasToken: boolean;
   request<T = unknown>(options: HomouRequestOptions): Promise<HomouApiResponse<T>>;
+  getHealth(): Promise<HomouApiResponse<unknown>>;
   ping(): Promise<HomouApiResponse<unknown>>;
-  listCompanies(params?: { search?: string; limit?: number }): Promise<HomouApiResponse<unknown>>;
+  listProjects(): Promise<HomouApiResponse<unknown>>;
+  getProject(id: string): Promise<HomouApiResponse<unknown>>;
+  createProject(input: HomouProjectInput): Promise<HomouApiResponse<unknown>>;
+  updateProject(id: string, patch: HomouProjectPatch): Promise<HomouApiResponse<unknown>>;
+  deleteProject(id: string): Promise<HomouApiResponse<unknown>>;
+  listSegments(query?: {
+    projectId?: string;
+    pipelineId?: string;
+    status?: string;
+    includeIgnored?: boolean;
+  }): Promise<HomouApiResponse<unknown>>;
+  getSegment(id: string): Promise<HomouApiResponse<unknown>>;
+  createSegment(input: HomouSegmentInput): Promise<HomouApiResponse<unknown>>;
+  updateSegment(id: string, patch: HomouSegmentPatch): Promise<HomouApiResponse<unknown>>;
+  deleteSegment(id: string): Promise<HomouApiResponse<unknown>>;
+  listCompanies(params?: {
+    search?: string;
+    projectId?: string;
+    segmentId?: string;
+    limit?: number;
+  }): Promise<HomouApiResponse<unknown>>;
   queryCompanies(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
   findExistingCompanies(params: { name?: string; website?: string }): Promise<HomouApiResponse<unknown>>;
   getCompany(id: string): Promise<HomouApiResponse<unknown>>;
-  createCompany(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
-  updateCompany(id: string, body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
+  createCompany(body: Record<string, unknown> & { projectId?: string; segmentId?: string }): Promise<HomouApiResponse<unknown>>;
+  updateCompany(id: string, body: Record<string, unknown> & { projectId?: string; segmentId?: string }): Promise<HomouApiResponse<unknown>>;
   deleteCompany(id: string): Promise<HomouApiResponse<unknown>>;
-  listContacts(params?: { search?: string; companyId?: string; limit?: number }): Promise<HomouApiResponse<unknown>>;
+  listContacts(params?: {
+    search?: string;
+    companyId?: string;
+    projectId?: string;
+    segmentId?: string;
+    limit?: number;
+  }): Promise<HomouApiResponse<unknown>>;
   queryContacts(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
   findExistingContacts(params: { email?: string; phone?: string; name?: string }): Promise<HomouApiResponse<unknown>>;
   getContact(id: string): Promise<HomouApiResponse<unknown>>;
-  createContact(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
-  updateContact(id: string, body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
+  createContact(body: Record<string, unknown> & { projectId?: string; segmentId?: string }): Promise<HomouApiResponse<unknown>>;
+  updateContact(id: string, body: Record<string, unknown> & { projectId?: string; segmentId?: string }): Promise<HomouApiResponse<unknown>>;
   deleteContacts(ids: readonly string[]): Promise<HomouApiResponse<unknown>>;
   mergeContacts(id: string, otherId: string, take?: readonly string[]): Promise<HomouApiResponse<unknown>>;
   findDuplicateContacts(): Promise<HomouApiResponse<unknown>>;
@@ -38,21 +106,23 @@ export interface HomouBridge {
   importContactsCsv(csvText: string): Promise<HomouApiResponse<unknown>>;
   exportContactsCsv(query?: Record<string, string | number | boolean | undefined>): Promise<HomouApiResponse<string>>;
   tagContacts(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
-  listPipelines(): Promise<HomouApiResponse<unknown>>;
-  createPipeline(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
-  updatePipeline(id: string, body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
+  listPipelines(params?: { projectId?: string }): Promise<HomouApiResponse<unknown>>;
+  createPipeline(body: Record<string, unknown> & { projectId?: string }): Promise<HomouApiResponse<unknown>>;
+  updatePipeline(id: string, body: Record<string, unknown> & { projectId?: string }): Promise<HomouApiResponse<unknown>>;
   listOpportunities(params?: {
     pipelineId?: string;
     contactId?: string;
     companyId?: string;
+    projectId?: string;
+    segmentId?: string;
     status?: string;
     search?: string;
   }): Promise<HomouApiResponse<unknown>>;
   queryOpportunities(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
   countOpportunities(body?: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
   getOpportunity(id: string): Promise<HomouApiResponse<unknown>>;
-  createOpportunity(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
-  updateOpportunity(id: string, body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
+  createOpportunity(body: Record<string, unknown> & { projectId?: string; segmentId?: string }): Promise<HomouApiResponse<unknown>>;
+  updateOpportunity(id: string, body: Record<string, unknown> & { projectId?: string; segmentId?: string }): Promise<HomouApiResponse<unknown>>;
   deleteOpportunity(id: string): Promise<HomouApiResponse<unknown>>;
   listConversations(params?: {
     view?: string;
@@ -152,6 +222,14 @@ export interface HomouBridge {
   emitEvent(body: Record<string, unknown>): Promise<HomouApiResponse<unknown>>;
   getSyncStatus(): Promise<HomouApiResponse<unknown>>;
   triggerSync(): Promise<HomouApiResponse<unknown>>;
+  configureCloudflareSync(input: HomouCloudflareSyncConfigInput): Promise<HomouApiResponse<unknown>>;
+  getCloudflareSyncConfig(): Promise<HomouApiResponse<unknown>>;
+  getCloudflareSyncStatus(): Promise<HomouApiResponse<unknown>>;
+  pushCloudflareSync(): Promise<HomouApiResponse<unknown>>;
+  pullCloudflareSync(): Promise<HomouApiResponse<unknown>>;
+  listTokens(): Promise<HomouApiResponse<unknown>>;
+  createToken(input: HomouTokenCreateInput): Promise<HomouApiResponse<unknown>>;
+  revokeToken(id: string): Promise<HomouApiResponse<unknown>>;
 }
 
 function normalizeHomouBaseUrl(raw: string): string {
@@ -235,7 +313,18 @@ export function createHomouBridge(config: HomouBridgeConfig): HomouBridge {
     baseUrl,
     hasToken: Boolean(token),
     request,
+    getHealth: () => request({ method: "GET", path: "/health" }),
     ping: () => request({ method: "GET", path: "/connections" }),
+    listProjects: () => request({ method: "GET", path: "/projects" }),
+    getProject: (id) => request({ method: "GET", path: `/projects/${encodeURIComponent(id)}` }),
+    createProject: (input) => request({ method: "POST", path: "/projects", body: input }),
+    updateProject: (id, patch) => request({ method: "PATCH", path: `/projects/${encodeURIComponent(id)}`, body: patch }),
+    deleteProject: (id) => request({ method: "DELETE", path: `/projects/${encodeURIComponent(id)}` }),
+    listSegments: (query) => request({ method: "GET", path: "/segments", ...(query ? { query } : {}) }),
+    getSegment: (id) => request({ method: "GET", path: `/segments/${encodeURIComponent(id)}` }),
+    createSegment: (input) => request({ method: "POST", path: "/segments", body: input }),
+    updateSegment: (id, patch) => request({ method: "PATCH", path: `/segments/${encodeURIComponent(id)}`, body: patch }),
+    deleteSegment: (id) => request({ method: "DELETE", path: `/segments/${encodeURIComponent(id)}` }),
     listCompanies: (params) => request({ method: "GET", path: "/companies", ...(params ? { query: params } : {}) }),
     queryCompanies: (body) => request({ method: "POST", path: "/companies/query", body }),
     findExistingCompanies: (params) => request({ method: "GET", path: "/companies/existing", query: params }),
@@ -263,7 +352,7 @@ export function createHomouBridge(config: HomouBridgeConfig): HomouBridge {
     exportContactsCsv: (query) =>
       request<string>({ method: "GET", path: "/contacts/export.csv", ...(query ? { query } : {}) }),
     tagContacts: (body) => request({ method: "POST", path: "/contacts/tags", body }),
-    listPipelines: () => request({ method: "GET", path: "/pipelines" }),
+    listPipelines: (params) => request({ method: "GET", path: "/pipelines", ...(params ? { query: params } : {}) }),
     createPipeline: (body) => request({ method: "POST", path: "/pipelines", body }),
     updatePipeline: (id, body) => request({ method: "PATCH", path: `/pipelines/${encodeURIComponent(id)}`, body }),
     listOpportunities: (params) => request({ method: "GET", path: "/opportunities", ...(params ? { query: params } : {}) }),
@@ -406,5 +495,13 @@ export function createHomouBridge(config: HomouBridgeConfig): HomouBridge {
     emitEvent: (body) => request({ method: "POST", path: "/events/emit", body }),
     getSyncStatus: () => request({ method: "GET", path: "/sync/status" }),
     triggerSync: () => request({ method: "POST", path: "/sync/now" }),
+    configureCloudflareSync: (input) => request({ method: "POST", path: "/sync/cloudflare/config", body: input }),
+    getCloudflareSyncConfig: () => request({ method: "GET", path: "/sync/cloudflare/config" }),
+    getCloudflareSyncStatus: () => request({ method: "GET", path: "/sync/cloudflare/status" }),
+    pushCloudflareSync: () => request({ method: "POST", path: "/sync/cloudflare/push" }),
+    pullCloudflareSync: () => request({ method: "POST", path: "/sync/cloudflare/pull" }),
+    listTokens: () => request({ method: "GET", path: "/tokens" }),
+    createToken: (input) => request({ method: "POST", path: "/tokens", body: input }),
+    revokeToken: (id) => request({ method: "DELETE", path: `/tokens/${encodeURIComponent(id)}` }),
   };
 }

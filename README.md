@@ -4,8 +4,9 @@
 
 AutoGTM v2 is a **thin, local-first, agent-native, multiplayer Go-To-Market Operating System** built to pair seamlessly with **[Homou](https://github.com/tyleruenaka/homou)** as the canonical CRM, Inbox, Cold-Email Automations, Deliverability, and Desktop/Web UI engine.
 
-- **Homou (Canonical CRM & UI Substrate):** Runs locally per business (`~/.homou/profiles/<slug>`, `http://127.0.0.1:4747`) with Electron + React 19 UI, multi-mailbox Gmail OAuth + SPF/DKIM/DMARC deliverability, React Flow cold-email automations, unified Email/SMS/Call inbox, `/review` human approval queue, and native MCP (`homou mcp` stdio + `POST /api/mcp` HTTP, 14 domain tools + `homou_request`).
-- **AutoGTM v2 (Thin Agentic GTM Brain & Sync Plane):** Stores GTM strategy, compliance, enrichment provenance, signals, content calendars, global `STOP` suppressions, and Homou entity links in a lean 9-table local SQLite sidecar (`~/.autogtm/gtm.sqlite` + `_sync` + `fts_gtm`), exposes 10 MCP tools (`9 gtm_*` + `homou_call`) + `HomouBridge`, and runs real-time local-first Cloudflare multiplayer sync (`https://autogtm.xyz` default or self-hosted Alchemy v2 via `pnpm deploy`).
+- **Canonical GTM Hierarchy (`Project → Pipeline → Segment → Automation`):** **Projects** organize businesses/products, **Pipelines** track sales/capital/events motions, **Segments** define PMF wedges / ICP slices (`active | testing | paused | ignored`), and **Automations** run outreach (never "Campaigns" for PMF wedges).
+- **Homou (Canonical CRM & UI Substrate):** Runs locally (`http://127.0.0.1:4747`) with multi-project support (`/api/projects`), first-class Segments (`/segments` UI + `/api/segments`), Electron + React 19 UI, multi-mailbox Gmail OAuth + SPF/DKIM/DMARC deliverability, cold-email Automations, unified Email/SMS/Call inbox, `/review` human approval queue, and native MCP (`homou mcp` stdio + `POST /api/mcp` HTTP, 15 domain tools incl. `homou_projects_segments` + `homou_request`).
+- **AutoGTM v2 (Thin Agentic GTM Brain & Sync Plane):** Stores GTM strategy, compliance, enrichment provenance, signals, content calendars, global `STOP` suppressions, and Homou entity links in a lean 9-table local SQLite sidecar (`~/.autogtm/gtm.sqlite` + `_sync` + `fts_gtm`), exposes 10 MCP tools (`9 gtm_*` + `homou_call`) + `HomouBridge` + one-command `gtm homou start | status | bootstrap`, and runs real-time local-first Cloudflare multiplayer sync (`https://autogtm.xyz` default or self-hosted Alchemy v2 via `pnpm deploy`, with dual neutral `X-Sync-*` and `X-AutoGTM-*` header interop).
 
 ---
 
@@ -18,18 +19,18 @@ pnpm install
 pnpm gen
 pnpm build
 
-# Wire BOTH Homou native MCP + AutoGTM GTM MCP side-by-side in your AI agent:
+# Launch Homou locally, verify health, and run one-command AutoGTM <-> Homou bootstrap:
+pnpm gtm homou start --port 4747 --data-dir ~/.homou/default
+pnpm gtm homou status --homou-url http://127.0.0.1:4747
+pnpm gtm homou bootstrap --workspace-id alpha-compute --homou-url http://127.0.0.1:4747 --sync-url https://autogtm.xyz
+
+# Wire BOTH Homou native MCP (15 tools) + AutoGTM GTM MCP (10 tools) side-by-side in your AI agent:
 pnpm gtm setup connect --client all
 
-# Initialize a project linked to a local Homou profile:
-pnpm gtm setup init \
-  --name "Alpha Compute" \
-  --slug alpha-compute \
-  --preset product \
-  --homou-url http://127.0.0.1:4747
-
-# Dry-run or execute zero-loss migration from legacy ~/.autogtm/v2.sqlite into ~/.autogtm/gtm.sqlite + Homou:
+# Zero-loss multi-project migration from legacy ~/.autogtm/v2.sqlite into ~/.autogtm/gtm.sqlite + ONE multi-project Homou instance:
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
+pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747
+# Or migrate a single project:
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --workspace alpha-compute --homou-url http://127.0.0.1:4747
 
 # Daily standup, sync, and stdio MCP server:
@@ -45,8 +46,8 @@ pnpm mcp
 
 | Layer | Owned By | Storage / Transport |
 | :--- | :--- | :--- |
-| **CRM, Inbox, Cold-Email Automations, Deliverability, Calendars, Desktop/Web UI** | **Homou** | `~/.homou/profiles/<slug>/crm.db` (60 tables) · `homou mcp` (14 tools) · HTTP `:4747` (`X-CRM: 1` or `Bearer hm_live_*`) |
-| **Markets, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (9 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (9 `gtm_*` + `homou_call`) · `HomouBridge` |
+| **CRM, Projects, Pipelines, Segments, Inbox, Cold-Email Automations, Deliverability, Calendars, Desktop/Web UI** | **Homou** | `~/.homou/default/crm.db` (multi-project) · `homou mcp` (15 tools incl. `homou_projects_segments`) · HTTP `:4747` (`X-CRM: 1` or `Bearer hm_live_*`) |
+| **Segments Validation, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (9 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (9 `gtm_*` + `homou_call`) · `HomouBridge` |
 | **Multiplayer Local-First Delta Sync, Atomic Claim Leases & Instant Edge `STOP`** | **AutoGTM SyncWorker (`apps/sync-worker`)** | Cloudflare Worker + per-project `ProjectSyncDO` SQLite DO + R2 (`autogtm.xyz` default / Alchemy v2 self-host) |
 
 ---
@@ -57,8 +58,8 @@ Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills
 
 | Step | Skill | AutoGTM Tool | Homou Companion | Scope |
 | :-: | :--- | :--- | :--- | :--- |
-| **01** | [`01-gtm-setup`](.agents/skills/01-gtm-setup/SKILL.md) | `gtm_setup` | `homou_admin` | Init, Homou profile connect, module toggles, daily `Today`, dual MCP wiring |
-| **02** | [`02-gtm-markets`](.agents/skills/02-gtm-markets/SKILL.md) | `gtm_markets` | `homou_lists_fields`, `homou_knowledge_files` | ICP segments, market lifecycle, Demand/AEO scores, Claims Register, Scoreboard |
+| **01** | [`01-gtm-setup`](.agents/skills/01-gtm-setup/SKILL.md) | `gtm_setup` | `homou_admin`, `homou_projects_segments` | Init, `gtm homou bootstrap`, module toggles, daily `Today`, dual MCP wiring |
+| **02** | [`02-gtm-markets`](.agents/skills/02-gtm-markets/SKILL.md) | `gtm_markets` | `homou_projects_segments`, `homou_lists_fields`, `homou_knowledge_files` | ICP Segments & lifecycle mirrored to Homou `/segments`, Demand/AEO scores, Claims Register, Scoreboard |
 | **03** | [`03-gtm-sourcing`](.agents/skills/03-gtm-sourcing/SKILL.md) | `gtm_crm` | `homou_companies`, `homou_contacts`, `homou_deals` | Homou-backed canonical orgs/contacts/deals, `entity_links`, imports, global STOPs |
 | **04** | [`04-gtm-enrichment`](.agents/skills/04-gtm-enrichment/SKILL.md) | `gtm_enrich` | `homou_contacts`, `homou_tasks_notes` | Free-first waterfall (`0_cache → 4_byok_api`), typed holds, Homou writeback |
 | **05** | [`05-gtm-signals`](.agents/skills/05-gtm-signals/SKILL.md) | `gtm_signals` | `homou_companies`, `homou_tasks_notes` | Intent triggers (`hook`/`trigger`/`opening`), watchers, T-21d deadlines → tasks |

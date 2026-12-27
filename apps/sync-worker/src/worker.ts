@@ -27,7 +27,7 @@ function buildCorsHeaders(origin: string | null, allowedOrigin?: string): Record
   return {
     "access-control-allow-origin": matched,
     "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
-    "access-control-allow-headers": "Authorization, Content-Type, X-AutoGTM-Device, X-AutoGTM-Edge-Hash",
+    "access-control-allow-headers": "Authorization, Content-Type, X-Sync-Device, X-Sync-Edge-Hash, X-AutoGTM-Device, X-AutoGTM-Edge-Hash",
     "access-control-max-age": "86400",
     vary: "Origin",
   };

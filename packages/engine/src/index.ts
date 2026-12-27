@@ -82,7 +82,36 @@ export {
   shouldPromoteEntryToHomou,
 } from "./db/migrate-to-homou.ts";
 export { createHomouBridge } from "./homou/bridge.ts";
-export type { HomouBridge, HomouRequestOptions, HttpMethod } from "./homou/bridge.ts";
+export type {
+  HomouBridge,
+  HomouCloudflareSyncConfigInput,
+  HomouProjectInput,
+  HomouProjectPatch,
+  HomouRequestOptions,
+  HomouSegmentInput,
+  HomouSegmentPatch,
+  HomouTokenCreateInput,
+  HttpMethod,
+} from "./homou/bridge.ts";
+export {
+  bootstrapHomouWorkspace,
+  buildDualMcpConnectTargets,
+  DEFAULT_HOMOU_URL,
+  detectHomouInstallation,
+  ensureHomouProject,
+  extractDisqualifiersText,
+  extractHomouList,
+  getHomouStatus,
+  startHomouServer,
+} from "./homou/launcher.ts";
+export type {
+  HomouBootstrapOptions,
+  HomouBootstrapReport,
+  HomouDetectionResult,
+  HomouStartOptions,
+  HomouStartReport,
+  HomouStatusReport,
+} from "./homou/launcher.ts";
 export { applyPulledSyncData } from "./sync/applier.ts";
 export {
   defaultSecretsPath,

@@ -8,14 +8,18 @@ import {
   createEngine,
   createHomouBridge,
   createInMemoryDatabase,
+  detectHomouInstallation,
   deterministicUuidV5,
   executeTool,
   formatCliHelp,
   formatNounHelp,
+  getHomouStatus,
   handleMcpRequest,
+  loadEncryptedSecret,
   migrateToHomou,
   runCli,
   SIDECAR_TABLES,
+  startHomouServer,
   TOOL_DEFINITIONS,
 } from "../src/index.ts";
 
@@ -269,6 +273,313 @@ describe("Story: Configure composable project modules", () => {
       expect(cliRes.output).toContain("promotedDealsDeduplicated");
       expect(formatCliHelp()).toContain("10 tools: 9 gtm_* + homou_call");
       expect(formatNounHelp("homou")).toContain("homou mcp");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports native Homou projects/segments/CF-sync bridge, live gtm_markets mirroring, gtm homou bootstrap/status/start, and multi-project migration", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-homou-polish-"));
+    const secretsPath = join(dir, "secrets.enc");
+    const dbPath = join(dir, "gtm.sqlite");
+    const srcPath = join(dir, "multi-v2.sqlite");
+
+    const projects: Array<Record<string, unknown>> = [];
+    const pipelines: Array<Record<string, unknown>> = [];
+    const segments: Array<Record<string, unknown>> = [];
+    const segmentPatchCalls: Array<{ id: string; body: Record<string, unknown> }> = [];
+    const cfSyncConfigs: Array<Record<string, unknown>> = [];
+    const tokensCreated: Array<Record<string, unknown>> = [];
+    const companiesCreated: Array<Record<string, unknown>> = [];
+    const contactsCreated: Array<Record<string, unknown>> = [];
+    const oppsCreated: Array<Record<string, unknown>> = [];
+    const blocklistCalls: Array<Record<string, unknown>> = [];
+    const seenUrls: string[] = [];
+
+    const fakeFetch: typeof fetch = (input, init) => {
+      const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      seenUrls.push(`${init?.method ?? "GET"} ${urlStr}`);
+      const url = new URL(urlStr);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" && init.body.length > 0 ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+
+      if (url.pathname === "/api/health" && method === "GET") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, app: "homou-crm", version: "1.1.0" }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/connections" && method === "GET") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/mcp" && method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2024-11-05" } }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/projects" && method === "GET") {
+        return Promise.resolve(new Response(JSON.stringify(projects), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/projects" && method === "POST") {
+        const rec = { id: `proj_${projects.length + 1}`, ...body };
+        projects.push(rec);
+        return Promise.resolve(new Response(JSON.stringify(rec), { status: 201, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname.startsWith("/api/projects/") && method === "PATCH") {
+        return Promise.resolve(new Response(JSON.stringify({ id: url.pathname.split("/").pop(), ...body }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/pipelines" && method === "GET") {
+        const pid = url.searchParams.get("projectId");
+        const filtered = pid ? pipelines.filter((p) => p["projectId"] === pid) : pipelines;
+        return Promise.resolve(new Response(JSON.stringify(filtered), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/pipelines" && method === "POST") {
+        const rawStages = Array.isArray(body["stages"]) ? body["stages"] : [];
+        const stages = rawStages.map((s, i) => ({
+          id: `st_${pipelines.length + 1}_${i + 1}`,
+          name: typeof s === "object" && s !== null && "name" in s ? String((s as { name: unknown }).name) : `stage_${i}`,
+        }));
+        const rec = { id: `pipe_${pipelines.length + 1}`, ...body, stages };
+        pipelines.push(rec);
+        return Promise.resolve(new Response(JSON.stringify(rec), { status: 201, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/segments" && method === "GET") {
+        const pid = url.searchParams.get("projectId");
+        const filtered = pid ? segments.filter((s) => s["projectId"] === pid) : segments;
+        return Promise.resolve(new Response(JSON.stringify(filtered), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/segments" && method === "POST") {
+        const rec = { id: `seg_${segments.length + 1}`, ...body };
+        segments.push(rec);
+        return Promise.resolve(new Response(JSON.stringify(rec), { status: 201, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname.startsWith("/api/segments/") && method === "PATCH") {
+        const segId = url.pathname.split("/").pop() ?? "";
+        segmentPatchCalls.push({ id: segId, body });
+        const found = segments.find((s) => s["id"] === segId);
+        if (found) Object.assign(found, body);
+        return Promise.resolve(new Response(JSON.stringify(found ?? { id: segId, ...body }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname.startsWith("/api/segments/") && method === "DELETE") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/tokens" && method === "POST") {
+        tokensCreated.push(body);
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ id: "tok_1", name: body["name"], prefix: "hm_live_test01", outboundMode: body["outboundMode"] ?? "always_ask", token: "hm_live_test01_secret_value_abc" }),
+            { status: 201, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      if (url.pathname === "/api/sync/cloudflare/config" && method === "POST") {
+        if (typeof body["secretKey"] !== "string" || body["secretKey"].trim().length === 0) {
+          return Promise.resolve(new Response(JSON.stringify({ error: "Provide a secret key to set up sync" }), { status: 400, headers: { "content-type": "application/json" } }));
+        }
+        cfSyncConfigs.push(body);
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, ...body }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/sync/cloudflare/status" && method === "GET") {
+        return Promise.resolve(new Response(JSON.stringify({ configured: cfSyncConfigs.length > 0, url: cfSyncConfigs.at(-1)?.["url"] ?? null }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/sync/cloudflare/push" || url.pathname === "/api/sync/cloudflare/pull") {
+        return Promise.resolve(new Response(JSON.stringify({ ok: true, headSeq: 5 }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/companies" && method === "POST") {
+        companiesCreated.push(body);
+        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? `co_${companiesCreated.length}` }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/contacts" && method === "POST") {
+        contactsCreated.push(body);
+        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? `ct_${contactsCreated.length}` }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/opportunities" && method === "POST") {
+        oppsCreated.push(body);
+        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? `op_${oppsCreated.length}` }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (url.pathname === "/api/blocklist" && method === "POST") {
+        blocklistCalls.push(body);
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, id: "ok_1" }), { status: 200, headers: { "content-type": "application/json" } }));
+    };
+
+    try {
+      const bridge = createHomouBridge({ baseUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
+      expect((await bridge.createProject({ slug: "bridge-proj", name: "Bridge Proj" })).ok).toBe(true);
+      expect((await bridge.updateProject("proj_1", { status: "paused" })).ok).toBe(true);
+      expect((await bridge.createSegment({ projectId: "proj_1", slug: "s1", name: "Segment 1", status: "active" })).ok).toBe(true);
+      expect((await bridge.updateSegment("seg_1", { status: "ignored", ignoredReason: "Low ACV" })).ok).toBe(true);
+      expect((await bridge.deleteSegment("seg_1")).ok).toBe(true);
+      expect((await bridge.listCompanies({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
+      expect((await bridge.listContacts({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
+      expect((await bridge.listOpportunities({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
+      expect((await bridge.pushCloudflareSync()).ok).toBe(true);
+      expect((await bridge.pullCloudflareSync()).ok).toBe(true);
+      expect(seenUrls.some((u) => u.includes("/api/companies?projectId=proj_1&segmentId=seg_1"))).toBe(true);
+
+      const db = createInMemoryDatabase();
+      const engine = createEngine(db, { fetchImpl: fakeFetch, secretsPath });
+      try {
+        await engine.setup({ op: "init", name: "Alpha Compute", slug: "alpha-compute", preset: "product" });
+        await engine.sync({ op: "share", workspace_id: "alpha-compute", e2e: true });
+        await engine.markets({
+          op: "segment.upsert",
+          workspace_id: "alpha-compute",
+          pipeline_slug: "sales",
+          slug: "gpu-infra",
+          name: "GPU Infra CTOs",
+          status: "active",
+          icp_summary: "AI infra teams hitting H200 queues",
+          icp: { disqualifiers: ["<10 employees", "resellers"] },
+        });
+
+        const bootstrapRes = await engine.setup({
+          op: "homou.bootstrap",
+          workspace_id: "alpha-compute",
+          homou_url: "http://127.0.0.1:4747",
+          sync_url: "https://autogtm.xyz",
+        });
+        expect(bootstrapRes.ok).toBe(true);
+        expect(bootstrapRes.data?.["projectCreated"]).toBe(true);
+        expect(bootstrapRes.data?.["pipelinesSynced"]).toBe(2);
+        expect(bootstrapRes.data?.["segmentsSynced"]).toBe(1);
+        expect(bootstrapRes.data?.["tokenCreated"]).toBe(true);
+        expect(bootstrapRes.data?.["cloudflareSyncConfigured"]).toBe(true);
+        expect(bootstrapRes.data?.["cloudflareSyncUrl"]).toBe("https://autogtm.xyz");
+        expect(tokensCreated.at(-1)?.["outboundMode"]).toBe("always_ask");
+        expect(cfSyncConfigs.at(-1)?.["url"]).toBe("https://autogtm.xyz");
+        expect(cfSyncConfigs.at(-1)?.["e2e"]).toBe(true);
+
+        const storedToken = loadEncryptedSecret(String(bootstrapRes.data?.["tokenRef"]), secretsPath);
+        expect(storedToken).toBe("hm_live_test01_secret_value_abc");
+
+        const mirrorUpsert = await engine.markets({
+          op: "segment.upsert",
+          workspace_id: "alpha-compute",
+          pipeline_slug: "sales",
+          slug: "edge-inference",
+          name: "Edge Inference",
+          status: "testing",
+        });
+        expect(mirrorUpsert.ok).toBe(true);
+        expect(mirrorUpsert.data?.["homouMirrored"]).toBe(true);
+        const mirroredId = String(mirrorUpsert.data?.["homouSegmentId"]);
+        expect(mirroredId).toMatch(/^seg_/);
+
+        const mirrorStatus = await engine.markets({
+          op: "segment.set_status",
+          workspace_id: "alpha-compute",
+          slug: "edge-inference",
+          status: "ignored",
+          reason: "Too early",
+        });
+        expect(mirrorStatus.ok).toBe(true);
+        expect(mirrorStatus.data?.["homouMirrored"]).toBe(true);
+        expect(segmentPatchCalls.some((c) => c.id === mirroredId && c.body["status"] === "ignored" && c.body["ignoredReason"] === "Too early")).toBe(true);
+      } finally {
+        engine.close();
+      }
+
+      const statusReport = await getHomouStatus({ homouUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
+      expect(statusReport.running).toBe(true);
+      expect(statusReport.mcpAvailable).toBe(true);
+      expect(statusReport.projectsCount).toBeGreaterThanOrEqual(2);
+      expect(statusReport.segmentsCount).toBeGreaterThanOrEqual(2);
+
+      const cliStatus = await runCli(["homou", "status", "--homou-url", "http://127.0.0.1:4747"], {
+        stdout: () => {},
+        stderr: () => {},
+        fetchImpl: fakeFetch,
+      });
+      expect(cliStatus.exitCode).toBe(0);
+      expect(cliStatus.output).toContain("segmentsCount");
+
+      const freshBootDb = join(dir, "fresh-boot-gtm.sqlite");
+      const cliBootstrapFresh = await runCli(
+        [
+          "homou",
+          "bootstrap",
+          "--workspace-id",
+          "qa-boot",
+          "--project-name",
+          "QA Boot",
+          "--homou-url",
+          "http://127.0.0.1:4747",
+          "--db",
+          freshBootDb,
+        ],
+        {
+          stdout: () => {},
+          stderr: () => {},
+          fetchImpl: fakeFetch,
+          secretsPath,
+        },
+      );
+      expect(cliBootstrapFresh.exitCode).toBe(0);
+      const parsedBoot = JSON.parse(cliBootstrapFresh.output) as { ok: boolean; data?: Record<string, unknown> };
+      expect(parsedBoot.ok).toBe(true);
+      expect(parsedBoot.data?.["workspaceSlug"]).toBe("qa-boot");
+      expect(parsedBoot.data?.["projectCreated"]).toBe(true);
+      expect(parsedBoot.data?.["tokenCreated"]).toBe(true);
+      expect(parsedBoot.data?.["cloudflareSyncConfigured"]).toBe(true);
+      expect(parsedBoot.data?.["cloudflareSyncUrl"]).toBe("https://autogtm.xyz");
+      const lastCfSecret = cfSyncConfigs.at(-1)?.["secretKey"];
+      expect(typeof lastCfSecret === "string" ? lastCfSecret : "").toMatch(/^agtm_sec_/);
+      const bootWsId = typeof parsedBoot.data?.["workspaceId"] === "string" ? parsedBoot.data["workspaceId"] : "";
+      expect(loadEncryptedSecret(`sync:${bootWsId}`, secretsPath)).toMatch(/^agtm_sec_/);
+
+      const detected = detectHomouInstallation({ homouDir: join(dir, "nonexistent"), cwd: dir, env: { PATH: "" } });
+      expect(detected.mode === "dir" || detected.mode === "none").toBe(true);
+
+      const startMissing = startHomouServer({ homouDir: join(dir, "missing"), cwd: dir, env: { PATH: "" } });
+      expect(typeof startMissing.started).toBe("boolean");
+
+      const src = new DatabaseSync(srcPath);
+      src.exec(`
+        CREATE TABLE workspaces (id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, domain TEXT, brief_json TEXT NOT NULL DEFAULT '{}', modules_json TEXT NOT NULL DEFAULT '{}', safety_json TEXT NOT NULL DEFAULT '{}', sync_mode TEXT NOT NULL DEFAULT 'local', sync_url TEXT NOT NULL DEFAULT 'https://autogtm.xyz', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE segments (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', slug TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', ignored_reason TEXT, verdict TEXT NOT NULL DEFAULT 'test_first', icp_json TEXT NOT NULL DEFAULT '{}', experiment_json TEXT NOT NULL DEFAULT '{}', repeat_queries_json TEXT NOT NULL DEFAULT '[]', demand_score INTEGER, aeo_score INTEGER, owner_id TEXT, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE claims (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, code TEXT NOT NULL, polarity TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'product', status TEXT NOT NULL DEFAULT 'verified', text TEXT NOT NULL, pattern_regex TEXT, source_url TEXT, evidence_grade TEXT, requires_review TEXT NOT NULL DEFAULT 'none', expires_at INTEGER, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE orgs (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, canonical_domain TEXT, name TEXT NOT NULL, aliases_json TEXT NOT NULL DEFAULT '[]', kind TEXT NOT NULL DEFAULT 'company', website TEXT, location TEXT, size_band TEXT, external_ids_json TEXT NOT NULL DEFAULT '{}', sources_json TEXT NOT NULL DEFAULT '[]', dossier_md TEXT, custom_json TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE contacts (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, org_id TEXT, name TEXT NOT NULL, title TEXT, role TEXT NOT NULL DEFAULT 'buyer', line_level TEXT, email TEXT, email_status TEXT NOT NULL DEFAULT 'unknown', inferred_email TEXT, catch_all INTEGER NOT NULL DEFAULT 0, phones_json TEXT NOT NULL DEFAULT '[]', linkedin_url TEXT, x_handle TEXT, profiles_json TEXT NOT NULL DEFAULT '{}', timezone TEXT, readiness TEXT NOT NULL DEFAULT 'unverified', holds_json TEXT NOT NULL DEFAULT '[]', restriction TEXT NOT NULL DEFAULT 'none', custom_json TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE pipeline_entries (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', segment_id TEXT, org_id TEXT, contact_id TEXT, title TEXT NOT NULL, stage TEXT NOT NULL, stage_type TEXT NOT NULL DEFAULT 'open', priority TEXT NOT NULL DEFAULT 'P2', score INTEGER DEFAULT 0, value_cents INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD', owner_id TEXT, eligibility_verdict TEXT, deadline_at INTEGER, next_step TEXT, next_action_on TEXT, qualification_json TEXT NOT NULL DEFAULT '{}', notes_md TEXT, custom_json TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE signals (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', org_id TEXT, contact_id TEXT, segment_id TEXT, kind TEXT NOT NULL, lane TEXT NOT NULL DEFAULT 'trigger', tier TEXT NOT NULL DEFAULT 'warm', score INTEGER NOT NULL DEFAULT 50, source_adapter TEXT NOT NULL, external_id TEXT, source_url TEXT, repeat_query TEXT, summary TEXT NOT NULL, evidence_json TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'new', observed_at INTEGER NOT NULL, expires_at INTEGER, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE outreach_drafts (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', segment_id TEXT, org_id TEXT, contact_id TEXT, signal_id TEXT, sequence_key TEXT, touch_number INTEGER NOT NULL DEFAULT 1, cadence_mode TEXT NOT NULL DEFAULT 'single_touch', channel TEXT NOT NULL, copy_variant TEXT, subject TEXT, body TEXT NOT NULL, claim_citations_json TEXT NOT NULL DEFAULT '[]', lint_status TEXT NOT NULL DEFAULT 'pending', lint_findings_json TEXT NOT NULL DEFAULT '[]', copy_sha256 TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_approval', approval_token_sig TEXT, approved_by TEXT, approved_at INTEGER, scheduled_for INTEGER, expires_at INTEGER, lease_fencing_token INTEGER, created_by TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE content_items (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', segment_id TEXT, account_handle TEXT NOT NULL, platform TEXT NOT NULL, format TEXT NOT NULL, topic_pillar TEXT, title TEXT, body_md TEXT NOT NULL, first_reply_md TEXT, media_artifact_sha256 TEXT, claim_citations_json TEXT NOT NULL DEFAULT '[]', lint_status TEXT NOT NULL DEFAULT 'pending', lint_findings_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'draft', approval_token_sig TEXT, approved_by TEXT, approved_at INTEGER, scheduled_for INTEGER, published_at INTEGER, external_post_url TEXT, metrics_json TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
+        CREATE TABLE suppressions (digest TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'global', kind TEXT NOT NULL, reason TEXT NOT NULL, value_hint TEXT, source_workspace_id TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
+
+        INSERT INTO workspaces VALUES ('ws_a', 'grace', 'Grace', 'grace.example', '{}', '{"pipelines":[{"slug":"direct-sales","name":"Direct Sales","status":"active","stages":["research","meeting","won"]}]}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
+        INSERT INTO workspaces VALUES ('ws_b', 'slop-cash', 'Slop Cash', 'slop.cash', '{}', '{"pipelines":[{"slug":"security-bounties","name":"Security Bounties","status":"active","stages":["research","submitted","won"]}]}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
+        INSERT INTO segments VALUES ('seg_a1', 'ws_a', 'direct-sales', 'care-orgs', 'Care Orgs', 'active', NULL, 'validated', '{"summary":"Senior care","disqualifiers":["consumer"]}', '{}', '[]', 85, 70, NULL, 1, NULL);
+        INSERT INTO segments VALUES ('seg_b1', 'ws_b', 'security-bounties', 'defi-audits', 'DeFi Audits', 'ignored', 'Out of scope', 'dropped', '{}', '{}', '[]', 40, 50, NULL, 1, NULL);
+        INSERT INTO orgs VALUES ('org_a1', 'ws_a', 'oak.care', 'Oak Care', '[]', 'company', 'https://oak.care', 'Austin', '50', '{}', '[]', NULL, '{}', 1, NULL);
+        INSERT INTO orgs VALUES ('org_b1', 'ws_b', 'vault.fi', 'Vault Fi', '[]', 'company', 'https://vault.fi', 'NYC', '20', '{}', '[]', NULL, '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('ct_a1', 'ws_a', 'org_a1', 'Sam Care', 'CEO', 'buyer', 'atl', 'sam@oak.care', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('ct_b1', 'ws_b', 'org_b1', 'Pat Sec', 'CTO', 'buyer', 'atl', 'pat@vault.fi', 'inferred_only', 'pat@vault.fi', 0, '[]', NULL, NULL, '{}', NULL, 'needs_email', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO pipeline_entries VALUES ('ent_a1', 'ws_a', 'direct-sales', 'seg_a1', 'org_a1', 'ct_a1', 'Oak Pilot', 'meeting', 'open', 'P1', 90, 120000, 'USD', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '{}', 1, NULL);
+        INSERT INTO pipeline_entries VALUES ('ent_b1', 'ws_b', 'security-bounties', 'seg_b1', 'org_b1', 'ct_b1', 'Vault Audit', 'submitted', 'open', 'P1', 88, 500000, 'USD', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '{}', 1, NULL);
+        INSERT INTO suppressions VALUES ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'global', 'email', 'stop', 'no***', 'ws_a', 'op', 1);
+      `);
+      src.close();
+
+      companiesCreated.length = 0;
+      contactsCreated.length = 0;
+      oppsCreated.length = 0;
+      blocklistCalls.length = 0;
+
+      const multiReport = await migrateToHomou({
+        sourceDbPath: srcPath,
+        targetDbPath: dbPath,
+        homouUrl: "http://127.0.0.1:4747",
+        fetchImpl: fakeFetch,
+      });
+
+      expect(multiReport.totals.workspaces).toBe(2);
+      expect(multiReport.totals.homouProjectsPushed).toBe(2);
+      expect(multiReport.totals.homouPipelinesPushed).toBe(2);
+      expect(multiReport.totals.homouSegmentsPushed).toBe(2);
+      expect(companiesCreated).toHaveLength(2);
+      expect(companiesCreated.every((c) => typeof c["projectId"] === "string" && typeof c["segmentId"] === "string")).toBe(true);
+      expect(contactsCreated).toHaveLength(2);
+      expect(contactsCreated.find((c) => c["firstName"] === "Pat")?.["email"]).toBeUndefined();
+      expect(oppsCreated).toHaveLength(2);
+      expect(oppsCreated.every((o) => typeof o["projectId"] === "string" && typeof o["pipelineId"] === "string" && typeof o["stageId"] === "string" && typeof o["segmentId"] === "string")).toBe(true);
+      expect(blocklistCalls).toHaveLength(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

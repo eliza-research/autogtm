@@ -117,6 +117,7 @@ export interface WorkspaceRow {
   name: string;
   domain: string | null;
   homou_url: string | null;
+  homou_project_id: string | null;
   homou_profile_dir: string | null;
   homou_token_ref: string | null;
   brief_json: string;
@@ -458,6 +459,10 @@ export interface WorkspaceMigrationCounts {
   deadlineEntries: number;
   promotedDealsDeduplicated: number;
   pushedToHomou: boolean;
+  homouProjectId: string | null;
+  homouProjectsPushed: number;
+  homouPipelinesPushed: number;
+  homouSegmentsPushed: number;
   homouCompaniesPushed: number;
   homouContactsPushed: number;
   homouDealsPushed: number;
@@ -487,5 +492,8 @@ export interface MigrateToHomouReport {
     entriesTotal: number;
     promotedDealsDeduplicated: number;
     entityLinks: number;
+    homouProjectsPushed: number;
+    homouPipelinesPushed: number;
+    homouSegmentsPushed: number;
   };
 }

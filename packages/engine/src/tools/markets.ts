@@ -1,6 +1,7 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { isMarketStatus, marketEligibleForOutreach } from "../../gen/engine.ts";
 import {
+  isJsonObject,
   parseJsonObject,
   readBoolean,
   readNonEmptyString,
@@ -13,17 +14,110 @@ import {
 import type { JsonObject } from "../core/json.ts";
 import type { ClaimRow, MarketStatus, SegmentRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { queryAll, queryOne } from "../db/database.ts";
+import { findEntityLink, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
+import { extractDisqualifiersText, extractHomouList } from "../homou/launcher.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, recordOutboxOp, resolveWorkspace } from "./context.ts";
+import { errResponse, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
-function handleSegmentOps(
+async function mirrorSegmentToHomou(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  args: JsonObject,
+  segment: SegmentRow,
+  nowMs: number,
+): Promise<{ mirrored: boolean; homouSegmentId: string | null }> {
+  const bridge = resolveHomouBridge(ctx, ws, args);
+  if (!bridge) {
+    return { mirrored: false, homouSegmentId: null };
+  }
+  const existingLink = findEntityLink(ctx.db, ws.id, "segment", segment.slug);
+  const pipelineLink = findEntityLink(ctx.db, ws.id, "pipeline", segment.pipeline_slug);
+  const projectId = ws.homou_project_id ?? undefined;
+  const pipelineId = pipelineLink?.homou_id ?? undefined;
+  const icp = parseJsonObject(segment.icp_json);
+  const icpSummary = readNonEmptyString(icp, "summary") ?? null;
+  const disqualifiers = extractDisqualifiersText(icp);
+  const notes = readNonEmptyString(icp, "notes") ?? null;
+
+  let homouSegmentId: string | null = existingLink?.homou_id ?? null;
+  if (!homouSegmentId) {
+    const listRes = await bridge.listSegments({
+      ...(projectId ? { projectId } : {}),
+      includeIgnored: true,
+    });
+    if (listRes.ok) {
+      const matched = extractHomouList(listRes.data, ["segments", "items"]).find(
+        (s) => readNonEmptyString(s, "slug") === segment.slug,
+      );
+      homouSegmentId = matched ? (readNonEmptyString(matched, "id") ?? null) : null;
+    }
+  }
+
+  if (homouSegmentId) {
+    const patchRes = await bridge.updateSegment(homouSegmentId, {
+      ...(projectId ? { projectId } : {}),
+      ...(pipelineId ? { pipelineId } : {}),
+      name: segment.name,
+      status: segment.status,
+      ignoredReason: segment.ignored_reason,
+      icpSummary,
+      disqualifiers,
+      demandScore: segment.demand_score,
+      aeoScore: segment.aeo_score,
+      notes,
+    });
+    if (patchRes.ok) {
+      upsertEntityLink(ctx.db, {
+        workspaceId: ws.id,
+        localKind: "segment",
+        localKey: segment.slug,
+        homouTable: "segments",
+        homouId: homouSegmentId,
+        metadata: { slug: segment.slug, segment_id: segment.id, status: segment.status },
+        nowMs,
+      });
+      return { mirrored: true, homouSegmentId };
+    }
+  }
+
+  const createRes = await bridge.createSegment({
+    ...(projectId ? { projectId } : {}),
+    ...(pipelineId ? { pipelineId } : {}),
+    slug: segment.slug,
+    name: segment.name,
+    status: segment.status,
+    ignoredReason: segment.ignored_reason,
+    icpSummary,
+    disqualifiers,
+    demandScore: segment.demand_score,
+    aeoScore: segment.aeo_score,
+    notes,
+  });
+  if (!createRes.ok) {
+    return { mirrored: false, homouSegmentId };
+  }
+  const createdId = isJsonObject(createRes.data) ? (readNonEmptyString(createRes.data, "id") ?? homouSegmentId) : homouSegmentId;
+  if (createdId) {
+    upsertEntityLink(ctx.db, {
+      workspaceId: ws.id,
+      localKind: "segment",
+      localKey: segment.slug,
+      homouTable: "segments",
+      homouId: createdId,
+      metadata: { slug: segment.slug, segment_id: segment.id, status: segment.status },
+      nowMs,
+    });
+  }
+  return { mirrored: true, homouSegmentId: createdId };
+}
+
+async function handleSegmentOps(
   ctx: EngineContext,
   ws: WorkspaceRow,
   op: string,
   args: JsonObject,
   nowMs: number,
-): ToolResponse {
+): Promise<ToolResponse> {
   if (op === "segment.upsert") {
     const name = readNonEmptyString(args, "name");
     if (!name) {
@@ -85,9 +179,12 @@ function handleSegmentOps(
         );
       const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", existing.id);
       recordOutboxOp(ctx, ws.id, "patch", "segments", existing.id, { slug, name, status: nextStatus, verdict });
+      const mirrored = updated ? await mirrorSegmentToHomou(ctx, ws, args, updated, nowMs) : { mirrored: false, homouSegmentId: null };
       return okResponse("gtm_markets", op, {
         segment: updated,
         eligibleForOutreach: marketEligibleForOutreach(nextStatus),
+        homouMirrored: mirrored.mirrored,
+        homouSegmentId: mirrored.homouSegmentId,
       });
     }
 
@@ -120,9 +217,12 @@ function handleSegmentOps(
       );
     const created = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", id);
     recordOutboxOp(ctx, ws.id, "patch", "segments", id, { slug, name, status, verdict });
+    const mirrored = created ? await mirrorSegmentToHomou(ctx, ws, args, created, nowMs) : { mirrored: false, homouSegmentId: null };
     return okResponse("gtm_markets", op, {
       segment: created,
       eligibleForOutreach: marketEligibleForOutreach(status),
+      homouMirrored: mirrored.mirrored,
+      homouSegmentId: mirrored.homouSegmentId,
     });
   }
 
@@ -149,9 +249,12 @@ function handleSegmentOps(
       .run(status, ignoredReason, nowMs, existing.id);
     const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", existing.id);
     recordOutboxOp(ctx, ws.id, "patch", "segments", existing.id, { status, ignored_reason: ignoredReason });
+    const mirrored = updated ? await mirrorSegmentToHomou(ctx, ws, args, updated, nowMs) : { mirrored: false, homouSegmentId: null };
     return okResponse("gtm_markets", op, {
       segment: updated,
       eligibleForOutreach: marketEligibleForOutreach(status),
+      homouMirrored: mirrored.mirrored,
+      homouSegmentId: mirrored.homouSegmentId,
     });
   }
 
@@ -190,7 +293,7 @@ function handleSegmentOps(
   return okResponse("gtm_markets", op, { segments, ignoredCount, total: segments.length });
 }
 
-export function runMarketsTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runMarketsTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "segment.list";
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) {

@@ -17,7 +17,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_setup",
     noun: "setup",
-    description: "Initialize or inspect AutoGTM v2 projects, connect Homou profiles, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, and dual Homou+AutoGTM MCP wiring.",
+    description: "Initialize or inspect AutoGTM v2 projects, bootstrap or inspect Homou servers, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, and dual Homou+AutoGTM MCP wiring.",
     moduleGate: "core",
     inputSchema: {
       type: "object",
@@ -29,6 +29,8 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "status",
             "today",
             "homou.connect",
+            "homou.bootstrap",
+            "homou.status",
             "modules.enable",
             "modules.disable",
             "preset.apply",
@@ -41,11 +43,14 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         },
         workspace_id: { type: "string" },
         pipeline_slug: { type: "string" },
+        project_name: { type: "string" },
         name: { type: "string" },
         slug: { type: "string" },
         homou_url: { type: "string" },
         homou_profile_dir: { type: "string" },
         homou_token: { type: "string" },
+        homou_dir: { type: "string" },
+        sync_url: { type: "string" },
         status: { type: "string", enum: ["active", "paused"] },
         goal: { type: "string" },
         stages: { type: "array", items: { type: "string" } },
@@ -60,7 +65,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_markets",
     noun: "markets",
-    description: "Manage target market segments and lifecycle (active/testing/paused/ignored), Stage-0 demand and AEO scores, Go/No-Go scoreboards, and the Say/Don't Say Claims Register.",
+    description: "Manage target segments (ICP slices / PMF wedges) and lifecycle (active/testing/paused/ignored) mirrored live to Homou /segments, Stage-0 demand and AEO scores, Go/No-Go scoreboards, and the Say/Don't Say Claims Register.",
     moduleGate: "core",
     inputSchema: {
       type: "object",
@@ -248,7 +253,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "homou_call",
     noun: "homou",
-    description: "Convenience bridge to any Homou /api/* endpoint enforcing AutoGTM canStageToHomou on POST /api/ai/approvals and refusing unapproved direct POST /messages. Use native `homou` MCP for full 14-tool CRM access.",
+    description: "Convenience bridge to any Homou /api/* endpoint enforcing AutoGTM canStageToHomou on POST /api/ai/approvals and refusing unapproved direct POST /messages. Use native `homou` MCP for full 15-tool CRM/projects/segments access (`homou_projects_segments`).",
     moduleGate: "core",
     inputSchema: {
       type: "object",

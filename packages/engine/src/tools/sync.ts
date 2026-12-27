@@ -11,7 +11,28 @@ import { applyPulledSyncData } from "../sync/applier.ts";
 import { loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import { runSyncWatch } from "../sync/watch.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, getActiveLease, okResponse, resolveWorkspace } from "./context.ts";
+import { errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+
+async function maybeConfigureHomouCloudflareSync(
+  ctx: EngineContext,
+  ws: WorkspaceRow | undefined,
+  args: JsonObject,
+  projectId: string,
+  secretKey: string | undefined,
+  syncUrl: string,
+  e2e: boolean,
+): Promise<boolean> {
+  if (!ws) return false;
+  const bridge = resolveHomouBridge(ctx, ws, args);
+  if (!bridge) return false;
+  const res = await bridge.configureCloudflareSync({
+    projectId,
+    ...(secretKey ? { secretKey } : {}),
+    url: syncUrl,
+    e2e,
+  });
+  return res.ok;
+}
 
 function generateSecretKey(): string {
   return `agtm_sec_${randomBytes(24).toString("hex")}`;
@@ -81,13 +102,13 @@ function upsertLeaseCache(
   return { targetKey, ownerId, fencingToken, expiresAt, active: status === "active" && expiresAt > nowMs };
 }
 
-function handleJoin(ctx: EngineContext, args: JsonObject, nowMs: number): ToolResponse {
+async function handleJoin(ctx: EngineContext, args: JsonObject, nowMs: number): Promise<ToolResponse> {
   const projectId = readNonEmptyString(args, "project_id") ?? "";
   const secretKey = readNonEmptyString(args, "secret_key") ?? "";
   if (!syncCredentialsReady(projectId, secretKey.length > 0)) {
     return errResponse("gtm_sync", "join", "join requires both project_id and secret_key");
   }
-  const syncUrl = normalizeSyncUrl(readString(args, "url"));
+  const syncUrl = normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"]);
   const syncMode: "cloud" | "cloud_e2e" = readBoolean(args, "e2e") ? "cloud_e2e" : "cloud";
   let ws = queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL", projectId);
 
@@ -112,6 +133,15 @@ function handleJoin(ctx: EngineContext, args: JsonObject, nowMs: number): ToolRe
   }
 
   persistWorkspaceSecret(ctx, projectId, secretKey, nowMs);
+  const homouSynced = await maybeConfigureHomouCloudflareSync(
+    ctx,
+    ws,
+    args,
+    projectId,
+    secretKey,
+    syncUrl,
+    syncMode === "cloud_e2e",
+  );
   const keys = deriveSyncKeys(projectId, secretKey);
   return okResponse("gtm_sync", "join", {
     joined: true,
@@ -119,6 +149,7 @@ function handleJoin(ctx: EngineContext, args: JsonObject, nowMs: number): ToolRe
     sync_url: syncUrl,
     sync_mode: syncMode,
     secret_persisted: true,
+    homou_cloudflare_sync_configured: homouSynced,
     auth_token_preview: `${keys.authToken.slice(0, 12)}...`,
     workspace: ws,
   });
@@ -409,7 +440,10 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
 
   if (op === "config") {
     const customUrl = readString(args, "url");
-    const syncUrl = customUrl !== undefined ? normalizeSyncUrl(customUrl) : resolveSyncUrl(ws.sync_url);
+    const syncUrl =
+      customUrl !== undefined
+        ? normalizeSyncUrl(customUrl)
+        : normalizeSyncUrl(process.env["AUTOGTM_SYNC_URL"] ?? resolveSyncUrl(ws.sync_url));
     const modeArg = readNonEmptyString(args, "sync_mode") ?? readNonEmptyString(args, "mode");
     const syncMode: "local" | "cloud" | "cloud_e2e" =
       modeArg === "local" || modeArg === "cloud" || modeArg === "cloud_e2e" ? modeArg : ws.sync_mode;
@@ -418,12 +452,18 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
     ctx.db
       .prepare("UPDATE workspaces SET sync_url = ?, sync_mode = ?, modules_json = ?, updated_at = ? WHERE id = ?")
       .run(syncUrl, syncMode, JSON.stringify(modules), nowMs, ws.id);
+    const secretKey = getSecretForWorkspace(ctx, ws.id, args, nowMs);
+    const homouSynced =
+      syncMode !== "local"
+        ? await maybeConfigureHomouCloudflareSync(ctx, ws, args, ws.id, secretKey, syncUrl, syncMode === "cloud_e2e")
+        : false;
     return okResponse("gtm_sync", op, {
       project_id: ws.id,
       sync_url: syncUrl,
       default_sync_url: defaultSyncUrl,
       sync_mode: syncMode,
       sync_enabled: modules.enabled.sync,
+      homou_cloudflare_sync_configured: homouSynced,
     });
   }
   if (op === "share") {
@@ -433,13 +473,22 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
       secretKey = generateSecretKey();
       persistWorkspaceSecret(ctx, ws.id, secretKey, nowMs);
     }
-    const syncUrl = normalizeSyncUrl(readString(args, "url") ?? ws.sync_url);
+    const syncUrl = normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url);
     const syncMode: "cloud" | "cloud_e2e" = (readBoolean(args, "e2e") ?? ws.sync_mode === "cloud_e2e") ? "cloud_e2e" : "cloud";
     const modules = parseWorkspaceModules(ws.modules_json);
     modules.enabled.sync = true;
     ctx.db
       .prepare("UPDATE workspaces SET sync_url = ?, sync_mode = ?, modules_json = ?, updated_at = ? WHERE id = ?")
       .run(syncUrl, syncMode, JSON.stringify(modules), nowMs, ws.id);
+    const homouSynced = await maybeConfigureHomouCloudflareSync(
+      ctx,
+      ws,
+      args,
+      ws.id,
+      secretKey,
+      syncUrl,
+      syncMode === "cloud_e2e",
+    );
     const urlFlag = syncUrl === defaultSyncUrl ? "" : ` --url ${syncUrl}`;
     return okResponse("gtm_sync", op, {
       project_id: ws.id,
@@ -447,6 +496,7 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
       secret_persisted: true,
       sync_url: syncUrl,
       sync_mode: syncMode,
+      homou_cloudflare_sync_configured: homouSynced,
       join_command: `gtm sync join ${ws.id} ${secretKey}${urlFlag}`,
     });
   }

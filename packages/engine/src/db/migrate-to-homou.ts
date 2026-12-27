@@ -5,9 +5,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isJsonObject, parseJsonObject, parseStringArray, readNonEmptyString } from "../core/json.ts";
-import type { MigrateToHomouOptions, MigrateToHomouReport, WorkspaceMigrationCounts } from "../core/types.ts";
+import type { MigrateToHomouOptions, MigrateToHomouReport, PipelineDefinition, WorkspaceMigrationCounts } from "../core/types.ts";
 import { createHomouBridge } from "../homou/bridge.ts";
-import { defaultDbPath, indexFtsGtm, openDatabase, queryAll, upsertEntityLink } from "./database.ts";
+import type { HomouBridge } from "../homou/bridge.ts";
+import { ensureHomouProject, extractDisqualifiersText, extractHomouList } from "../homou/launcher.ts";
+import { defaultDbPath, indexFtsGtm, openDatabase, parseWorkspaceModules, queryAll, upsertEntityLink } from "./database.ts";
 
 const UUIDV5_NAMESPACE = Buffer.from("6ba7b8109dad11d180b400c04fd430c8", "hex");
 
@@ -241,6 +243,8 @@ interface WorkspaceSourceBundle {
   orgUuidByOldId: Map<string, string>;
   contactUuidByOldId: Map<string, string>;
   entriesByOrg: Map<string, SourceEntryRow[]>;
+  primarySegmentIdByOrg: Map<string, string>;
+  pipelines: PipelineDefinition[];
   tracks: Set<string>;
   promotedEntries: SourceEntryRow[];
   activeOpenDeals: number;
@@ -308,10 +312,15 @@ function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): Works
   }
 
   const entriesByOrg = new Map<string, SourceEntryRow[]>();
+  const primarySegmentIdByOrg = new Map<string, string>();
   const tracks = new Set<string>();
   let activeOpenDeals = 0;
   let deadlineEntries = 0;
   const promotedEntries: SourceEntryRow[] = [];
+
+  for (const seg of segments) {
+    tracks.add(seg.pipeline_slug);
+  }
 
   for (const entry of entries) {
     tracks.add(entry.pipeline_slug);
@@ -319,6 +328,9 @@ function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): Works
       const list = entriesByOrg.get(entry.org_id) ?? [];
       list.push(entry);
       entriesByOrg.set(entry.org_id, list);
+      if (entry.segment_id && !primarySegmentIdByOrg.has(entry.org_id)) {
+        primarySegmentIdByOrg.set(entry.org_id, entry.segment_id);
+      }
     }
     const active = isActiveOpenDeal(entry);
     const hasDeadline = entry.deadline_at !== null;
@@ -326,6 +338,26 @@ function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): Works
     if (hasDeadline) deadlineEntries += 1;
     if (active || hasDeadline) promotedEntries.push(entry);
   }
+
+  const parsedModules = parseWorkspaceModules(ws.modules_json);
+  const pipelinesBySlug = new Map<string, PipelineDefinition>();
+  for (const p of parsedModules.pipelines) {
+    if (p.slug === "default" && tracks.size > 0 && !tracks.has("default")) {
+      continue;
+    }
+    pipelinesBySlug.set(p.slug, p);
+  }
+  for (const slug of tracks) {
+    if (!pipelinesBySlug.has(slug)) {
+      pipelinesBySlug.set(slug, {
+        slug,
+        name: slug,
+        status: "active",
+        stages: ["research", "qualified", "outreach", "replied", "meeting", "won", "lost"],
+      });
+    }
+  }
+  const pipelines = [...pipelinesBySlug.values()];
 
   return {
     ws,
@@ -340,6 +372,8 @@ function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): Works
     orgUuidByOldId,
     contactUuidByOldId,
     entriesByOrg,
+    primarySegmentIdByOrg,
+    pipelines,
     tracks,
     promotedEntries,
     activeOpenDeals,
@@ -529,13 +563,197 @@ function writeWorkspaceToSidecar(
   }
 }
 
+async function pushSuppressionsToHomou(
+  bridge: HomouBridge,
+  suppressions: readonly SourceSuppressionRow[],
+): Promise<number> {
+  let pushed = 0;
+  const byReason = new Map<"unsubscribed" | "bounced" | "manual" | "competitor_conflict", { digests: string[]; values: string[] }>();
+  for (const sup of suppressions) {
+    const mapped = mapHomouBlocklistReason(sup.reason);
+    const bucket = byReason.get(mapped) ?? { digests: [], values: [] };
+    if (isSha256Hex(sup.digest)) {
+      bucket.digests.push(sup.digest.toLowerCase());
+    }
+    if ((sup.kind === "domain" || sup.kind === "email") && sup.value_hint && !sup.value_hint.includes("***")) {
+      bucket.values.push(sup.value_hint.trim().toLowerCase());
+    }
+    byReason.set(mapped, bucket);
+  }
+  for (const [reason, bucket] of byReason.entries()) {
+    if (bucket.digests.length === 0 && bucket.values.length === 0) continue;
+    const blRes = await bridge.addBlocklist(bucket.values, {
+      ...(bucket.digests.length > 0 ? { digests: bucket.digests } : {}),
+      reason,
+      sticky: true,
+    });
+    if (blRes.ok) {
+      pushed += Math.max(bucket.digests.length, bucket.values.length);
+    }
+  }
+  return pushed;
+}
+
+function extractPipelineStages(raw: unknown): Map<string, string> {
+  const stageMap = new Map<string, string>();
+  if (!isJsonObject(raw) || !Array.isArray(raw["stages"])) {
+    return stageMap;
+  }
+  for (const st of raw["stages"]) {
+    if (!isJsonObject(st)) continue;
+    const id = readNonEmptyString(st, "id");
+    const name = readNonEmptyString(st, "name");
+    if (id && name) {
+      stageMap.set(name.toLowerCase(), id);
+    }
+  }
+  return stageMap;
+}
+
+async function syncHomouPipelinesAndSegments(
+  bundle: WorkspaceSourceBundle,
+  bridge: HomouBridge,
+  dstDb: DatabaseSync | null,
+  projectId: string | undefined,
+  nowMs: number,
+): Promise<{
+  pipelineIdBySlug: Map<string, string>;
+  stagesByPipelineSlug: Map<string, Map<string, string>>;
+  homouSegmentIdByOldId: Map<string, string>;
+  pipelinesPushed: number;
+  segmentsPushed: number;
+}> {
+  const existingPipesRes = await bridge.listPipelines(projectId ? { projectId } : undefined);
+  const existingPipes = existingPipesRes.ok ? extractHomouList(existingPipesRes.data, ["pipelines", "items"]) : [];
+  const pipelineIdBySlug = new Map<string, string>();
+  const stagesByPipelineSlug = new Map<string, Map<string, string>>();
+  let pipelinesPushed = 0;
+
+  for (const pipe of bundle.pipelines) {
+    const matched = existingPipes.find(
+      (p) =>
+        (readNonEmptyString(p, "name")?.toLowerCase() === pipe.name.toLowerCase() ||
+          readNonEmptyString(p, "name")?.toLowerCase() === pipe.slug.toLowerCase()) &&
+        (!projectId || !readNonEmptyString(p, "projectId") || readNonEmptyString(p, "projectId") === projectId),
+    );
+    let homouPipeId = matched ? readNonEmptyString(matched, "id") : undefined;
+    let stageMap = matched ? extractPipelineStages(matched) : new Map<string, string>();
+    if (!homouPipeId) {
+      const created = await bridge.createPipeline({
+        name: pipe.name,
+        ...(projectId ? { projectId } : {}),
+        stages: pipe.stages.map((stageName) => ({ name: stageName })),
+      });
+      if (created.ok && isJsonObject(created.data)) {
+        homouPipeId = readNonEmptyString(created.data, "id");
+        stageMap = extractPipelineStages(created.data);
+      }
+    }
+    if (homouPipeId) {
+      pipelineIdBySlug.set(pipe.slug, homouPipeId);
+      stagesByPipelineSlug.set(pipe.slug, stageMap);
+      pipelinesPushed += 1;
+      if (dstDb) {
+        upsertEntityLink(dstDb, {
+          workspaceId: bundle.ws.id,
+          localKind: "pipeline",
+          localKey: pipe.slug,
+          homouTable: "pipelines",
+          homouId: homouPipeId,
+          metadata: { slug: pipe.slug, name: pipe.name, ...(projectId ? { projectId } : {}) },
+          nowMs,
+        });
+      }
+    }
+  }
+
+  const existingSegmentsRes = await bridge.listSegments({
+    ...(projectId ? { projectId } : {}),
+    includeIgnored: true,
+  });
+  const existingSegments = existingSegmentsRes.ok ? extractHomouList(existingSegmentsRes.data, ["segments", "items"]) : [];
+  const homouSegmentIdByOldId = new Map<string, string>();
+  let segmentsPushed = 0;
+
+  for (const seg of bundle.segments) {
+    const icp = parseJsonObject(seg.icp_json);
+    const icpSummary = readNonEmptyString(icp, "summary") ?? null;
+    const disqualifiers = extractDisqualifiersText(icp);
+    const notes = readNonEmptyString(icp, "notes") ?? null;
+    const pipelineId = pipelineIdBySlug.get(seg.pipeline_slug) ?? null;
+    const status =
+      seg.status === "testing" || seg.status === "paused" || seg.status === "ignored" ? seg.status : "active";
+    const matched = existingSegments.find((s) => readNonEmptyString(s, "slug") === seg.slug);
+    let homouSegmentId = matched ? readNonEmptyString(matched, "id") : undefined;
+
+    if (homouSegmentId) {
+      const patched = await bridge.updateSegment(homouSegmentId, {
+        ...(projectId ? { projectId } : {}),
+        pipelineId,
+        name: seg.name,
+        status,
+        ignoredReason: seg.ignored_reason,
+        icpSummary,
+        disqualifiers,
+        demandScore: seg.demand_score,
+        aeoScore: seg.aeo_score,
+        notes,
+      });
+      if (patched.ok) {
+        segmentsPushed += 1;
+      }
+    } else {
+      const created = await bridge.createSegment({
+        ...(projectId ? { projectId } : {}),
+        pipelineId,
+        slug: seg.slug,
+        name: seg.name,
+        status,
+        ignoredReason: seg.ignored_reason,
+        icpSummary,
+        disqualifiers,
+        demandScore: seg.demand_score,
+        aeoScore: seg.aeo_score,
+        notes,
+      });
+      if (created.ok && isJsonObject(created.data)) {
+        homouSegmentId = readNonEmptyString(created.data, "id");
+        if (homouSegmentId) {
+          segmentsPushed += 1;
+        }
+      }
+    }
+
+    if (homouSegmentId) {
+      homouSegmentIdByOldId.set(seg.id, homouSegmentId);
+      if (dstDb) {
+        upsertEntityLink(dstDb, {
+          workspaceId: bundle.ws.id,
+          localKind: "segment",
+          localKey: seg.slug,
+          homouTable: "segments",
+          homouId: homouSegmentId,
+          metadata: { slug: seg.slug, segment_id: seg.id, ...(projectId ? { projectId } : {}), pipelineId, status },
+          nowMs,
+        });
+      }
+    }
+  }
+
+  return { pipelineIdBySlug, stagesByPipelineSlug, homouSegmentIdByOldId, pipelinesPushed, segmentsPushed };
+}
+
 async function pushWorkspaceToHomou(
   bundle: WorkspaceSourceBundle,
-  homouUrl: string,
-  suppressions: readonly SourceSuppressionRow[],
-  options: MigrateToHomouOptions,
+  bridge: HomouBridge,
+  dstDb: DatabaseSync | null,
+  pushCustomFields: boolean,
 ): Promise<{
   pushedToHomou: boolean;
+  homouProjectId: string | null;
+  homouProjectsPushed: number;
+  homouPipelinesPushed: number;
+  homouSegmentsPushed: number;
   homouCompaniesPushed: number;
   homouContactsPushed: number;
   homouDealsPushed: number;
@@ -545,7 +763,11 @@ async function pushWorkspaceToHomou(
   homouBlocklistPushed: number;
 }> {
   const counts = {
-    pushedToHomou: false,
+    pushedToHomou: true,
+    homouProjectId: null as string | null,
+    homouProjectsPushed: 0,
+    homouPipelinesPushed: 0,
+    homouSegmentsPushed: 0,
     homouCompaniesPushed: 0,
     homouContactsPushed: 0,
     homouDealsPushed: 0,
@@ -554,34 +776,51 @@ async function pushWorkspaceToHomou(
     homouSmartListsPushed: 0,
     homouBlocklistPushed: 0,
   };
-  const bridge = createHomouBridge({
-    baseUrl: homouUrl,
-    ...(options.homouToken ? { token: options.homouToken } : {}),
-    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-  });
-  if (!(await bridge.ping()).ok) {
-    return counts;
-  }
-  counts.pushedToHomou = true;
+  const nowMs = Date.now();
 
-  const customFields = [
-    { object: "company", key: "gtm_entries", name: "GTM Track Entries", type: "text" },
-    { object: "company", key: "gtm_canonical_domain", name: "Canonical Domain", type: "text" },
-    { object: "contact", key: "gtm_email_status", name: "Email Status", type: "text" },
-    { object: "contact", key: "gtm_inferred_email", name: "Inferred Email", type: "text" },
-    { object: "contact", key: "gtm_readiness", name: "GTM Readiness", type: "text" },
-    { object: "contact", key: "gtm_holds", name: "GTM Holds", type: "text" },
-  ];
-  for (const field of customFields) {
-    await bridge.createField(field);
+  if (pushCustomFields) {
+    const customFields = [
+      { object: "company", key: "gtm_entries", name: "GTM Track Entries", type: "text" },
+      { object: "company", key: "gtm_canonical_domain", name: "Canonical Domain", type: "text" },
+      { object: "contact", key: "gtm_email_status", name: "Email Status", type: "text" },
+      { object: "contact", key: "gtm_inferred_email", name: "Inferred Email", type: "text" },
+      { object: "contact", key: "gtm_readiness", name: "GTM Readiness", type: "text" },
+      { object: "contact", key: "gtm_holds", name: "GTM Holds", type: "text" },
+    ];
+    for (const field of customFields) {
+      await bridge.createField(field);
+    }
   }
+
+  const projectResult = await ensureHomouProject(bridge, bundle.ws);
+  const projectId = projectResult?.projectId ?? undefined;
+  if (projectId) {
+    counts.homouProjectId = projectId;
+    counts.homouProjectsPushed = 1;
+    if (dstDb) {
+      dstDb.prepare("UPDATE workspaces SET homou_project_id = ?, updated_at = ? WHERE id = ?").run(projectId, nowMs, bundle.ws.id);
+    }
+  }
+
+  const { pipelineIdBySlug, stagesByPipelineSlug, homouSegmentIdByOldId, pipelinesPushed, segmentsPushed } =
+    await syncHomouPipelinesAndSegments(bundle, bridge, dstDb, projectId, nowMs);
+  counts.homouPipelinesPushed = pipelinesPushed;
+  counts.homouSegmentsPushed = segmentsPushed;
 
   const resolvedCompanyIdByOld = new Map<string, string>();
+  const resolvedSegmentIdByOldOrg = new Map<string, string>();
   for (const org of bundle.orgs) {
     const orgEntries = bundle.entriesByOrg.get(org.id) ?? [];
+    const primarySegId = bundle.primarySegmentIdByOrg.get(org.id);
+    const segmentId = primarySegId ? homouSegmentIdByOldId.get(primarySegId) : undefined;
+    if (segmentId) {
+      resolvedSegmentIdByOldOrg.set(org.id, segmentId);
+    }
     const created = await bridge.createCompany({
       id: bundle.orgUuidByOldId.get(org.id),
       name: org.name,
+      ...(projectId ? { projectId } : {}),
+      ...(segmentId ? { segmentId } : {}),
       ...(org.website ? { website: org.website } : org.canonical_domain ? { website: `https://${org.canonical_domain}` } : {}),
       ...(org.location ? { city: org.location } : {}),
       ...(org.dossier_md ? { description: org.dossier_md.slice(0, 240) } : {}),
@@ -615,16 +854,20 @@ async function pushWorkspaceToHomou(
     }
   }
 
+  const resolvedContactIdByOld = new Map<string, string>();
   for (const contact of bundle.contacts) {
     const { firstName, lastName } = splitName(contact.name);
     const isInferred = contact.email_status === "inferred_only";
     const safeEmail = isInferred ? undefined : (contact.email ?? undefined);
     const inferredEmail = isInferred ? (contact.email ?? contact.inferred_email ?? undefined) : (contact.inferred_email ?? undefined);
     const companyId = contact.org_id ? resolvedCompanyIdByOld.get(contact.org_id) : undefined;
+    const segmentId = contact.org_id ? resolvedSegmentIdByOldOrg.get(contact.org_id) : undefined;
     const created = await bridge.createContact({
       id: bundle.contactUuidByOldId.get(contact.id),
       firstName,
       lastName,
+      ...(projectId ? { projectId } : {}),
+      ...(segmentId ? { segmentId } : {}),
       ...(safeEmail ? { email: safeEmail } : {}),
       ...(companyId ? { companyId } : {}),
       ...(contact.restriction === "do_not_contact" ? { dnd: { all: true, email: true } } : {}),
@@ -639,15 +882,35 @@ async function pushWorkspaceToHomou(
         gtm_restriction: contact.restriction,
       },
     });
-    if (created.ok) counts.homouContactsPushed += 1;
+    if (created.ok) {
+      counts.homouContactsPushed += 1;
+      const remoteId = isJsonObject(created.data)
+        ? (readNonEmptyString(created.data, "id") ?? bundle.contactUuidByOldId.get(contact.id) ?? contact.id)
+        : (bundle.contactUuidByOldId.get(contact.id) ?? contact.id);
+      resolvedContactIdByOld.set(contact.id, remoteId);
+    }
   }
 
   for (const entry of bundle.promotedEntries) {
     const companyId = entry.org_id ? resolvedCompanyIdByOld.get(entry.org_id) : undefined;
+    const contactId = entry.contact_id ? resolvedContactIdByOld.get(entry.contact_id) : undefined;
+    const pipelineId = pipelineIdBySlug.get(entry.pipeline_slug);
+    const stageMap = stagesByPipelineSlug.get(entry.pipeline_slug);
+    const stageId = stageMap?.get(entry.stage.toLowerCase());
+    const segmentId = entry.segment_id
+      ? homouSegmentIdByOldId.get(entry.segment_id)
+      : entry.org_id
+        ? resolvedSegmentIdByOldOrg.get(entry.org_id)
+        : undefined;
     const oppRes = await bridge.createOpportunity({
       id: deterministicUuidV5(`opportunity:${bundle.ws.id}:${entry.id}`),
       name: entry.title,
+      ...(projectId ? { projectId } : {}),
+      ...(pipelineId ? { pipelineId } : {}),
+      ...(stageId ? { stageId } : {}),
+      ...(segmentId ? { segmentId } : {}),
       ...(companyId ? { companyId } : {}),
+      ...(contactId ? { contactId } : {}),
       status: entry.stage_type === "won" ? "won" : entry.stage_type === "lost" ? "lost" : "open",
       valueCents: Math.max(0, Math.trunc(entry.value_cents)),
     });
@@ -661,7 +924,7 @@ async function pushWorkspaceToHomou(
 
   for (const trackSlug of bundle.tracks) {
     const slRes = await bridge.saveSmartList({
-      name: `Track: ${trackSlug}`,
+      name: `${bundle.ws.slug} · Track: ${trackSlug}`,
       object: "company",
       filters: { match: "all", conditions: [{ field: "tag", op: "is", value: `track:${trackSlug}` }] },
     });
@@ -669,31 +932,7 @@ async function pushWorkspaceToHomou(
   }
 
   for (const answer of bundle.standingAnswers) {
-    await bridge.createKnowledge({ title: `${answer.code}: Standing Answer`, body: answer.text });
-  }
-
-  const byReason = new Map<"unsubscribed" | "bounced" | "manual" | "competitor_conflict", { digests: string[]; values: string[] }>();
-  for (const sup of suppressions) {
-    const mapped = mapHomouBlocklistReason(sup.reason);
-    const bucket = byReason.get(mapped) ?? { digests: [], values: [] };
-    if (isSha256Hex(sup.digest)) {
-      bucket.digests.push(sup.digest.toLowerCase());
-    }
-    if ((sup.kind === "domain" || sup.kind === "email") && sup.value_hint && !sup.value_hint.includes("***")) {
-      bucket.values.push(sup.value_hint.trim().toLowerCase());
-    }
-    byReason.set(mapped, bucket);
-  }
-  for (const [reason, bucket] of byReason.entries()) {
-    if (bucket.digests.length === 0 && bucket.values.length === 0) continue;
-    const blRes = await bridge.addBlocklist(bucket.values, {
-      ...(bucket.digests.length > 0 ? { digests: bucket.digests } : {}),
-      reason,
-      sticky: true,
-    });
-    if (blRes.ok) {
-      counts.homouBlocklistPushed += Math.max(bucket.digests.length, bucket.values.length);
-    }
+    await bridge.createKnowledge({ title: `[${bundle.ws.slug}] ${answer.code}: Standing Answer`, body: answer.text });
   }
 
   return counts;
@@ -742,28 +981,50 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
 
     const workspaceReports: WorkspaceMigrationCounts[] = [];
     let totalEntityLinks = 0;
+    const homouUrl = options.homouUrl ?? null;
+    const sharedBridge =
+      !dryRun && homouUrl
+        ? createHomouBridge({
+            baseUrl: homouUrl,
+            ...(options.homouToken ? { token: options.homouToken } : {}),
+            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          })
+        : null;
+    const homouReachable = sharedBridge ? (await sharedBridge.ping()).ok : false;
+    let blocklistPushedOnce = false;
 
-    for (const ws of workspaces) {
+    for (let idx = 0; idx < workspaces.length; idx += 1) {
+      const ws = workspaces[idx];
+      if (!ws) continue;
       const homouProfileDir = join(profilesRoot, ws.slug);
-      const homouUrl = options.homouUrl ?? null;
       const bundle = loadWorkspaceBundle(srcDb, ws);
 
       if (dstDb) {
         totalEntityLinks += writeWorkspaceToSidecar(dstDb, bundle, homouUrl, homouProfileDir);
       }
 
-      const homouPush = !dryRun && homouUrl
-        ? await pushWorkspaceToHomou(bundle, homouUrl, suppressions, options)
-        : {
-            pushedToHomou: false,
-            homouCompaniesPushed: 0,
-            homouContactsPushed: 0,
-            homouDealsPushed: 0,
-            homouNotesPushed: 0,
-            homouTasksPushed: 0,
-            homouSmartListsPushed: 0,
-            homouBlocklistPushed: 0,
-          };
+      const homouPush =
+        sharedBridge && homouReachable
+          ? await pushWorkspaceToHomou(bundle, sharedBridge, dstDb, idx === 0)
+          : {
+              pushedToHomou: false,
+              homouProjectId: null,
+              homouProjectsPushed: 0,
+              homouPipelinesPushed: 0,
+              homouSegmentsPushed: 0,
+              homouCompaniesPushed: 0,
+              homouContactsPushed: 0,
+              homouDealsPushed: 0,
+              homouNotesPushed: 0,
+              homouTasksPushed: 0,
+              homouSmartListsPushed: 0,
+              homouBlocklistPushed: 0,
+            };
+
+      if (sharedBridge && homouReachable && !blocklistPushedOnce) {
+        homouPush.homouBlocklistPushed = await pushSuppressionsToHomou(sharedBridge, suppressions);
+        blocklistPushedOnce = true;
+      }
 
       workspaceReports.push({
         slug: ws.slug,
@@ -811,6 +1072,9 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
         entriesTotal: workspaceReports.reduce((a, w) => a + w.entriesSource, 0),
         promotedDealsDeduplicated: workspaceReports.reduce((a, w) => a + w.promotedDealsDeduplicated, 0),
         entityLinks: totalEntityLinks,
+        homouProjectsPushed: workspaceReports.reduce((a, w) => a + w.homouProjectsPushed, 0),
+        homouPipelinesPushed: workspaceReports.reduce((a, w) => a + w.homouPipelinesPushed, 0),
+        homouSegmentsPushed: workspaceReports.reduce((a, w) => a + w.homouSegmentsPushed, 0),
       },
     };
   } finally {

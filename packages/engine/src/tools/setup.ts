@@ -4,67 +4,15 @@ import { join } from "node:path";
 import { canToggleModule, isCoreModule, isOptionalModule, moduleActive, outreachDefaultSafe } from "../../gen/engine.ts";
 import { normalizeDomain, parseJsonObject, readNonEmptyString, readObject, readString, readStringArray, slugify } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
+import { normalizeSyncUrl } from "../core/safety.ts";
 import { CORE_MODULES, DEFAULT_SYNC_URL, MODULE_PRESETS, OPTIONAL_MODULES } from "../core/types.ts";
 import type { OptionalModule, PipelineDefinition, PipelineStatus, ToolResponse, WorkspaceModulesConfig, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { defaultModulesConfig, parseSafetyConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, getHomouStatus } from "../homou/launcher.ts";
 import { saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-
-function buildMcpConnectConfig(client: string, dbPath?: string, homouUrl?: string): Record<string, unknown> {
-  const autogtmEnv = dbPath ? { AUTOGTM_DB: dbPath } : {};
-  const homouEnv = homouUrl ? { CRM_URL: homouUrl } : { CRM_URL: "http://127.0.0.1:4747" };
-  const autogtmEntry = {
-    command: "gtm",
-    args: ["mcp"],
-    env: autogtmEnv,
-  };
-  const homouEntry = {
-    command: "homou",
-    args: ["mcp"],
-    env: homouEnv,
-  };
-  if (client === "codex") {
-    return {
-      client: "codex",
-      configPath: "~/.codex/config.toml",
-      snippet: [
-        `[mcp_servers.homou]`,
-        `command = "homou"`,
-        `args = ["mcp"]`,
-        ``,
-        `[mcp_servers.autogtm]`,
-        `command = "gtm"`,
-        `args = ["mcp"]`,
-      ].join("\n"),
-      mcpServers: { homou: homouEntry, autogtm: autogtmEntry },
-    };
-  }
-  if (client === "chatgpt") {
-    return {
-      client: "chatgpt",
-      transport: "streamable_http",
-      endpoints: {
-        homou: `${homouUrl ?? "https://your-homou-host"}/api/mcp`,
-        autogtm: `${DEFAULT_SYNC_URL}/v2/mcp`,
-      },
-      note: "Connect Homou native Streamable HTTP MCP (Bearer hm_live_*) alongside AutoGTM GTM MCP side-by-side.",
-    };
-  }
-  const pathByClient: Record<string, string> = {
-    claude: "~/.claude.json",
-    "claude-desktop": "~/Library/Application Support/Claude/claude_desktop_config.json",
-    cursor: "~/.cursor/mcp.json",
-    antigravity: "~/.gemini/antigravity/mcp_config.json",
-    windsurf: "~/.codeium/windsurf/mcp_config.json",
-  };
-  return {
-    client,
-    configPath: pathByClient[client] ?? "~/.mcp.json",
-    mcpServers: { homou: homouEntry, autogtm: autogtmEntry },
-  };
-}
 
 function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): ToolResponse {
   if (op === "pipeline.upsert") {
@@ -251,6 +199,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
       name: ws.name,
       domain: ws.domain,
       homou_url: ws.homou_url,
+      homou_project_id: ws.homou_project_id,
       homou_profile_dir: ws.homou_profile_dir,
       sync_mode: ws.sync_mode,
       sync_url: ws.sync_url,
@@ -278,6 +227,52 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
   });
 }
 
+function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): WorkspaceRow | undefined {
+  const existing = resolveWorkspace(ctx.db, args);
+  if (existing) {
+    return existing;
+  }
+  const rawRef =
+    readNonEmptyString(args, "workspace_id") ??
+    readNonEmptyString(args, "slug") ??
+    readNonEmptyString(args, "project_name") ??
+    readNonEmptyString(args, "name");
+  if (!rawRef) {
+    return undefined;
+  }
+  const slug = slugify(rawRef);
+  const name = readNonEmptyString(args, "project_name") ?? readNonEmptyString(args, "name") ?? rawRef;
+  const presetKey = readNonEmptyString(args, "preset") ?? "product";
+  const modules: WorkspaceModulesConfig = defaultModulesConfig();
+  const preset = MODULE_PRESETS[presetKey];
+  if (preset) {
+    for (const mod of OPTIONAL_MODULES) {
+      modules.enabled[mod] = preset.enabled.includes(mod);
+    }
+    modules.labels = { ...preset.labels };
+    modules.pipelines = preset.pipelines.map((p) => ({ ...p, stages: [...p.stages] }));
+  }
+  modules.enabled.sync = true;
+  const nowMs = Date.now();
+  const id = createUlid(nowMs);
+  const safety = { armed: false, autoSend: false, budgetCapCents: 2500, dailySendCap: 30 };
+  if (!outreachDefaultSafe(safety.armed, safety.autoSend)) {
+    return undefined;
+  }
+  const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? null;
+  const syncUrl = normalizeSyncUrl(readString(args, "sync_url") ?? process.env["AUTOGTM_SYNC_URL"]);
+  const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? join(homedir(), ".homou", "profiles", slug);
+  ctx.db
+    .prepare(
+      `INSERT INTO workspaces (
+        id, slug, name, domain, homou_url, homou_profile_dir, homou_token_ref,
+        brief_json, modules_json, safety_json, sync_mode, sync_url, created_at, updated_at
+      ) VALUES (?, ?, ?, NULL, ?, ?, NULL, '{}', ?, ?, 'cloud_e2e', ?, ?, ?)`,
+    )
+    .run(id, slug, name, homouUrl, homouProfileDir, JSON.stringify(modules), JSON.stringify(safety), syncUrl, nowMs, nowMs);
+  return queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ?", id);
+}
+
 export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "status";
 
@@ -293,6 +288,7 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
         name: ws.name,
         domain: ws.domain,
         homou_url: ws.homou_url,
+        homou_project_id: ws.homou_project_id,
         homou_profile_dir: ws.homou_profile_dir,
         sync_mode: ws.sync_mode,
         sync_url: ws.sync_url,
@@ -380,11 +376,47 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     const requested = readNonEmptyString(args, "client") ?? "all";
     const dbPath = readNonEmptyString(args, "db");
     const homouUrl = readNonEmptyString(args, "homou_url");
-    const targets =
-      requested === "all" ? ["claude", "codex", "cursor", "antigravity", "chatgpt"] : [requested.toLowerCase()];
+    const syncUrl = readNonEmptyString(args, "sync_url");
     return okResponse("gtm_setup", op, {
-      targets: targets.map((client) => buildMcpConnectConfig(client, dbPath, homouUrl)),
+      targets: buildDualMcpConnectTargets(requested, dbPath, homouUrl, syncUrl),
     });
+  }
+
+  if (op === "homou.status") {
+    const wsOpt = resolveWorkspace(ctx.db, args);
+    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? wsOpt?.homou_url ?? undefined;
+    const homouDir = readNonEmptyString(args, "homou_dir");
+    const status = await getHomouStatus({
+      ...(homouUrl ? { homouUrl } : {}),
+      ...(homouDir ? { homouDir } : {}),
+      fetchImpl: ctx.fetchImpl,
+    });
+    return okResponse("gtm_setup", op, { ...status });
+  }
+
+  if (op === "homou.bootstrap") {
+    const bootWs = ensureWorkspaceForBootstrap(ctx, args);
+    if (!bootWs) {
+      return errResponse("gtm_setup", op, "No workspace found; pass --workspace-id <slug> or run gtm_setup init first");
+    }
+    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url");
+    const syncUrl = readNonEmptyString(args, "sync_url");
+    const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
+    const tokenName = readNonEmptyString(args, "token_name");
+    const client = readNonEmptyString(args, "client");
+    const dbPath = readNonEmptyString(args, "db");
+    const result = await bootstrapHomouWorkspace(ctx, bootWs, {
+      ...(homouUrl ? { homouUrl } : {}),
+      ...(syncUrl ? { syncUrl } : {}),
+      ...(homouToken ? { homouToken } : {}),
+      ...(tokenName ? { tokenName } : {}),
+      ...(client ? { client } : {}),
+      ...(dbPath ? { dbPath } : {}),
+    });
+    if (!result.ok) {
+      return errResponse("gtm_setup", op, result.error);
+    }
+    return okResponse("gtm_setup", op, { ...result.report });
   }
 
   const ws = resolveWorkspace(ctx.db, args);

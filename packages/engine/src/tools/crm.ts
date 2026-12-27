@@ -62,9 +62,15 @@ async function handleOrgOps(
 
     let homouId = existing?.homou_id ?? createUlid(nowMs);
     let homouDelegated = false;
+    const projectId = readNonEmptyString(args, "homou_project_id") ?? ws.homou_project_id ?? undefined;
+    const rawSegmentRef = readNonEmptyString(args, "homou_segment_id") ?? readNonEmptyString(args, "segment_id");
+    const segmentLink = rawSegmentRef ? findEntityLink(ctx.db, ws.id, "segment", rawSegmentRef) : undefined;
+    const segmentId = segmentLink?.homou_id ?? rawSegmentRef ?? undefined;
     if (bridge) {
-      const payload: Record<string, unknown> = {
+      const payload: Record<string, unknown> & { projectId?: string; segmentId?: string } = {
         name,
+        ...(projectId ? { projectId } : {}),
+        ...(segmentId ? { segmentId } : {}),
         ...(website ? { website } : {}),
         ...(location ? { city: location } : {}),
         ...(dossierMd ? { description: dossierMd.slice(0, 240) } : {}),
@@ -100,8 +106,16 @@ async function handleOrgOps(
 
   if (op === "org.list") {
     const limit = readNumber(args, "limit") ?? 100;
+    const projectId = readNonEmptyString(args, "homou_project_id") ?? ws.homou_project_id ?? undefined;
+    const rawSegmentRef = readNonEmptyString(args, "homou_segment_id") ?? readNonEmptyString(args, "segment_id");
+    const segmentLink = rawSegmentRef ? findEntityLink(ctx.db, ws.id, "segment", rawSegmentRef) : undefined;
+    const segmentId = segmentLink?.homou_id ?? rawSegmentRef ?? undefined;
     if (bridge) {
-      const res = await bridge.listCompanies({ limit });
+      const res = await bridge.listCompanies({
+        limit,
+        ...(projectId ? { projectId } : {}),
+        ...(segmentId ? { segmentId } : {}),
+      });
       if (res.ok) {
         return okResponse("gtm_crm", op, { orgs: res.data ?? [], source: "homou" });
       }
@@ -151,12 +165,18 @@ async function handleContactOps(
 
     let homouId = existing?.homou_id ?? createUlid(nowMs);
     let homouDelegated = false;
+    const projectId = readNonEmptyString(args, "homou_project_id") ?? ws.homou_project_id ?? undefined;
+    const rawSegmentRef = readNonEmptyString(args, "homou_segment_id") ?? readNonEmptyString(args, "segment_id");
+    const segmentLink = rawSegmentRef ? findEntityLink(ctx.db, ws.id, "segment", rawSegmentRef) : undefined;
+    const segmentId = segmentLink?.homou_id ?? rawSegmentRef ?? undefined;
     if (bridge) {
       const { firstName, lastName } = splitName(name);
       const safeEmail = emailStatus === "inferred_only" ? undefined : (email ?? undefined);
-      const payload: Record<string, unknown> = {
+      const payload: Record<string, unknown> & { projectId?: string; segmentId?: string } = {
         firstName,
         lastName,
+        ...(projectId ? { projectId } : {}),
+        ...(segmentId ? { segmentId } : {}),
         ...(safeEmail ? { email: safeEmail } : {}),
         ...(orgId ? { companyId: orgId } : {}),
         ...(suppressed ? { dnd: { all: true, email: true } } : {}),
@@ -213,8 +233,16 @@ async function handleContactOps(
   if (op === "contact.list") {
     const limit = readNumber(args, "limit") ?? 100;
     const readiness = readNonEmptyString(args, "readiness");
+    const projectId = readNonEmptyString(args, "homou_project_id") ?? ws.homou_project_id ?? undefined;
+    const rawSegmentRef = readNonEmptyString(args, "homou_segment_id") ?? readNonEmptyString(args, "segment_id");
+    const segmentLink = rawSegmentRef ? findEntityLink(ctx.db, ws.id, "segment", rawSegmentRef) : undefined;
+    const segmentId = segmentLink?.homou_id ?? rawSegmentRef ?? undefined;
     if (bridge && !readiness) {
-      const res = await bridge.listContacts({ limit });
+      const res = await bridge.listContacts({
+        limit,
+        ...(projectId ? { projectId } : {}),
+        ...(segmentId ? { segmentId } : {}),
+      });
       if (res.ok) {
         return okResponse("gtm_crm", op, { contacts: res.data ?? [], source: "homou" });
       }
@@ -256,10 +284,18 @@ async function handleEntryOps(
     const existing = findEntityLink(ctx.db, ws.id, "entry", localKey);
     let homouId = existing?.homou_id ?? createUlid(nowMs);
     let homouDelegated = false;
+    const projectId = readNonEmptyString(args, "homou_project_id") ?? ws.homou_project_id ?? undefined;
+    const rawSegmentRef = readNonEmptyString(args, "homou_segment_id") ?? readNonEmptyString(args, "segment_id");
+    const segmentLink = rawSegmentRef ? findEntityLink(ctx.db, ws.id, "segment", rawSegmentRef) : undefined;
+    const segmentId = segmentLink?.homou_id ?? rawSegmentRef ?? undefined;
+    const pipelineLink = findEntityLink(ctx.db, ws.id, "pipeline", pipelineSlug);
 
     if (bridge) {
-      const payload: Record<string, unknown> = {
+      const payload: Record<string, unknown> & { projectId?: string; segmentId?: string } = {
         name: title,
+        ...(projectId ? { projectId } : {}),
+        ...(segmentId ? { segmentId } : {}),
+        ...(pipelineLink ? { pipelineId: pipelineLink.homou_id } : {}),
         ...(orgId ? { companyId: orgId } : {}),
         ...(contactId ? { contactId } : {}),
         ...(readNumber(args, "value_cents") !== undefined

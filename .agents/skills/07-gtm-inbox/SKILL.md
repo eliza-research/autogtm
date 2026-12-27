@@ -1,72 +1,83 @@
 ---
 name: 07-gtm-inbox
-description: Sync and triage multichannel replies across Email, LinkedIn, X, Telegram, Reddit, and GitHub in one unified Unibox. Enforce the Live Reply vs. OOO wave guard, apply sticky global STOP fences instantly, draft Claims-safe responses, and advance pipeline entries.
+description: Sync and triage multichannel replies across Homou Email/SMS/Calls + social DMs (LinkedIn, X, Telegram, Reddit, GitHub). Enforce the Live Reply vs. OOO return-date deferral guard (`parseOooReturnDate`), handle objections via Standing Answers, apply instant sticky global `STOP` fences mirrored to Homou `blocklist`, and advance pipeline deals.
 ---
 
-# Step 07 — Unified Multichannel Inbox & Pipeline Triage (`07-gtm-inbox`)
+# Step 07 — Unified Multichannel Inbox, OOO Guard & Sticky STOP Triage (`07-gtm-inbox`)
 
-**Primary Tool:** `gtm_inbox` (`gtm inbox ...`) + native Homou MCP (`homou_inbox`, `homou_locks_blocklist`, `homou_approvals`)  
-**Module Tier:** Core (Always On — Homou owns unified Email/SMS/Call/Widget conversations, OOO deferral, and live-reply company stops; AutoGTM owns non-email social DM triage, Claims-guarded reply staging, and the cross-venture SHA-256 `suppressions` G-Set mirrored to every Homou profile's `/api/blocklist`)
+**Primary Tool:** `gtm_inbox` (`gtm inbox ...`) + native Homou MCP (`homou_inbox`, `homou_locks_blocklist`, `homou_approvals`, `homou_deals`)  
+**Module Tier:** Core (Always On — Homou owns unified Email/SMS/Call/Widget conversations, OOO date parsing, and company-wide reply stops; AutoGTM owns social DM triage, Claims-safe reply staging, and the cross-venture SHA-256 `suppressions` G-Set mirrored to every Homou `blocklist`)
 
 ## When to Use
-- Start of every daily standup (clear STOPs and live human replies before any new outreach!).
-- After dispatching outreach waves (`06-gtm-outreach`) to reconcile delivery receipts, bounces, OOO auto-responders, and real human replies.
-- Advancing active conversations (`pipeline_entries`) through qualification, discovery, proposal/interview, and closed-won/lost stages.
+- **First thing in every daily standup** (always clear `STOP` requests and live human replies before net-new prospecting!).
+- After dispatching outreach waves (`06-gtm-outreach`) to reconcile delivery receipts, hard bounces, out-of-office auto-replies, and human responses across Email, SMS, Calls, LinkedIn, X, Telegram, Reddit, and GitHub.
+- Advancing active conversations (`homou_deals` / `gtm_crm`) and setting concrete `next_action_on` dates.
 
 ## Inputs & Prerequisites
-- Connected local mail/channel adapters (Gmail/Outlook OAuth, IMAP/SMTP, Unipile, or manual log import) stored strictly in OS Keychain / `_sync(local_sender)`.
-- Active `outreach_drafts` and `pipeline_entries` in local SQLite.
+- Connected Homou mailboxes/phone (`homou_mailboxes` / `homou_inbox`) and/or social DM channel logs.
+- Active Claims Register & Standing Answers (`FAQ*`) from `02-gtm-markets` / `08-gtm-content`.
 
 ## Step-by-Step Workflow
 
-### 1. Sync Multichannel Inbound Messages & Receipts
-Pull latest messages and delivery events (`sent`, `delivered`, `bounce`, `reply`, `stop`, `ooo_away`) into append-only `messages`:
-- Filter automated security/mail-scanner clicks (`>= 10 min` bot filter) so metrics stay honest.
-- Reconcile scheduled/staged drafts against actual transport receipts — never assume a draft was delivered without a receipt; flag ambiguous sends as holds for the operator.
+### 1. Sync & Prioritize Multichannel Inbound Messages
+Pull latest threads from Homou (`homou_inbox`) and non-email social DMs (`gtm inbox list`), filtering automated mail-scanner clicks (`>= 10 min` bot filter) and reconciling delivery receipts. Always triage in strict priority order:
+1. **`stop` / `unsubscribe` / `bounce_hard`** (immediate compliance fence)
+2. **`positive` / `referral`** (`hot` human replies — respond within 2 hours!)
+3. **`timing` / `incumbent` / `more_info` / `price` / `trust`** (objection handling via Standing Answers)
+4. **`ooo_away`** (automatic date deferral — zero manual noise)
 
-### 2. Classify Every Inbound Message into Exact Triage Buckets
-Assign one canonical `triage_bucket` and execute its deterministic side effect:
-- **`stop` / `unsubscribe`:** IMMEDIATELY write SHA-256 digest to the Grow-Only **`suppressions`** G-Set (email + domain/handle per policy), set `contacts.restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel all pending drafts for that org, and set `thread_status = 'closed_stop'`.
-- **`bounce` (hard):** Fence email in `suppressions` (`reason: 'bounce_hard'`), mark `email_status = 'bounced'`, update deliverability bounce rate, and pause wave if breaker trips (`>= 5%`).
-- **`ooo_away` (OOO Guard):** **NEVER pause the company wave.** Extract `ooo_resume_on` (`YYYY-MM-DD`), defer the next touch for that contact until after return, and mark `thread_status = 'snoozed'`.
-- **Live Human Replies (`positive`, `referral`, `timing`, `incumbent`, `more_info`, `price`, `trust`):** **IMMEDIATELY pause all remaining touches in that organization's active wave** (`paused_replied`) across ALL channels so colleagues are never cold-emailed mid-conversation! Set `thread_status = 'needs_reply'` (or `'hot'` for `positive`/`referral`).
+### 2. Enforce the Live Reply vs. OOO Return-Date Deferral Guard
+Formally verified in `spec/engine/index.md` (`classifyReply`):
 
-### 3. Draft Claims-Safe Suggested Replies (Zero Autonomous Sends)
-For every `needs_reply` / `hot` thread:
-- Pull canonical org context, active pipeline stage, and matching Standing Answers (`claims` polarity `standing_answer`).
-- Draft a concise, human-toned response matching the bucket playbook:
-  - `positive` → propose 2 concrete times or send the promised asset directly.
-  - `referral` → thank the referrer, create/link the referred contact in `gtm_crm`, draft warm intro citing the referrer by name.
-  - `timing` → acknowledge cleanly, set `pipeline_entries.next_action_on` to the requested month/date, snooze thread.
-  - `incumbent` / `more_info` / `price` / `trust` → answer directly with brief-backed proof (zero pushy sales jargon).
-- Lint against active `dont_say` rules (if `claims` is ON) and queue in `outreach_drafts` (`status: "pending_approval"`) for human OK.
+| Reply Classification | Deterministic Wave Effect | Action |
+| :--- | :--- | :--- |
+| **`StopSignal`** (`stop`, `unsubscribe`, `remove me`, `opt out`, `do not contact`, hard bounce) | **`SuppressForever`** — Irreversible global SHA-256 `suppressions` digest + Homou `blocklist` (`sticky: true`) | Set `restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel ALL pending drafts for target, close thread (`closed_stop`). Never clear! |
+| **`LiveReply`** (any real human reply across any channel) | **`PauseWave`** — Immediately pauses ALL remaining automated touches for that **entire organization** across all channels! | Prevents awkward double-pitches to colleagues mid-conversation. Set `readiness = 'replied'` and `thread_status = 'hot'` / `'needs_reply'`. |
+| **`OooAway`** (`out of office`, `automatic reply`, `away until`, `on vacation`, `returning on`) | **`DeferUntilResume`** — **NEVER pauses the company wave!** | Extract `ooo_resume_on` (`YYYY-MM-DD`, `"returning Jan 12"`, `"back Monday"` via `parseOooReturnDate`), reschedule that contact's next draft to `resumeDate + 1 business day`, and snooze thread (`thread_status = 'snoozed'`). |
 
-### 4. Advance Pipeline Entries & Set Next Action Date
-Update `pipeline_entries` (`gtm_crm`) for every active human conversation:
-- Move `stage` forward (respecting any declarative `entry_gates`), set explicit `next_step` and `next_action_on` (`YYYY-MM-DD`), or record `closed_at` + `close_reason` on won/lost outcomes.
+### 3. Handle Objections Using Claims-Safe Standing Answers (Zero Autonomous Sends)
+Pull the account's pinned Homou dossier (`04-gtm-enrichment`), active deal stage, and matching Standing Answers (`FAQ*`), then draft a crisp human reply matched to the exact triage bucket:
+- **`positive`:** Answer their question directly + propose 2 specific time windows (or send the promised sheet/link immediately).
+- **`referral`:** Thank the referrer in 1 line, create/link the referred person in Homou (`homou_contacts`), and stage a warm intro citing the referrer by name.
+- **`timing`:** Acknowledge cleanly without pressure, set a Homou Task / `next_action_on` for the requested month/date, and snooze the thread.
+- **`incumbent`:** Respect their current tool; highlight ONLY the 1–2 concrete switching triggers where your proof (`S*`) differs materially.
+- **`more_info`:** Send the concise, linkable proof artifact (`S*` / Standing Answer `FAQ*`) + 1 clarifying question.
+- **`price`:** State transparent pricing bands or ROI framing straight from verified `say` / `standing_answer` claims — never invent discounts.
+- **`trust` / security:** Cite verified architecture/security Standing Answers verbatim; flag any uncertified request for founder/legal review (`requires_review`) instead of guessing.
+
+Every staged reply runs through the Claims Truth Guard (`dont_say` linter) and lands in `pending_approval` / Homou `/review` (`always_ask`) — **never auto-sends!**
+
+### 4. Mirror Sticky Global `STOP` Across All Homou Profiles & Sync Peers
+Any `gtm inbox stop.add` or `StopSignal` ingest:
+- Writes an immutable SHA-256 digest into `~/.autogtm/gtm.sqlite` `suppressions` (`scope = 'global'`).
+- Immediately mirrors `{ digests: [digest], values: [...], reason, sticky: true }` to Homou `POST /api/blocklist` (where `DELETE /api/blocklist/:id` refuses with `403 sticky_blocked`).
+- Enqueues a `suppress` op for `ProjectSyncDO` (`09-gtm-sync`) so every teammate's machine and Homou instance fences the contact in `< 100 ms`.
+
+### 5. Advance Pipeline Deals & Next Actions
+Update the linked Homou Opportunity (`homou_deals` / `gtm crm entry.set_stage`) for every live conversation, recording exact `stage`, `next_step`, and `next_action_on` (or `won`/`lost` + `lostReason`).
 
 ## Exact CLI / MCP Tool Calls
 
 ```sh
-# 1. List threads needing human attention (optionally filtered by track or thread_status)
+# 1. List hot threads (also fetches live Homou conversations when connected)
 pnpm gtm inbox list --workspace-id <slug> --thread-status hot
 pnpm gtm inbox list --workspace-id <slug> --pipeline-slug gpu-sales
 
-# 2. Ingest a live human reply (automatically pauses org wave & marks contact replied)
+# 2. Ingest a live human reply (pauses entire org wave & marks contact replied)
 pnpm gtm inbox ingest --workspace-id <slug> \
   --from-addr "dana@acme-ai.io" \
   --channel email \
-  --subject "Re: H200 cluster wait" \
+  --subject "Re: h200 cluster queue" \
   --body-text "Interested — send the benchmark sheet and let us chat Tuesday."
 
-# 3. Ingest an OOO auto-reply (defers next touch to ooo_resume_on WITHOUT pausing org wave)
+# 3. Ingest an OOO auto-reply (defers next touch to return date WITHOUT pausing org wave)
 pnpm gtm inbox ingest --workspace-id <slug> \
   --from-addr "marcus@modalmesh.dev" \
   --channel email \
   --subject "Automatic reply: Out of office" \
   --body-text "Out of office and returning on 2027-01-05."
 
-# 4. Write an irreversible sticky global STOP suppression
+# 4. Record an irreversible sticky global STOP (mirrors immediately to Homou /api/blocklist!)
 pnpm gtm inbox stop.add --workspace-id <slug> \
   --target "optout@acme-ai.io" \
   --kind email \
@@ -79,19 +90,19 @@ pnpm gtm inbox reply.stage --workspace-id <slug> \
   --body "Attached the benchmark sheet (S1). Free Tuesday at 10am or 2pm PT?"
 ```
 
-**MCP Equivalent (`gtm_inbox`):**
-- `{"op": "list", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales", "thread_status": "hot"}`
-- `{"op": "ingest", "workspace_id": "<slug>", "from_addr": "...", "channel": "email", "subject": "...", "body_text": "...", "reply_kind": "LiveReply|OooAway|StopSignal"}`
+**MCP Equivalent (`gtm_inbox` + `homou_inbox` / `homou_locks_blocklist`):**
+- `{"op": "list", "workspace_id": "<slug>", "thread_status": "hot"}`
+- `{"op": "ingest", "workspace_id": "<slug>", "from_addr": "...", "channel": "email|linkedin|x|telegram|reddit|github", "subject": "...", "body_text": "...", "reply_kind": "LiveReply|OooAway|StopSignal"}`
 - `{"op": "reply.stage", "workspace_id": "<slug>", "thread_key": "...", "pipeline_slug": "gpu-sales", "body": "..."}`
 - `{"op": "stop.add", "workspace_id": "<slug>", "target": "...", "kind": "email|domain|handle|phone", "reason": "stop|unsubscribe|bounce_hard|do_not_contact|gdpr_forget|competitor_conflict"}`
 
 ## Verification & Exit Criteria
-- [ ] Every `stop` / `unsubscribe` / hard `bounce` is persisted in the Grow-Only `suppressions` G-Set and all pending drafts for that target are cancelled.
-- [ ] Every live human reply paused its org's active outreach wave; every `ooo_away` left the wave active and recorded `ooo_resume_on`.
-- [ ] Every `hot` / `needs_reply` thread has either a human-queued reply draft or an explicit owner hold.
-- [ ] Every active conversation's `pipeline_entries` row has an up-to-date `stage`, `next_step`, and `next_action_on`.
+- [ ] Every `stop`, `unsubscribe`, and hard `bounce` wrote a sticky SHA-256 digest to `suppressions`, mirrored to Homou `blocklist`, and cancelled all pending drafts for that target.
+- [ ] Every live human reply paused its org's active wave; every `ooo_away` left the company wave active and deferred only that contact's touch to `ooo_resume_on`.
+- [ ] Every `hot` / `needs_reply` thread has either a Claims-linted reply staged for human approval or an explicit owner hold.
+- [ ] Active deals are updated with current stage, `next_step`, and `next_action_on`.
 
 ## Next Skill Handoff
-- **Reviewing queued reply drafts:** Hand off to [`06-gtm-outreach`](../06-gtm-outreach/SKILL.md) (`queue` / `approve` / `dispatch`).
-- **Turning recurring buyer questions into public content (if `content` module is enabled):** Hand off to [`08-gtm-content`](../08-gtm-content/SKILL.md).
-- **Updating weekly conversion metrics / bets (if `scoreboard` is enabled):** Hand off to [`02-gtm-markets`](../02-gtm-markets/SKILL.md).
+- **Reviewing & staging queued replies:** Hand off to [`06-gtm-outreach`](../06-gtm-outreach/SKILL.md) (`draft.stage_homou` / Homou `/review`).
+- **Turning recurring inbox objections into public posts (if `content` module is ON):** Hand off to [`08-gtm-content`](../08-gtm-content/SKILL.md).
+- **Updating weekly conversion scoreboard (if `scoreboard` module is ON):** Hand off to [`02-gtm-markets`](../02-gtm-markets/SKILL.md).

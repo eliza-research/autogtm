@@ -372,7 +372,7 @@ export interface HomouApiResponse {
   error?: string;
 }
 
-export type GtmToolName =
+export type ToolName =
   | "gtm_setup"
   | "gtm_markets"
   | "gtm_crm"
@@ -381,17 +381,14 @@ export type GtmToolName =
   | "gtm_outreach"
   | "gtm_inbox"
   | "gtm_content"
-  | "gtm_sync";
+  | "gtm_sync"
+  | "homou_call";
 
-export type HomouToolName = "homou_call";
-
-export type ToolName = GtmToolName | HomouToolName;
 
 export interface ToolDefinition {
   name: ToolName;
   noun: string;
   description: string;
-  moduleGate: OptionalModule | "core";
   inputSchema: Record<string, unknown>;
 }
 

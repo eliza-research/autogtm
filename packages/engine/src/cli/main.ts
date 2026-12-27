@@ -76,17 +76,17 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "",
     "Ops:",
     "  preview               Mandatory cost preview before any paid BYOK run (--workspace-id, --tier, --provider, --count, --free-exhausted)",
-    "  run                   Execute enrichment tier & write back to Homou (--workspace-id, --tier, --provider, --contact-id, --free-exhausted, --previewed, --fields '{...}')",
+    "  run                   Record what a tier found & write it back to Homou (--workspace-id, --tier, --provider, --contact-id, --free-exhausted, --previewed, --fields '{...}')",
     "  list                  List enrichment runs and total spend (--workspace-id)",
   ],
   signals: [
-    "gtm signals — Live intent triggers, switching-pain monitors & T-21d event/CfP deadlines",
+    "gtm signals — Live intent triggers, switching-pain monitors & event/CfP deadlines with a Homou task due 21 days before",
     "",
     "Ops:",
     "  record | list | dismiss | stage_draft | event.upsert",
   ],
   outreach: [
-    "gtm outreach — Claims-linted drafting, human-signed approvals, Homou approval staging & dispatch checks (armed=false default)",
+    "gtm outreach — Claims-linted drafting, local sign-off, staging for human approval in Homou /review & dispatch checks (armed=false default)",
     "",
     "Ops:",
     "  draft.stage | draft.stage_homou | draft.edit | draft.approve | draft.hold | draft.skip | draft.list | dispatch.check",
@@ -157,7 +157,7 @@ export function formatCliHelp(): string {
     "Runtime Commands:",
     "  mcp                       Start AutoGTM stdio JSON-RPC 2.0 MCP server (10 tools: 9 gtm_* + homou_call)",
     "  connect                   Print dual Homou + AutoGTM MCP configs (Claude Code / Codex / Cursor / Antigravity / ChatGPT)",
-    "  migrate-homou             Zero-loss read-only migration from ~/.autogtm/v2.sqlite to ~/.autogtm/gtm.sqlite + Homou",
+    "  migrate-homou             Copy an old ~/.autogtm/v2.sqlite (read-only) once into ~/.autogtm/gtm.sqlite + Homou",
     "  --help                    Show this help message (or: gtm <noun> --help)",
   ];
   return `${lines.join("\n")}\n`;

@@ -1,17 +1,43 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { claimsLintPassed, resolveSyncUrl } from "../../gen/engine.ts";
-import type { ClaimRow, ClaimsLintFinding, ClaimsLintResult, SyncKeys } from "./types.ts";
+import { normalizeDomain } from "./json.ts";
+import type { ClaimRow, ClaimsLintFinding, ClaimsLintResult, SuppressionKind, SyncKeys } from "./types.ts";
 
-export function computeCopySha256(subject: string | null | undefined, body: string): string {
-  const normalized = `${(subject ?? "").trim()}\n${body.trim()}`;
-  return createHash("sha256").update(normalized, "utf8").digest("hex");
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-export function hashSuppressionTarget(target: string, kind?: "email" | "domain" | "handle" | "phone"): string {
+export function computeCopySha256(subject: string | null | undefined, body: string): string {
+  return sha256Hex(`${(subject ?? "").trim()}\n${body.trim()}`);
+}
+
+export function normalizeSuppressionTarget(target: string, kind: SuppressionKind): string | null {
   const cleaned = target.trim().toLowerCase();
-  const payload = kind ? `${kind}:${cleaned}` : cleaned;
-  return createHash("sha256").update(payload, "utf8").digest("hex");
+  if (kind === "email") {
+    const address = (/<([^<>]+)>/.exec(cleaned)?.[1] ?? cleaned).replace(/^mailto:/, "").trim();
+    return /^[^\s@<>]+@[^\s@<>]+$/.test(address) ? address : null;
+  }
+  if (kind === "domain") {
+    const host = normalizeDomain(cleaned.replace(/^@/, ""));
+    return host && /^[^\s@]+\.[^\s@]+$/.test(host) ? host : null;
+  }
+  if (kind === "phone") {
+    const digits = cleaned.replaceAll(/\D/g, "");
+    if (digits.length < 7) return null;
+    return /^\D*\+/.test(cleaned) ? `+${digits}` : digits;
+  }
+  const handle = cleaned.replace(/^@/, "").replaceAll(/\s+/g, " ");
+  return /^[^@]+$/.test(handle) ? handle : null;
+}
+
+export function hashSuppressionTarget(target: string, kind: SuppressionKind): string {
+  return sha256Hex(normalizeSuppressionTarget(target, kind) ?? target.trim().toLowerCase());
+}
+
+export function suppressionDigests(target: string, kind: SuppressionKind): readonly [string, string] {
+  const prefixed = `${kind}:${normalizeSuppressionTarget(target, kind) ?? target.trim().toLowerCase()}`;
+  return [hashSuppressionTarget(target, kind), sha256Hex(prefixed)];
 }
 
 export function signApprovalToken(draftId: string, bodyHash: string, secret: string): string {

@@ -121,6 +121,11 @@ describe("Story: Configure composable project modules", () => {
       const signal = ["signals", "record", "--summary", "s", "--external-id", "9901", "--score", "88", "--evidence", '{"a":1}'];
       expect((await run(...signal)).data).toMatchObject({ duplicate: false, signal: { external_id: "9901", score: 88, evidence_json: '{"a":1}' } });
       expect((await run(...signal)).data["duplicate"]).toBe(true);
+
+      const draft = (await run("outreach", "draft.stage", "--email", "a@b.example", "--body", "hi")).data["draft"] as { id: string };
+      await run("outreach", "draft.approve", "--id", draft.id);
+      const check = await run("outreach", "dispatch.check", `--id=${draft.id}`, "--armed", "true");
+      expect(check.data["checks"]).toMatchObject({ armed: true, approvalOk: true });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -205,6 +210,7 @@ describe("Story: Configure composable project modules", () => {
       expect(sigRes.ok).toBe(true);
       const signalId = (sigRes.data?.["signal"] as { id: string }).id;
       const stageArgs = { op: "stage_draft", workspace_id: "alpha-compute", signal_id: signalId };
+      expect((await engine.execute("gtm_signals", stageArgs)).ok).toBe(false);
       const stageFromSig = await engine.execute("gtm_signals", {
         ...stageArgs,
         subject: "256-gpu expansion",

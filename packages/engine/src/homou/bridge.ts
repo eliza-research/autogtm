@@ -2,7 +2,7 @@
 import { isJsonObject, readNonEmptyString } from "../core/json.ts";
 import type { HomouApiResponse, MarketStatus } from "../core/types.ts";
 
-export type HttpMethod = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+export type HttpMethod = "GET" | "POST" | "PATCH";
 
 type Query = Record<string, string | number | boolean | undefined>;
 type Body = Record<string, unknown>;

@@ -1,0 +1,146 @@
+// spec/engine/index.md, "Story: Enforce outreach safety"
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { hashSuppressionTarget } from "../src/index.ts";
+import { engineWithHomou } from "./fake-homou.ts";
+import type { EngineWithHomou } from "./fake-homou.ts";
+
+type Row = Record<string, unknown>;
+
+describe("Outreach guards", () => {
+  let homou: EngineWithHomou;
+
+  beforeEach(async () => {
+    homou = await engineWithHomou({ modules: ["claims", "signals"] });
+  });
+  afterEach(() => {
+    homou.close();
+  });
+
+  const stage = async (args: Row) => (await homou.run("gtm_outreach", { op: "draft.stage", ...args }))["draft"] as Row;
+  const refusal = async (tool: Parameters<EngineWithHomou["run"]>[0], args: Row) => {
+    const res = await homou.engine.execute(tool, args);
+    expect(res.ok).toBe(false);
+    return res.error ?? "";
+  };
+
+  it("lets homou_call neither send, approve nor change address, however the path is written", async () => {
+    await homou.run("gtm_inbox", { op: "stop.add", target: "no@acme.example" });
+    homou.calls.length = 0;
+    for (const path of [
+      "messages",
+      "/api/messages/",
+      "/messages?x=1",
+      "//api//messages",
+      "/api/contacts/../messages",
+      "/api/mess%61ges",
+      "/contacts/message",
+      "/ai/approvals/a1/approve",
+      "/workflows/w1/publish",
+      "/workflows/w1/people",
+      "/mcp",
+    ]) {
+      const error = await refusal("homou_call", { method: "POST", path, body: { approvalId: "made-up", body: "hi" } });
+      expect(error).toContain("Zero Autonomous Sends");
+    }
+    const approval = { method: "POST", path: "/ai/approvals?x=1", body: { tool: "send_email", args: { to: "no@acme.example", body: "hi" } } };
+    expect(await refusal("homou_call", approval)).toContain("STOP");
+    expect(await refusal("homou_call", { ...approval, workspace_id: "typo" })).toBe("Workspace not found");
+    expect(homou.calls).toEqual([]);
+
+    await homou.run("homou_call", { path: "contacts?limit=5", homou_url: "https://other.example" });
+    expect(homou.calls).toMatchObject([{ url: "http://127.0.0.1:4747/api/contacts?limit=5", authorized: true }]);
+  });
+
+  it("recognises the same person in every spelling and refuses what is no address", async () => {
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "Ann Lee <Ann@acme.example>", body_text: "please unsubscribe me" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", email: "ann@acme.example", body: "hi" })).toContain("STOP");
+    await homou.run("gtm_inbox", { op: "stop.add", target: "@dana" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", recipient_handle: "Dana", channel: "x", body: "hi" })).toContain("STOP");
+    await homou.run("gtm_inbox", { op: "stop.add", target: "https://www.rival.example/about", kind: "domain" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", email: "sales@rival.example", body: "hi" })).toContain("STOP");
+    expect(hashSuppressionTarget("+1 (555) 010-2222", "phone")).toBe(hashSuppressionTarget("+15550102222", "phone"));
+    expect(await refusal("gtm_inbox", { op: "stop.add", target: "not an address", kind: "email" })).toContain("not a valid email");
+  });
+
+  it.each([
+    ["STOP", "SuppressForever"],
+    ["Stop.\n\nSent from my phone", "SuppressForever"],
+    ["Hi, please remove me from your list. Thanks, Ann", "SuppressForever"],
+    ["Please stop emailing me", "SuppressForever"],
+    ["> Reply STOP to opt out.\n\nunsubscribe", "SuppressForever"],
+    ["Yes please, Tuesday works.\n> Reply STOP to opt out.", "PauseWave"],
+    ["Yes please.\n\nOn Tue, Dec 1, Alpha wrote:\nHello Ann\nReply STOP to opt out.", "PauseWave"],
+    ["We can't stop talking about it. Call me Tuesday?", "PauseWave"],
+    ["Out of office until 2027-02-01.\n> Reply STOP to opt out.", "DeferUntilResume"],
+  ])("reads %j as %s", async (body_text, outcome) => {
+    const reply = await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", body_text });
+    expect(reply).toMatchObject({ waveOutcome: outcome, suppressed: outcome === "SuppressForever" });
+    expect("checkStop" in reply).toBe(body_text.includes("can't stop"));
+  });
+
+  it("takes the text back from Homou before a staged draft changes, and stages only open drafts it can send", async () => {
+    const draft = await stage({ contact_id: "c1", email: "zoe@acme.example", subject: "Hi", body: "first text" });
+    const staged = await homou.run("gtm_outreach", { op: "draft.stage_homou", id: draft["id"] });
+    expect(staged).toMatchObject({ draft: { status: "staged", homou_approval_id: "homou-1" } });
+    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: draft["id"] })).toContain("staged");
+
+    homou.setOnline(false);
+    expect(await refusal("gtm_outreach", { op: "draft.edit", id: draft["id"], body: "second text" })).toContain("could not be withdrawn");
+    homou.setOnline(true);
+    const edited = await homou.run("gtm_outreach", { op: "draft.edit", id: draft["id"], body: "second text" });
+    expect(homou.calls.at(-1)?.path).toBe("/ai/approvals/homou-1/deny");
+    expect(edited).toMatchObject({ draft: { status: "pending_approval", homou_approval_id: null, body: "second text" } });
+
+    await homou.run("gtm_outreach", { op: "draft.stage_homou", id: draft["id"] });
+    const stop = await homou.run("gtm_inbox", { op: "stop.add", target: "zoe@acme.example" });
+    expect(stop).toMatchObject({ draftsPaused: 1, draftsStillInHomou: 0, homouBlocklistMirrored: true });
+    expect(homou.calls.map((call) => call.path)).toContain("/ai/approvals/homou-2/deny");
+
+    const skipped = await stage({ email: "kim@acme.example", body: "hello" });
+    await homou.run("gtm_outreach", { op: "draft.skip", id: skipped["id"] });
+    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: skipped["id"] })).toContain("skipped");
+    expect(await refusal("gtm_outreach", { op: "draft.approve", id: skipped["id"] })).toContain("skipped");
+    const social = await stage({ recipient_handle: "kim", channel: "linkedin", body: "hello" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: social["id"] })).toContain("by hand");
+    const expired = await stage({ email: "kim@acme.example", body: "hello", expires_at: 1 });
+    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: expired["id"] })).toContain("expired");
+  });
+
+  it("applies the same checks to drafts from signals and replies", async () => {
+    await homou.run("gtm_inbox", { op: "stop.add", target: "no@acme.example" });
+    const contact = (await homou.run("gtm_crm", { op: "contact.upsert", name: "No Body", email: "no@acme.example" }))["contact"] as Row;
+    const signal = (await homou.run("gtm_signals", { op: "record", summary: "CTO left", contact_id: contact["id"] }))["signal"] as Row;
+    const text = { subject: "infra", body: "hello" };
+    expect(await refusal("gtm_signals", { op: "stage_draft", signal_id: signal["id"] })).toContain("requires body");
+    expect(await refusal("gtm_signals", { op: "stage_draft", signal_id: signal["id"], ...text })).toContain("STOP");
+
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "pat@acme.example", subject: "Re: infra", body_text: "Tell me more" });
+    const reply = await homou.run("gtm_inbox", { op: "reply.stage", thread_key: "email:pat@acme.example", body: "Sure" });
+    expect(reply["draft"]).toMatchObject({ recipient_email: "pat@acme.example", subject: "Re: infra", expires_at: expect.any(Number) as number });
+    await homou.run("gtm_inbox", { op: "stop.add", target: "pat@acme.example" });
+    expect(await refusal("gtm_inbox", { op: "reply.stage", thread_key: "email:pat@acme.example", body: "Sure" })).toContain("STOP");
+  });
+
+  it("keeps a Don't Say rule's pattern when only its text changes", async () => {
+    const claim = { op: "claim.upsert", code: "D1", polarity: "dont_say", text: "no certification claims", pattern_regex: "fedramp", requires_review: "legal" };
+    await homou.run("gtm_markets", claim);
+    const updated = await homou.run("gtm_markets", { op: "claim.upsert", code: "D1", text: "never claim a certification" });
+    expect(updated["claim"]).toMatchObject({ polarity: "dont_say", pattern_regex: "fedramp", requires_review: "legal" });
+    expect(await stage({ email: "ok@acme.example", body: "We are FedRAMP ready" })).toMatchObject({ status: "paused_gate" });
+    expect(await refusal("gtm_markets", { ...claim, polarity: "never_say" })).toContain("polarity");
+    expect(await refusal("gtm_markets", { ...claim, pattern_regex: "(" })).toContain("regular expression");
+  });
+
+  it("keeps one Homou task per event, due three weeks before the deadline", async () => {
+    const day = 86_400_000;
+    const deadline = Date.now() + 60 * day;
+    const event = (await homou.run("gtm_signals", { op: "event.upsert", title: "CfP", deadline_at: deadline, eligibility_verdict: "go" }))["event"] as Row;
+    expect(homou.calls.at(-1)).toMatchObject({ method: "POST", path: "/tasks", body: { dueAt: deadline - 21 * day } });
+    await homou.run("gtm_signals", { op: "event.upsert", id: event["id"], title: "CfP moved", deadline_at: deadline + day });
+    const tasks = homou.calls.filter((call) => call.path.startsWith("/tasks"));
+    expect(tasks.map((call) => call.method)).toEqual(["POST", "PATCH"]);
+    expect(tasks[1]?.body["dueAt"]).toBe(deadline - 20 * day);
+    const listed = (await homou.run("gtm_signals", { op: "list" }))["signals"] as Row[];
+    expect(JSON.parse(String(listed[0]?.["evidence_json"]))).toMatchObject({ eligibility_verdict: "go" });
+  });
+});

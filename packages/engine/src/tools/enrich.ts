@@ -5,8 +5,9 @@ import type { JsonObject } from "../core/json.ts";
 import type { EnrichTier, EnrichmentRunRow, ToolResponse } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { findEntityLink, parseSafetyConfig, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
+import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
 const PROVIDER_COST_CENTS: Readonly<Record<string, number>> = {
   cache: 0,
@@ -194,7 +195,7 @@ export async function runEnrichTool(ctx: EngineContext, args: JsonObject): Promi
         updatedContact = { ...nextMeta, id: saved.homou_id };
       }
 
-      const bridge = resolveHomouBridge(ctx, ws, args);
+      const bridge = resolveHomouBridge(ctx, ws);
       if (bridge && prevMeta["restriction"] !== "do_not_contact") {
         const patch: Record<string, unknown> = {
           ...(resolvedEmail && emailStatus !== "inferred_only" ? { email: resolvedEmail } : {}),
@@ -211,14 +212,7 @@ export async function runEnrichTool(ctx: EngineContext, args: JsonObject): Promi
     }
 
     const run = queryOne<EnrichmentRunRow>(ctx.db, "SELECT * FROM enrichment_runs WHERE id = ?", runId);
-    recordOutboxOp(ctx, ws.id, "append", "enrichment_runs", runId, {
-      homou_company_id: companyId,
-      homou_contact_id: contactId,
-      waterfall_tier: mapTierToDb(tier),
-      provider,
-      holds_json: JSON.stringify(holdsArr),
-      cost_cents: costCents,
-    });
+    queueRow(ctx, ws.id, "enrichment_runs", runId);
     return okResponse("gtm_enrich", op, {
       run,
       contact: updatedContact,

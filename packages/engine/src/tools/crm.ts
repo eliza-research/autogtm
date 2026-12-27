@@ -16,8 +16,9 @@ import { createUlid } from "../core/ulid.ts";
 import { findEntityLink, indexFtsGtm, listEntityLinks, queryAll, upsertEntityLink } from "../db/database.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { splitName } from "../homou/mirror.ts";
+import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, isTargetSuppressed, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { errResponse, isTargetSuppressed, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
 function linkToRecord(link: EntityLinkRow): Record<string, unknown> {
   const meta = parseJsonObject(link.metadata_json);
@@ -88,13 +89,7 @@ async function handleOrgOps(
       nowMs,
     });
     indexFtsGtm(ctx.db, ws.id, "org", homouId, name, `${domain ?? ""} ${location ?? ""} ${dossierMd ?? ""}`);
-    recordOutboxOp(ctx, ws.id, "patch", "entity_links", link.id, {
-      local_kind: "org",
-      local_key: localKey,
-      homou_table: "companies",
-      homou_id: homouId,
-      metadata_json: link.metadata_json,
-    });
+    queueRow(ctx, ws.id, "entity_links", link.id);
     return okResponse("gtm_crm", op, { org: linkToRecord(link), created: !existing, homouDelegated });
   }
 
@@ -214,13 +209,7 @@ async function handleContactOps(
       nowMs,
     });
     indexFtsGtm(ctx.db, ws.id, "contact", homouId, name, `${title ?? ""} ${email ?? ""}`);
-    recordOutboxOp(ctx, ws.id, "patch", "entity_links", link.id, {
-      local_kind: "contact",
-      local_key: localKey,
-      homou_table: "contacts",
-      homou_id: homouId,
-      metadata_json: link.metadata_json,
-    });
+    queueRow(ctx, ws.id, "entity_links", link.id);
     return okResponse("gtm_crm", op, { contact: linkToRecord(link), created: !existing, suppressed, homouDelegated });
   }
 
@@ -363,7 +352,7 @@ export async function runCrmTool(ctx: EngineContext, args: JsonObject): Promise<
   const op = readNonEmptyString(args, "op") ?? "workbook.query";
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) return errResponse("gtm_crm", op, "Workspace not found");
-  const bridge = resolveHomouBridge(ctx, ws, args);
+  const bridge = resolveHomouBridge(ctx, ws);
   const nowMs = Date.now();
 
   if (op === "org.upsert" || op === "org.list" || op === "org.get") {

@@ -31,8 +31,8 @@ Formally verified in `spec/engine/index.md` (`classifyReply`):
 
 | Reply Classification | Deterministic Wave Effect | Action |
 | :--- | :--- | :--- |
-| **`StopSignal`** (a reply that is just `stop` / `unsubscribe` / `opt out`, or asks for it: `remove me`, `I want to opt out`, `no more emails`, `stop these emails`, `leave me alone`; quoted text is ignored) | **`SuppressForever`** — Irreversible global SHA-256 `suppressions` digest + Homou `blocklist` (`sticky: true`) | Set `restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel ALL pending drafts for target, close thread (`closed_stop`). Never clear! |
-| **`LiveReply`** (any real human reply across any channel) | **`PauseWave`** — Immediately pauses ALL remaining automated touches for that **entire organization** across all channels! | Prevents awkward double-pitches to colleagues mid-conversation. Set `readiness = 'replied'` and `thread_status = 'hot'`. When the reply may be an opt-out (`not interested`, `don't email me, call me`), the answer carries `checkStop` and nothing can be drafted to that person until the reply is read, and what waits for them in Homou is taken back, in every project: record it with `stop.add`, or clear it with `reply.read`. |
+| **`StopSignal`** (a reply that is just `stop` / `unsubscribe` / `opt out`, or asks for it: `remove me`, `I want to opt out`, `no more emails`, `stop these emails`, `leave me alone`; quoted text never records a STOP by itself) | **`SuppressForever`** — Irreversible global SHA-256 `suppressions` digest + Homou `blocklist` (`sticky: true`) | Set `restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel ALL pending drafts for target, close thread (`closed_stop`). Never clear! |
+| **`LiveReply`** (any real human reply across any channel) | **`PauseWave`** — Immediately pauses ALL remaining automated touches for that **entire organization** across all channels! | Prevents awkward double-pitches to colleagues mid-conversation. Set `readiness = 'replied'` and `thread_status = 'hot'`. When the reply may be an opt-out (`not interested`, `don't email me, call me`), the answer carries `checkStop` and nothing can be drafted to that person until the reply is read, and what waits for them in Homou is taken back, in every project: record it with `stop.add`, or clear it with `reply.read`. The same goes for an out-of-office reply, a subject like `Re: STOP` and words below a quote. |
 | **`OooAway`** (`out of office`, `automatic reply`, `away until`, `on vacation`, `returning on`) | **`DeferUntilResume`** — **NEVER pauses the company wave!** | Only a `YYYY-MM-DD` date in the text is read by itself. For `"returning Jan 12"` or `"back Monday"` pass `--ooo-resume-on YYYY-MM-DD`. That contact's drafts move to that day and the thread is snoozed (`thread_status = 'snoozed'`). |
 
 ### 3. Handle Objections Using Claims-Safe Standing Answers (Zero Autonomous Sends)
@@ -51,9 +51,11 @@ Every staged reply runs through the Claims Truth Guard (`dont_say` linter) and l
 Any `gtm inbox stop.add` or `StopSignal` ingest:
 - Writes an immutable SHA-256 digest into `~/.autogtm/gtm.sqlite` `suppressions` (`scope = 'global'`).
 - Puts addresses and domains on the never-email list of every Homou connected to a project (`sticky: true`, so `DELETE /api/blocklist/:id` refuses with `403 sticky_blocked`), and switches on do not disturb for the person there, also when only a phone number or a handle is known. A Homou that was closed gets the missing ones on connect, on bootstrap, at `today` and before every staging.
-- Marks the person `do_not_contact` in every project. No tool call lifts that.
+- Marks the person `do_not_contact` in every project, and stops every other address saved for them. A number that somebody else here also has is left out, unless the STOP came from it. No tool call lifts that.
+- Works the other way too: do not disturb of any kind in Homou (texts, emails, calls or all) counts as a STOP here. AutoGTM reads it on connect, on bootstrap, at `today`, before every staging and when it drafts to that contact, and leaves the setting in Homou as it is until the person says STOP here.
 - Pauses open drafts to that person in every project and withdraws them from Homou's review.
-- Goes to the teammates of every project you share with your next `gtm sync push` (`09-gtm-sync`).
+- Goes to the teammates of every project you share with your next `gtm sync push` (`09-gtm-sync`), like a hold on a reply that may be an opt-out.
+- STOPs from an older version are known as codes only. They count in the usual spellings, and `today` lists them until they are added again with `stop.add`.
 
 ### 5. Advance Pipeline Deals & Next Actions
 Update the linked Homou Opportunity (`homou_deals` / `gtm crm entry.set_stage`) for every live conversation, recording exact `stage`, `next_step`, and `next_action_on` (or `won`/`lost` + `lostReason`).

@@ -108,7 +108,7 @@ pnpm gtm signals dismiss --workspace-id <slug> --id <signal_id>
 ## Verification & Exit Criteria
 - [ ] Every recorded signal has a verifiable `source_url`, `observed_at`, `score`, `lane`, `tier`, and `expires_at`.
 - [ ] Repeat polls deduplicate cleanly via `(source_adapter, external_id)`.
-- [ ] Zero signals tied to suppressed domains or contacts were promoted (`stage_draft` refuses them).
+- [ ] Zero signals tied to suppressed domains or contacts were promoted (`stage_draft` refuses them, and also a signal that says nobody to write to: link a contact, or pass `--email` or `--recipient-handle`).
 - [ ] Every `go` event/CfP/grant within T-21d has a due-dated Homou Task and explicit `next_step`.
 
 ## Next Skill Handoff

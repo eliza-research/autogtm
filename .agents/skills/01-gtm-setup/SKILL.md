@@ -65,7 +65,7 @@ Starter presets (pre-configure optional modules, labels, and starter pipelines):
 
 ### 5. Multi-Project & Multi-Pipeline Homou Bootstrap (`gtm homou bootstrap`)
 One multi-project Homou instance (`http://127.0.0.1:4747`) can host **multiple businesses/projects** (e.g., `alpha-compute`, `grace`, `alpha-phone`, `slop-cash`) via native `/api/projects`, each with its own **Pipelines** (`/api/pipelines`) and **Segments** (`/api/segments`).
-1. Start Homou locally if not running: `pnpm gtm homou start --port 4747 --data-dir ~/.homou/default`.
+1. Start Homou locally if not running: `pnpm gtm homou start --port 4747 --data-dir ~/.homou/default`. When the answer has a `note`, another Homou already runs there with a data folder nobody knows: ask the user which one it is before you go on.
 2. Check live Homou health, project/segment counts, MCP availability, and `warnings` (a Homou that is too old, or whose own Cloudflare sync is still on): `pnpm gtm homou status`. Homou 1.1.0 from its website is too old: projects, markets and staging into its review queue are in [its pull request 1](https://github.com/tyleruenaka/homou/pull/1).
 3. Run one-command bootstrap: `pnpm gtm homou bootstrap --workspace-id <slug> [--homou-url http://127.0.0.1:4747]`. Nothing leaves this computer:
    - Verifies Homou `/api/health`

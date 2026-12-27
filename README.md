@@ -46,14 +46,17 @@ pnpm gtm setup today --workspace-id alpha-compute
 pnpm mcp
 ```
 
+When a Homou already answers on that port, `homou start` starts nothing and says so: it cannot tell which data folder that
+Homou has, so check that it is the one you want before `bootstrap`.
+
 **With Homou 1.1.0** `bootstrap` says that this Homou is too old. Companies, contacts, deals and STOPs still work after
 `pnpm gtm setup init --name "Alpha Compute" --preset product` and
 `pnpm gtm setup homou.connect --workspace-id alpha-compute --homou-url http://127.0.0.1:4747`.
 Staging a draft for review does not.
 
 **Coming from an old `~/.autogtm/v2.sqlite`?** Copy it once into `~/.autogtm/gtm.sqlite` and Homou. Not carried over:
-next steps, deal notes, messages and enrichment runs, and phone numbers do not get into Homou. A second run doubles
-notes and tasks in Homou.
+next steps, deal notes, messages and enrichment runs, and phone numbers do not get into Homou. A second run adds what is
+missing, keeps what is already there, and doubles notes and tasks in Homou.
 
 ```bash
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
@@ -73,8 +76,8 @@ pnpm gtm sync share --workspace-id alpha-compute   # makes the key and prints th
 pnpm gtm sync push --workspace-id alpha-compute    # the first command that uploads anything
 ```
 
-`push` sends the project's records to `https://autogtm.xyz` (or your own `--url`), encrypted before they leave, and the
-codes of all STOPs, which are hashes and not encrypted. It never uploads your Homou. An older AutoGTM switched on
+`push` sends the project's records to `https://autogtm.xyz` (or your own `--url`), encrypted before they leave, with who is
+on hold because a reply may be an opt-out, and the codes of all STOPs, which are hashes and not encrypted. It never uploads your Homou. An older AutoGTM switched on
 Homou's own sync, which uploads every project in it; `gtm homou status` and `gtm setup today` warn when it is still on.
 
 ---
@@ -115,8 +118,8 @@ The yes/no rules in [`spec/engine/index.md`](spec/engine/index.md) are formally 
 feeds them is covered by the tests in `packages/engine/test` and `apps/sync-worker/test`, not by that check.
 
 1. **Zero Autonomous Sends (`armed = false`, `autoSend = false`):** AutoGTM sends nothing and approves nothing itself. It stages email and SMS drafts in Homou, where a person says yes under **For review**; other channels and posts are published by hand. Editing, holding or skipping a staged draft takes it back from Homou first. If a teammate's computer staged it, that computer takes it back at its next `gtm sync pull`, and the answer says that it still waits.
-2. **Homou Staging Guard (`canStageToHomou`):** Staging into Homou `/api/ai/approvals` requires an `active` market, a recipient who is not stopped (checked against the contact in Homou too), clean Claims Truth Guard (when `claims` is enabled), an active Contact Claim Lease (when `sync` is enabled), and a Homou that has every STOP.
-3. **Sticky Global `STOP` Fence:** `STOP`, unsubscribe, hard bounce, `do_not_contact`, `competitor_conflict`, or `gdpr_forget` writes an irreversible SHA-256 digest into `suppressions` and holds for every project on this computer, every channel and every usual spelling. It goes on the never-email list of every connected Homou and switches on do not disturb for that person there. A Homou that was closed gets it on connect, on bootstrap, at `today` and before every staging. Teammates get it with your next `gtm sync push`. A reply that may be an opt-out blocks the person until somebody has read it.
+2. **Homou Staging Guard (`canStageToHomou`):** Staging into Homou `/api/ai/approvals` requires an `active` market, a recipient who is not stopped (checked against the contact in Homou too), clean Claims Truth Guard (when `claims` is enabled), an active Contact Claim Lease (when `sync` is enabled), and a Homou that has every STOP. `homou_call` stages only an email or a text to one named contact, and keeps it as a draft like any other.
+3. **Sticky Global `STOP` Fence:** `STOP`, unsubscribe, hard bounce, `do_not_contact`, `competitor_conflict`, or `gdpr_forget` writes an irreversible SHA-256 digest into `suppressions` and holds for every project on this computer, every channel and every usual spelling. It covers every address saved for that person; a number that somebody else here also has is left out, unless the STOP came from it. It goes on the never-email list of every connected Homou and switches on do not disturb for that person there. Do not disturb of any kind in Homou counts as a STOP here too: AutoGTM reads it on connect, on bootstrap, at `today`, before every staging and when it drafts to that contact. It leaves that setting in Homou as it is until the person says STOP here. A Homou that was closed gets its STOPs at the same moments. Teammates get them with your next `gtm sync push`. A reply that may be an opt-out blocks the person until somebody has read it, also an out-of-office reply. STOPs from an older version count in the usual spellings; `today` lists the ones to add again. A draft that is not for exactly one contact, address, number or handle is refused.
 4. **Free-First, Budget-Capped Enrichment:** Zero-cost tiers always precede paid BYOK adapters; AutoGTM does no lookups itself: it records what the agent or a provider found, and refuses to record a paid run beyond the project budget (`gtm setup budget.set`); `inferred_only` emails never enter Homou's primary `contacts.email`.
 5. **Team Sharing & Claim Leases:** Off until switched on per project. Shared projects encrypt every record before upload (unless shared with `--e2e false`), keep secrets encrypted in `~/.autogtm/secrets.enc`, keep the newest edit of every field, listen for changes with `gtm sync watch`, and default `lease.acquire` to `remote: true` for both `contact:<id>` and `duty:dispatch`.
 6. **Clear Requests:** Every tool lists its inputs and refuses the ones it does not know. Once there is more than one project, every change has to name its project.

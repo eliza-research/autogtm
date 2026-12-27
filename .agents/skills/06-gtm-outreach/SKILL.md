@@ -63,11 +63,12 @@ Target **`<= 75` words** (hard mobile ceiling **`<= 100` words** excluding STOP 
 Before staging into Homou `/review`:
 - `gtm outreach draft.stage` does not check word count, calendar links or the STOP footer; check those yourself. It verifies: (a) recipient is NOT in `suppressions`, (b) segment is `active`, and (c) every `dont_say` regex + `requires_review` gate in `claims` passes.
 - Any `dont_say` violation locks the draft in `~/.autogtm/gtm.sqlite` (`lint_status: "blocked"`, `status: "paused_gate"`) and **refuses staging to Homou**.
-- `gtm outreach draft.stage_homou` enforces the `canStageToHomou` guard, refuses drafts that are held, skipped or expired and channels other than email and sms, and pushes clean drafts to Homou `POST /api/ai/approvals` (`tool: "send_email"` or `"send_sms"`), where a person says yes under **For review**. Before that it hands Homou every `STOP` it does not have yet and reads the contact there. When either fails, or the contact is stopped or has another address, nothing is staged. The draft needs a `contact_id` that Homou knows.
+- `gtm outreach draft.stage_homou` enforces the `canStageToHomou` guard, refuses drafts that are held, skipped or expired and channels other than email and sms, and pushes clean drafts to Homou `POST /api/ai/approvals` (`tool: "send_email"` or `"send_sms"`), where a person says yes under **For review**. Before that it hands Homou every `STOP` it does not have yet and reads the contact there. When either fails, or the contact is stopped or has another address, nothing is staged. The draft needs a `contact_id` that Homou knows. When somebody opts out while Homou takes the text, it is taken back at once.
 
 ### 5. Zero Autonomous Sends (`armed: false`, `autoSend: false`, `always_ask`)
 - **AutoGTM approves nothing.** The only yes is the one a person gives in Homou under **For review**; an approval an older version saved no longer counts. `homou_call` refuses `POST /api/messages`.
 - Personal API Tokens created by `gtm homou bootstrap` enforce `outboundMode: "always_ask"` at Homou's HTTP boundary (`403 approval_required` on self-approval or direct send!).
+- Every draft is for exactly one contact, address, number or handle; `Kim Lee` or two numbers are refused. An edited draft stays on hold (`onHold` says why) when the person is stopped or a reply may be an opt-out.
 - Editing, holding or skipping a staged draft withdraws it from Homou's review first, and fails if Homou cannot be reached. When a teammate's computer staged it, the answer carries `stillInHomou: true`: their copy takes the text back at its next `gtm sync pull`.
 
 ## Exact CLI / MCP Tool Calls

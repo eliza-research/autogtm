@@ -13,7 +13,7 @@ description: Draft, lint, pace, and stage multichannel outreach using Reply Meth
 ## When to Use
 - Turning `ready` contacts (from `04-gtm-enrichment`) and `hot`/`warm` trigger signals (from `05-gtm-signals`) into crisp multichannel drafts (Email, SMS, LinkedIn, X, Telegram, Reddit).
 - Running deliverability health checks via `homou_mailboxes` before starting a wave.
-- Running deterministic copy, mobile-length, and Claims Register linting before presenting drafts to a human in Homou `/review`.
+- Running Claims Register linting, and checking length, links and footer yourself, before presenting drafts to a human in Homou `/review`.
 
 ## Inputs & Prerequisites
 - Contacts with `readiness: "ready"`, verified channel addresses (zero `inferred_only` emails), and zero `suppressions` hits.
@@ -61,14 +61,14 @@ Target **`<= 75` words** (hard mobile ceiling **`<= 100` words** excluding STOP 
 
 ### 4. Enforce Claims + Active-Market + STOP + Lease Gate (`canStageToHomou`)
 Before staging into Homou `/review`:
-- `gtm outreach draft.stage` automatically verifies: (a) recipient is NOT in `suppressions`, (b) segment is `active`, and (c) every `dont_say` regex + `requires_review` gate in `claims` passes.
+- `gtm outreach draft.stage` does not check word count, calendar links or the STOP footer; check those yourself. It verifies: (a) recipient is NOT in `suppressions`, (b) segment is `active`, and (c) every `dont_say` regex + `requires_review` gate in `claims` passes.
 - Any `dont_say` violation locks the draft in `~/.autogtm/gtm.sqlite` (`lint_status: "blocked"`, `status: "paused_gate"`) and **refuses staging to Homou**.
-- `gtm outreach draft.stage_homou` enforces the formally verified `canStageToHomou` guard and pushes clean drafts to Homou `POST /api/ai/approvals` (`tool: "send_email"` or `"send_sms"`), where a human reviews and clicks **Approve** in Homou's `/review` queue!
+- `gtm outreach draft.stage_homou` enforces the `canStageToHomou` guard, refuses drafts that are held, skipped or expired and channels other than email and sms, and pushes clean drafts to Homou `POST /api/ai/approvals` (`tool: "send_email"` or `"send_sms"`), where a human reviews and clicks **Approve** in Homou's `/review` queue!
 
 ### 5. Zero Autonomous Sends (`armed: false`, `autoSend: false`, `always_ask`)
-- **NEVER call `draft.approve` or direct `POST /api/messages` autonomously.**
+- **NEVER call `draft.approve` autonomously.** It records a local sign-off and sends nothing. `homou_call` refuses `POST /api/messages`.
 - Personal API Tokens created by `gtm homou bootstrap` enforce `outboundMode: "always_ask"` at Homou's HTTP boundary (`403 approval_required` on self-approval or direct send!).
-- Editing any approved draft re-hashes `copy_sha256`, invalidating `approval_token_sig` and returning it to `pending_approval`.
+- Editing any approved draft re-hashes `copy_sha256`, invalidating `approval_token_sig` and returning it to `pending_approval`. Editing, holding or skipping a staged draft withdraws it from Homou `/review` first, and fails if Homou cannot be reached.
 
 ## Exact CLI / MCP Tool Calls
 

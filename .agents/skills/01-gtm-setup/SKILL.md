@@ -1,6 +1,6 @@
 ---
 name: 01-gtm-setup
-description: Initialize or resume an AutoGTM v2 project. Scan the local repo/docs, run the 5-question setup interview, configure Composable Feature Modules (and optional presets), run one-command Homou bootstrap (`gtm homou bootstrap`), check daily Today status, and wire dual Homou (15-tool) + AutoGTM (10-tool) MCP servers via `gtm setup connect`.
+description: Initialize or resume an AutoGTM v2 project. Scan the local repo/docs, run the 5-question setup interview, configure Composable Feature Modules (and optional presets), run one-command Homou bootstrap (`gtm homou bootstrap`), check daily Today status, and print the MCP settings for Homou (15 tools) + AutoGTM (10 tools) via `gtm setup connect`.
 ---
 
 # Step 01 — GTM Setup, Homou Bootstrap & Module Configuration (`01-gtm-setup`)
@@ -15,7 +15,7 @@ description: Initialize or resume an AutoGTM v2 project. Scan the local repo/doc
 - First run on a new product, agency offer, job search, creator brand, or fundraise.
 - Bootstrapping AutoGTM against a local or team Homou server in one command (`gtm homou bootstrap`).
 - Resuming an existing project for a daily standup (`Today` status).
-- Toggling Composable Feature Modules (`signals`, `content`, `claims`, `events`, `scoreboard`, `multi_pipeline`, `sync`), managing Pipelines, or wiring Claude Code, Codex, Cursor, Antigravity, Windsurf, and ChatGPT to **both** Homou's 15-tool MCP (`homou_projects_segments` + 14 CRM tools) and AutoGTM's 10-tool MCP.
+- Toggling Composable Feature Modules (`signals`, `content`, `claims`, `events`, `scoreboard`, `multi_pipeline`, `sync`), managing Pipelines, or wiring Claude Code, Codex, Cursor, Antigravity, and Windsurf to **both** Homou's 15-tool MCP (`homou_projects_segments` + 14 CRM tools) and AutoGTM's 10-tool MCP.
 
 ## Inputs & Prerequisites
 - Current workspace path (optional product repo, `README.md`, pricing/docs, pitch deck, resume, or landing page URL).
@@ -74,7 +74,7 @@ One multi-project Homou instance (`http://127.0.0.1:4747`) can host **multiple b
    - Mints/reuses a dedicated `hm_live_*` Personal API Token (`outboundMode: "always_ask"`) stored encrypted in `~/.autogtm/secrets.enc`
    - If `sync` is enabled, configures Homou's Cloudflare sync (`POST /api/sync/cloudflare/config`) passing AutoGTM's configured `sync_url` (`https://autogtm.xyz` default or custom)
    - Outputs ready-to-paste dual MCP configs (**Homou 15-tool native MCP** + **AutoGTM 10-tool MCP**).
-4. **Zero-Loss Legacy Migration:** Push all 4 projects from `~/.autogtm/v2.sqlite` into `~/.autogtm/gtm.sqlite` + ONE multi-project Homou instance (or pass `--workspace <slug>` for one project): `pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747`.
+4. **One-Time Legacy Copy** (does not carry next steps, deal notes, phone numbers, messages or enrichment runs; a second run doubles notes and tasks): Push the projects from `~/.autogtm/v2.sqlite` into `~/.autogtm/gtm.sqlite` + ONE multi-project Homou instance (or pass `--workspace <slug>` for one project): `pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747`.
 
 ### 6. Wire Dual MCP Servers (`gtm setup connect --client all`)
 Connect **both** MCP servers side-by-side so agents have full native CRM/project/segment/deliverability control (`homou`: 15 tools incl. `homou_projects_segments`) AND full GTM strategy/Claims/enrichment/signals/content/sync guardrails (`autogtm`: 10 tools — `9 gtm_*` + `homou_call`).
@@ -116,7 +116,7 @@ pnpm gtm setup pipeline.upsert \
 pnpm gtm setup pipeline.set_status --workspace-id alpha-compute --slug capital --status paused
 pnpm gtm setup pipeline.list --workspace-id alpha-compute
 
-# 5. Wire BOTH Homou (15 tools) + AutoGTM (10 tools) MCP servers & run zero-loss migration
+# 5. Print the MCP settings for Homou (15 tools) + AutoGTM (10 tools) & copy an old v2.sqlite once
 pnpm gtm setup connect --client all
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747

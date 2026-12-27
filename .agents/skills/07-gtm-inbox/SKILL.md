@@ -1,6 +1,6 @@
 ---
 name: 07-gtm-inbox
-description: Sync and triage multichannel replies across Homou Email/SMS/Calls + social DMs (LinkedIn, X, Telegram, Reddit, GitHub). Enforce the Live Reply vs. OOO return-date deferral guard (`parseOooReturnDate`), handle objections via Standing Answers, apply instant sticky global `STOP` fences mirrored to Homou `blocklist`, and advance pipeline deals.
+description: Sync and triage multichannel replies across Homou Email/SMS/Calls + social DMs (LinkedIn, X, Telegram, Reddit, GitHub). Enforce the Live Reply vs. OOO return-date deferral guard, handle objections via Standing Answers, apply instant sticky global `STOP` fences mirrored to Homou `blocklist`, and advance pipeline deals.
 ---
 
 # Step 07 — Unified Multichannel Inbox, OOO Guard & Sticky STOP Triage (`07-gtm-inbox`)
@@ -31,9 +31,9 @@ Formally verified in `spec/engine/index.md` (`classifyReply`):
 
 | Reply Classification | Deterministic Wave Effect | Action |
 | :--- | :--- | :--- |
-| **`StopSignal`** (`stop`, `unsubscribe`, `remove me`, `opt out`, `do not contact`, hard bounce) | **`SuppressForever`** — Irreversible global SHA-256 `suppressions` digest + Homou `blocklist` (`sticky: true`) | Set `restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel ALL pending drafts for target, close thread (`closed_stop`). Never clear! |
-| **`LiveReply`** (any real human reply across any channel) | **`PauseWave`** — Immediately pauses ALL remaining automated touches for that **entire organization** across all channels! | Prevents awkward double-pitches to colleagues mid-conversation. Set `readiness = 'replied'` and `thread_status = 'hot'` / `'needs_reply'`. |
-| **`OooAway`** (`out of office`, `automatic reply`, `away until`, `on vacation`, `returning on`) | **`DeferUntilResume`** — **NEVER pauses the company wave!** | Extract `ooo_resume_on` (`YYYY-MM-DD`, `"returning Jan 12"`, `"back Monday"` via `parseOooReturnDate`), reschedule that contact's next draft to `resumeDate + 1 business day`, and snooze thread (`thread_status = 'snoozed'`). |
+| **`StopSignal`** (a reply that is just `stop` / `unsubscribe` / `opt out`, or asks for it: `remove me`, `unsubscribe me`, `stop emailing me`, `do not contact me`; quoted text is ignored) | **`SuppressForever`** — Irreversible global SHA-256 `suppressions` digest + Homou `blocklist` (`sticky: true`) | Set `restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel ALL pending drafts for target, close thread (`closed_stop`). Never clear! |
+| **`LiveReply`** (any real human reply across any channel) | **`PauseWave`** — Immediately pauses ALL remaining automated touches for that **entire organization** across all channels! | Prevents awkward double-pitches to colleagues mid-conversation. Set `readiness = 'replied'` and `thread_status = 'hot'`. When the reply only mentions stopping, the answer carries `checkStop`: read it, and record a real opt-out with `stop.add`. |
+| **`OooAway`** (`out of office`, `automatic reply`, `away until`, `on vacation`, `returning on`) | **`DeferUntilResume`** — **NEVER pauses the company wave!** | Only a `YYYY-MM-DD` date in the text is read by itself. For `"returning Jan 12"` or `"back Monday"` pass `--ooo-resume-on YYYY-MM-DD`. That contact's drafts move to that day and the thread is snoozed (`thread_status = 'snoozed'`). |
 
 ### 3. Handle Objections Using Claims-Safe Standing Answers (Zero Autonomous Sends)
 Pull the account's pinned Homou dossier (`04-gtm-enrichment`), active deal stage, and matching Standing Answers (`FAQ*`), then draft a crisp human reply matched to the exact triage bucket:
@@ -47,11 +47,12 @@ Pull the account's pinned Homou dossier (`04-gtm-enrichment`), active deal stage
 
 Every staged reply runs through the Claims Truth Guard (`dont_say` linter) and lands in `pending_approval` / Homou `/review` (`always_ask`) — **never auto-sends!**
 
-### 4. Mirror Sticky Global `STOP` Across All Homou Profiles & Sync Peers
+### 4. Mirror Sticky Global `STOP` to Every Connected Homou & Sync Peers
 Any `gtm inbox stop.add` or `StopSignal` ingest:
 - Writes an immutable SHA-256 digest into `~/.autogtm/gtm.sqlite` `suppressions` (`scope = 'global'`).
-- Immediately mirrors `{ digests: [digest], values: [...], reason, sticky: true }` to Homou `POST /api/blocklist` (where `DELETE /api/blocklist/:id` refuses with `403 sticky_blocked`).
-- Enqueues a `suppress` op for `ProjectSyncDO` (`09-gtm-sync`) so every teammate's machine and Homou instance fences the contact in `< 100 ms`.
+- Immediately mirrors `{ digests: [digest], values: [...], reason, sticky: true }` to `POST /api/blocklist` of every Homou connected to a project (where `DELETE /api/blocklist/:id` refuses with `403 sticky_blocked`).
+- Pauses open drafts to that person and withdraws them from Homou `/review`.
+- Enqueues a `suppress` op for `ProjectSyncDO`. Teammates get it with your next `gtm sync push` and their next `pull` (`09-gtm-sync`).
 
 ### 5. Advance Pipeline Deals & Next Actions
 Update the linked Homou Opportunity (`homou_deals` / `gtm crm entry.set_stage`) for every live conversation, recording exact `stage`, `next_step`, and `next_action_on` (or `won`/`lost` + `lostReason`).

@@ -32,8 +32,8 @@ Match every candidate against the active market's ICP and drop disqualifiers imm
 
 ### 2. Enforce Deterministic Deduplication & Write-to-Empty Imports
 - **Organizations (`companies`):** Normalize `canonical_domain` (lowercase, strip `https://`, `www.`, trailing paths/queries). One domain = **one canonical company record** inside the project.
-- **Contacts (`contacts`):** Match by lowercase `email` first, then `linkedin_url` / `x_handle`, then `(name + org_id)`. Use Homou `homou_contacts` (`find_duplicates` / `merge`) to collapse legacy dupes cleanly.
-- **Write-to-Empty Default:** Never overwrite human-verified email, title, or phone fields during re-imports.
+- **Contacts (`contacts`):** Match by lowercase `email` first, then `(name + org_id)`. Use Homou `homou_contacts` (`find_duplicates` / `merge`) to collapse legacy dupes cleanly.
+- **Write-to-Empty Default:** `import.json` fills empty fields and leaves known ones, and existing deals, as they are. Pass `"overwrite": true` to replace them. An item's `title` is the person's job title; name the deal with `deal_title` (default: the company name).
 - **Sticky Global `STOP` Check on Ingest:** Any email, domain, handle, or phone matching `suppressions` is immediately tagged `readiness: "fenced"`, `restriction: "do_not_contact"` (and `dnd: { all: true, email: true }` in Homou).
 
 ### 3. Tag ATL vs. BTL Decision Makers (Max 2–3 Contacts per Org per Wave)
@@ -89,7 +89,7 @@ pnpm gtm inbox stop.add --workspace-id <slug> --kind domain --target competitor.
 - `{"op": "import.json", "workspace_id": "<slug>", "items": [...]}`
 - `{"op": "org.upsert" | "org.list" | "org.get", "workspace_id": "<slug>", "segment_id": "...", ...}`
 - `{"op": "contact.upsert" | "contact.list" | "contact.get", "workspace_id": "<slug>", "segment_id": "...", ...}`
-- `{"op": "entry.upsert" | "entry.set_stage" | "entry.advance", "workspace_id": "<slug>", ...}`
+- `{"op": "entry.upsert" | "entry.set_stage", "workspace_id": "<slug>", ...}`
 - `{"op": "workbook.query", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales", "readiness": "ready", "page": 1, "limit": 50}`
 - `{"op": "search", "workspace_id": "<slug>", "query": "..."}`
 

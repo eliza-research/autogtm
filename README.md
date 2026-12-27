@@ -24,18 +24,20 @@ pnpm gtm homou start --port 4747 --data-dir ~/.homou/default
 pnpm gtm homou status --homou-url http://127.0.0.1:4747
 pnpm gtm homou bootstrap --workspace-id alpha-compute --homou-url http://127.0.0.1:4747 --sync-url https://autogtm.xyz
 
-# Wire BOTH Homou native MCP (15 tools) + AutoGTM GTM MCP (10 tools) side-by-side in your AI agent:
+# Print the MCP settings for Homou (15 tools) and AutoGTM (10 tools), ready to paste into your AI agent:
 pnpm gtm setup connect --client all
 
-# Zero-loss multi-project migration from legacy ~/.autogtm/v2.sqlite into ~/.autogtm/gtm.sqlite + ONE multi-project Homou instance:
+# Copy an old ~/.autogtm/v2.sqlite once into ~/.autogtm/gtm.sqlite + Homou. Not carried over: next steps, deal notes,
+# phone numbers, messages and enrichment runs. Run it once only: a second run doubles notes and tasks in Homou.
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747
 # Or migrate a single project:
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --workspace alpha-compute --homou-url http://127.0.0.1:4747
 
-# Daily standup, sync, and stdio MCP server:
+# Daily standup, encrypted sync with a teammate, and stdio MCP server:
 pnpm gtm setup today --workspace-id alpha-compute
-pnpm gtm sync share --workspace-id alpha-compute --e2e true
+pnpm gtm sync share --workspace-id alpha-compute
+pnpm gtm sync push --workspace-id alpha-compute
 pnpm gtm sync join <project_id> <secret_key>
 pnpm mcp
 ```
@@ -72,13 +74,16 @@ See [`AGENTS.md`](AGENTS.md) for the full agent operating manual.
 
 ---
 
-## Formally Verified Safety Invariants (`spec/engine/index.md`)
+## Safety Rules
 
-1. **Zero Autonomous Sends (`armed = false`, `autoSend = false`):** Every outbound email, DM, or post requires a fresh human-signed approval receipt. Editing an approved draft invalidates its signature.
+The yes/no rules in [`spec/engine/index.md`](spec/engine/index.md) are formally checked (`pnpm check`). The code that
+feeds them is covered by the tests in `packages/engine/test` and `apps/sync-worker/test`, not by that check.
+
+1. **Zero Autonomous Sends (`armed = false`, `autoSend = false`):** AutoGTM sends nothing itself. It stages email and SMS drafts in Homou, where a person approves them in `/review`; other channels and posts are published by hand. Editing, holding or skipping a staged draft takes it back from `/review` first. `draft.approve` only records a local sign-off, and anyone who can call the tool can give it.
 2. **Homou Staging Guard (`canStageToHomou`):** Staging into Homou `/api/ai/approvals` requires an `active` market, non-suppressed recipient, clean Claims Truth Guard (when `claims` is enabled), and an active Contact Claim Lease (when `sync` is enabled).
-3. **Sticky Global `STOP` Fence:** `STOP`, unsubscribe, hard bounce, `competitor_conflict`, or `gdpr_forget` writes an irreversible SHA-256 digest into `suppressions` and mirrors across all Homou profiles' `blocklist`.
-4. **Free-First, Budget-Capped Enrichment:** Zero-cost tiers always precede paid BYOK adapters; paid calls require a cost preview within the project budget cap; `inferred_only` emails never enter Homou's primary `contacts.email`.
-5. **Multiplayer Sync & Claim Leases:** Synced workspaces persist secrets encrypted in `~/.autogtm/secrets.enc`, materialize pulled HLC field deltas transactionally, listen to WS `head` / `suppress` / `lease` frames via `gtm sync watch`, and default `lease.acquire` to `remote: true` for both `contact:<id>` and `duty:dispatch`.
+3. **Sticky Global `STOP` Fence:** `STOP`, unsubscribe, hard bounce, `competitor_conflict`, or `gdpr_forget` writes an irreversible SHA-256 digest into `suppressions` and mirrors it to the `blocklist` of every Homou connected to a project.
+4. **Free-First, Budget-Capped Enrichment:** Zero-cost tiers always precede paid BYOK adapters; AutoGTM does no lookups itself: it records what the agent or a provider found, and refuses to record a paid run beyond the project budget (`gtm setup budget.set`); `inferred_only` emails never enter Homou's primary `contacts.email`.
+5. **Multiplayer Sync & Claim Leases:** Synced workspaces encrypt every change before upload (unless shared with `--e2e false`), persist secrets encrypted in `~/.autogtm/secrets.enc`, materialize pulled HLC field deltas transactionally, listen to WS `head` / `suppress` / `lease` frames via `gtm sync watch`, and default `lease.acquire` to `remote: true` for both `contact:<id>` and `duty:dispatch`.
 
 ---
 

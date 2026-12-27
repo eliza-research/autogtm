@@ -1,6 +1,6 @@
 ---
 name: 09-gtm-sync
-description: Enable and operate AutoGTM v2's configurable Cloudflare multiplayer auto-sync (`https://autogtm.xyz` default, custom `--url` / `AUTOGTM_SYNC_URL` override; standalone Homou defaults to `https://sync.homou.io`). Share and join projects with `project_id` + `secret_key`, enable HKDF zero-knowledge E2E encryption, run automatic background sync & WS watch, enforce atomic `contact:<id>` & `duty:dispatch` Claim Leases, and receive instant edge unsubscribe pushes.
+description: Enable and operate AutoGTM v2's configurable Cloudflare multiplayer auto-sync (`https://autogtm.xyz` default, custom `--url` / `AUTOGTM_SYNC_URL` override; standalone Homou defaults to `https://sync.homou.io`). Share and join projects with `project_id` + `secret_key`, encrypt every change with HKDF-derived keys by default, push, pull & WS watch, enforce atomic `contact:<id>` & `duty:dispatch` Claim Leases, and receive instant edge unsubscribe pushes.
 ---
 
 # Step 09 — Multiplayer Cloudflare Auto-Sync, E2E & Claim Leases (`09-gtm-sync`)
@@ -16,25 +16,25 @@ description: Enable and operate AutoGTM v2's configurable Cloudflare multiplayer
 
 ## Inputs & Prerequisites
 - Initialized local project (`01-gtm-setup`) OR a teammate's `project_id` + `secret_key` to join.
-- Network access to **`https://autogtm.xyz`** (AutoGTM default), **`https://sync.homou.io`** (standalone Homou default), or a custom self-hosted Worker URL. Offline edits queue cleanly in `_sync` (`outbox_op`) and push automatically upon reconnect.
+- Network access to **`https://autogtm.xyz`** (AutoGTM default), **`https://sync.homou.io`** (standalone Homou default), or a custom self-hosted Worker URL. Offline edits queue in `_sync` (`outbox_op`) until the next `gtm sync push`.
 
 ## Step-by-Step Workflow
 
 ### 1. Understand Configurable Sync Endpoints & Dual-Header Interop
-- **AutoGTM Default:** **`https://autogtm.xyz`** (formally verified in `spec/engine/index.md` `defaultSyncUrl`, overridable per project via `--url` or globally via `AUTOGTM_SYNC_URL`).
+- **AutoGTM Default:** **`https://autogtm.xyz`** (`defaultSyncUrl` in `spec/engine/index.md`, overridable per project via `--url` or globally via `AUTOGTM_SYNC_URL`).
 - **Standalone Homou Default:** **`https://sync.homou.io`**. Whenever AutoGTM configures Homou's Cloudflare sync (via `gtm homou bootstrap` or `gtm sync share | config | join` on a Homou-linked workspace), AutoGTM **explicitly passes its configured `sync_url`** (`https://autogtm.xyz` or custom `--url`) into Homou's `POST /api/sync/cloudflare/config` so both engines talk to the exact same `ProjectSyncDO`!
 - **Seamless Dual-Header Protocol:** AutoGTM's `SyncWorker` (`ProjectSyncDO`) accepts **both** neutral headers (`X-Sync-Device`, `X-Sync-Edge-Hash`) and AutoGTM headers (`X-AutoGTM-Device`, `X-AutoGTM-Edge-Hash`), so Homou (`Project → Pipeline → Segment → Automation`) and AutoGTM peers interoperate 100% transparently on the same workspace.
 - **Self-Host in 1 Command:** Teams wanting full Cloudflare account ownership deploy `apps/sync-worker` via Alchemy v2 (`pnpm gtm deploy`) and point workspaces at `--url https://sync.yourdomain.com`.
 
 ### 2. Share or Join with 2 Credentials + HKDF Zero-Knowledge E2E
-- **Share (`gtm sync share --e2e true`):** Enables `sync`, generates a 256-bit `secret_key`, stores it encrypted at rest in **`~/.autogtm/secrets.enc`** (`0600` permissions — NEVER in SQLite, Git, or shared logs!), configures Homou Cloudflare sync if connected, and prints the ready-to-run `gtm sync join <project_id> <secret_key>` command.
+- **Share (`gtm sync share`, encrypted by default; `--e2e false` uploads readable text):** Enables `sync`, generates a 256-bit `secret_key`, stores it encrypted at rest in **`~/.autogtm/secrets.enc`** (`0600` permissions — NEVER in SQLite, Git, or shared logs!), configures Homou Cloudflare sync if connected, and prints the ready-to-run `gtm sync join <project_id> <secret_key>` command. Run `gtm sync push` before your teammate joins. A lost or leaked key cannot be replaced yet: the server keeps the first key of a project.
 - **Join (`gtm sync join <project_id> <secret_key> [--url ...]`):** Persists `secret_key` encrypted in `~/.autogtm/secrets.enc`, enables `sync`, configures Homou Cloudflare sync if connected, and pulls full state + Grow-Only `suppressions` G-Set.
-- **HKDF-SHA256 Key Separation (Zero-Knowledge E2E when `--e2e true` / `sync_mode: "cloud_e2e"`):**
+- **HKDF-SHA256 Key Separation (`sync_mode: "cloud_e2e"`, the default):**
   - `auth_token = HKDF-SHA256(secret_key, project_id, "autogtm-v2-auth")` → Bearer auth to `ProjectSyncDO`.
   - `e2e_key = HKDF-SHA256(secret_key, project_id, "autogtm-v2-e2e")` → AES-256-GCM encryption (`e2e1:<iv>:<tag>:<ciphertext>`) of all op payloads before upload so Cloudflare stores **zero plaintext PII**.
   - `edge_token = HKDF-SHA256(secret_key, project_id, "autogtm-v2-edge")` → Dedicated restricted token for edge webhooks (`/edge/events`) that can push unsubscribes/bounces/bookings without ever gaining read/pull access!
 
-### 3. Automatic Background Sync, HLC Materializer & Live WS Watch
+### 3. Push, Pull, HLC Materializer & Live WS Watch
 - **Transactional HLC Pull Materializer (`gtm sync pull`):** Decrypts E2E ops locally, resolves concurrent field-level edits deterministically via Hybrid Logical Clocks (stale HLC writes are skipped), merges Grow-Only `suppressions`, and refreshes active leases.
 - **Real-Time WebSocket Listener (`gtm sync watch`):** Connects to `/v2/workspaces/:id/ws` with exponential backoff and reacts immediately to `head` (triggers pull), `suppress` (writes instant local `STOP` fence), and `lease` (updates local lease cache) frames in `< 100 ms`.
 - **Automatic Homou Background Sync:** When configured on Homou (`POST /api/sync/cloudflare/config`), Homou's background sync loop pushes local edits automatically, pulls teammate changes, and fires SSE `changed(topics)` so open Homou UI tabs refresh live!
@@ -55,14 +55,14 @@ Every `push` automatically registers `SHA-256(edge_token)` via `X-Sync-Edge-Hash
 
 ```sh
 # 1. Share a project (enables sync, persists encrypted secret, defaults to https://autogtm.xyz, configures Homou if connected)
-pnpm gtm sync share --workspace-id <slug> --e2e true
+pnpm gtm sync share --workspace-id <slug>
 
 # 2. Override sync endpoint to a custom self-hosted Cloudflare Worker (or set AUTOGTM_SYNC_URL)
 pnpm gtm sync config --workspace-id <slug> --url https://sync.yourdomain.com --mode cloud_e2e
 
 # 3. Join an existing shared project on another machine or agent host
 pnpm gtm sync join <project_id> <secret_key>
-pnpm gtm sync join <project_id> <secret_key> --url https://sync.yourdomain.com --e2e true
+pnpm gtm sync join <project_id> <secret_key> --url https://sync.yourdomain.com
 
 # 4. Inspect status, push outbox deltas, pull & materialize HLC deltas, or watch live WS frames
 pnpm gtm sync status --workspace-id <slug>
@@ -78,9 +78,9 @@ pnpm gtm sync lease.release --workspace-id <slug> --contact-id <contact_id> --ow
 ```
 
 **MCP Equivalent (`gtm_sync`):**
-- `{"op": "share", "workspace_id": "<slug>", "e2e": true, "url": "https://autogtm.xyz"}`
+- `{"op": "share", "workspace_id": "<slug>", "url": "https://autogtm.xyz"}`
 - `{"op": "config", "workspace_id": "<slug>", "url": "https://sync.yourdomain.com", "mode": "cloud|cloud_e2e|local"}`
-- `{"op": "join", "project_id": "...", "secret_key": "...", "url": "https://autogtm.xyz", "e2e": true}`
+- `{"op": "join", "project_id": "...", "secret_key": "...", "url": "https://autogtm.xyz"}`
 - `{"op": "status" | "push" | "pull" | "watch", "workspace_id": "<slug>", ...}`
 - `{"op": "lease.acquire" | "lease.renew" | "lease.release", "workspace_id": "<slug>", "target_key": "contact:<id>|duty:dispatch", "owner_id": "...", "fencing_token": 1}`
 

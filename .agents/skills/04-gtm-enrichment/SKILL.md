@@ -43,7 +43,9 @@ Formally verified in `spec/engine/index.md` (`canRunPaidEnrich`):
 1. Free tiers must be exhausted (`free_exhausted: true`).
 2. Run `gtm enrich preview` first to display exact target count, provider, estimated credits, and `estimated_cost_cents`.
 3. Wait for explicit human confirmation whenever `estimated_cost_cents > 0`.
-4. Enforce `spentCents + estimatedCents <= budgetCapCents`. Exceeding cap aborts cleanly with `status: "budget_capped"`.
+4. Enforce `spentCents + estimatedCents <= budgetCapCents`. Exceeding cap aborts cleanly with `status: "budget_capped"`. The cap is saved per project (`gtm setup budget.set --budget-cap-cents <n>`, only on human instruction); `--budget-cap-cents` on a run can only lower it.
+
+`gtm enrich` makes no lookup itself. Do the DNS check, the research or the provider call with your own tools, then record the result with `run`. A run without fields is recorded as a `miss`.
 
 ### 4. Write Concise Account Dossiers & Pin as Homou Notes
 Write a tight **5-bullet account dossier** (<= 180 words, zero fluff, every fact citing a URL) and pin it directly to the company in Homou (`homou_tasks_notes` `create_note` with `pinned: true` + `companyId`):
@@ -54,7 +56,7 @@ Write a tight **5-bullet account dossier** (<= 180 words, zero fluff, every fact
 5. **Best Proof Angle:** Exact verified `say` claim (`S1`, `S2`) that maps to their trigger.
 
 ### 5. Write-to-Empty Merge & Readiness Promotion
-- Default merge is **`write-to-empty`** (`overwrite: false`): never overwrite human-verified values.
+- Found fields fill empty ones only; a guessed address never replaces a verified one.
 - Promote a contact to `readiness: "ready"` **only** when: (a) zero `suppressions` hits and `restriction === "none"`, (b) verified channel address (`email_status IN ('published', 'vendor_verified')` for email, or verified social handle for DM), and (c) zero blocking holds (`find_email`, `validate_catch_all`, `needs_ir_review`).
 
 ## Exact CLI / MCP Tool Calls

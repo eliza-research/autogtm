@@ -1,0 +1,70 @@
+// spec/engine/index.md, "Story: Enforce outreach safety"
+import { guessTargetKind, hashSuppressionTarget, normalizeSuppressionTarget } from "../core/recipients.ts";
+import type { OutreachTarget } from "../core/recipients.ts";
+import type { SuppressionRow, WorkspaceRow } from "../core/types.ts";
+import { inTransaction, queryAll } from "../db/database.ts";
+import { applyStops, confirmStops, explainOldCodes, listTargetsOf, markDoNotContact, readStops, saveStop } from "../db/suppressions.ts";
+import { exchangeStops } from "../homou/stops.ts";
+import type { ConnectedHomou } from "../homou/stops.ts";
+import type { EngineContext } from "./context.ts";
+import { resolveHomouBridge } from "./context.ts";
+import { countHeld, withdrawOutdated } from "./review.ts";
+
+export function connectedHomous(ctx: EngineContext): ConnectedHomou[] {
+  const homous = new Map<string, ConnectedHomou>();
+  for (const ws of queryAll<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE deleted_at IS NULL")) {
+    const bridge = resolveHomouBridge(ctx, ws);
+    if (bridge && !homous.get(bridge.baseUrl)?.bridge.hasToken) homous.set(bridge.baseUrl, { workspaceId: ws.id, bridge });
+  }
+  return [...homous.values()];
+}
+
+export async function catchUpWithHomou(
+  ctx: EngineContext,
+  homous: readonly ConnectedHomou[],
+  addresses: ReadonlyMap<string, string> = new Map(),
+): Promise<{ homouUpToDate: boolean; stoppedInHomou: number; stillInHomou: number }> {
+  const { complete, learned } = await exchangeStops(ctx.db, homous, addresses);
+  return { homouUpToDate: complete, stoppedInHomou: learned, stillInHomou: await withdrawOutdated(ctx) };
+}
+
+export async function enforceStops(
+  ctx: EngineContext,
+  addresses: ReadonlyMap<string, string> = new Map(),
+): Promise<{ homouUpToDate: boolean; paused: number; stillInHomou: number }> {
+  const held = applyStops(ctx.db);
+  const { homouUpToDate, stillInHomou } = await catchUpWithHomou(ctx, connectedHomous(ctx), addresses);
+  return { homouUpToDate, paused: countHeld(ctx, held), stillInHomou };
+}
+
+export async function recordStop(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  stop: OutreachTarget & { reason: SuppressionRow["reason"]; contactId?: string | null },
+): Promise<{ digest: string; homouBlocklistMirrored: boolean; draftsPaused: number; draftsStillInHomou: number } | { error: string }> {
+  const { reason, contactId } = stop;
+  const kind = stop.kind === "handle" ? (guessTargetKind(stop.value) ?? "handle") : stop.kind;
+  const value = normalizeSuppressionTarget(stop.value, kind);
+  if (!value) return { error: `"${stop.value}" is not a valid ${kind}` };
+  const digest = hashSuppressionTarget(value, kind);
+  inTransaction(ctx.db, () => {
+    const stops = readStops(ctx.db);
+    explainOldCodes(ctx.db, stops, [{ value: stop.value, kind }]);
+    saveStop(ctx.db, stops, { value, kind }, {
+      reason,
+      value_hint: reason === "gdpr_forget" ? null : `${value.slice(0, 3)}***`,
+      source_workspace_id: ws.id,
+      created_by: ctx.actorId,
+    });
+    confirmStops(ctx.db, [{ value, kind }, ...(contactId ? listTargetsOf(ctx.db, contactId) : [])], ctx.actorId);
+    if (contactId) markDoNotContact(ctx.db, ws.id, contactId);
+  });
+  const readable = reason === "gdpr_forget" ? new Map<string, string>() : new Map([[digest, value]]);
+  const enforced = await enforceStops(ctx, readable);
+  return {
+    digest,
+    homouBlocklistMirrored: enforced.homouUpToDate,
+    draftsPaused: enforced.paused,
+    draftsStillInHomou: enforced.stillInHomou,
+  };
+}

@@ -1,6 +1,6 @@
 ---
 name: 01-gtm-setup
-description: Initialize or resume an AutoGTM v2 project. Scan the local repo/docs, run the 5-question setup interview, configure Composable Feature Modules (and optional presets), run one-command Homou bootstrap (`gtm homou bootstrap`), check daily Today status, and wire dual Homou (15-tool) + AutoGTM (10-tool) MCP servers via `gtm setup connect`.
+description: Initialize or resume an AutoGTM v2 project. Scan the local repo/docs, run the 5-question setup interview, configure Composable Feature Modules (and optional presets), run one-command Homou bootstrap (`gtm homou bootstrap`), check daily Today status, and print the MCP settings for Homou (15 tools) + AutoGTM (10 tools) via `gtm setup connect`.
 ---
 
 # Step 01 — GTM Setup, Homou Bootstrap & Module Configuration (`01-gtm-setup`)
@@ -15,7 +15,7 @@ description: Initialize or resume an AutoGTM v2 project. Scan the local repo/doc
 - First run on a new product, agency offer, job search, creator brand, or fundraise.
 - Bootstrapping AutoGTM against a local or team Homou server in one command (`gtm homou bootstrap`).
 - Resuming an existing project for a daily standup (`Today` status).
-- Toggling Composable Feature Modules (`signals`, `content`, `claims`, `events`, `scoreboard`, `multi_pipeline`, `sync`), managing Pipelines, or wiring Claude Code, Codex, Cursor, Antigravity, Windsurf, and ChatGPT to **both** Homou's 15-tool MCP (`homou_projects_segments` + 14 CRM tools) and AutoGTM's 10-tool MCP.
+- Toggling Composable Feature Modules (`signals`, `content`, `claims`, `events`, `scoreboard`, `multi_pipeline`, `sync`), managing Pipelines, or wiring Claude Code, Codex, Cursor, Antigravity, and Windsurf to **both** Homou's 15-tool MCP (`homou_projects_segments` + 14 CRM tools) and AutoGTM's 10-tool MCP.
 
 ## Inputs & Prerequisites
 - Current workspace path (optional product repo, `README.md`, pricing/docs, pitch deck, resume, or landing page URL).
@@ -54,27 +54,27 @@ Every GTM motion executes the same universal pipeline (`Setup → Markets → So
   - `events` — Conferences, CfPs, grants, T-21d deadlines & eligibility verdicts (`03`, `05`)
   - `scoreboard` — Go/No-Go validation metrics, 14-day bets & expiring lessons (`02`, `06`)
   - `multi_pipeline` — Track one canonical org across multiple named pipelines (`01`, `03`, `06`, `07`)
-  - `sync` — Cloudflare multiplayer auto-sync (`https://autogtm.xyz` default) + Contact Claim Leases (`09-gtm-sync`)
+  - `sync` — Team sharing between computers + Contact Claim Leases (`09-gtm-sync`). Off in every project and preset. Two people work together best by signing in to one hosted Homou, so switch it on only when the owner asks for it
 
 Starter presets (pre-configure optional modules, labels, and starter pipelines):
-- `product` → `signals, claims, scoreboard, multi_pipeline, sync` (`Account / Contact / Opportunity`)
+- `product` → `signals, claims, scoreboard, multi_pipeline` (`Account / Contact / Opportunity`)
 - `agency` → `signals, content, scoreboard` (`Prospect / Buyer / Proposal`)
 - `job_search` → `signals, events` (`Employer / Hiring Manager / Application`)
 - `creator` → `signals, content, scoreboard` (`Brand & Community / Collaborator / Collab`)
-- `fundraise` → `signals, claims, events, multi_pipeline, sync` (`Fund & Partner / Decision Maker / Track`)
+- `fundraise` → `signals, claims, events, multi_pipeline` (`Fund & Partner / Decision Maker / Track`)
 
 ### 5. Multi-Project & Multi-Pipeline Homou Bootstrap (`gtm homou bootstrap`)
 One multi-project Homou instance (`http://127.0.0.1:4747`) can host **multiple businesses/projects** (e.g., `alpha-compute`, `grace`, `alpha-phone`, `slop-cash`) via native `/api/projects`, each with its own **Pipelines** (`/api/pipelines`) and **Segments** (`/api/segments`).
-1. Start Homou locally if not running: `pnpm gtm homou start --port 4747 --data-dir ~/.homou/default`.
-2. Check live Homou health, project/segment counts, MCP availability, and Cloudflare sync: `pnpm gtm homou status`.
-3. Run one-command bootstrap: `pnpm gtm homou bootstrap --workspace-id <slug> [--homou-url http://127.0.0.1:4747] [--sync-url https://autogtm.xyz]`:
+1. Start Homou locally if not running: `pnpm gtm homou start --port 4747 --data-dir ~/.homou/default`. When the answer has a `note`, another Homou already runs there with a data folder nobody knows: ask the user which one it is before you go on.
+2. Check live Homou health, project/segment counts, MCP availability, and `warnings` (a Homou that is too old, or whose own Cloudflare sync is still on): `pnpm gtm homou status`. Homou 1.1.0 from its website is too old: projects, markets and staging into its review queue are in [its pull request 1](https://github.com/tyleruenaka/homou/pull/1).
+3. Run one-command bootstrap: `pnpm gtm homou bootstrap --workspace-id <slug> [--homou-url http://127.0.0.1:4747]`. Nothing leaves this computer:
    - Verifies Homou `/api/health`
    - Ensures the Homou Project exists (`POST /api/projects`) and saves `homou_project_id` in `workspaces`
    - Syncs workspace Pipelines (`/api/pipelines`) and Segments (`/api/segments`) into Homou
    - Mints/reuses a dedicated `hm_live_*` Personal API Token (`outboundMode: "always_ask"`) stored encrypted in `~/.autogtm/secrets.enc`
-   - If `sync` is enabled, configures Homou's Cloudflare sync (`POST /api/sync/cloudflare/config`) passing AutoGTM's configured `sync_url` (`https://autogtm.xyz` default or custom)
+   - Hands every recorded `STOP` to that Homou
    - Outputs ready-to-paste dual MCP configs (**Homou 15-tool native MCP** + **AutoGTM 10-tool MCP**).
-4. **Zero-Loss Legacy Migration:** Push all 4 projects from `~/.autogtm/v2.sqlite` into `~/.autogtm/gtm.sqlite` + ONE multi-project Homou instance (or pass `--workspace <slug>` for one project): `pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747`.
+4. **One-Time Legacy Copy** (does not carry next steps, deal notes, phone numbers, messages or enrichment runs; a second run doubles notes and tasks): Push the projects from `~/.autogtm/v2.sqlite` into `~/.autogtm/gtm.sqlite` + ONE multi-project Homou instance (or pass `--workspace <slug>` for one project): `pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747`.
 
 ### 6. Wire Dual MCP Servers (`gtm setup connect --client all`)
 Connect **both** MCP servers side-by-side so agents have full native CRM/project/segment/deliverability control (`homou`: 15 tools incl. `homou_projects_segments`) AND full GTM strategy/Claims/enrichment/signals/content/sync guardrails (`autogtm`: 10 tools — `9 gtm_*` + `homou_call`).
@@ -100,8 +100,7 @@ pnpm gtm homou start --port 4747 --data-dir ~/.homou/default
 pnpm gtm homou status --homou-url http://127.0.0.1:4747
 pnpm gtm homou bootstrap \
   --workspace-id alpha-compute \
-  --homou-url http://127.0.0.1:4747 \
-  --sync-url https://autogtm.xyz
+  --homou-url http://127.0.0.1:4747
 
 # 4. Toggle optional modules or manage multi-track pipelines
 pnpm gtm setup modules.enable --workspace-id alpha-compute --module content
@@ -116,7 +115,7 @@ pnpm gtm setup pipeline.upsert \
 pnpm gtm setup pipeline.set_status --workspace-id alpha-compute --slug capital --status paused
 pnpm gtm setup pipeline.list --workspace-id alpha-compute
 
-# 5. Wire BOTH Homou (15 tools) + AutoGTM (10 tools) MCP servers & run zero-loss migration
+# 5. Print the MCP settings for Homou (15 tools) + AutoGTM (10 tools) & copy an old v2.sqlite once
 pnpm gtm setup connect --client all
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
 pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747
@@ -126,7 +125,7 @@ pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.
 - `{"op": "list"}` / `{"op": "today", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales"}`
 - `{"op": "init", "slug": "...", "name": "...", "domain": "...", "preset": "product", "homou_url": "http://127.0.0.1:4747"}`
 - `{"op": "homou.status", "homou_url": "http://127.0.0.1:4747"}`
-- `{"op": "homou.bootstrap", "workspace_id": "<slug>", "homou_url": "http://127.0.0.1:4747", "sync_url": "https://autogtm.xyz"}`
+- `{"op": "homou.bootstrap", "workspace_id": "<slug>", "homou_url": "http://127.0.0.1:4747"}`
 - `{"op": "homou.connect", "workspace_id": "<slug>", "homou_url": "http://127.0.0.1:4747", "homou_token": "hm_live_..."}`
 - `{"op": "modules.enable" | "modules.disable", "workspace_id": "<slug>", "module": "content"}`
 - `{"op": "preset.apply", "workspace_id": "<slug>", "preset": "product"}`
@@ -141,5 +140,5 @@ pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.
 
 ## Next Skill Handoff
 - **New project or unvalidated audience:** Hand off to [`02-gtm-markets`](../02-gtm-markets/SKILL.md) to score Stage-0 demand, lock ICP/disqualifiers, mirror Segments live to Homou `/segments`, and lock *Say / Don't Say* rules.
-- **Joining an existing synced team project:** Hand off to [`09-gtm-sync`](../09-gtm-sync/SKILL.md) (`gtm sync join <project_id> <secret_key>`).
+- **Working with a second person:** They sign in to the same hosted Homou. AutoGTM's own sharing is off; [`09-gtm-sync`](../09-gtm-sync/SKILL.md) says how to switch it on.
 - **Daily standup with hot replies or pending approvals:** Hand off to [`07-gtm-inbox`](../07-gtm-inbox/SKILL.md) or [`06-gtm-outreach`](../06-gtm-outreach/SKILL.md).

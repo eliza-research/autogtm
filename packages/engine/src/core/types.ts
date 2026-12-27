@@ -38,8 +38,6 @@ export interface PipelineDefinition {
   stages: string[];
 }
 
-export type PipelineDef = PipelineDefinition;
-
 export interface WorkspaceModulesConfig {
   enabled: Record<OptionalModule, boolean>;
   labels: WorkspaceLabels;
@@ -58,7 +56,7 @@ export const MODULE_PRESETS: Readonly<Record<string, ModulePresetDefinition>> = 
   product: {
     key: "product",
     name: "Product Launch",
-    enabled: ["signals", "claims", "scoreboard", "multi_pipeline", "sync"],
+    enabled: ["signals", "claims", "scoreboard", "multi_pipeline"],
     labels: { org: "Account", contact: "Contact", entry: "Opportunity" },
     pipelines: [
       { slug: "sales", name: "Sales", status: "active", goal: "Convert qualified prospects into design partners and paid customers", stages: ["research", "qualified", "outreach", "replied", "meeting", "won", "lost"] },
@@ -95,7 +93,7 @@ export const MODULE_PRESETS: Readonly<Record<string, ModulePresetDefinition>> = 
   fundraise: {
     key: "fundraise",
     name: "Fundraise / Ecosystem",
-    enabled: ["signals", "claims", "events", "multi_pipeline", "sync"],
+    enabled: ["signals", "claims", "events", "multi_pipeline"],
     labels: { org: "Fund & Partner", contact: "Decision Maker", entry: "Track" },
     pipelines: [
       { slug: "investors", name: "Investors", status: "active", goal: "Close institutional and angel commitments", stages: ["target", "intro", "first_call", "partner_meeting", "term_sheet", "passed"] },
@@ -108,7 +106,6 @@ export interface SafetyConfig {
   armed: boolean;
   autoSend: boolean;
   budgetCapCents: number;
-  dailySendCap: number;
 }
 
 export interface WorkspaceRow {
@@ -216,6 +213,7 @@ export interface OutreachDraftRow {
   homou_company_id: string | null;
   homou_contact_id: string | null;
   homou_approval_id: string | null;
+  homou_approval_url: string | null;
   recipient_email: string | null;
   recipient_handle: string | null;
   signal_id: string | null;
@@ -271,15 +269,20 @@ export interface ContentItemRow {
   deleted_at: number | null;
 }
 
+export type SuppressionKind = "email" | "domain" | "handle" | "phone";
+
 export interface SuppressionRow {
   digest: string;
   scope: string;
-  kind: "email" | "domain" | "handle" | "phone";
+  kind: SuppressionKind;
   reason: "stop" | "unsubscribe" | "bounce_hard" | "do_not_contact" | "gdpr_forget" | "competitor_conflict";
   value_hint: string | null;
   source_workspace_id: string | null;
   created_by: string;
   created_at: number;
+  delivered_to_json: string;
+  alias_of: string | null;
+  old_code: 0 | 1 | 2;
 }
 
 export interface EntityLinkRow {
@@ -296,7 +299,7 @@ export interface EntityLinkRow {
 export interface SyncRecordRow {
   id: string;
   workspace_id: string;
-  record_kind: "cursor" | "outbox_op" | "field_clock" | "lease_cache" | "local_sender" | "artifact_ref" | "secret_ref";
+  record_kind: "cursor" | "outbox_op" | "field_clock" | "lease_cache";
   record_key: string;
   server_seq: number | null;
   hlc: string | null;
@@ -329,24 +332,9 @@ export interface SyncOp {
 export interface SyncPullApplyReport {
   opsApplied: number;
   opsSkippedStale: number;
+  opsRejected: number;
   suppressionsApplied: number;
   leasesUpdated: number;
-}
-
-export interface SyncWatchFrame {
-  type: "head" | "suppress" | "lease";
-  projectId?: string;
-  headSeq?: number;
-  targetHash?: string;
-  targetHashes?: string[];
-  reason?: string;
-  kind?: string;
-  targetKey?: string;
-  lease?: {
-    ownerId: string;
-    fencingToken: number;
-    expiresAt: number;
-  } | null;
 }
 
 export interface SyncWatchSummary {
@@ -381,20 +369,14 @@ export interface SyncKeys {
   edgeAuthHash: string;
 }
 
-export interface HomouBridgeConfig {
-  baseUrl: string;
-  token?: string;
-  fetchImpl?: typeof fetch;
-}
-
-export interface HomouApiResponse<T = unknown> {
+export interface HomouApiResponse {
   ok: boolean;
   status: number;
-  data?: T;
+  data?: unknown;
   error?: string;
 }
 
-export type GtmToolName =
+export type ToolName =
   | "gtm_setup"
   | "gtm_markets"
   | "gtm_crm"
@@ -403,18 +385,16 @@ export type GtmToolName =
   | "gtm_outreach"
   | "gtm_inbox"
   | "gtm_content"
-  | "gtm_sync";
+  | "gtm_sync"
+  | "homou_call";
 
-export type HomouToolName = "homou_call";
-
-export type ToolName = GtmToolName | HomouToolName;
 
 export interface ToolDefinition {
   name: ToolName;
   noun: string;
   description: string;
-  moduleGate: OptionalModule | "core";
-  inputSchema: Record<string, unknown>;
+  inputSchema: { type: "object"; properties: Readonly<Record<string, unknown>>; required: readonly string[]; additionalProperties: false };
+  withoutProject: readonly string[];
 }
 
 export interface ToolResponse {

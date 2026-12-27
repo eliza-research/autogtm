@@ -8,9 +8,10 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --passWithNoTests=false"
   },
   "devDependencies": {
+    "@autogtm/engine": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vibestack": "https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz",

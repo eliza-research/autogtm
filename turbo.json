@@ -65,14 +65,8 @@
       "inputs": ["package.json", "tsconfig.json", "spec/**", "!spec/lock.json", "src/**", "test/**", "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**", "!**/.DS_Store", "!**/*.{md,dfy,qnt}"],
       "outputs": [".cache/tsbuildinfo/**", ".cache/typecheck-result-*.json"]
     },
-    "//#test": {
-      "dependsOn": ["//#gen", "^build"],
-      "inputs": ["package.json", "vitest.config.ts", "spec/**", "!spec/**/*.md", "!spec/lock.json", "src/**", "test/**", "!**/{node_modules,dist,.vibe,.cache,.spec-cache,.turbo,.alchemy,.wrangler,generated,storybook-static}/**", "!**/.DS_Store", ".cache/toolchain-runtime.json"],
-      "outputs": [".cache/test-result-*.json"],
-      "env": ["VIBESTACK_QUINT_ENGINE", "NODE_ENV", "NODE_OPTIONS", "NODE_PATH", "NODE_PRESERVE_SYMLINKS", "NODE_PRESERVE_SYMLINKS_MAIN", "TZ", "CI"]
-    },
     "//#check": {
-      "dependsOn": ["//#typecheck", "//#test", "@autogtm/cli#typecheck", "@autogtm/cli#test", "@autogtm/engine#typecheck", "@autogtm/engine#test", "@autogtm/sync-worker#typecheck", "@autogtm/sync-worker#test"],
+      "dependsOn": ["//#typecheck", "@autogtm/cli#typecheck", "@autogtm/cli#test", "@autogtm/engine#typecheck", "@autogtm/engine#test", "@autogtm/sync-worker#typecheck", "@autogtm/sync-worker#test"],
       "cache": false
     },
     "//#lint:js": {

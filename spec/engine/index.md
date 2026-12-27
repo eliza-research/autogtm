@@ -3,8 +3,8 @@
 AutoGTM v2 runs one universal go-to-market pipeline backed by a thin local SQLite GTM sidecar
 (`~/.autogtm/gtm.sqlite`), Homou as the canonical CRM/Inbox/Deliverability engine via
 `HomouBridge`, nine orthogonal GTM tools plus unified Homou MCP/CLI tools, composable
-per-project feature modules, and optional Cloudflare multiplayer sync (`https://autogtm.xyz`
-default or a custom endpoint override).
+per-project feature modules, and Cloudflare team sharing (`https://autogtm.xyz` or a custom
+endpoint) that stays off until someone switches it on.
 
 ## Story: Enforce outreach safety
 
@@ -18,7 +18,8 @@ default or a custom endpoint override).
 Outbound dispatch defaults to `armed = false` and `autoSend = false`. A draft is eligible for
 dispatch only when armed, explicitly signed by a human, unedited since approval, unexpired,
 unsuppressed, clear of Claims Guard blocks when `claims` is enabled, and covered by an active
-claim lease when `sync` is enabled.
+claim lease when `sync` is enabled. The signature is the yes a person gives in Homou's review
+queue. AutoGTM has no approval of its own, and a sign-off an older version recorded never counts.
 
 ```rules
 Check outreachDefaultSafe(armed of boolean, autoSend of boolean) when
@@ -49,7 +50,8 @@ Check lawEditedDraftCannotDispatch(signed of boolean, expired of boolean) when
 
 Any `STOP` reply, unsubscribe, hard bounce, or GDPR forget event activates a permanent global
 suppression digest. Once suppressed, a recipient can never be cleared back to contactable and
-can never pass dispatch.
+can never pass dispatch. A reply that may be an opt-out blocks its sender until somebody has
+read it.
 
 ```rules
 Check suppressionActive(recordedStop of boolean, unsubscribed of boolean, hardBounce of boolean, gdprForget of boolean) when
@@ -60,6 +62,15 @@ Check suppressionPersists(wasSuppressed of boolean, newSignal of boolean) when
 
 Check lawStopNeverClears(newSignal of boolean) when
   suppressionPersists(true, newSignal).
+
+Check recipientBlocked(suppressed of boolean, possibleStopUnread of boolean) when
+  suppressed or possibleStopUnread.
+
+Check lawSuppressedIsBlocked(possibleStopUnread of boolean) when
+  recipientBlocked(true, possibleStopUnread).
+
+Check lawPossibleStopBlocksUntilRead(suppressed of boolean) when
+  recipientBlocked(suppressed, true).
 
 Check lawSuppressedNeverDispatches(armed of boolean, approvalOk of boolean, claimsEnabled of boolean,
     claimsBlocked of boolean, syncEnabled of boolean, leaseOwned of boolean) when
@@ -155,41 +166,50 @@ Check lawActiveMarketIsEligible(status of string) when
 Before AutoGTM stages any outbound draft into Homou's human approval queue (`POST /api/ai/approvals`),
 the draft must pass Claims Truth Guard (when `claims` is enabled), target an `active` market,
 target a non-suppressed recipient, and hold an active Contact Claim Lease when `sync` is enabled.
+That Homou must also have every recorded STOP on its never-email list first, so it can refuse on
+its own what AutoGTM would refuse.
 
 ```rules
 Check canStageToHomou(marketStatus of string, suppressed of boolean,
     claimsEnabled of boolean, claimsBlocked of boolean,
-    syncEnabled of boolean, leaseOwned of boolean) when
+    syncEnabled of boolean, leaseOwned of boolean, stopsDelivered of boolean) when
   marketEligibleForOutreach(marketStatus)
     and not(suppressed)
     and (not(claimsEnabled) or not(claimsBlocked))
-    and (not(syncEnabled) or leaseOwned).
+    and (not(syncEnabled) or leaseOwned)
+    and stopsDelivered.
 
 Check lawClaimsBlockStopsHomouStage(marketStatus of string, suppressed of boolean,
-    syncEnabled of boolean, leaseOwned of boolean) when
-  not(canStageToHomou(marketStatus, suppressed, true, true, syncEnabled, leaseOwned)).
+    syncEnabled of boolean, leaseOwned of boolean, stopsDelivered of boolean) when
+  not(canStageToHomou(marketStatus, suppressed, true, true, syncEnabled, leaseOwned, stopsDelivered)).
 
 Check lawInactiveMarketStopsHomouStage(marketStatus of string, suppressed of boolean,
     claimsEnabled of boolean, claimsBlocked of boolean,
-    syncEnabled of boolean, leaseOwned of boolean) when
+    syncEnabled of boolean, leaseOwned of boolean, stopsDelivered of boolean) when
   not(marketEligibleForOutreach(marketStatus))
-    implies not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned)).
+    implies not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned, stopsDelivered)).
 
 Check lawSuppressedStopsHomouStage(marketStatus of string,
     claimsEnabled of boolean, claimsBlocked of boolean,
-    syncEnabled of boolean, leaseOwned of boolean) when
-  not(canStageToHomou(marketStatus, true, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned)).
+    syncEnabled of boolean, leaseOwned of boolean, stopsDelivered of boolean) when
+  not(canStageToHomou(marketStatus, true, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned, stopsDelivered)).
 
 Check lawSyncedHomouStageRequiresLease(marketStatus of string, suppressed of boolean,
-    claimsEnabled of boolean, claimsBlocked of boolean) when
-  not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, true, false)).
+    claimsEnabled of boolean, claimsBlocked of boolean, stopsDelivered of boolean) when
+  not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, true, false, stopsDelivered)).
+
+Check lawUndeliveredStopStopsHomouStage(marketStatus of string, suppressed of boolean,
+    claimsEnabled of boolean, claimsBlocked of boolean,
+    syncEnabled of boolean, leaseOwned of boolean) when
+  not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned, false)).
 ```
 
 ## Story: Configure composable project modules
 
 > As a founder or team lead, I want one universal pipeline whose core modules stay always on
-> while optional modules toggle cleanly per project, and whose multiplayer sync defaults to
-> `https://autogtm.xyz` with an optional custom Cloudflare Worker URL override.
+> while optional modules toggle cleanly per project, and whose team sharing stays off until I
+> switch it on and then defaults to `https://autogtm.xyz` with an optional custom Cloudflare
+> Worker URL override.
 
 ### Core modules stay active while optional modules toggle per project
 
@@ -250,6 +270,21 @@ Check lawDefaultSyncUrlWhenBlank(customUrl of string) when
 
 Check lawCustomSyncUrlOverridesDefault(customUrl of string) when
   customUrl is not "" implies resolveSyncUrl(customUrl) is customUrl.
+```
+
+### Team sharing stays off until someone switches it on
+
+Two people work together by signing in to one hosted Homou. AutoGTM's own team sharing, which
+copies records between computers, is off in every new project and every preset. Nothing is
+uploaded or fetched until someone switches the `sync` module on for that project and then
+shares or joins it.
+
+```rules
+Check sharingAllowed(switchedOn of boolean, projectId of string, secretKeyPresent of boolean) when
+  switchedOn and syncCredentialsReady(projectId, secretKeyPresent).
+
+Check lawSharingIsOffUntilSwitchedOn(projectId of string, secretKeyPresent of boolean) when
+  not(sharingAllowed(false, projectId, secretKeyPresent)).
 ```
 
 ## Story: Run free-first enrichment within budget

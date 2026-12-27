@@ -1,9 +1,13 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { isJsonObject } from "../core/json.ts";
+import { decryptText, encryptText, normalizeSyncUrl } from "../core/safety.ts";
+import type { WorkspaceRow } from "../core/types.ts";
+import { normalizeHomouBaseUrl } from "../homou/bridge.ts";
 
 export function defaultSecretsPath(): string {
   const fromEnv = process.env["AUTOGTM_SECRETS_FILE"];
@@ -11,6 +15,21 @@ export function defaultSecretsPath(): string {
     return fromEnv.trim();
   }
   return join(homedir(), ".autogtm", "secrets.enc");
+}
+
+type SyncTarget = Pick<WorkspaceRow, "id" | "sync_url">;
+
+const LOCK_WAIT_MS = 15_000;
+
+function withSecretsLock<T>(secretsPath: string, work: () => T): T {
+  mkdirSync(dirname(secretsPath), { recursive: true });
+  const lock = new DatabaseSync(`${secretsPath}.lock`, { timeout: LOCK_WAIT_MS });
+  try {
+    lock.exec("BEGIN EXCLUSIVE");
+    return work();
+  } finally {
+    lock.close();
+  }
 }
 
 function resolveMachineKey(secretsPath: string): Buffer {
@@ -26,53 +45,12 @@ function resolveMachineKey(secretsPath: string): Buffer {
     }
     return createHash("sha256").update(raw, "utf8").digest();
   }
-  mkdirSync(dirname(keyPath), { recursive: true });
+  if (existsSync(secretsPath)) {
+    throw new Error(`Cannot read ${secretsPath}: its key ${keyPath} is missing. Restore the key or set AUTOGTM_SECRET_KEY.`);
+  }
   const generated = randomBytes(32);
-  writeFileSync(keyPath, `${generated.toString("hex")}\n`, { mode: 0o600 });
-  try {
-    chmodSync(keyPath, 0o600);
-  } catch {
-    return generated;
-  }
+  writeFileSync(keyPath, `${generated.toString("hex")}\n`, { mode: 0o600, flag: "wx" });
   return generated;
-}
-
-function encryptSecretsBlob(payload: Record<string, string>, key: Buffer): string {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const plaintext = JSON.stringify(payload);
-  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `agtm_enc_v1:${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}\n`;
-}
-
-function decryptSecretsBlob(raw: string, key: Buffer): Record<string, string> {
-  const trimmed = raw.trim();
-  const parts = trimmed.split(":");
-  if (parts.length !== 4 || parts[0] !== "agtm_enc_v1") {
-    return {};
-  }
-  try {
-    const iv = Buffer.from(parts[1] ?? "", "base64");
-    const tag = Buffer.from(parts[2] ?? "", "base64");
-    const data = Buffer.from(parts[3] ?? "", "base64");
-    const decipher = createDecipheriv("aes-256-gcm", key, iv);
-    decipher.setAuthTag(tag);
-    const decrypted = Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
-    const parsed: unknown = JSON.parse(decrypted);
-    if (!isJsonObject(parsed)) {
-      return {};
-    }
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof v === "string") {
-        out[k] = v;
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
 }
 
 function readSecretsMap(secretsPath: string): Record<string, string> {
@@ -80,42 +58,63 @@ function readSecretsMap(secretsPath: string): Record<string, string> {
     return {};
   }
   const key = resolveMachineKey(secretsPath);
-  return decryptSecretsBlob(readFileSync(secretsPath, "utf8"), key);
-}
-
-function writeSecretsMap(secretsPath: string, map: Record<string, string>): void {
-  mkdirSync(dirname(secretsPath), { recursive: true });
-  const key = resolveMachineKey(secretsPath);
-  const encoded = encryptSecretsBlob(map, key);
-  writeFileSync(secretsPath, encoded, { mode: 0o600 });
+  let parsed: unknown;
   try {
-    chmodSync(secretsPath, 0o600);
-  } catch {
-    return;
+    parsed = JSON.parse(decryptText("agtm_enc_v1", readFileSync(secretsPath, "utf8"), key));
+  } catch (err) {
+    throw new Error(`Cannot read ${secretsPath}: it does not open with this machine's key. Nothing was changed.`, { cause: err });
   }
-}
-
-export function saveEncryptedSecret(refKey: string, secretValue: string, secretsPath = defaultSecretsPath()): void {
-  const map = readSecretsMap(secretsPath);
-  map[refKey] = secretValue;
-  writeSecretsMap(secretsPath, map);
-}
-
-export function loadEncryptedSecret(refKey: string, secretsPath = defaultSecretsPath()): string | undefined {
-  const map = readSecretsMap(secretsPath);
-  return map[refKey];
-}
-
-export function deleteEncryptedSecret(refKey: string, secretsPath = defaultSecretsPath()): boolean {
-  const map = readSecretsMap(secretsPath);
-  if (!(refKey in map)) {
-    return false;
+  if (!isJsonObject(parsed)) {
+    throw new Error(`Cannot read ${secretsPath}: unexpected content. Nothing was changed.`);
   }
-  delete map[refKey];
-  writeSecretsMap(secretsPath, map);
-  return true;
+  return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
-export function listEncryptedSecretRefs(secretsPath = defaultSecretsPath()): string[] {
-  return Object.keys(readSecretsMap(secretsPath));
+function writeSecret(refKey: string, secretValue: string, secretsPath: string): void {
+  const map = { ...readSecretsMap(secretsPath), [refKey]: secretValue };
+  const sealed = encryptText("agtm_enc_v1", JSON.stringify(map), resolveMachineKey(secretsPath));
+  const nextPath = `${secretsPath}.${process.pid}.tmp`;
+  writeFileSync(nextPath, `${sealed}\n`, { mode: 0o600 });
+  renameSync(nextPath, secretsPath);
+}
+
+export function saveEncryptedSecret(refKey: string, secretValue: string, secretsPath: string): void {
+  withSecretsLock(secretsPath, () => {
+    writeSecret(refKey, secretValue, secretsPath);
+  });
+}
+
+export function loadEncryptedSecret(refKey: string, secretsPath: string): string | undefined {
+  return readSecretsMap(secretsPath)[refKey];
+}
+
+export function homouTokenRef(workspaceId: string, homouUrl: string | undefined): string {
+  return `homou:${workspaceId}${homouUrl ? `@${normalizeHomouBaseUrl(homouUrl)}` : ""}`;
+}
+
+function syncKeyRefs({ id, sync_url }: SyncTarget): [string, string] {
+  return [`sync:${id}@${normalizeSyncUrl(sync_url)}`, `sync:${id}`];
+}
+
+export function loadSyncSecret(target: SyncTarget, secretsPath: string): string | undefined {
+  const saved = syncKeyRefs(target).map((ref) => loadEncryptedSecret(ref, secretsPath)?.trim());
+  return saved.find(Boolean) || process.env["AUTOGTM_SYNC_SECRET"]?.trim() || undefined;
+}
+
+export function saveSyncSecret(target: SyncTarget, secretKey: string, secretsPath: string): void {
+  withSecretsLock(secretsPath, () => {
+    const [atServer, first] = syncKeyRefs(target);
+    writeSecret(atServer, secretKey, secretsPath);
+    if (!loadEncryptedSecret(first, secretsPath)) writeSecret(first, secretKey, secretsPath);
+  });
+}
+
+export function ensureSyncSecret(target: SyncTarget, secretsPath: string): string {
+  return withSecretsLock(secretsPath, () => {
+    const existing = loadSyncSecret(target, secretsPath);
+    if (existing) return existing;
+    const generated = `agtm_sec_${randomBytes(24).toString("hex")}`;
+    writeSecret(`sync:${target.id}`, generated, secretsPath);
+    return generated;
+  });
 }

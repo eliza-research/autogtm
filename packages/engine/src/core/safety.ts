@@ -1,39 +1,14 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, hash, hkdfSync, randomBytes } from "node:crypto";
 import { claimsLintPassed, resolveSyncUrl } from "../../gen/engine.ts";
 import type { ClaimRow, ClaimsLintFinding, ClaimsLintResult, SyncKeys } from "./types.ts";
 
+export function sha256Hex(text: string): string {
+  return hash("sha256", text, "hex");
+}
+
 export function computeCopySha256(subject: string | null | undefined, body: string): string {
-  const normalized = `${(subject ?? "").trim()}\n${body.trim()}`;
-  return createHash("sha256").update(normalized, "utf8").digest("hex");
-}
-
-export function hashSuppressionTarget(target: string, kind?: "email" | "domain" | "handle" | "phone"): string {
-  const cleaned = target.trim().toLowerCase();
-  const payload = kind ? `${kind}:${cleaned}` : cleaned;
-  return createHash("sha256").update(payload, "utf8").digest("hex");
-}
-
-export function signApprovalToken(draftId: string, bodyHash: string, secret: string): string {
-  return createHmac("sha256", secret).update(`${draftId}:${bodyHash}`, "utf8").digest("hex");
-}
-
-export function verifyApprovalToken(
-  draftId: string,
-  bodyHash: string,
-  secret: string,
-  token: string | null | undefined,
-): boolean {
-  if (!token) {
-    return false;
-  }
-  const expected = signApprovalToken(draftId, bodyHash, secret);
-  const actualBuf = Buffer.from(token, "utf8");
-  const expectedBuf = Buffer.from(expected, "utf8");
-  if (actualBuf.length !== expectedBuf.length) {
-    return false;
-  }
-  return timingSafeEqual(actualBuf, expectedBuf);
+  return sha256Hex(`${(subject ?? "").trim()}\n${body.trim()}`);
 }
 
 export function normalizeSyncUrl(url?: string | null): string {
@@ -46,7 +21,7 @@ export function deriveSyncKeys(projectId: string, secretKey: string): SyncKeys {
   const e2eDerived = hkdfSync("sha256", Buffer.from(secretKey, "utf8"), Buffer.from(projectId, "utf8"), Buffer.from("autogtm-v2-e2e", "utf8"), 32);
   const edgeDerived = hkdfSync("sha256", Buffer.from(secretKey, "utf8"), Buffer.from(projectId, "utf8"), Buffer.from("autogtm-v2-edge", "utf8"), 32);
   const edgeToken = Buffer.from(edgeDerived).toString("hex");
-  const edgeAuthHash = createHash("sha256").update(edgeToken, "utf8").digest("hex");
+  const edgeAuthHash = sha256Hex(edgeToken);
   return {
     authToken: Buffer.from(authDerived).toString("hex"),
     e2eKey: new Uint8Array(e2eDerived),
@@ -55,26 +30,21 @@ export function deriveSyncKeys(projectId: string, secretKey: string): SyncKeys {
   };
 }
 
-export function encryptPayloadE2E(plaintext: string, e2eKey: Uint8Array): string {
+export function encryptText(format: "e2e1" | "agtm_enc_v1", plaintext: string, key: Uint8Array): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", e2eKey, iv);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
   const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `e2e1:${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
+  return [format, iv.toString("base64"), cipher.getAuthTag().toString("base64"), encrypted.toString("base64")].join(":");
 }
 
-export function decryptPayloadE2E(ciphertext: string, e2eKey: Uint8Array): string {
-  const parts = ciphertext.split(":");
-  if (parts.length !== 4 || parts[0] !== "e2e1") {
-    throw new Error("Invalid E2E ciphertext format");
+export function decryptText(format: "e2e1" | "agtm_enc_v1", ciphertext: string, key: Uint8Array): string {
+  const [prefix, iv, tag, data, ...rest] = ciphertext.trim().split(":");
+  if (prefix !== format || !iv || !tag || data === undefined || rest.length > 0) {
+    throw new Error(`Not a valid ${format} ciphertext`);
   }
-  const iv = Buffer.from(parts[1] ?? "", "base64");
-  const tag = Buffer.from(parts[2] ?? "", "base64");
-  const data = Buffer.from(parts[3] ?? "", "base64");
-  const decipher = createDecipheriv("aes-256-gcm", e2eKey, iv);
-  decipher.setAuthTag(tag);
-  const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);
-  return decrypted.toString("utf8");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64"));
+  decipher.setAuthTag(Buffer.from(tag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(data, "base64")), decipher.final()]).toString("utf8");
 }
 
 function matchDontSay(text: string, claim: ClaimRow): string | null {

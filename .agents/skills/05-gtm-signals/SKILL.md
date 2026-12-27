@@ -83,7 +83,7 @@ pnpm gtm signals record --workspace-id <slug> \
 pnpm gtm signals list --workspace-id <slug> --pipeline-slug gpu-sales --status new
 pnpm gtm signals list --workspace-id <slug> --kind event_deadline
 
-# 3. Track a T-21d event / CfP / grant deadline (creates Homou task when connected!)
+# 3. Track a T-21d event / CfP / grant deadline (keeps one Homou task per event, due 21 days before the deadline)
 pnpm gtm signals event.upsert --workspace-id <slug> \
   --pipeline-slug events \
   --org-id <org_id> \
@@ -93,7 +93,8 @@ pnpm gtm signals event.upsert --workspace-id <slug> \
   --next-step "Submit 300-word abstract before T-21d cutoff"
 
 # 4. Convert a hot trigger directly into a pending_approval draft, or dismiss noise
-pnpm gtm signals stage_draft --workspace-id <slug> --signal-id <signal_id> --channel email
+pnpm gtm signals stage_draft --workspace-id <slug> --signal-id <signal_id> --channel email \
+  --subject "h200 cluster queue" --body "Dana — saw Acme is hiring 3 GPU infra engineers. Worth a 2-min capacity sheet?"
 pnpm gtm signals dismiss --workspace-id <slug> --id <signal_id>
 ```
 
@@ -107,7 +108,7 @@ pnpm gtm signals dismiss --workspace-id <slug> --id <signal_id>
 ## Verification & Exit Criteria
 - [ ] Every recorded signal has a verifiable `source_url`, `observed_at`, `score`, `lane`, `tier`, and `expires_at`.
 - [ ] Repeat polls deduplicate cleanly via `(source_adapter, external_id)`.
-- [ ] Zero signals tied to suppressed domains or contacts were promoted.
+- [ ] Zero signals tied to suppressed domains or contacts were promoted (`stage_draft` refuses them, and also a signal that says nobody to write to: link a contact, or pass `--email` or `--recipient-handle`).
 - [ ] Every `go` event/CfP/grant within T-21d has a due-dated Homou Task and explicit `next_step`.
 
 ## Next Skill Handoff

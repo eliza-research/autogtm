@@ -1,18 +1,57 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { canToggleModule, isCoreModule, isOptionalModule, moduleActive, outreachDefaultSafe } from "../../gen/engine.ts";
-import { normalizeDomain, parseJsonObject, readNonEmptyString, readObject, readString, readStringArray, slugify } from "../core/json.ts";
+import { canToggleModule, isCoreModule, moduleActive } from "../../gen/engine.ts";
+import { normalizeDomain, parseJsonObject, readNonEmptyString, readNumber, readObject, readString, readStringArray, slugify } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { normalizeSyncUrl } from "../core/safety.ts";
 import { CORE_MODULES, DEFAULT_SYNC_URL, MODULE_PRESETS, OPTIONAL_MODULES } from "../core/types.ts";
-import type { OptionalModule, PipelineDefinition, PipelineStatus, ToolResponse, WorkspaceModulesConfig, WorkspaceRow } from "../core/types.ts";
+import type {
+  OptionalModule,
+  PipelineDefinition,
+  PipelineStatus,
+  SuppressionRow,
+  ToolResponse,
+  WorkspaceModulesConfig,
+  WorkspaceRow,
+} from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { defaultModulesConfig, parseSafetyConfig, parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
-import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, getHomouStatus } from "../homou/launcher.ts";
-import { saveEncryptedSecret } from "../sync/secrets.ts";
+import {
+  createWorkspace,
+  DEFAULT_PIPELINE_STAGES,
+  defaultHomouProfileDir,
+  defaultModulesConfig,
+  inTransaction,
+  parseSafetyConfig,
+  parseWorkspaceModules,
+  queryAll,
+  queryOne,
+  requireWorkspace,
+} from "../db/database.ts";
+import { applyStops } from "../db/suppressions.ts";
+import { createHomouBridge } from "../homou/bridge.ts";
+import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, describeHomouSync, getHomouStatus } from "../homou/launcher.ts";
+import { forgetDelivery } from "../homou/stops.ts";
+import { homouTokenRef, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { catchUpWithHomou } from "./stops.ts";
+
+const SHOWN_HINTS = 10;
+
+function applyPreset(modules: WorkspaceModulesConfig, presetKey: string): boolean {
+  const preset = MODULE_PRESETS[presetKey];
+  if (!preset) return false;
+  for (const name of OPTIONAL_MODULES) {
+    if (name !== "sync") modules.enabled[name] = preset.enabled.includes(name);
+  }
+  modules.labels = { ...preset.labels };
+  modules.pipelines = preset.pipelines.map((pipeline) => ({ ...pipeline, stages: [...pipeline.stages] }));
+  return true;
+}
+
+function saveModules(ctx: EngineContext, ws: WorkspaceRow, modules: WorkspaceModulesConfig): void {
+  ctx.db
+    .prepare("UPDATE workspaces SET modules_json = ?, updated_at = ? WHERE id = ?")
+    .run(JSON.stringify(modules), Date.now(), ws.id);
+}
 
 function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): ToolResponse {
   if (op === "pipeline.upsert") {
@@ -45,7 +84,7 @@ function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
               .split(",")
               .map((s) => s.trim())
               .filter((s) => s.length > 0)
-          : existing?.stages ?? ["research", "qualified", "outreach", "replied", "meeting", "won", "lost"];
+          : existing?.stages ?? [...DEFAULT_PIPELINE_STAGES];
 
     const nextPipeline: PipelineDefinition = {
       slug,
@@ -65,11 +104,7 @@ function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
     if (modules.pipelines.length > 1) {
       modules.enabled.multi_pipeline = true;
     }
-    const nowMs = Date.now();
-    ctx.db
-      .prepare("UPDATE workspaces SET modules_json = ?, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(modules), nowMs, ws.id);
-    recordOutboxOp(ctx, ws.id, "patch", "workspaces", ws.id, { modules_json: JSON.stringify(modules) });
+    saveModules(ctx, ws, modules);
     return okResponse("gtm_setup", op, {
       workspace_id: ws.id,
       created: existingIdx < 0,
@@ -95,11 +130,7 @@ function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
     }
     const updated: PipelineDefinition = { ...target, status };
     modules.pipelines = modules.pipelines.map((p, i) => (i === idx ? updated : p));
-    const nowMs = Date.now();
-    ctx.db
-      .prepare("UPDATE workspaces SET modules_json = ?, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(modules), nowMs, ws.id);
-    recordOutboxOp(ctx, ws.id, "patch", "workspaces", ws.id, { modules_json: JSON.stringify(modules) });
+    saveModules(ctx, ws, modules);
     return okResponse("gtm_setup", op, {
       workspace_id: ws.id,
       pipeline: updated,
@@ -116,78 +147,117 @@ function handlePipelineOps(ctx: EngineContext, ws: WorkspaceRow, op: string, arg
   });
 }
 
+function changeSettings(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): ToolResponse {
+  if (op === "budget.set") {
+    const budgetCapCents = readNumber(args, "budget_cap_cents");
+    if (budgetCapCents === undefined || budgetCapCents < 0) {
+      return errResponse("gtm_setup", op, "budget.set requires budget_cap_cents (0 or more)");
+    }
+    const safety = { ...parseSafetyConfig(ws.safety_json), budgetCapCents: Math.trunc(budgetCapCents) };
+    ctx.db
+      .prepare("UPDATE workspaces SET safety_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(safety), Date.now(), ws.id);
+    return okResponse("gtm_setup", op, { workspace_id: ws.id, safety });
+  }
+
+  if (op === "modules.enable" || op === "modules.disable") {
+    const modName = readNonEmptyString(args, "module") ?? "";
+    if (isCoreModule(modName)) {
+      return errResponse("gtm_setup", op, `Core module "${modName}" is always active and cannot be toggled`);
+    }
+    if (!canToggleModule(modName)) {
+      return errResponse("gtm_setup", op, `Unknown optional module "${modName}"`);
+    }
+    const enable = op === "modules.enable";
+    const modules = parseWorkspaceModules(ws.modules_json);
+    modules.enabled[modName as OptionalModule] = enable;
+    saveModules(ctx, ws, modules);
+    return okResponse("gtm_setup", op, {
+      workspace_id: ws.id,
+      module: modName,
+      active: moduleActive(modName, enable),
+      modules,
+    });
+  }
+
+  if (op === "preset.apply") {
+    const presetKey = readNonEmptyString(args, "preset") ?? "";
+    const modules = parseWorkspaceModules(ws.modules_json);
+    if (!applyPreset(modules, presetKey)) {
+      return errResponse("gtm_setup", op, `Unknown preset "${presetKey}"`, { availablePresets: Object.keys(MODULE_PRESETS) });
+    }
+    saveModules(ctx, ws, modules);
+    return okResponse("gtm_setup", op, {
+      workspace_id: ws.id,
+      preset: presetKey,
+      modules,
+    });
+  }
+
+  if (op === "pipeline.upsert" || op === "pipeline.set_status" || op === "pipeline.list") {
+    return handlePipelineOps(ctx, ws, op, args);
+  }
+
+  return errResponse("gtm_setup", op, `Unsupported gtm_setup op "${op}"`);
+}
+
 async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): Promise<ToolResponse> {
   const modules = parseWorkspaceModules(ws.modules_json);
   const safety = parseSafetyConfig(ws.safety_json);
   const brief = parseJsonObject(ws.brief_json);
   const pipelineSlug = readNonEmptyString(args, "pipeline_slug");
-  const pendingDrafts = pipelineSlug
-    ? (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM outreach_drafts WHERE workspace_id = ? AND pipeline_slug = ? AND status = 'pending_approval' AND deleted_at IS NULL",
-        ws.id,
-        pipelineSlug,
-      )?.c ?? 0)
-    : (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM outreach_drafts WHERE workspace_id = ? AND status = 'pending_approval' AND deleted_at IS NULL",
-        ws.id,
-      )?.c ?? 0);
-  const blockedDrafts = pipelineSlug
-    ? (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM outreach_drafts WHERE workspace_id = ? AND pipeline_slug = ? AND lint_status = 'blocked' AND deleted_at IS NULL",
-        ws.id,
-        pipelineSlug,
-      )?.c ?? 0)
-    : (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM outreach_drafts WHERE workspace_id = ? AND lint_status = 'blocked' AND deleted_at IS NULL",
-        ws.id,
-      )?.c ?? 0);
-  const newSignals = pipelineSlug
-    ? (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM signals WHERE workspace_id = ? AND pipeline_slug = ? AND status = 'new' AND deleted_at IS NULL",
-        ws.id,
-        pipelineSlug,
-      )?.c ?? 0)
-    : (queryOne<{ c: number }>(
-        ctx.db,
-        "SELECT COUNT(*) as c FROM signals WHERE workspace_id = ? AND status = 'new' AND deleted_at IS NULL",
-        ws.id,
-      )?.c ?? 0);
-  const linkedEntries =
-    queryOne<{ c: number }>(
-      ctx.db,
-      "SELECT COUNT(*) as c FROM entity_links WHERE workspace_id = ? AND local_kind = 'entry'",
+  const count = (table: string, condition: string, ...params: string[]) =>
+    queryOne<{ c: number }>(ctx.db, `SELECT COUNT(*) as c FROM ${table} WHERE ${condition}`, ...params)?.c ?? 0;
+  const inPipeline = (table: string, condition: string) =>
+    count(
+      table,
+      `workspace_id = ? AND deleted_at IS NULL AND ${condition}${pipelineSlug ? " AND pipeline_slug = ?" : ""}`,
       ws.id,
-    )?.c ?? 0;
-  const hotReplies =
-    queryOne<{ c: number }>(
-      ctx.db,
-      "SELECT COUNT(*) as c FROM entity_links WHERE workspace_id = ? AND local_kind = 'thread_message' AND metadata_json LIKE '%\"thread_status\":\"hot\"%'",
-      ws.id,
-    )?.c ?? 0;
-  const suppressions = queryOne<{ c: number }>(ctx.db, "SELECT COUNT(*) as c FROM suppressions")?.c ?? 0;
+      ...(pipelineSlug ? [pipelineSlug] : []),
+    );
 
-  let homouConnected = false;
-  let homouToday: unknown = null;
-  const bridge = resolveHomouBridge(ctx, ws, args);
-  if (bridge) {
-    const liveToday = await bridge.getToday();
-    if (liveToday.ok) {
-      homouConnected = true;
-      homouToday = liveToday.data ?? null;
-    }
-  }
+  const bridge = resolveHomouBridge(ctx, ws);
+  const liveToday = await bridge?.getToday();
+  const homouConnected = liveToday?.ok ?? false;
+  applyStops(ctx.db);
+  const caughtUp = bridge && homouConnected ? await catchUpWithHomou(ctx, [{ workspaceId: ws.id, bridge }]) : undefined;
+  const ownSync = bridge && homouConnected ? await describeHomouSync(bridge) : null;
+  const oldStops = queryAll<Pick<SuppressionRow, "value_hint">>(
+    ctx.db,
+    "SELECT value_hint FROM suppressions WHERE old_code <> 0 AND created_by NOT LIKE 'sync%' ORDER BY created_at",
+  ).map((stop) => stop.value_hint ?? "no hint");
+  const hints = [...oldStops.slice(0, SHOWN_HINTS), ...(oldStops.length > SHOWN_HINTS ? [`${oldStops.length - SHOWN_HINTS} more`] : [])];
+  const warnings = [
+    ...(ownSync ? [ownSync.warning] : []),
+    ...(caughtUp && !caughtUp.homouUpToDate ? ["Homou did not take every STOP, or did not say who asked for no contact there"] : []),
+    ...(caughtUp && caughtUp.stoppedInHomou > 0
+      ? [`New contacts with do not disturb in Homou: ${caughtUp.stoppedInHomou}. They are stopped here too, on every channel, and drafts to them are on hold`]
+      : []),
+    ...(caughtUp && caughtUp.stillInHomou > 0 ? [`${caughtUp.stillInHomou} outdated texts still wait in a Homou review queue`] : []),
+    ...(oldStops.length > 0
+      ? [
+          `STOPs from an older version that are known as codes only: ${oldStops.length} (${hints.join(", ")}). They hold in the usual spellings. Add each again with gtm_inbox stop.add, then every spelling counts and this line goes away`,
+        ]
+      : []),
+  ];
+
+  const pendingDrafts = inPipeline("outreach_drafts", "status = 'pending_approval'");
+  const blockedDrafts = inPipeline("outreach_drafts", "lint_status = 'blocked'");
+  const newSignals = inPipeline("signals", "status = 'new'");
+  const linkedEntries = count("entity_links", "workspace_id = ? AND local_kind = 'entry'", ws.id);
+  const hotReplies = count(
+    "entity_links",
+    "workspace_id = ? AND local_kind = 'thread_message' AND json_extract(metadata_json, '$.thread_status') = 'hot'",
+    ws.id,
+  );
+  const suppressions = count("suppressions", "alias_of IS NULL");
 
   const summaryLine = `${pendingDrafts} drafts await OK · ${hotReplies} hot replies · ${linkedEntries} tracked deals · ${newSignals} new signals`;
   const nextAction =
     hotReplies > 0
       ? "Triage hot inbox replies first via gtm_inbox / homou_inbox"
       : pendingDrafts > 0
-        ? "Review and approve pending outreach drafts via gtm_outreach / homou_approvals"
+        ? "Stage pending drafts with gtm_outreach draft.stage_homou, then a person says yes in Homou's For review"
         : newSignals > 0
           ? "Promote fresh high-intent signals via gtm_signals"
           : "Source or enrich target accounts via gtm_crm / gtm_enrich";
@@ -212,8 +282,9 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     homou: {
       configured: bridge !== null,
       connected: homouConnected,
-      today: homouToday,
+      today: homouConnected ? (liveToday?.data ?? null) : null,
     },
+    warnings,
     summaryLine,
     nextAction,
     counts: {
@@ -228,49 +299,35 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
 }
 
 function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): WorkspaceRow | undefined {
-  const existing = resolveWorkspace(ctx.db, args);
-  if (existing) {
-    return existing;
-  }
   const rawRef =
     readNonEmptyString(args, "workspace_id") ??
     readNonEmptyString(args, "slug") ??
     readNonEmptyString(args, "project_name") ??
     readNonEmptyString(args, "name");
-  if (!rawRef) {
-    return undefined;
-  }
+  if (!rawRef) return resolveWorkspace(ctx.db, args);
   const slug = slugify(rawRef);
+  const existing = resolveWorkspace(ctx.db, { workspace_id: rawRef }) ?? resolveWorkspace(ctx.db, { workspace_id: slug });
+  if (existing) return existing;
   const name = readNonEmptyString(args, "project_name") ?? readNonEmptyString(args, "name") ?? rawRef;
-  const presetKey = readNonEmptyString(args, "preset") ?? "product";
-  const modules: WorkspaceModulesConfig = defaultModulesConfig();
-  const preset = MODULE_PRESETS[presetKey];
-  if (preset) {
-    for (const mod of OPTIONAL_MODULES) {
-      modules.enabled[mod] = preset.enabled.includes(mod);
-    }
-    modules.labels = { ...preset.labels };
-    modules.pipelines = preset.pipelines.map((p) => ({ ...p, stages: [...p.stages] }));
-  }
-  modules.enabled.sync = true;
-  const nowMs = Date.now();
-  const id = createUlid(nowMs);
-  const safety = { armed: false, autoSend: false, budgetCapCents: 2500, dailySendCap: 30 };
-  if (!outreachDefaultSafe(safety.armed, safety.autoSend)) {
-    return undefined;
-  }
-  const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? null;
-  const syncUrl = normalizeSyncUrl(readString(args, "sync_url") ?? process.env["AUTOGTM_SYNC_URL"]);
-  const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? join(homedir(), ".homou", "profiles", slug);
-  ctx.db
-    .prepare(
-      `INSERT INTO workspaces (
-        id, slug, name, domain, homou_url, homou_profile_dir, homou_token_ref,
-        brief_json, modules_json, safety_json, sync_mode, sync_url, created_at, updated_at
-      ) VALUES (?, ?, ?, NULL, ?, ?, NULL, '{}', ?, ?, 'cloud_e2e', ?, ?, ?)`,
-    )
-    .run(id, slug, name, homouUrl, homouProfileDir, JSON.stringify(modules), JSON.stringify(safety), syncUrl, nowMs, nowMs);
-  return queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ?", id);
+  const modules = defaultModulesConfig();
+  applyPreset(modules, readNonEmptyString(args, "preset") ?? "product");
+  return createWorkspace(ctx.db, {
+    id: createUlid(),
+    slug,
+    name,
+    homou_url: readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? null,
+    homou_profile_dir: readNonEmptyString(args, "homou_profile_dir") ?? null,
+    modules,
+    sync_mode: "local",
+    sync_url: DEFAULT_SYNC_URL,
+  });
+}
+
+async function deliverEverything(ctx: EngineContext, workspaceId: string): Promise<{ stopsDelivered: boolean }> {
+  const bridge = resolveHomouBridge(ctx, requireWorkspace(ctx.db, workspaceId));
+  if (!bridge) return { stopsDelivered: false };
+  forgetDelivery(ctx.db, bridge.baseUrl);
+  return { stopsDelivered: (await catchUpWithHomou(ctx, [{ workspaceId, bridge }])).homouUpToDate };
 }
 
 export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -313,61 +370,35 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
       });
     }
 
-    const modules: WorkspaceModulesConfig = defaultModulesConfig();
-    if (presetKey && MODULE_PRESETS[presetKey]) {
-      const preset = MODULE_PRESETS[presetKey];
-      for (const mod of OPTIONAL_MODULES) {
-        modules.enabled[mod] = preset.enabled.includes(mod);
-      }
-      modules.labels = { ...preset.labels };
-      modules.pipelines = preset.pipelines.map((p) => ({ ...p, stages: [...p.stages] }));
+    const modules = defaultModulesConfig();
+    if (presetKey && !applyPreset(modules, presetKey)) {
+      return errResponse("gtm_setup", op, `Unknown preset "${presetKey}"`, { availablePresets: Object.keys(MODULE_PRESETS) });
     }
-
-    const nowMs = Date.now();
-    const id = readNonEmptyString(args, "id") ?? createUlid(nowMs);
-    const brief = readObject(args, "brief");
-    const safety = { armed: false, autoSend: false, budgetCapCents: 2500, dailySendCap: 30 };
-    if (!outreachDefaultSafe(safety.armed, safety.autoSend)) {
-      return errResponse("gtm_setup", op, "Safety default violated");
-    }
-
-    const homouUrl = readNonEmptyString(args, "homou_url") ?? null;
-    const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? join(homedir(), ".homou", "profiles", slug);
+    const id = readNonEmptyString(args, "id") ?? createUlid();
     const homouToken = readNonEmptyString(args, "homou_token");
-    const homouTokenRef = homouToken ? `homou:${id}` : null;
-    if (homouToken && homouTokenRef) {
-      saveEncryptedSecret(homouTokenRef, homouToken, ctx.secretsPath);
-    }
-
-    ctx.db
-      .prepare(
-        `INSERT INTO workspaces (
-          id, slug, name, domain, homou_url, homou_profile_dir, homou_token_ref,
-          brief_json, modules_json, safety_json, sync_mode, sync_url, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'local', ?, ?, ?)`,
-      )
-      .run(
+    const tokenRef = homouTokenRef(id, readNonEmptyString(args, "homou_url"));
+    const workspace = inTransaction(ctx.db, () => {
+      const created = createWorkspace(ctx.db, {
         id,
         slug,
         name,
         domain,
-        homouUrl,
-        homouProfileDir,
-        homouTokenRef,
-        JSON.stringify(brief),
-        JSON.stringify(modules),
-        JSON.stringify(safety),
-        DEFAULT_SYNC_URL,
-        nowMs,
-        nowMs,
-      );
-
-    const workspace = queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ?", id);
+        homou_url: readNonEmptyString(args, "homou_url") ?? null,
+        homou_profile_dir: readNonEmptyString(args, "homou_profile_dir") ?? null,
+        homou_token_ref: homouToken ? tokenRef : null,
+        brief_json: JSON.stringify(readObject(args, "brief")),
+        modules,
+        sync_mode: "local",
+        sync_url: DEFAULT_SYNC_URL,
+      });
+      if (homouToken) saveEncryptedSecret(tokenRef, homouToken, ctx.secretsPath);
+      return created;
+    });
     return okResponse("gtm_setup", op, {
       created: true,
       workspace,
       modules,
-      safety,
+      safety: parseSafetyConfig(workspace.safety_json),
       coreModules: [...CORE_MODULES],
     });
   }
@@ -375,10 +406,12 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
   if (op === "connect") {
     const requested = readNonEmptyString(args, "client") ?? "all";
     const dbPath = readNonEmptyString(args, "db");
-    const homouUrl = readNonEmptyString(args, "homou_url");
-    const syncUrl = readNonEmptyString(args, "sync_url");
+    const project = resolveWorkspace(ctx.db, args);
+    if (!project && resolveWorkspace(ctx.db, {})) return errResponse("gtm_setup", op, "Workspace not found");
+    const homouUrl = readNonEmptyString(args, "homou_url") ?? project?.homou_url ?? DEFAULT_HOMOU_URL;
     return okResponse("gtm_setup", op, {
-      targets: buildDualMcpConnectTargets(requested, dbPath, homouUrl, syncUrl),
+      homou_url: homouUrl,
+      targets: buildDualMcpConnectTargets(requested, dbPath, homouUrl),
     });
   }
 
@@ -400,14 +433,12 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
       return errResponse("gtm_setup", op, "No workspace found; pass --workspace-id <slug> or run gtm_setup init first");
     }
     const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url");
-    const syncUrl = readNonEmptyString(args, "sync_url");
     const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
     const tokenName = readNonEmptyString(args, "token_name");
     const client = readNonEmptyString(args, "client");
     const dbPath = readNonEmptyString(args, "db");
     const result = await bootstrapHomouWorkspace(ctx, bootWs, {
       ...(homouUrl ? { homouUrl } : {}),
-      ...(syncUrl ? { syncUrl } : {}),
       ...(homouToken ? { homouToken } : {}),
       ...(tokenName ? { tokenName } : {}),
       ...(client ? { client } : {}),
@@ -416,7 +447,7 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     if (!result.ok) {
       return errResponse("gtm_setup", op, result.error);
     }
-    return okResponse("gtm_setup", op, { ...result.report });
+    return okResponse("gtm_setup", op, { ...result.report, ...(await deliverEverything(ctx, bootWs.id)) });
   }
 
   const ws = resolveWorkspace(ctx.db, args);
@@ -425,82 +456,37 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
   }
 
   if (op === "homou.connect") {
-    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? ws.homou_url ?? "http://127.0.0.1:4747";
-    const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? ws.homou_profile_dir ?? join(homedir(), ".homou", "profiles", ws.slug);
+    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? ws.homou_url ?? DEFAULT_HOMOU_URL;
+    const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? ws.homou_profile_dir ?? defaultHomouProfileDir(ws.slug);
     const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
-    const homouTokenRef = homouToken ? `homou:${ws.id}` : ws.homou_token_ref;
-    if (homouToken && homouTokenRef) {
-      saveEncryptedSecret(homouTokenRef, homouToken, ctx.secretsPath);
+    const known = homouTokenRef(ws.id, homouUrl);
+    const savedTokenRef = homouUrl === ws.homou_url ? ws.homou_token_ref : loadEncryptedSecret(known, ctx.secretsPath) ? known : null;
+    if (homouToken) {
+      const accepted = await createHomouBridge({ baseUrl: homouUrl, token: homouToken, fetchImpl: ctx.fetchImpl }).ping();
+      if (!accepted.ok) {
+        const kept = ws.homou_token_ref ? " The key saved before is still in use." : "";
+        return errResponse("gtm_setup", op, `Homou at ${homouUrl} did not accept this key, so nothing was changed: ${accepted.error ?? accepted.status}.${kept}`);
+      }
+      saveEncryptedSecret(known, homouToken, ctx.secretsPath);
     }
-    const nowMs = Date.now();
+    const tokenRef = homouToken ? known : savedTokenRef;
     ctx.db
       .prepare("UPDATE workspaces SET homou_url = ?, homou_profile_dir = ?, homou_token_ref = ?, updated_at = ? WHERE id = ?")
-      .run(homouUrl, homouProfileDir, homouTokenRef, nowMs, ws.id);
-    const updated = queryOne<WorkspaceRow>(ctx.db, "SELECT * FROM workspaces WHERE id = ?", ws.id);
-    const bridge = updated ? resolveHomouBridge(ctx, updated) : null;
-    const ping = bridge ? await bridge.ping() : { ok: false, status: 0 };
+      .run(homouUrl, homouProfileDir, tokenRef, Date.now(), ws.id);
+    const connection = await resolveHomouBridge(ctx, requireWorkspace(ctx.db, ws.id))?.ping();
+    const delivery = connection?.ok ? await deliverEverything(ctx, ws.id) : {};
     return okResponse("gtm_setup", op, {
       workspace_id: ws.id,
       homou_url: homouUrl,
       homou_profile_dir: homouProfileDir,
-      has_token: Boolean(homouTokenRef),
-      reachable: ping.ok,
+      has_token: Boolean(tokenRef),
+      reachable: connection?.ok ?? false,
+      ...delivery,
     });
   }
 
-  if (op === "modules.enable" || op === "modules.disable") {
-    const modName = readNonEmptyString(args, "module") ?? "";
-    if (isCoreModule(modName)) {
-      return errResponse("gtm_setup", op, `Core module "${modName}" is always active and cannot be toggled`);
-    }
-    if (!canToggleModule(modName) || !isOptionalModule(modName)) {
-      return errResponse("gtm_setup", op, `Unknown optional module "${modName}"`);
-    }
-    const enable = op === "modules.enable";
-    const modules = parseWorkspaceModules(ws.modules_json);
-    const typedMod = modName as OptionalModule;
-    modules.enabled[typedMod] = enable;
-    const nowMs = Date.now();
-    ctx.db
-      .prepare("UPDATE workspaces SET modules_json = ?, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(modules), nowMs, ws.id);
-    recordOutboxOp(ctx, ws.id, "patch", "workspaces", ws.id, { modules_json: JSON.stringify(modules) });
-    return okResponse("gtm_setup", op, {
-      workspace_id: ws.id,
-      module: modName,
-      active: moduleActive(modName, enable),
-      modules,
-    });
-  }
-
-  if (op === "preset.apply") {
-    const presetKey = readNonEmptyString(args, "preset") ?? "";
-    const preset = MODULE_PRESETS[presetKey];
-    if (!preset) {
-      return errResponse("gtm_setup", op, `Unknown preset "${presetKey}"`, {
-        availablePresets: Object.keys(MODULE_PRESETS),
-      });
-    }
-    const modules = parseWorkspaceModules(ws.modules_json);
-    for (const mod of OPTIONAL_MODULES) {
-      modules.enabled[mod] = preset.enabled.includes(mod);
-    }
-    modules.labels = { ...preset.labels };
-    modules.pipelines = preset.pipelines.map((p) => ({ ...p, stages: [...p.stages] }));
-    const nowMs = Date.now();
-    ctx.db
-      .prepare("UPDATE workspaces SET modules_json = ?, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(modules), nowMs, ws.id);
-    recordOutboxOp(ctx, ws.id, "patch", "workspaces", ws.id, { modules_json: JSON.stringify(modules) });
-    return okResponse("gtm_setup", op, {
-      workspace_id: ws.id,
-      preset: preset.key,
-      modules,
-    });
-  }
-
-  if (op === "pipeline.upsert" || op === "pipeline.set_status" || op === "pipeline.list") {
-    return handlePipelineOps(ctx, ws, op, args);
+  if (op === "budget.set" || /^(?:modules|preset|pipeline)\./.test(op)) {
+    return inTransaction(ctx.db, () => changeSettings(ctx, requireWorkspace(ctx.db, ws.id), op, args));
   }
 
   if (op === "status" || op === "today") {

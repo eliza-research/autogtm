@@ -1,7 +1,10 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { mkdtempSync, rmSync } from "node:fs";
+import type { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable, Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,15 +13,16 @@ import {
   createInMemoryDatabase,
   detectHomouInstallation,
   deterministicUuidV5,
-  executeTool,
   formatCliHelp,
   formatNounHelp,
   getHomouStatus,
   handleMcpRequest,
   loadEncryptedSecret,
   migrateToHomou,
+  openDatabase,
   runCli,
   SIDECAR_TABLES,
+  startMcpServer,
   startHomouServer,
   TOOL_DEFINITIONS,
 } from "../src/index.ts";
@@ -52,12 +56,26 @@ describe("Story: Configure composable project modules", () => {
       expect(mcpTools.map((t) => t.name)).toContain("gtm_setup");
       expect(mcpTools.map((t) => t.name)).toContain("homou_call");
 
-      const connectRes = await engine.setup({ op: "connect", client: "all" });
+      const connectRes = await engine.execute("gtm_setup", { op: "connect", client: "all" });
       expect(connectRes.ok).toBe(true);
       const targets = connectRes.data?.["targets"] as Array<{ client: string; mcpServers?: Record<string, unknown> }>;
       const claudeCfg = targets.find((t) => t.client === "claude");
       expect(claudeCfg?.mcpServers).toHaveProperty("homou");
-      expect(claudeCfg?.mcpServers).toHaveProperty("autogtm");
+      const autogtm = claudeCfg?.mcpServers?.["autogtm"] as { command: string; args: string[] };
+      expect(autogtm.command).toBe(process.execPath);
+      expect(existsSync(autogtm.args[0] ?? "")).toBe(true);
+      expect(autogtm.args[1]).toBe("mcp");
+
+      await engine.execute("gtm_setup", { op: "init", name: "Elsewhere", slug: "elsewhere", homou_url: "http://127.0.0.1:5795" });
+      const readUrls = async (args: Record<string, unknown>) => {
+        const configs = (await engine.execute("gtm_setup", { op: "connect", client: "claude", ...args })).data?.["targets"];
+        return (configs as Array<{ mcpServers: { homou: { env: Record<string, string> } } }>).map((config) => config.mcpServers.homou.env["CRM_URL"]);
+      };
+      expect(await readUrls({ workspace_id: "elsewhere" })).toEqual(["http://127.0.0.1:5795"]);
+      expect(await readUrls({ homou_url: "https://crm.example" })).toEqual(["https://crm.example"]);
+      expect((await engine.execute("gtm_setup", { op: "connect", workspace_id: "typo" })).error).toBe("Workspace not found");
+      await engine.execute("gtm_setup", { op: "init", name: "No Homou", slug: "no-homou" });
+      expect(await readUrls({ workspace_id: "no-homou" })).toEqual(["http://127.0.0.1:4747"]);
 
       const unknownResp = await handleMcpRequest(engine, {
         id: 4,
@@ -67,6 +85,140 @@ describe("Story: Configure composable project modules", () => {
       expect(unknownResp?.error?.code).toBe(-32602);
     } finally {
       engine.close();
+    }
+  });
+
+  it("answers every MCP request, stays silent on notifications, and survives a failing tool", async () => {
+    const db = createInMemoryDatabase();
+    const engine = createEngine(db);
+    try {
+      await engine.execute("gtm_setup", { op: "init", name: "Mcp", slug: "mcp" });
+      db.exec("DROP TABLE claims");
+      const call = (id: number, name: string, args: Record<string, unknown>) => ({ id, method: "tools/call", params: { name, arguments: args } });
+      const requests = [
+        { method: "notifications/cancelled" },
+        { method: "tools/list_changed" },
+        call(1, "gtm_markets", { op: "claim.list" }),
+        call(2, "gtm_crm", { op: "search", query: "acme.example" }),
+        { id: 3, method: "ping" },
+      ];
+      const lines: string[] = [];
+      await startMcpServer(
+        engine,
+        Readable.from(requests.map((request) => `${JSON.stringify({ jsonrpc: "2.0", ...request })}\n`)),
+        new Writable({
+          write(chunk, _encoding, done) {
+            lines.push(String(chunk));
+            done();
+          },
+        }),
+      );
+      const answers = lines.map((line) => JSON.parse(line) as { id: number; result: { isError?: boolean; structuredContent?: { error?: string } } });
+      expect(answers.map((answer) => [answer.id, answer.result.isError])).toEqual([[1, true], [2, false], [3, undefined]]);
+      expect(answers[0]?.result.structuredContent?.error).toContain("no such table");
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("lists every input a tool reads and refuses the ones it does not know", async () => {
+    const engine = createEngine(createInMemoryDatabase());
+    const toolsDir = join(import.meta.dirname, "../src/tools");
+    try {
+      for (const { name, inputSchema } of TOOL_DEFINITIONS) {
+        const source = readFileSync(join(toolsDir, `${name.replace(/^gtm_|_call$/g, "")}.ts`), "utf8");
+        const read = [...source.matchAll(/\bargs(?:, |\[)"([a-z_0-9]+)"/g)].map((match) => match[1] ?? "");
+        expect(read.length).toBeGreaterThan(3);
+        expect(read.filter((input) => !Object.hasOwn(inputSchema.properties, input))).toEqual([]);
+        expect(inputSchema.additionalProperties).toBe(false);
+        const refused = await engine.execute(name, { op: "list", workspce_id: "x" });
+        expect(refused.error).toMatch(new RegExp(`${name} does not know .*"workspce_id".*It takes: .*workspace_id`));
+      }
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("knows every command that the README and the skills show", () => {
+    const root = join(import.meta.dirname, "../../..");
+    const skills = join(root, ".agents/skills");
+    const guides = [join(root, "README.md"), ...readdirSync(skills).filter((name) => /^0\d-/.test(name)).map((name) => join(skills, name, "SKILL.md"))];
+    const shown = guides.flatMap((guide) =>
+      [...readFileSync(guide, "utf8").replaceAll("\\\n", " ").matchAll(/^pnpm gtm (.+)$/gm)].map((match) => (match[1] ?? "").replaceAll(/'[^']*'|"[^"]*"/g, "x")),
+    );
+    const wrong = shown.flatMap((command) => {
+      const [noun = "", op = ""] = command.split(" ");
+      const tool = TOOL_DEFINITIONS.find((def) => def.noun === (op === "bootstrap" ? "setup" : noun));
+      if (!tool || (noun === "homou" && op !== "bootstrap")) return ["homou start", "homou status", "migrate-homou --source", "deploy "].some((known) => command.startsWith(known)) ? [] : [command];
+      const { op: ops, ...inputs } = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
+      const flags = [...command.matchAll(/ --([a-z0-9-]+)/g)].map((match) => (match[1] ?? "").replaceAll("-", "_"));
+      const isKnown = op === "bootstrap" || ops?.enum?.includes(op);
+      return isKnown && flags.every((flag) => Object.hasOwn(inputs, flag)) ? [] : [command];
+    });
+    expect(shown.length).toBeGreaterThan(50);
+    expect(wrong).toEqual([]);
+  });
+
+  it("wants the project named for a change once there are two, and never guesses", async () => {
+    const engine = createEngine(createInMemoryDatabase());
+    const claim = { op: "claim.upsert", code: "S1", text: "Provisioned in 48 hours" };
+    try {
+      await engine.execute("gtm_setup", { op: "init", name: "One", slug: "one" });
+      expect((await engine.execute("gtm_markets", claim)).ok).toBe(true);
+      await engine.execute("gtm_setup", { op: "init", name: "Two", slug: "two" });
+      for (const [tool, args] of [
+        ["gtm_markets", claim],
+        ["gtm_inbox", { op: "stop.add", target: "kim@acme.example" }],
+        ["gtm_setup", { op: "modules.enable", module: "claims" }],
+        ["gtm_setup", { op: "homou.bootstrap" }],
+        ["homou_call", { method: "POST", path: "/tasks", body: { title: "x" } }],
+      ] as const) {
+        expect((await engine.execute(tool, args)).error).toContain("workspace_id is one of one, two");
+      }
+      expect((await engine.execute("gtm_markets", { op: "claim.list" })).ok).toBe(true);
+      expect((await engine.execute("gtm_markets", { ...claim, workspace_id: "two" })).ok).toBe(true);
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("says when Homou is too old instead of failing halfway", async () => {
+    const engine = createEngine(createInMemoryDatabase(), {
+      fetchImpl: (input) => {
+        const isHealth = String(input instanceof Request ? input.url : input).endsWith("/api/health");
+        return Promise.resolve(Response.json(isHealth ? { ok: true } : { error: "Not found" }, { status: isHealth ? 200 : 404 }));
+      },
+    });
+    try {
+      const refused = await engine.execute("gtm_setup", { op: "homou.bootstrap", slug: "new-project" });
+      expect(refused.error).toContain("too old");
+      const status = await engine.execute("gtm_setup", { op: "homou.status" });
+      expect(status.data?.["warnings"]).toEqual([expect.stringContaining("too old")]);
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("reads digits, booleans and JSON from the command line the way each input needs them", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-cli-values-"));
+    const run = async (...argv: string[]) => {
+      const io = { stdout: () => {}, stderr: () => {}, secretsPath: join(dir, "secrets.enc") };
+      return JSON.parse((await runCli([...argv, "--db", join(dir, "gtm.sqlite")], io)).output) as { ok: boolean; data: Record<string, unknown> };
+    };
+    try {
+      await run("setup", "init", "--name", "2027", "--preset", "product");
+      const phone = await run("inbox", "stop.add", "--target", "15550102222", "--kind", "phone");
+      expect(phone.data["suppression"]).toMatchObject({ kind: "phone" });
+      const signal = ["signals", "record", "--summary", "s", "--external-id", "9901", "--score", "88", "--evidence", '{"a":1}'];
+      expect((await run(...signal)).data).toMatchObject({ duplicate: false, signal: { external_id: "9901", score: 88, evidence_json: '{"a":1}' } });
+      expect((await run(...signal)).data["duplicate"]).toBe(true);
+
+      const draft = (await run("outreach", "draft.stage", "--email", "a@b.example", "--body", "hi")).data["draft"] as { id: string };
+      expect((await run("outreach", "dispatch.check", `--id=${draft.id}`)).data).toMatchObject({ draft_id: draft.id });
+      const preview = ["enrich", "preview", "--tier", "ByokApi", "--provider", "hunter", "--free-exhausted", "true"];
+      expect((await run(...preview)).data).toMatchObject({ permitted: true, estimatedCents: 12 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -100,16 +252,13 @@ describe("Story: Configure composable project modules", () => {
     expect(seenHeaders[1]?.auth).toBe("Bearer hm_live_testtoken");
     expect(seenHeaders[1]?.xCrm).toBeNull();
 
-    await localBridge.importContactsCsv("email,name\na@example.com,Alice\n");
-    await localBridge.acquireLock({ contactId: "c_99", ownerId: "alice", ttlSeconds: 120 });
-    await localBridge.getLock("c_99");
-    expect(seenHeaders.some((h) => h.url.endsWith("/api/contacts/import-csv"))).toBe(true);
+    await localBridge.request({ method: "GET", path: "/locks", query: { targetKey: "contact:c_99" } });
     expect(seenHeaders.some((h) => h.url.endsWith("/api/locks?targetKey=contact%3Ac_99"))).toBe(true);
 
     const db = createInMemoryDatabase();
     const engine = createEngine(db, { fetchImpl: fakeFetch });
     try {
-      await engine.setup({
+      await engine.execute("gtm_setup", {
         op: "init",
         name: "Alpha Compute",
         slug: "alpha-compute",
@@ -117,11 +266,11 @@ describe("Story: Configure composable project modules", () => {
         homou_url: "http://127.0.0.1:4747",
       });
 
-      const todayRes = await executeTool(engine, "gtm_setup", { op: "today", workspace_id: "alpha-compute" });
+      const todayRes = await engine.execute("gtm_setup", { op: "today", workspace_id: "alpha-compute" });
       expect(todayRes.ok).toBe(true);
       expect((todayRes.data?.["homou"] as { connected: boolean }).connected).toBe(true);
 
-      const importRes = await engine.crm({
+      const importRes = await engine.execute("gtm_crm", {
         op: "import.json",
         workspace_id: "alpha-compute",
         items: [
@@ -138,11 +287,11 @@ describe("Story: Configure composable project modules", () => {
       expect(importRes.ok).toBe(true);
       expect(importRes.data?.["orgsCreated"]).toBe(1);
 
-      const searchRes = await engine.crm({ op: "search", workspace_id: "alpha-compute", query: "Kestrel" });
+      const searchRes = await engine.execute("gtm_crm", { op: "search", workspace_id: "alpha-compute", query: "Kestrel" });
       expect(searchRes.ok).toBe(true);
       expect((searchRes.data?.["hits"] as unknown[]).length).toBeGreaterThanOrEqual(1);
 
-      const sigRes = await engine.signals({
+      const sigRes = await engine.execute("gtm_signals", {
         op: "record",
         workspace_id: "alpha-compute",
         summary: "Kestrel announced 256-GPU training cluster expansion",
@@ -151,19 +300,30 @@ describe("Story: Configure composable project modules", () => {
       });
       expect(sigRes.ok).toBe(true);
       const signalId = (sigRes.data?.["signal"] as { id: string }).id;
-      const stageFromSig = await engine.signals({ op: "stage_draft", workspace_id: "alpha-compute", signal_id: signalId });
-      expect(stageFromSig.ok).toBe(true);
+      const stageArgs = { op: "stage_draft", workspace_id: "alpha-compute", signal_id: signalId };
+      expect((await engine.execute("gtm_signals", stageArgs)).ok).toBe(false);
+      const stageFromSig = await engine.execute("gtm_signals", {
+        ...stageArgs,
+        email: "nora@kestrel.compute",
+        subject: "256-gpu expansion",
+        body: "Saw the 256-GPU expansion. Worth a 2-minute capacity sheet?",
+      });
+      expect(stageFromSig.data?.["draft"]).toMatchObject({ signal_id: signalId, subject: "256-gpu expansion", status: "pending_approval" });
 
-      const contentRes = await engine.content({
+      const post = {
         op: "upsert",
         workspace_id: "alpha-compute",
         platform: "x",
         body_md: "Short launch note",
         first_reply_md: "Link + proof in first reply",
-      });
-      expect(contentRes.ok).toBe(true);
+      };
+      const contentOff = await engine.execute("gtm_content", post);
+      expect(contentOff.ok).toBe(false);
+      expect(contentOff.error).toContain("modules.enable");
+      await engine.execute("gtm_setup", { op: "modules.enable", workspace_id: "alpha-compute", module: "content" });
+      expect((await engine.execute("gtm_content", post)).ok).toBe(true);
 
-      const homouLockRes = await engine.homou("homou_call", {
+      const homouLockRes = await engine.execute("homou_call", {
         method: "POST",
         path: "/api/locks/acquire",
         workspace_id: "alpha-compute",
@@ -224,7 +384,7 @@ describe("Story: Configure composable project modules", () => {
         INSERT INTO segments VALUES ('seg_1', 'ws_1', 'gpu-sales', 'ai-infra', 'AI Infra', 'active', NULL, 'validated', '{}', '{}', '[]', 90, 80, NULL, 1, NULL);
         INSERT INTO claims VALUES ('clm_1', 'ws_1', 'D1', 'dont_say', 'product', 'verified', 'guaranteed 10x', NULL, NULL, 'A', 'none', NULL, 1, NULL);
         INSERT INTO orgs VALUES ('org_1', 'ws_1', 'helix.ai', 'Helix AI', '[]', 'company', 'https://helix.ai', 'SF', '50-200', '{}', '[]', '# Helix Dossier', '{}', 1, NULL);
-        INSERT INTO contacts VALUES ('cnt_1', 'ws_1', 'org_1', 'Maya Verified', 'CTO', 'buyer', 'atl', 'maya@helix.ai', 'vendor_verified', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_1', 'ws_1', 'org_1', 'Maya Verified', 'CTO', 'buyer', 'atl', 'maya@helix.ai', 'vendor_verified', NULL, 0, '["+1 555 010 2222"]', NULL, '@mayav', '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
         INSERT INTO contacts VALUES ('cnt_2', 'ws_1', 'org_1', 'Inferred Person', 'VP', 'buyer', 'atl', 'guess@helix.ai', 'inferred_only', 'guess@helix.ai', 0, '[]', NULL, NULL, '{}', NULL, 'needs_email', '[]', 'none', '{}', 1, NULL);
         INSERT INTO pipeline_entries VALUES ('ent_1', 'ws_1', 'gpu-sales', 'seg_1', 'org_1', NULL, 'Helix Research', 'researching', 'open', 'P2', 50, 0, 'USD', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '{}', 1, NULL);
         INSERT INTO pipeline_entries VALUES ('ent_2', 'ws_1', 'gpu-sales', 'seg_1', 'org_1', NULL, 'Helix Active Deal', 'dataroom_dd', 'open', 'P0', 95, 5000000, 'USD', NULL, NULL, NULL, NULL, NULL, '{}', NULL, '{}', 1, NULL);
@@ -264,6 +424,46 @@ describe("Story: Configure composable project modules", () => {
         reason: "competitor_conflict",
         sticky: true,
       });
+
+      const moved = createEngine(openDatabase(dstPath), { fetchImpl: fakeFetch });
+      const draft = { op: "draft.stage", contact_id: pushedContacts.find((c) => c["firstName"] === "Maya")?.["id"], body: "hello" };
+      expect((await moved.execute("gtm_outreach", draft)).ok).toBe(true);
+      moved.db
+        .prepare("INSERT INTO suppressions (digest, scope, kind, reason, created_by, created_at) VALUES (?, 'global', 'handle', 'stop', 'older version', 1)")
+        .run(createHash("sha256").update("handle:@mayav").digest("hex"));
+      expect((await moved.execute("gtm_outreach", draft)).error).toContain("STOP");
+      moved.close();
+
+      const later = new DatabaseSync(srcPath);
+      later.exec(`
+        INSERT INTO workspaces VALUES ('ws_2', 'two', 'Two', NULL, '{}', '{}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_3', 'ws_1', NULL, 'Kim Lee', NULL, 'buyer', NULL, 'kim@acme.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_4', 'ws_1', NULL, 'Rival One', NULL, 'buyer', NULL, 'rival@corp.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'do_not_contact', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_5', 'ws_2', NULL, 'Rival One', NULL, 'buyer', NULL, 'rival@corp.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO outreach_drafts VALUES ('drf_2', 'ws_1', 'gpu-sales', NULL, NULL, 'cnt_3', NULL, NULL, 1, 'single_touch', 'linkedin', 'A', NULL, 'to kim', '[]', 'pass', '[]', 'abc', 'pending_approval', NULL, NULL, NULL, NULL, NULL, NULL, 'op', 1, NULL);
+      `);
+      later.close();
+      const moveAgain = async () => {
+        await migrateToHomou({ sourceDbPath: srcPath, targetDbPath: dstPath, homouUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
+        return createEngine(openDatabase(dstPath), { fetchImpl: fakeFetch, secretsPath: join(dir, "secrets.enc") });
+      };
+      const kimId = deterministicUuidV5("contact:ws_1:cnt_3");
+      const readKim = (engine: ReturnType<typeof createEngine>) =>
+        engine.db
+          .prepare("SELECT status, json_extract(metadata_json, '$.restriction') AS restriction FROM outreach_drafts, entity_links WHERE outreach_drafts.id = 'drf_2' AND homou_id = ?")
+          .get(kimId);
+      const second = await moveAgain();
+      expect(readKim(second)).toEqual({ status: "pending_approval", restriction: "none" });
+      const toRival = { op: "draft.stage", workspace_id: "two", contact_id: deterministicUuidV5("contact:ws_2:cnt_5"), body: "hello" };
+      expect((await second.execute("gtm_outreach", toRival)).error).toContain("STOP");
+      const stop = { op: "ingest", workspace_id: "alpha-compute", from_addr: "kim.private@mail.example", contact_id: kimId, body_text: "STOP" };
+      expect((await second.execute("gtm_inbox", stop)).ok).toBe(true);
+      second.close();
+      const third = await moveAgain();
+      expect(readKim(third)).toEqual({ status: "paused_gate", restriction: "do_not_contact" });
+      expect((await third.execute("gtm_outreach", { op: "draft.stage", workspace_id: "two", email: "kim@acme.example", body: "hello" })).error).toContain("STOP");
+      expect((await third.execute("gtm_outreach", { op: "draft.stage", workspace_id: "two", email: "ann@acme.example", body: "hello" })).ok).toBe(true);
+      third.close();
 
       const cliRes = await runCli(["migrate-homou", "--source", srcPath, "--target", dstPath, "--dry-run"], {
         stdout: () => {},
@@ -401,24 +601,30 @@ describe("Story: Configure composable project modules", () => {
 
     try {
       const bridge = createHomouBridge({ baseUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
-      expect((await bridge.createProject({ slug: "bridge-proj", name: "Bridge Proj" })).ok).toBe(true);
-      expect((await bridge.updateProject("proj_1", { status: "paused" })).ok).toBe(true);
-      expect((await bridge.createSegment({ projectId: "proj_1", slug: "s1", name: "Segment 1", status: "active" })).ok).toBe(true);
-      expect((await bridge.updateSegment("seg_1", { status: "ignored", ignoredReason: "Low ACV" })).ok).toBe(true);
-      expect((await bridge.deleteSegment("seg_1")).ok).toBe(true);
-      expect((await bridge.listCompanies({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
-      expect((await bridge.listContacts({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
-      expect((await bridge.listOpportunities({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
-      expect((await bridge.pushCloudflareSync()).ok).toBe(true);
-      expect((await bridge.pullCloudflareSync()).ok).toBe(true);
+      expect((await bridge.createProject({ slug: "bridge-proj", name: "Bridge Proj", status: "active" })).ok).toBe(true);
+      const segment = {
+        projectId: "proj_1",
+        slug: "s1",
+        name: "Segment 1",
+        status: "active" as const,
+        ignoredReason: null,
+        icpSummary: null,
+        disqualifiers: null,
+        demandScore: null,
+        aeoScore: null,
+        notes: null,
+      };
+      expect((await bridge.createSegment(segment)).ok).toBe(true);
+      expect((await bridge.updateSegment("seg_1", { ...segment, status: "ignored", ignoredReason: "Low ACV" })).ok).toBe(true);
+      expect((await bridge.listCompanies({ projectId: "proj_1", segmentId: "seg_1", limit: 10 })).ok).toBe(true);
+      expect((await bridge.listContacts({ projectId: "proj_1", segmentId: "seg_1", limit: 10 })).ok).toBe(true);
       expect(seenUrls.some((u) => u.includes("/api/companies?projectId=proj_1&segmentId=seg_1"))).toBe(true);
 
       const db = createInMemoryDatabase();
       const engine = createEngine(db, { fetchImpl: fakeFetch, secretsPath });
       try {
-        await engine.setup({ op: "init", name: "Alpha Compute", slug: "alpha-compute", preset: "product" });
-        await engine.sync({ op: "share", workspace_id: "alpha-compute", e2e: true });
-        await engine.markets({
+        await engine.execute("gtm_setup", { op: "init", name: "Alpha Compute", slug: "alpha-compute", preset: "product" });
+        await engine.execute("gtm_markets", {
           op: "segment.upsert",
           workspace_id: "alpha-compute",
           pipeline_slug: "sales",
@@ -429,27 +635,26 @@ describe("Story: Configure composable project modules", () => {
           icp: { disqualifiers: ["<10 employees", "resellers"] },
         });
 
-        const bootstrapRes = await engine.setup({
+        const bootstrapRes = await engine.execute("gtm_setup", {
           op: "homou.bootstrap",
           workspace_id: "alpha-compute",
           homou_url: "http://127.0.0.1:4747",
-          sync_url: "https://autogtm.xyz",
         });
         expect(bootstrapRes.ok).toBe(true);
         expect(bootstrapRes.data?.["projectCreated"]).toBe(true);
         expect(bootstrapRes.data?.["pipelinesSynced"]).toBe(2);
         expect(bootstrapRes.data?.["segmentsSynced"]).toBe(1);
         expect(bootstrapRes.data?.["tokenCreated"]).toBe(true);
-        expect(bootstrapRes.data?.["cloudflareSyncConfigured"]).toBe(true);
-        expect(bootstrapRes.data?.["cloudflareSyncUrl"]).toBe("https://autogtm.xyz");
         expect(tokensCreated.at(-1)?.["outboundMode"]).toBe("always_ask");
-        expect(cfSyncConfigs.at(-1)?.["url"]).toBe("https://autogtm.xyz");
-        expect(cfSyncConfigs.at(-1)?.["e2e"]).toBe(true);
+        await engine.execute("gtm_setup", { op: "modules.enable", workspace_id: "alpha-compute", module: "sync" });
+        expect((await engine.execute("gtm_sync", { op: "share", workspace_id: "alpha-compute" })).ok).toBe(true);
+        expect(cfSyncConfigs).toEqual([]);
+        expect(seenUrls.filter((url) => url.includes("autogtm.xyz"))).toEqual([]);
 
         const storedToken = loadEncryptedSecret(String(bootstrapRes.data?.["tokenRef"]), secretsPath);
         expect(storedToken).toBe("hm_live_test01_secret_value_abc");
 
-        const mirrorUpsert = await engine.markets({
+        const mirrorUpsert = await engine.execute("gtm_markets", {
           op: "segment.upsert",
           workspace_id: "alpha-compute",
           pipeline_slug: "sales",
@@ -462,7 +667,7 @@ describe("Story: Configure composable project modules", () => {
         const mirroredId = String(mirrorUpsert.data?.["homouSegmentId"]);
         expect(mirroredId).toMatch(/^seg_/);
 
-        const mirrorStatus = await engine.markets({
+        const mirrorStatus = await engine.execute("gtm_markets", {
           op: "segment.set_status",
           workspace_id: "alpha-compute",
           slug: "edge-inference",
@@ -482,7 +687,7 @@ describe("Story: Configure composable project modules", () => {
       expect(statusReport.projectsCount).toBeGreaterThanOrEqual(2);
       expect(statusReport.segmentsCount).toBeGreaterThanOrEqual(2);
 
-      const cliStatus = await runCli(["homou", "status", "--homou-url", "http://127.0.0.1:4747"], {
+      const cliStatus = await runCli(["homou", "status", "--homou-url", "http://127.0.0.1:4747", "--db", join(dir, "status.sqlite")], {
         stdout: () => {},
         stderr: () => {},
         fetchImpl: fakeFetch,
@@ -517,18 +722,42 @@ describe("Story: Configure composable project modules", () => {
       expect(parsedBoot.data?.["workspaceSlug"]).toBe("qa-boot");
       expect(parsedBoot.data?.["projectCreated"]).toBe(true);
       expect(parsedBoot.data?.["tokenCreated"]).toBe(true);
-      expect(parsedBoot.data?.["cloudflareSyncConfigured"]).toBe(true);
-      expect(parsedBoot.data?.["cloudflareSyncUrl"]).toBe("https://autogtm.xyz");
-      const lastCfSecret = cfSyncConfigs.at(-1)?.["secretKey"];
-      expect(typeof lastCfSecret === "string" ? lastCfSecret : "").toMatch(/^agtm_sec_/);
+      expect(cfSyncConfigs).toEqual([]);
       const bootWsId = typeof parsedBoot.data?.["workspaceId"] === "string" ? parsedBoot.data["workspaceId"] : "";
-      expect(loadEncryptedSecret(`sync:${bootWsId}`, secretsPath)).toMatch(/^agtm_sec_/);
+      expect(loadEncryptedSecret(`sync:${bootWsId}`, secretsPath)).toBeUndefined();
 
-      const detected = detectHomouInstallation({ homouDir: join(dir, "nonexistent"), cwd: dir, env: { PATH: "" } });
-      expect(detected.mode === "dir" || detected.mode === "none").toBe(true);
+      const missingDir = join(dir, "missing");
+      expect(detectHomouInstallation({ homouDir: missingDir, cwd: dir, env: { PATH: "" } }).mode).toBe("none");
+      const spawned: string[] = [];
+      const spawnImpl = ((_command: string, args: readonly string[]) => {
+        spawned.push(args[0] ?? "");
+        return { pid: 4242, exitCode: null, unref: () => {} };
+      }) as unknown as typeof spawn;
+      const startMissing = await startHomouServer({ homouDir: missingDir, cwd: dir, env: { PATH: "" }, spawnImpl });
+      expect(startMissing.started).toBe(false);
+      expect(spawned).toEqual([]);
 
-      const startMissing = startHomouServer({ homouDir: join(dir, "missing"), cwd: dir, env: { PATH: "" } });
-      expect(typeof startMissing.started).toBe("boolean");
+      const homouDir = join(dir, "homou");
+      const serverEntry = join(homouDir, "server", "index.ts");
+      mkdirSync(join(homouDir, "server"), { recursive: true });
+      writeFileSync(serverEntry, "");
+      let healthChecks = 0;
+      const slowHealth: typeof fetch = () => {
+        healthChecks += 1;
+        return healthChecks < 3 ? Promise.reject(new Error("starting")) : Promise.resolve(new Response("{}"));
+      };
+      const startOptions = { homouDir, dataDir: join(dir, "homou-data"), env: { PATH: "" }, spawnImpl, fetchImpl: slowHealth };
+      const started = await startHomouServer(startOptions);
+      expect(started).toMatchObject({ started: true, pid: 4242, dataDir: startOptions.dataDir });
+      expect(started).not.toHaveProperty("note");
+      expect(spawned).toEqual([serverEntry]);
+      expect(await startHomouServer(startOptions)).toMatchObject({
+        started: true,
+        pid: null,
+        dataDir: null,
+        note: expect.stringContaining("already running at http://127.0.0.1:4747") as string,
+      });
+      expect(spawned).toHaveLength(1);
 
       const src = new DatabaseSync(srcPath);
       src.exec(`
@@ -543,7 +772,7 @@ describe("Story: Configure composable project modules", () => {
         CREATE TABLE content_items (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', segment_id TEXT, account_handle TEXT NOT NULL, platform TEXT NOT NULL, format TEXT NOT NULL, topic_pillar TEXT, title TEXT, body_md TEXT NOT NULL, first_reply_md TEXT, media_artifact_sha256 TEXT, claim_citations_json TEXT NOT NULL DEFAULT '[]', lint_status TEXT NOT NULL DEFAULT 'pending', lint_findings_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'draft', approval_token_sig TEXT, approved_by TEXT, approved_at INTEGER, scheduled_for INTEGER, published_at INTEGER, external_post_url TEXT, metrics_json TEXT NOT NULL DEFAULT '{}', created_by TEXT NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER) STRICT;
         CREATE TABLE suppressions (digest TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'global', kind TEXT NOT NULL, reason TEXT NOT NULL, value_hint TEXT, source_workspace_id TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL) STRICT;
 
-        INSERT INTO workspaces VALUES ('ws_a', 'grace', 'Grace', 'grace.example', '{}', '{"pipelines":[{"slug":"direct-sales","name":"Direct Sales","status":"active","stages":["research","meeting","won"]}]}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
+        INSERT INTO workspaces VALUES ('ws_a', 'grace', 'Grace', 'grace.example', '{}', '{"enabled":{"sync":true,"claims":true},"pipelines":[{"slug":"direct-sales","name":"Direct Sales","status":"active","stages":["research","meeting","won"]}]}', '{}', 'cloud_e2e', 'https://autogtm.xyz', 1, 1, NULL);
         INSERT INTO workspaces VALUES ('ws_b', 'slop-cash', 'Slop Cash', 'slop.cash', '{}', '{"pipelines":[{"slug":"security-bounties","name":"Security Bounties","status":"active","stages":["research","submitted","won"]}]}', '{}', 'local', 'https://autogtm.xyz', 1, 1, NULL);
         INSERT INTO segments VALUES ('seg_a1', 'ws_a', 'direct-sales', 'care-orgs', 'Care Orgs', 'active', NULL, 'validated', '{"summary":"Senior care","disqualifiers":["consumer"]}', '{}', '[]', 85, 70, NULL, 1, NULL);
         INSERT INTO segments VALUES ('seg_b1', 'ws_b', 'security-bounties', 'defi-audits', 'DeFi Audits', 'ignored', 'Out of scope', 'dropped', '{}', '{}', '[]', 40, 50, NULL, 1, NULL);
@@ -580,6 +809,13 @@ describe("Story: Configure composable project modules", () => {
       expect(oppsCreated).toHaveLength(2);
       expect(oppsCreated.every((o) => typeof o["projectId"] === "string" && typeof o["pipelineId"] === "string" && typeof o["stageId"] === "string" && typeof o["segmentId"] === "string")).toBe(true);
       expect(blocklistCalls).toHaveLength(1);
+      const moved = createEngine(openDatabase(dbPath));
+      const grace = await moved.execute("gtm_setup", { op: "list" });
+      expect((grace.data?.["workspaces"] as Record<string, unknown>[]).find((ws) => ws["slug"] === "grace")).toMatchObject({
+        sync_mode: "local",
+        modules: { enabled: { sync: false, claims: true } },
+      });
+      moved.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

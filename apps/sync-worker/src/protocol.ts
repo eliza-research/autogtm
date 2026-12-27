@@ -1,8 +1,5 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 export const DEFAULT_SYNC_HOST = "https://autogtm.xyz";
-export const SYNC_AUTH_INFO = "autogtm-v2-auth";
-export const SYNC_E2E_INFO = "autogtm-v2-e2e";
-export const SYNC_EDGE_INFO = "autogtm-v2-edge";
 export const DUTY_DISPATCH_TARGET_KEY = "duty:dispatch";
 export const SYNC_SERVICE_NAME = "autogtm-sync";
 export const SYNC_PROTOCOL_VERSION = 2;
@@ -192,7 +189,7 @@ export function isValidSha256Hex(value: string): boolean {
   return SHA256_HEX_PATTERN.test(value);
 }
 
-export function bytesToHex(bytes: Uint8Array): string {
+function bytesToHex(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i++) {
     out += (bytes[i] ?? 0).toString(16).padStart(2, "0");
@@ -218,43 +215,6 @@ export async function sha256Hex(data: string | Uint8Array | ArrayBuffer): Promis
   return bytesToHex(new Uint8Array(digest));
 }
 
-export async function deriveHkdfKeyBytes(
-  secretKey: string,
-  projectId: string,
-  info: string,
-  lengthBytes = 32,
-): Promise<Uint8Array> {
-  const ikm = toArrayBuffer(secretKey);
-  const salt = toArrayBuffer(projectId);
-  const infoBuffer = toArrayBuffer(info);
-  const baseKey = await globalThis.crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
-  const bits = await globalThis.crypto.subtle.deriveBits(
-    {
-      name: "HKDF",
-      hash: "SHA-256",
-      salt,
-      info: infoBuffer,
-    },
-    baseKey,
-    lengthBytes * 8,
-  );
-  return new Uint8Array(bits);
-}
-
-export async function deriveAuthToken(secretKey: string, projectId: string): Promise<string> {
-  const bytes = await deriveHkdfKeyBytes(secretKey, projectId, SYNC_AUTH_INFO, 32);
-  return bytesToHex(bytes);
-}
-
-export async function deriveE2EKeyBytes(secretKey: string, projectId: string): Promise<Uint8Array> {
-  return deriveHkdfKeyBytes(secretKey, projectId, SYNC_E2E_INFO, 32);
-}
-
-export async function deriveEdgeToken(projectId: string, secretKey: string): Promise<string> {
-  const bytes = await deriveHkdfKeyBytes(secretKey, projectId, SYNC_EDGE_INFO, 32);
-  return bytesToHex(bytes);
-}
-
 export function timingSafeEqual(left: string, right: string): boolean {
   const a = TEXT_ENCODER.encode(left);
   const b = TEXT_ENCODER.encode(right);
@@ -264,12 +224,6 @@ export function timingSafeEqual(left: string, right: string): boolean {
     diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
   }
   return diff === 0 && maxLength > 0;
-}
-
-export function compareHlc(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
 }
 
 export function clampLeaseTtlSeconds(ttlSeconds: number | undefined): number {
@@ -301,11 +255,11 @@ function isEdgeEventKind(value: string): value is EdgeEventKind {
 export function parseSyncOp(raw: unknown, fallbackDeviceId: string): SyncOp | null {
   if (!isRecord(raw)) return null;
   const opId = readNonEmptyString(raw, ["opId", "op_id"]);
-  const rawKind = readNonEmptyString(raw, ["kind", "op_kind", "opKind"]);
-  const entityTable = readNonEmptyString(raw, ["entityTable", "entity_table", "table_name", "tableName", "table"]);
-  const entityId = readNonEmptyString(raw, ["entityId", "entity_id", "row_id", "rowId"]);
+  const rawKind = readNonEmptyString(raw, ["kind", "op_kind"]);
+  const entityTable = readNonEmptyString(raw, ["entityTable", "table_name"]);
+  const entityId = readNonEmptyString(raw, ["entityId", "row_id"]);
   const hlc = readNonEmptyString(raw, ["hlc"]);
-  const deviceId = readNonEmptyString(raw, ["deviceId", "device_id"]) ?? fallbackDeviceId;
+  const deviceId = readNonEmptyString(raw, ["deviceId"]) ?? fallbackDeviceId;
   if (!opId || !rawKind || !isSyncOpKind(rawKind) || !entityTable || !entityId || !hlc || !deviceId) {
     return null;
   }
@@ -317,8 +271,8 @@ export function parseSyncOp(raw: unknown, fallbackDeviceId: string): SyncOp | nu
       ? payloadRecord
       : undefined;
   const targetHash =
-    readNonEmptyString(raw, ["targetHash", "target_hash"]) ??
-    (payloadRecord ? readNonEmptyString(payloadRecord, ["targetHash", "target_hash", "digest"]) : null) ??
+    readNonEmptyString(raw, ["targetHash"]) ??
+    (payloadRecord ? readNonEmptyString(payloadRecord, ["digest"]) : null) ??
     undefined;
   const reason =
     readNonEmptyString(raw, ["reason"]) ??
@@ -351,7 +305,7 @@ export function parseSyncOp(raw: unknown, fallbackDeviceId: string): SyncOp | nu
 
 export function parsePushRequest(raw: unknown, headerDeviceId: string | null): PushRequest | null {
   if (!isRecord(raw)) return null;
-  const deviceId = readNonEmptyString(raw, ["deviceId", "device_id"]) ?? headerDeviceId?.trim() ?? null;
+  const deviceId = readNonEmptyString(raw, ["deviceId"]) ?? headerDeviceId?.trim() ?? null;
   if (!deviceId) return null;
   if (!Array.isArray(raw.ops) || raw.ops.length > MAX_PUSH_BATCH) return null;
   const ops: SyncOp[] = [];
@@ -365,10 +319,10 @@ export function parsePushRequest(raw: unknown, headerDeviceId: string | null): P
 
 export function parseLeaseAcquireRequest(raw: unknown): LeaseAcquireRequest | null {
   if (!isRecord(raw)) return null;
-  const targetKey = readNonEmptyString(raw, ["targetKey", "target_key"]);
-  const ownerId = readNonEmptyString(raw, ["ownerId", "owner_id"]);
+  const targetKey = readNonEmptyString(raw, ["targetKey"]);
+  const ownerId = readNonEmptyString(raw, ["ownerId"]);
   if (!targetKey || !ownerId) return null;
-  const ttlSeconds = readOptionalNumber(raw, ["ttlSeconds", "ttl_seconds"]);
+  const ttlSeconds = readOptionalNumber(raw, ["ttlSeconds"]);
   return {
     targetKey,
     ownerId,
@@ -378,13 +332,13 @@ export function parseLeaseAcquireRequest(raw: unknown): LeaseAcquireRequest | nu
 
 export function parseLeaseRenewRequest(raw: unknown): LeaseRenewRequest | null {
   if (!isRecord(raw)) return null;
-  const targetKey = readNonEmptyString(raw, ["targetKey", "target_key"]);
-  const ownerId = readNonEmptyString(raw, ["ownerId", "owner_id"]);
-  const fencingToken = readOptionalNumber(raw, ["fencingToken", "fencing_token"]);
+  const targetKey = readNonEmptyString(raw, ["targetKey"]);
+  const ownerId = readNonEmptyString(raw, ["ownerId"]);
+  const fencingToken = readOptionalNumber(raw, ["fencingToken"]);
   if (!targetKey || !ownerId || fencingToken === undefined || !Number.isInteger(fencingToken) || fencingToken < 1) {
     return null;
   }
-  const ttlSeconds = readOptionalNumber(raw, ["ttlSeconds", "ttl_seconds"]);
+  const ttlSeconds = readOptionalNumber(raw, ["ttlSeconds"]);
   return {
     targetKey,
     ownerId,
@@ -395,10 +349,10 @@ export function parseLeaseRenewRequest(raw: unknown): LeaseRenewRequest | null {
 
 export function parseLeaseReleaseRequest(raw: unknown): LeaseReleaseRequest | null {
   if (!isRecord(raw)) return null;
-  const targetKey = readNonEmptyString(raw, ["targetKey", "target_key"]);
-  const ownerId = readNonEmptyString(raw, ["ownerId", "owner_id"]);
+  const targetKey = readNonEmptyString(raw, ["targetKey"]);
+  const ownerId = readNonEmptyString(raw, ["ownerId"]);
   if (!targetKey || !ownerId) return null;
-  const fencingToken = readOptionalNumber(raw, ["fencingToken", "fencing_token"]);
+  const fencingToken = readOptionalNumber(raw, ["fencingToken"]);
   if (fencingToken !== undefined && (!Number.isInteger(fencingToken) || fencingToken < 1)) {
     return null;
   }

@@ -77,8 +77,6 @@ describe("AutoGTM v2 CLI", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "autogtm-cli-e2e-"));
     const dbPath = path.join(dir, "gtm.sqlite");
     const secretsPath = path.join(dir, "secrets.enc");
-    const prevSecret = process.env.AUTOGTM_APPROVAL_SECRET;
-    process.env.AUTOGTM_APPROVAL_SECRET = "cli-test-approval-secret-v2";
 
     const fakeFetch: typeof fetch = () =>
       Promise.resolve(
@@ -215,10 +213,12 @@ describe("AutoGTM v2 CLI", () => {
         workspaceId,
         "--draft-id",
         draftId,
-        "--approved-by",
-        "operator",
       ]);
-      expect(approve.code).toBe(0);
+      expect(approve.code).toBe(1);
+      expect(approve.err).toContain("a person says yes in Homou under For review");
+      const typo = await invoke(["outreach", "draft.list", "--workspace-id", workspaceId, "--statsu", "approved"]);
+      expect(typo.code).toBe(1);
+      expect(typo.err).toContain('gtm_outreach does not know \\"statsu\\"');
 
       const dispatchCheck = await invoke([
         "outreach",
@@ -231,7 +231,7 @@ describe("AutoGTM v2 CLI", () => {
       expect(dispatchCheck.code).toBe(0);
       const dispatchData = parseJsonRecord(dispatchCheck.out).data as Record<string, unknown>;
       expect(dispatchData.allowed).toBe(false);
-      expect(dispatchData.checks).toMatchObject({ armed: false, approvalOk: true });
+      expect(dispatchData.checks).toMatchObject({ armed: false, approvalOk: false });
 
       const homouCall = await invoke(["homou", "call", "--method", "GET", "--path", "/api/connections", "--workspace-id", workspaceId]);
       expect(homouCall.code).toBe(0);
@@ -240,6 +240,10 @@ describe("AutoGTM v2 CLI", () => {
       expect(syncConfig.code).toBe(0);
       expect((parseJsonRecord(syncConfig.out).data as Record<string, unknown>).sync_url).toBe("https://autogtm.xyz");
 
+      const shareWhileOff = await invoke(["sync", "share", "--workspace-id", workspaceId]);
+      expect(shareWhileOff.code).toBe(1);
+      expect(shareWhileOff.err).toContain("Team sharing is off");
+      await invoke(["setup", "modules.enable", "--workspace-id", workspaceId, "--module", "sync"]);
       const syncShare = await invoke(["sync", "share", "--workspace-id", workspaceId]);
       expect(syncShare.code).toBe(0);
       const shareData = parseJsonRecord(syncShare.out).data as Record<string, unknown>;
@@ -263,11 +267,6 @@ describe("AutoGTM v2 CLI", () => {
       expect(connect.code).toBe(0);
       expect(parseJsonRecord(connect.out).ok).toBe(true);
     } finally {
-      if (prevSecret === undefined) {
-        delete process.env.AUTOGTM_APPROVAL_SECRET;
-      } else {
-        process.env.AUTOGTM_APPROVAL_SECRET = prevSecret;
-      }
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -357,9 +356,10 @@ describe("AutoGTM v2 CLI", () => {
       expect(parseJsonRecord(rec.out())).toMatchObject({ ok: false, command: "deploy" });
     }
 
-    const server = http.createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/html" });
-      res.end('<div id="root">AutoGTM v2</div>');
+    const server = http.createServer((req, res) => {
+      const healthy = req.url === "/health";
+      res.writeHead(healthy ? 200 : 404, { "content-type": "application/json" });
+      res.end(JSON.stringify(healthy ? { ok: true, service: "autogtm-sync", version: 2 } : { ok: false, error: "not_found" }));
     });
     await new Promise<void>((resolve) => {
       server.listen(0, "127.0.0.1", resolve);
@@ -406,6 +406,11 @@ describe("AutoGTM v2 CLI", () => {
       });
       expect(sub.status).toBe(1);
       expect(sub.stderr).toContain("Unknown command");
+
+      const oldFile = path.join(dir, "v2.sqlite");
+      const migrate = spawnSync(process.execPath, [mainPath, "migrate-homou", "--source", oldFile, "--dry-run"], { cwd: repoRoot, encoding: "utf8" });
+      expect(migrate.status).toBe(1);
+      expect(migrate.stderr).toBe(`There is no old database at ${oldFile}, so there is nothing to move\n`);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

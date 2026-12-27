@@ -1,6 +1,7 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { isJsonObject, readNonEmptyString, readNumber } from "../core/json.ts";
-import type { SyncWatchFrame, SyncWatchSummary } from "../core/types.ts";
+import { isJsonObject, readNonEmptyString, readNumber, readObject } from "../core/json.ts";
+import type { SuppressionRow, SyncWatchSummary } from "../core/types.ts";
+import { wait } from "../core/wait.ts";
 
 export interface SyncWebSocketLike {
   addEventListener(type: "open", listener: () => void): void;
@@ -12,104 +13,69 @@ export interface SyncWebSocketLike {
 
 export type SyncWebSocketFactory = (url: string, headers: Record<string, string>) => SyncWebSocketLike;
 
+interface WatchedLease {
+  ownerId: string;
+  fencingToken: number;
+  expiresAt: number;
+}
+
+type SyncWatchFrame =
+  | { type: "head" }
+  | { type: "suppress"; targetHashes: string[]; reason: SuppressionRow["reason"]; kind: SuppressionRow["kind"] }
+  | { type: "lease"; targetKey: string; lease: WatchedLease | null };
+
 export interface SyncWatchOptions {
   syncUrl: string;
   projectId: string;
   authToken: string;
   deviceId: string;
-  maxAttempts?: number;
+  maxAttempts: number;
   maxFrames?: number;
-  signal?: AbortSignal;
   webSocketFactory?: SyncWebSocketFactory;
-  waitForRetry?: (delayMs: number, attempt: number) => Promise<void>;
-  onHead: (headSeq: number) => Promise<void>;
-  onSuppress: (frame: { targetHash: string; reason: string; kind: string }) => Promise<void>;
-  onLease?: (frame: {
-    targetKey: string;
-    lease: { ownerId: string; fencingToken: number; expiresAt: number } | null;
-  }) => Promise<void>;
+  waitForRetry?: (delayMs: number) => Promise<void>;
+  onHead: () => Promise<void>;
+  onSuppress: (frame: { targetHash: string; reason: SuppressionRow["reason"]; kind: SuppressionRow["kind"] }) => Promise<void>;
+  onLease: (frame: { targetKey: string; lease: WatchedLease | null }) => void;
 }
 
-export function buildSyncWsUrl(syncUrl: string, projectId: string, authToken: string): string {
-  const base = syncUrl.trim().replace(/\/+$/, "");
-  const wsBase = base.startsWith("https://")
-    ? `wss://${base.slice("https://".length)}`
-    : base.startsWith("http://")
-      ? `ws://${base.slice("http://".length)}`
-      : base;
-  return `${wsBase}/v2/workspaces/${encodeURIComponent(projectId)}/ws?token=${encodeURIComponent(authToken)}`;
-}
-
-export function parseSyncWatchFrame(raw: unknown): SyncWatchFrame | null {
-  let obj: unknown = raw;
-  if (typeof raw === "string") {
-    try {
-      obj = JSON.parse(raw);
-    } catch {
-      return null;
-    }
-  }
-  if (!isJsonObject(obj)) {
+function parseSyncWatchFrame(raw: unknown): SyncWatchFrame | null {
+  let obj: unknown;
+  try {
+    obj = typeof raw === "string" ? JSON.parse(raw) : raw;
+  } catch {
     return null;
   }
-  const type = readNonEmptyString(obj, "type");
-  if (type === "head") {
-    const headSeq = readNumber(obj, "headSeq");
-    const projectId = readNonEmptyString(obj, "projectId");
-    return {
-      type: "head",
-      ...(projectId ? { projectId } : {}),
-      ...(headSeq !== undefined ? { headSeq } : {}),
-    };
-  }
-  if (type === "suppress") {
-    const rawHashes = Array.isArray(obj["targetHashes"])
-      ? obj["targetHashes"].filter((item): item is string => typeof item === "string" && item.trim().length > 0)
-      : [];
-    const singleHash = readNonEmptyString(obj, "targetHash") ?? readNonEmptyString(obj, "digest");
-    const targetHash = singleHash ?? rawHashes[0];
-    if (!targetHash) return null;
-    const projectId = readNonEmptyString(obj, "projectId");
-    const reason = readNonEmptyString(obj, "reason") ?? "stop";
-    const kind = readNonEmptyString(obj, "kind") ?? "email";
+  if (!isJsonObject(obj)) return null;
+  if (obj["type"] === "head") return { type: "head" };
+  if (obj["type"] === "suppress") {
+    const listed = Array.isArray(obj["targetHashes"]) ? obj["targetHashes"] : [];
     return {
       type: "suppress",
-      ...(projectId ? { projectId } : {}),
-      targetHash,
-      ...(rawHashes.length > 0 ? { targetHashes: rawHashes } : { targetHashes: [targetHash] }),
-      reason,
-      kind,
+      targetHashes: listed.filter((item): item is string => typeof item === "string" && item.trim().length > 0),
+      reason: (readNonEmptyString(obj, "reason") ?? "stop") as SuppressionRow["reason"],
+      kind: (readNonEmptyString(obj, "kind") ?? "email") as SuppressionRow["kind"],
     };
   }
-  if (type === "lease") {
-    const targetKey = readNonEmptyString(obj, "targetKey");
-    if (!targetKey) return null;
-    const rawLease = isJsonObject(obj["lease"]) ? obj["lease"] : null;
-    const lease = rawLease
+  const targetKey = readNonEmptyString(obj, "targetKey");
+  if (obj["type"] !== "lease" || !targetKey) return null;
+  const lease = readObject(obj, "lease");
+  return {
+    type: "lease",
+    targetKey,
+    lease: isJsonObject(obj["lease"])
       ? {
-          ownerId: readNonEmptyString(rawLease, "ownerId") ?? "",
-          fencingToken: readNumber(rawLease, "fencingToken") ?? 1,
-          expiresAt: readNumber(rawLease, "expiresAt") ?? 0,
+          ownerId: readNonEmptyString(lease, "ownerId") ?? "",
+          fencingToken: readNumber(lease, "fencingToken") ?? 1,
+          expiresAt: readNumber(lease, "expiresAt") ?? 0,
         }
-      : null;
-    const projectId = readNonEmptyString(obj, "projectId");
-    return {
-      type: "lease",
-      ...(projectId ? { projectId } : {}),
-      targetKey,
-      lease,
-    };
-  }
-  return null;
+      : null,
+  };
 }
 
-export function computeReconnectDelayMs(attempt: number): number {
-  const capped = Math.min(Math.max(1, attempt), 6);
-  return Math.min(30_000, 500 * 2 ** (capped - 1));
-}
+const NodeWebSocket = WebSocket as unknown as new (url: string, init: { headers: Record<string, string> }) => WebSocket;
 
-function defaultWebSocketFactory(url: string): SyncWebSocketLike {
-  const ws = new WebSocket(url);
+function defaultWebSocketFactory(url: string, headers: Record<string, string>): SyncWebSocketLike {
+  const ws = new NodeWebSocket(url, { headers });
   return {
     addEventListener(type, listener) {
       if (type === "message") {
@@ -129,95 +95,58 @@ function defaultWebSocketFactory(url: string): SyncWebSocketLike {
 }
 
 export async function runSyncWatch(options: SyncWatchOptions): Promise<SyncWatchSummary> {
-  const wsUrl = buildSyncWsUrl(options.syncUrl, options.projectId, options.authToken);
-  const maxAttempts = Math.max(1, options.maxAttempts ?? 1);
-  const maxFrames = options.maxFrames;
-  const factory = options.webSocketFactory ?? ((url: string) => defaultWebSocketFactory(url));
-  const waitForRetry = options.waitForRetry ?? (() => Promise.resolve());
+  const { maxAttempts, maxFrames } = options;
+  const url = `${options.syncUrl.replace(/^http/, "ws")}/v2/workspaces/${encodeURIComponent(options.projectId)}/ws`;
+  const openSocket = options.webSocketFactory ?? defaultWebSocketFactory;
+  const waitForRetry = options.waitForRetry ?? wait;
+  const summary = { url, attempts: 0, framesReceived: 0, pullsTriggered: 0, suppressionsApplied: 0, leasesUpdated: 0 };
+  const isDone = () => maxFrames !== undefined && summary.framesReceived >= maxFrames;
 
-  let attempts = 0;
-  let framesReceived = 0;
-  let pullsTriggered = 0;
-  let suppressionsApplied = 0;
-  let leasesUpdated = 0;
+  const applyFrame = async (frame: SyncWatchFrame) => {
+    if (frame.type === "head") {
+      summary.pullsTriggered += 1;
+      await options.onHead();
+    } else if (frame.type === "suppress") {
+      for (const targetHash of frame.targetHashes) {
+        summary.suppressionsApplied += 1;
+        await options.onSuppress({ targetHash, reason: frame.reason, kind: frame.kind });
+      }
+    } else {
+      summary.leasesUpdated += 1;
+      options.onLease({ targetKey: frame.targetKey, lease: frame.lease });
+    }
+  };
 
-  while (attempts < maxAttempts && !options.signal?.aborted) {
-    attempts += 1;
-    let pendingWork = Promise.resolve();
-
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        void pendingWork.finally(resolve);
-      };
-
-      const socket = factory(wsUrl, {
+  while (summary.attempts < maxAttempts && !isDone()) {
+    if (summary.attempts > 0) await waitForRetry(Math.min(30_000, 500 * 2 ** (summary.attempts - 1)));
+    summary.attempts += 1;
+    await new Promise<void>((resolve, reject) => {
+      let pendingWork = Promise.resolve();
+      const socket = openSocket(url, {
         authorization: `Bearer ${options.authToken}`,
         "x-autogtm-device": options.deviceId,
       });
-
-      const onAbort = () => {
-        socket.close();
-        finish();
+      const finish = () => {
+        pendingWork.then(resolve, reject);
       };
-      if (options.signal) {
-        if (options.signal.aborted) {
-          onAbort();
-          return;
-        }
-        options.signal.addEventListener("abort", onAbort, { once: true });
-      }
-
       socket.addEventListener("message", (event) => {
         const frame = parseSyncWatchFrame(event.data);
         if (!frame) return;
-        framesReceived += 1;
-
-        pendingWork = pendingWork.then(async () => {
-          if (frame.type === "head") {
-            pullsTriggered += 1;
-            await options.onHead(frame.headSeq ?? 0);
-          } else if (frame.type === "suppress" && frame.targetHash) {
-            const hashes = frame.targetHashes && frame.targetHashes.length > 0 ? frame.targetHashes : [frame.targetHash];
-            for (const hash of hashes) {
-              suppressionsApplied += 1;
-              await options.onSuppress({
-                targetHash: hash,
-                reason: frame.reason ?? "stop",
-                kind: frame.kind ?? "email",
-              });
-            }
-          } else if (frame.type === "lease" && frame.targetKey && options.onLease) {
-            leasesUpdated += 1;
-            await options.onLease({ targetKey: frame.targetKey, lease: frame.lease ?? null });
-          }
-          if (maxFrames !== undefined && framesReceived >= maxFrames) {
+        summary.framesReceived += 1;
+        pendingWork = pendingWork.then(() => applyFrame(frame));
+        pendingWork.then(
+          () => {
+            if (isDone()) socket.close();
+          },
+          (err: unknown) => {
+            reject(err instanceof Error ? err : new Error(String(err)));
             socket.close();
-            finish();
-          }
-        });
+          },
+        );
       });
-
       socket.addEventListener("close", finish);
       socket.addEventListener("error", finish);
     });
-
-    if (maxFrames !== undefined && framesReceived >= maxFrames) {
-      break;
-    }
-    if (attempts < maxAttempts && !options.signal?.aborted) {
-      await waitForRetry(computeReconnectDelayMs(attempts), attempts);
-    }
   }
-
-  return {
-    url: wsUrl.replace(/\?token=[^&]+/, "?token=***"),
-    attempts,
-    framesReceived,
-    pullsTriggered,
-    suppressionsApplied,
-    leasesUpdated,
-  };
+  return summary;
 }

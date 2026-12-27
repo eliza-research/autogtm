@@ -1,54 +1,61 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   CORE_MODULES,
   createEngine,
   createInMemoryDatabase,
-  decryptPayloadE2E,
+  decryptText,
   DEFAULT_SYNC_URL,
   deriveSyncKeys,
-  encryptPayloadE2E,
+  encryptText,
   ensureSchemaMigrations,
   hashSuppressionTarget,
   loadEncryptedSecret,
   MODULE_PRESETS,
   normalizeSyncUrl,
+  openDatabase,
   OPTIONAL_MODULES,
+  runSyncWatch,
+  saveEncryptedSecret,
   SCHEMA_INDEXES_DDL,
 } from "../src/index.ts";
-import type { PipelineDefinition, SyncOp, SyncWebSocketFactory } from "../src/index.ts";
+import type { AutoGtmEngine, PipelineDefinition, SyncOp, SyncWebSocketFactory } from "../src/index.ts";
 
 describe("Story: Configure composable project modules", () => {
   it("keeps core modules active, toggles optional modules, rejects unknown modules, and applies presets", async () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db);
     try {
-      await engine.setup({ op: "init", name: "Modular GTM", slug: "modular-gtm" });
+      await engine.execute("gtm_setup", { op: "init", name: "Modular GTM", slug: "modular-gtm" });
       expect(CORE_MODULES).toEqual(["markets", "crm", "outreach_inbox"]);
       expect(OPTIONAL_MODULES.length).toBe(7);
 
-      const disableCore = await engine.setup({ op: "modules.disable", module: "crm" });
+      const disableCore = await engine.execute("gtm_setup", { op: "modules.disable", module: "crm" });
       expect(disableCore.ok).toBe(false);
 
-      const enableUnknown = await engine.setup({ op: "modules.enable", module: "nonexistent" });
+      const enableUnknown = await engine.execute("gtm_setup", { op: "modules.enable", module: "nonexistent" });
       expect(enableUnknown.ok).toBe(false);
 
-      const enableSignals = await engine.setup({ op: "modules.enable", module: "signals" });
+      const enableSignals = await engine.execute("gtm_setup", { op: "modules.enable", module: "signals" });
       expect(enableSignals.ok).toBe(true);
       expect(enableSignals.data?.["active"]).toBe(true);
 
-      const disableSignals = await engine.setup({ op: "modules.disable", module: "signals" });
+      const disableSignals = await engine.execute("gtm_setup", { op: "modules.disable", module: "signals" });
       expect(disableSignals.ok).toBe(true);
       expect(disableSignals.data?.["active"]).toBe(false);
 
-      const applyPreset = await engine.setup({ op: "preset.apply", preset: "job_search" });
+      const applyPreset = await engine.execute("gtm_setup", { op: "preset.apply", preset: "job_search" });
       expect(applyPreset.ok).toBe(true);
       expect(Object.keys(MODULE_PRESETS)).toContain("job_search");
-      const statusRes = await engine.setup({ op: "status" });
+      const statusRes = await engine.execute("gtm_setup", { op: "status" });
       const modules = statusRes.data?.["modules"] as { enabled: Record<string, boolean>; labels: { org: string } };
       expect(modules.enabled["events"]).toBe(true);
       expect(modules.enabled["content"]).toBe(false);
@@ -67,9 +74,9 @@ describe("Story: Configure composable project modules", () => {
     expect(keys.authToken).toHaveLength(64);
     expect(keys.e2eKey).toHaveLength(32);
 
-    const encrypted = encryptPayloadE2E(JSON.stringify({ name: "Encrypted Segment" }), keys.e2eKey);
+    const encrypted = encryptText("e2e1", JSON.stringify({ name: "Encrypted Segment" }), keys.e2eKey);
     expect(encrypted.startsWith("e2e1:")).toBe(true);
-    expect(decryptPayloadE2E(encrypted, keys.e2eKey)).toBe(JSON.stringify({ name: "Encrypted Segment" }));
+    expect(decryptText("e2e1", encrypted, keys.e2eKey)).toBe(JSON.stringify({ name: "Encrypted Segment" }));
 
     const dir = mkdtempSync(join(tmpdir(), "autogtm-sync-gaps-"));
     const secretsPath = join(dir, "secrets.enc");
@@ -105,7 +112,7 @@ describe("Story: Configure composable project modules", () => {
                   table_name: "segments",
                   row_id: "seg_remote_1",
                   hlc: "000000000000200-000001-peerB",
-                  payload: encryptPayloadE2E(
+                  payload: encryptText("e2e1", 
                     JSON.stringify({ slug: "remote-icp", name: "Remote ICP v2", status: "active", verdict: "validated" }),
                     deriveSyncKeys("proj_alpha_1", loadEncryptedSecret("sync:proj_alpha_1", secretsPath) ?? "").e2eKey,
                   ),
@@ -117,7 +124,7 @@ describe("Story: Configure composable project modules", () => {
                   table_name: "segments",
                   row_id: "seg_remote_1",
                   hlc: "000000000000100-000001-peerA",
-                  payload: encryptPayloadE2E(
+                  payload: encryptText("e2e1", 
                     JSON.stringify({ name: "Stale Name Must Not Overwrite" }),
                     deriveSyncKeys("proj_alpha_1", loadEncryptedSecret("sync:proj_alpha_1", secretsPath) ?? "").e2eKey,
                   ),
@@ -183,17 +190,23 @@ describe("Story: Configure composable project modules", () => {
     try {
       const db1 = new DatabaseSync(dbPath);
       db1.close();
-      const { openDatabase } = await import("../src/index.ts");
       const engine1 = createEngine(openDatabase(dbPath), { fetchImpl: fakeFetch, secretsPath });
       let secretKey = "";
       try {
-        await engine1.setup({ op: "init", id: "proj_alpha_1", name: "Alpha Sync", slug: "alpha-sync" });
-        const shareRes = await engine1.sync({ op: "share", e2e: true });
+        await engine1.execute("gtm_setup", { op: "init", id: "proj_alpha_1", name: "Alpha Sync", slug: "alpha-sync" });
+        for (const op of ["share", "push", "pull", "watch"]) {
+          expect((await engine1.execute("gtm_sync", { op })).error).toContain("signing in to one hosted Homou");
+        }
+        await engine1.execute("gtm_setup", { op: "modules.enable", module: "sync" });
+        expect((await engine1.execute("gtm_sync", { op: "push" })).error).toContain("not shared yet");
+        const shareRes = await engine1.execute("gtm_sync", { op: "share", e2e: true });
         expect(shareRes.ok).toBe(true);
         expect(shareRes.data?.["secret_persisted"]).toBe(true);
         secretKey = String(shareRes.data?.["secret_key"]);
         expect(secretKey.startsWith("agtm_sec_")).toBe(true);
-        await engine1.sync({ op: "config", url: "https://sync.custom.dev/" });
+        expect(shareRes.data?.["join_command"]).toBe(`gtm sync join proj_alpha_1 ${secretKey} --e2e true`);
+        await engine1.execute("gtm_sync", { op: "config", url: "https://sync.custom.dev/" });
+        expect(pushedOps).toEqual([]);
       } finally {
         engine1.close();
       }
@@ -204,24 +217,24 @@ describe("Story: Configure composable project modules", () => {
         webSocketFactory: fakeWsFactory,
       });
       try {
-        const statusAfterRestart = await engine2.sync({ op: "status", workspace_id: "proj_alpha_1" });
+        const statusAfterRestart = await engine2.execute("gtm_sync", { op: "status", workspace_id: "proj_alpha_1" });
         expect(statusAfterRestart.ok).toBe(true);
         expect(statusAfterRestart.data?.["credentials_ready"]).toBe(true);
 
-        const pullRes = await engine2.sync({ op: "pull", workspace_id: "proj_alpha_1", since: 0 });
+        const pullRes = await engine2.execute("gtm_sync", { op: "pull", workspace_id: "proj_alpha_1", since: 0 });
         expect(pullRes.ok).toBe(true);
         expect(pullRes.data?.["opsApplied"]).toBe(1);
         expect(pullRes.data?.["opsSkippedStale"]).toBe(1);
         expect(pullRes.data?.["suppressionsApplied"]).toBe(1);
         expect(pullRes.data?.["leasesUpdated"]).toBe(1);
 
-        const segs = (await engine2.markets({ op: "segment.list", workspace_id: "proj_alpha_1" })).data?.["segments"] as Array<{
+        const segs = (await engine2.execute("gtm_markets", { op: "segment.list", workspace_id: "proj_alpha_1" })).data?.["segments"] as Array<{
           id: string;
           name: string;
         }>;
         expect(segs.find((s) => s.id === "seg_remote_1")?.name).toBe("Remote ICP v2");
 
-        const dutyLease = await engine2.sync({
+        const dutyLease = await engine2.execute("gtm_sync", {
           op: "lease.acquire",
           workspace_id: "proj_alpha_1",
           target_key: "duty:dispatch",
@@ -231,7 +244,7 @@ describe("Story: Configure composable project modules", () => {
         expect(dutyLease.data?.["remote"]).toBe(true);
         expect(remoteLeaseCalls.some((c) => c.url.endsWith("/leases/acquire") && c.body["targetKey"] === "duty:dispatch")).toBe(true);
 
-        const watchRes = await engine2.sync({ op: "watch", workspace_id: "proj_alpha_1", max_frames: 3 });
+        const watchRes = await engine2.execute("gtm_sync", { op: "watch", workspace_id: "proj_alpha_1", max_frames: 3 });
         expect(watchRes.ok).toBe(true);
         expect(watchRes.data?.["framesReceived"]).toBe(3);
         expect(watchRes.data?.["pullsTriggered"]).toBe(1);
@@ -254,8 +267,8 @@ describe("Story: Configure composable project modules", () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db);
     try {
-      await engine.setup({ op: "init", name: "MultiTrack", slug: "multitrack" });
-      const addTrack = await engine.setup({
+      await engine.execute("gtm_setup", { op: "init", name: "MultiTrack", slug: "multitrack" });
+      const addTrack = await engine.execute("gtm_setup", {
         op: "pipeline.upsert",
         slug: "capital",
         name: "Equipment Finance & Capital",
@@ -265,12 +278,12 @@ describe("Story: Configure composable project modules", () => {
       expect(addTrack.ok).toBe(true);
       expect(addTrack.data?.["created"]).toBe(true);
 
-      const pauseTrack = await engine.setup({ op: "pipeline.set_status", slug: "capital", status: "paused" });
+      const pauseTrack = await engine.execute("gtm_setup", { op: "pipeline.set_status", slug: "capital", status: "paused" });
       expect(pauseTrack.ok).toBe(true);
       expect((pauseTrack.data?.["pipeline"] as PipelineDefinition).status).toBe("paused");
 
-      const activeList = await engine.setup({ op: "pipeline.list", status: "active" });
-      const pausedList = await engine.setup({ op: "pipeline.list", status: "paused" });
+      const activeList = await engine.execute("gtm_setup", { op: "pipeline.list", status: "active" });
+      const pausedList = await engine.execute("gtm_setup", { op: "pipeline.list", status: "paused" });
       expect((activeList.data?.["pipelines"] as PipelineDefinition[]).some((p) => p.slug === "capital")).toBe(false);
       expect((pausedList.data?.["pipelines"] as PipelineDefinition[]).some((p) => p.slug === "capital")).toBe(true);
     } finally {
@@ -303,5 +316,134 @@ describe("Story: Configure composable project modules", () => {
     } finally {
       legacyDb.close();
     }
+  });
+
+  it("still takes the records an older version writes into a new database", () => {
+    const db = createInMemoryDatabase();
+    try {
+      db.exec("INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('ws1', 'old', 'Old copy', 1, 1)");
+      const insert = db.prepare("INSERT INTO _sync (id, workspace_id, record_kind, record_key, updated_at) VALUES (?, 'ws1', ?, 'key', 1)");
+      for (const kind of ["cursor", "outbox_op", "field_clock", "lease_cache", "local_sender", "artifact_ref", "secret_ref"]) insert.run(kind, kind);
+      expect(() => insert.run("typo", "typo")).toThrow("CHECK");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("never overwrites secrets it cannot open", () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-secrets-"));
+    const secretsPath = join(dir, "secrets.enc");
+    try {
+      saveEncryptedSecret("one", "first", secretsPath);
+      saveEncryptedSecret("two", "second", secretsPath);
+      expect(statSync(secretsPath).mode & 0o777).toBe(0o600);
+      expect(readdirSync(dir).toSorted()).toEqual([".machine.key", "secrets.enc", "secrets.enc.lock"]);
+
+      const keyPath = join(dir, ".machine.key");
+      renameSync(keyPath, `${keyPath}.bak`);
+      expect(() => { saveEncryptedSecret("three", "third", secretsPath); }).toThrow("key");
+      writeFileSync(keyPath, "ab".repeat(32));
+      expect(() => { saveEncryptedSecret("three", "third", secretsPath); }).toThrow("Nothing was changed");
+      renameSync(`${keyPath}.bak`, keyPath);
+      expect([loadEncryptedSecret("one", secretsPath), loadEncryptedSecret("two", secretsPath)]).toEqual(["first", "second"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("loses no key when several programs save one at the same moment", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-secrets-race-"));
+    const secretsPath = join(dir, "secrets.enc");
+    const module = join(import.meta.dirname, "../src/sync/secrets.ts");
+    const startAt = Date.now() + 1500;
+    const program = (i: number) => `
+      import { ensureSyncSecret, saveEncryptedSecret } from ${JSON.stringify(module)};
+      while (Date.now() < ${startAt});
+      saveEncryptedSecret("key-${i}", "value-${i}", ${JSON.stringify(secretsPath)});
+      console.log(ensureSyncSecret({ id: "shared", sync_url: "" }, ${JSON.stringify(secretsPath)}));`;
+    try {
+      const printed = await Promise.all(
+        [1, 2, 3, 4].map(async (i) => (await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program(i)])).stdout.trim()),
+      );
+      expect([1, 2, 3, 4].map((i) => loadEncryptedSecret(`key-${i}`, secretsPath))).toEqual(["value-1", "value-2", "value-3", "value-4"]);
+      expect(new Set([...printed, loadEncryptedSecret("sync:shared", secretsPath)]).size).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps team sharing off in every preset and switches it off where an older version switched it on unasked", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-sharing-off-"));
+    const dbPath = join(dir, "gtm.sqlite");
+    const projects = Object.keys(MODULE_PRESETS);
+    const sharing = async (engine: AutoGtmEngine, workspace_id: string) => {
+      const status = (await engine.execute("gtm_sync", { op: "status", workspace_id })).data;
+      return [status?.["sync_enabled"], status?.["sync_mode"]];
+    };
+    try {
+      const before = createEngine(openDatabase(dbPath));
+      for (const preset of projects) {
+        await before.execute("gtm_setup", { op: "init", id: preset, name: preset, slug: preset, preset });
+        expect(await sharing(before, preset)).toEqual([false, "local"]);
+      }
+      before.db.exec(`
+        UPDATE workspaces SET modules_json = json_set(modules_json, '$.enabled.sync', json('true')), sync_mode = 'cloud_e2e';
+        INSERT INTO _sync (id, workspace_id, record_kind, record_key, server_seq, updated_at) SELECT 'c', id, 'cursor', 'head', 4, 1 FROM workspaces WHERE slug = 'product';
+        PRAGMA user_version = 0;
+      `);
+      before.close();
+
+      const after = createEngine(openDatabase(dbPath));
+      expect(await sharing(after, "product")).toEqual([true, "cloud_e2e"]);
+      expect(await sharing(after, "fundraise")).toEqual([false, "local"]);
+      await after.execute("gtm_setup", { op: "modules.enable", workspace_id: "fundraise", module: "sync" });
+      await after.execute("gtm_setup", { op: "preset.apply", workspace_id: "fundraise", preset: "fundraise" });
+      after.close();
+      const again = createEngine(openDatabase(dbPath));
+      expect(await sharing(again, "fundraise")).toEqual([true, "local"]);
+      again.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("watches with the token in a header, waits longer between tries, and stops when a pull fails", async () => {
+    const upgrades: Array<{ url: string | undefined; authorization: string | undefined }> = [];
+    const server = createServer();
+    server.on("upgrade", (request, socket) => {
+      upgrades.push({ url: request.url, authorization: request.headers.authorization });
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const { port } = server.address() as AddressInfo;
+    const waits: number[] = [];
+    const watch = {
+      syncUrl: `http://127.0.0.1:${port}`,
+      projectId: "p1",
+      authToken: "secret-token",
+      deviceId: "d1",
+      maxAttempts: 4,
+      waitForRetry: (delayMs: number) => Promise.resolve(void waits.push(delayMs)),
+      onHead: () => Promise.reject(new Error("pull failed")),
+      onSuppress: () => Promise.resolve(),
+      onLease: () => {},
+    };
+    try {
+      expect(await runSyncWatch(watch)).toMatchObject({ attempts: 4, framesReceived: 0 });
+      expect(waits).toEqual([500, 1000, 2000]);
+      expect(upgrades).toEqual(Array.from({ length: 4 }, () => ({ url: "/v2/workspaces/p1/ws", authorization: "Bearer secret-token" })));
+    } finally {
+      server.close();
+    }
+
+    const oneHead: SyncWebSocketFactory = () => ({
+      addEventListener(type: string, listener: (event: { data: unknown }) => void) {
+        if (type === "message") void Promise.resolve().then(() => { listener({ data: '{"type":"head"}' }); });
+      },
+      close() {},
+    });
+    await expect(runSyncWatch({ ...watch, webSocketFactory: oneHead })).rejects.toThrow("pull failed");
   });
 });

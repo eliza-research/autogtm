@@ -1,6 +1,6 @@
 ---
 name: 07-gtm-inbox
-description: Sync and triage multichannel replies across Homou Email/SMS/Calls + social DMs (LinkedIn, X, Telegram, Reddit, GitHub). Enforce the Live Reply vs. OOO return-date deferral guard (`parseOooReturnDate`), handle objections via Standing Answers, apply instant sticky global `STOP` fences mirrored to Homou `blocklist`, and advance pipeline deals.
+description: Sync and triage multichannel replies across Homou Email/SMS/Calls + social DMs (LinkedIn, X, Telegram, Reddit, GitHub). Enforce the Live Reply vs. OOO return-date deferral guard, handle objections via Standing Answers, apply instant sticky global `STOP` fences mirrored to Homou `blocklist`, and advance pipeline deals.
 ---
 
 # Step 07 — Unified Multichannel Inbox, OOO Guard & Sticky STOP Triage (`07-gtm-inbox`)
@@ -31,9 +31,9 @@ Formally verified in `spec/engine/index.md` (`classifyReply`):
 
 | Reply Classification | Deterministic Wave Effect | Action |
 | :--- | :--- | :--- |
-| **`StopSignal`** (`stop`, `unsubscribe`, `remove me`, `opt out`, `do not contact`, hard bounce) | **`SuppressForever`** — Irreversible global SHA-256 `suppressions` digest + Homou `blocklist` (`sticky: true`) | Set `restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel ALL pending drafts for target, close thread (`closed_stop`). Never clear! |
-| **`LiveReply`** (any real human reply across any channel) | **`PauseWave`** — Immediately pauses ALL remaining automated touches for that **entire organization** across all channels! | Prevents awkward double-pitches to colleagues mid-conversation. Set `readiness = 'replied'` and `thread_status = 'hot'` / `'needs_reply'`. |
-| **`OooAway`** (`out of office`, `automatic reply`, `away until`, `on vacation`, `returning on`) | **`DeferUntilResume`** — **NEVER pauses the company wave!** | Extract `ooo_resume_on` (`YYYY-MM-DD`, `"returning Jan 12"`, `"back Monday"` via `parseOooReturnDate`), reschedule that contact's next draft to `resumeDate + 1 business day`, and snooze thread (`thread_status = 'snoozed'`). |
+| **`StopSignal`** (a reply that is just `stop` / `unsubscribe` / `opt out`, or asks for it: `remove me`, `I want to opt out`, `no more emails`, `stop these emails`, `leave me alone`; quoted text never records a STOP by itself) | **`SuppressForever`** — Irreversible global SHA-256 `suppressions` digest + Homou `blocklist` (`sticky: true`) | Set `restriction = 'do_not_contact'`, `readiness = 'fenced'`, cancel ALL pending drafts for target, close thread (`closed_stop`). Never clear! |
+| **`LiveReply`** (any real human reply across any channel) | **`PauseWave`** — Immediately pauses ALL remaining automated touches for that **entire organization** across all channels! | Prevents awkward double-pitches to colleagues mid-conversation. Set `readiness = 'replied'` and `thread_status = 'hot'`. When the reply may be an opt-out (`not interested`, `don't email me, call me`), the answer carries `checkStop` and nothing can be drafted to that person until the reply is read, and what waits for them in Homou is taken back, in every project: record it with `stop.add`, or clear it with `reply.read`. The same goes for an out-of-office reply, a subject like `Re: STOP` and words below a quote. |
+| **`OooAway`** (`out of office`, `automatic reply`, `away until`, `on vacation`, `returning on`) | **`DeferUntilResume`** — **NEVER pauses the company wave!** | Only a `YYYY-MM-DD` date in the text is read by itself. For `"returning Jan 12"` or `"back Monday"` pass `--ooo-resume-on YYYY-MM-DD`. That contact's drafts move to that day and the thread is snoozed (`thread_status = 'snoozed'`). |
 
 ### 3. Handle Objections Using Claims-Safe Standing Answers (Zero Autonomous Sends)
 Pull the account's pinned Homou dossier (`04-gtm-enrichment`), active deal stage, and matching Standing Answers (`FAQ*`), then draft a crisp human reply matched to the exact triage bucket:
@@ -47,11 +47,15 @@ Pull the account's pinned Homou dossier (`04-gtm-enrichment`), active deal stage
 
 Every staged reply runs through the Claims Truth Guard (`dont_say` linter) and lands in `pending_approval` / Homou `/review` (`always_ask`) — **never auto-sends!**
 
-### 4. Mirror Sticky Global `STOP` Across All Homou Profiles & Sync Peers
+### 4. Mirror Sticky Global `STOP` to Every Connected Homou & Sync Peers
 Any `gtm inbox stop.add` or `StopSignal` ingest:
 - Writes an immutable SHA-256 digest into `~/.autogtm/gtm.sqlite` `suppressions` (`scope = 'global'`).
-- Immediately mirrors `{ digests: [digest], values: [...], reason, sticky: true }` to Homou `POST /api/blocklist` (where `DELETE /api/blocklist/:id` refuses with `403 sticky_blocked`).
-- Enqueues a `suppress` op for `ProjectSyncDO` (`09-gtm-sync`) so every teammate's machine and Homou instance fences the contact in `< 100 ms`.
+- Puts addresses and domains on the never-email list of every Homou connected to a project (`sticky: true`, so `DELETE /api/blocklist/:id` refuses with `403 sticky_blocked`), and switches on do not disturb for the person there, also when only a phone number or a handle is known. A Homou that was closed gets the missing ones on connect, on bootstrap, at `today` and before every staging.
+- Marks the person `do_not_contact` in every project, and stops every other address saved for them. A number that somebody else here also has is left out, unless the STOP came from it. No tool call lifts that.
+- Works the other way too: do not disturb of any kind in Homou (texts, emails, calls or all) counts as a STOP here. AutoGTM reads it on connect, on bootstrap, at `today`, before every staging and when it drafts to that contact, and leaves the setting in Homou as it is until the person says STOP here.
+- Pauses open drafts to that person in every project and withdraws them from Homou's review.
+- Goes to the teammates of every project you share with your next `gtm sync push` (`09-gtm-sync`), like a hold on a reply that may be an opt-out.
+- STOPs from an older version are known as codes only. They count in the usual spellings, and `today` lists them until they are added again with `stop.add`.
 
 ### 5. Advance Pipeline Deals & Next Actions
 Update the linked Homou Opportunity (`homou_deals` / `gtm crm entry.set_stage`) for every live conversation, recording exact `stage`, `next_step`, and `next_action_on` (or `won`/`lost` + `lostReason`).
@@ -83,7 +87,10 @@ pnpm gtm inbox stop.add --workspace-id <slug> \
   --kind email \
   --reason stop
 
-# 5. Stage a Claims-safe reply into the human approval queue (never auto-sends!)
+# 5. Clear a reply that only looked like an opt-out, after reading it
+pnpm gtm inbox reply.read --workspace-id <slug> --thread-key "email:dana@acme-ai.io"
+
+# 6. Stage a Claims-safe reply into the human approval queue (never auto-sends!)
 pnpm gtm inbox reply.stage --workspace-id <slug> \
   --thread-key "email:dana@acme-ai.io" \
   --pipeline-slug gpu-sales \
@@ -93,6 +100,7 @@ pnpm gtm inbox reply.stage --workspace-id <slug> \
 **MCP Equivalent (`gtm_inbox` + `homou_inbox` / `homou_locks_blocklist`):**
 - `{"op": "list", "workspace_id": "<slug>", "thread_status": "hot"}`
 - `{"op": "ingest", "workspace_id": "<slug>", "from_addr": "...", "channel": "email|linkedin|x|telegram|reddit|github", "subject": "...", "body_text": "...", "reply_kind": "LiveReply|OooAway|StopSignal"}`
+- `{"op": "reply.read", "workspace_id": "<slug>", "thread_key": "..."}`
 - `{"op": "reply.stage", "workspace_id": "<slug>", "thread_key": "...", "pipeline_slug": "gpu-sales", "body": "..."}`
 - `{"op": "stop.add", "workspace_id": "<slug>", "target": "...", "kind": "email|domain|handle|phone", "reason": "stop|unsubscribe|bounce_hard|do_not_contact|gdpr_forget|competitor_conflict"}`
 

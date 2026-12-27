@@ -9,6 +9,7 @@ import {
   type DeploymentReceipt,
   type StageTarget,
 } from "vibestack/alchemy";
+import { SYNC_SERVICE_CHECK } from "@autogtm/engine";
 import { defaultCliIo, type CliIo } from "./io.ts";
 
 export interface DeployCommandOptions {
@@ -251,7 +252,7 @@ export async function runDeployCommand(
   if (verify && url) {
     const receipt = await verifyDeploymentEndpoints(
       url,
-      [{ path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] }],
+      [SYNC_SERVICE_CHECK],
       { throwOnFailure: false },
     );
     const data: DeploySummary = {
@@ -355,7 +356,7 @@ export async function runDeployCommand(
     }
     receipt = await verifyDeploymentEndpoints(
       detectedUrl,
-      [{ path: "/", expectedStatus: 200, bodyIncludes: ['id="root"'] }],
+      [SYNC_SERVICE_CHECK],
       { throwOnFailure: false },
     );
   }

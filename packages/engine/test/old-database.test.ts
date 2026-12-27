@@ -1,0 +1,79 @@
+// spec/engine/index.md, "Story: Enforce outreach safety"
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createEngine, openDatabase } from "../src/index.ts";
+import type { AutoGtmEngine } from "../src/index.ts";
+import { createFakeHomou } from "./fake-homou.ts";
+import type { FakeHomou } from "./fake-homou.ts";
+
+type Row = Record<string, unknown>;
+
+describe("A database from an older version", () => {
+  let dir: string;
+  let homou: FakeHomou;
+  let engine: AutoGtmEngine;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "autogtm-old-database-"));
+    const dbPath = join(dir, "gtm.sqlite");
+    const old = openDatabase(dbPath);
+    old.exec(`
+      ALTER TABLE suppressions DROP COLUMN old_code;
+      ALTER TABLE suppressions DROP COLUMN alias_of;
+      ALTER TABLE suppressions DROP COLUMN delivered_to_json;
+      ALTER TABLE outreach_drafts DROP COLUMN homou_approval_url;
+      PRAGMA user_version = 0;
+      INSERT INTO workspaces (id, slug, name, homou_url, created_at, updated_at) VALUES ('a', 'a', 'A', 'http://127.0.0.1:4747', 1, 1), ('b', 'b', 'B', 'http://127.0.0.1:4747', 1, 1);
+    `);
+    const link = old.prepare("INSERT INTO entity_links (id, workspace_id, local_kind, local_key, homou_table, homou_id, metadata_json, updated_at) VALUES (?, ?, 'contact', ?, 'contacts', ?, ?, 1)");
+    const people = [
+      { id: "rival-a", project: "a", name: "Rival One", email: "rival@corp.example", restriction: "do_not_contact" },
+      { id: "rival-b", project: "b", name: "Rival One", email: "rival@corp.example" },
+      { id: "ann-b", project: "b", name: "Ann Ray", email: "ann@corp.example" },
+    ];
+    for (const { id, project, ...person } of people) link.run(id, project, person.email, id, JSON.stringify({ readiness: "ready", restriction: "none", ...person }));
+    const stop = old.prepare("INSERT INTO suppressions (digest, kind, reason, value_hint, created_by, created_at) VALUES (?, ?, 'stop', ?, 'operator', 1)");
+    stop.run(createHash("sha256").update("email:@bobx").digest("hex"), "email", "@bo***");
+    const draft = old.prepare("INSERT INTO outreach_drafts (id, workspace_id, homou_contact_id, homou_approval_id, recipient_handle, channel, body, copy_sha256, status, created_by, updated_at) VALUES (?, 'b', ?, ?, ?, ?, 'hello', 'x', ?, 'operator', 1)");
+    draft.run("to-rival", "rival-b", null, null, "linkedin", "pending_approval");
+    draft.run("to-bob", null, null, "@bobx", "x", "pending_approval");
+    draft.run("to-ann", "ann-b", null, null, "linkedin", "pending_approval");
+    draft.run("staged-to-rival", "rival-b", "approval-1", null, "email", "staged");
+    old.close();
+
+    homou = createFakeHomou((made) => `h-${made}`);
+    for (const { id, name, email } of people) homou.addContact({ id, firstName: name, email });
+    homou.approvals.set("approval-1", { id: "approval-1", tool: "send_email", args: { contactId: "rival-b" }, status: "pending" });
+    engine = createEngine(openDatabase(dbPath), { secretsPath: join(dir, "secrets.enc"), fetchImpl: homou.fetchImpl });
+  });
+  afterEach(() => {
+    engine.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const run = async (tool: Parameters<AutoGtmEngine["execute"]>[0], args: Row) => engine.execute(tool, { workspace_id: "b", ...args });
+  const listStatuses = async () =>
+    Object.fromEntries(((await run("gtm_outreach", { op: "draft.list" })).data?.["drafts"] as Row[]).map((draft) => [String(draft["id"]), draft["status"]] as const));
+
+  it("counts a person marked do not contact by hand as stopped in every project, and holds what waited for stopped people", async () => {
+    expect(await listStatuses()).toEqual({ "to-rival": "paused_gate", "staged-to-rival": "paused_gate", "to-bob": "paused_gate", "to-ann": "pending_approval" });
+    for (const recipient of [{ contact_id: "rival-b" }, { email: "rival@corp.example" }, { recipient_handle: "bobx" }]) {
+      expect((await run("gtm_outreach", { op: "draft.stage", body: "hello", ...recipient })).error).toContain("STOP");
+    }
+    expect((await run("gtm_setup", { op: "today" })).data).toMatchObject({ warnings: [], counts: { pendingDrafts: 1 } });
+    homou.sayYes("approval-1");
+    const text = { op: "draft.stage", contact_id: "ann-b", subject: "Hi", body: "hello", stage_homou: true };
+    homou.sayYes(((await run("gtm_outreach", text)).data?.["homouStage"] as Row)["homouApprovalId"]);
+    expect(homou.sent).toMatchObject([{ to: "ann@corp.example" }]);
+  });
+
+  it("does not hold a draft again that a person put back in the queue after the update", async () => {
+    await run("gtm_outreach", { op: "draft.hold", id: "to-ann" });
+    await run("gtm_outreach", { op: "draft.edit", id: "to-ann", body: "hello Ann" });
+    await run("gtm_setup", { op: "today" });
+    expect(await listStatuses()).toMatchObject({ "to-ann": "pending_approval", "to-rival": "paused_gate" });
+  });
+});

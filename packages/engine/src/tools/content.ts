@@ -1,12 +1,17 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
+import { readRecipient } from "../core/recipients.ts";
 import { lintCopyAgainstClaims } from "../core/safety.ts";
 import type { ClaimRow, ContentItemRow, SignalRow, ToolResponse } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
+import { isStopped, readStops } from "../db/suppressions.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, getWorkspaceClaims, okResponse, recordOutboxOp, resolveWorkspace } from "./context.ts";
+import { disabledModule, errResponse, getWorkspaceClaims, okResponse, resolveWorkspace } from "./context.ts";
+import { saveClaim } from "./markets.ts";
+
+const POST_STATUSES: readonly string[] = ["idea", "draft", "pending_approval", "scheduled", "published", "archived"] satisfies ContentItemRow["status"][];
 
 export function runContentTool(ctx: EngineContext, args: JsonObject): ToolResponse {
   const op = readNonEmptyString(args, "op") ?? "list";
@@ -14,6 +19,8 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
   if (!ws) {
     return errResponse("gtm_content", op, "Workspace not found");
   }
+  const disabled = disabledModule(ws, ["content"]);
+  if (disabled) return errResponse("gtm_content", op, disabled);
   const modules = parseWorkspaceModules(ws.modules_json);
   const nowMs = Date.now();
 
@@ -23,20 +30,23 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
       return errResponse("gtm_content", op, "upsert requires body_md");
     }
     const id = readNonEmptyString(args, "id") ?? createUlid(nowMs);
-    const accountHandle = readNonEmptyString(args, "account_handle") ?? `@${ws.slug}`;
-    const platform = readNonEmptyString(args, "platform") ?? "x";
-    const format = readNonEmptyString(args, "format") ?? "post";
-    const topicPillar = readNonEmptyString(args, "topic_pillar") ?? null;
-    const title = readNonEmptyString(args, "title") ?? null;
-    const firstReplyMd = readString(args, "first_reply_md") ?? null;
-    const scheduledFor = readNumber(args, "scheduled_for") ?? null;
+    const existing = queryOne<ContentItemRow>(ctx.db, "SELECT * FROM content_items WHERE id = ? AND workspace_id = ?", id, ws.id);
+    const accountHandle = readNonEmptyString(args, "account_handle") ?? existing?.account_handle ?? `@${ws.slug}`;
+    const platform = readNonEmptyString(args, "platform") ?? existing?.platform ?? "x";
+    const format = readNonEmptyString(args, "format") ?? existing?.format ?? "post";
+    const topicPillar = readNonEmptyString(args, "topic_pillar") ?? existing?.topic_pillar ?? null;
+    const title = readNonEmptyString(args, "title") ?? existing?.title ?? null;
+    const firstReplyMd = readString(args, "first_reply_md") ?? existing?.first_reply_md ?? null;
+    const scheduledFor = readNumber(args, "scheduled_for") ?? existing?.scheduled_for ?? null;
 
     const claims = getWorkspaceClaims(ctx.db, ws.id);
     const lint = lintCopyAgainstClaims(`${title ?? ""}\n${bodyMd}\n${firstReplyMd ?? ""}`, claims, modules.enabled.claims);
     const requestedStatus = readNonEmptyString(args, "status") ?? "draft";
+    if (!POST_STATUSES.includes(requestedStatus)) {
+      return errResponse("gtm_content", op, `A post cannot be set to "${requestedStatus}", only to ${POST_STATUSES.join(", ")}. AutoGTM approves nothing: a person publishes the post by hand, then record it as published`);
+    }
     const status = lint.status === "blocked" ? "draft" : requestedStatus;
 
-    const existing = queryOne<ContentItemRow>(ctx.db, "SELECT * FROM content_items WHERE id = ? AND workspace_id = ?", id, ws.id);
     const pipelineSlug = readNonEmptyString(args, "pipeline_slug") ?? existing?.pipeline_slug ?? "default";
     if (existing) {
       ctx.db
@@ -96,7 +106,6 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     }
 
     const item = queryOne<ContentItemRow>(ctx.db, "SELECT * FROM content_items WHERE id = ?", id);
-    recordOutboxOp(ctx, ws.id, "patch", "content_items", id, { pipeline_slug: pipelineSlug, platform, lint_status: lint.status, status });
     return okResponse("gtm_content", op, { item, lint });
   }
 
@@ -127,34 +136,9 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
   }
 
   if (op === "standing.upsert") {
-    const code = readNonEmptyString(args, "code");
-    const text = readNonEmptyString(args, "text");
-    if (!code || !text) {
-      return errResponse("gtm_content", op, "standing.upsert requires code and text");
-    }
-    const existing = queryOne<ClaimRow>(
-      ctx.db,
-      "SELECT * FROM claims WHERE workspace_id = ? AND code = ?",
-      ws.id,
-      code,
-    );
-    if (existing) {
-      ctx.db
-        .prepare("UPDATE claims SET polarity = 'standing_answer', text = ?, category = ?, updated_at = ?, deleted_at = NULL WHERE id = ?")
-        .run(text, readNonEmptyString(args, "category") ?? existing.category, nowMs, existing.id);
-      const updated = queryOne<ClaimRow>(ctx.db, "SELECT * FROM claims WHERE id = ?", existing.id);
-      return okResponse("gtm_content", op, { standingAnswer: updated });
-    }
-    const id = createUlid(nowMs);
-    ctx.db
-      .prepare(
-        `INSERT INTO claims (
-          id, workspace_id, code, polarity, category, status, text, evidence_grade, requires_review, updated_at
-        ) VALUES (?, ?, ?, 'standing_answer', ?, 'verified', ?, 'A', 'none', ?)`,
-      )
-      .run(id, ws.id, code, readNonEmptyString(args, "category") ?? "faq", text, nowMs);
-    const created = queryOne<ClaimRow>(ctx.db, "SELECT * FROM claims WHERE id = ?", id);
-    return okResponse("gtm_content", op, { standingAnswer: created });
+    const answer = { ...args, polarity: "standing_answer" };
+    const saved = saveClaim(ctx, ws, answer, { polarity: "standing_answer", category: "faq", evidence_grade: "A" });
+    return "error" in saved ? errResponse("gtm_content", op, saved.error) : okResponse("gtm_content", op, { standingAnswer: saved.claim });
   }
 
   if (op === "standing.list") {
@@ -171,6 +155,9 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     const contentId = readNonEmptyString(args, "content_id");
     if (!handle) {
       return errResponse("gtm_content", op, "engager.promote requires handle");
+    }
+    if (isStopped(readStops(ctx.db), [readRecipient(handle)])) {
+      return errResponse("gtm_content", op, `${handle} is under sticky global STOP suppression`);
     }
     const summary =
       readNonEmptyString(args, "summary") ??
@@ -212,7 +199,6 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
         nowMs,
       );
     const signal = queryOne<SignalRow>(ctx.db, "SELECT * FROM signals WHERE id = ?", signalId);
-    recordOutboxOp(ctx, ws.id, "patch", "signals", signalId, { kind: "content_engager", handle });
     return okResponse("gtm_content", op, { signal, duplicate: false });
   }
 

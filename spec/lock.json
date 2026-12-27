@@ -3,18 +3,18 @@
   "specs": {
     "spec/engine/index.md": {
       "@document": [
-        "7cb988af0533"
+        "f2085cf3be4a"
       ],
       "## Story: Enforce outreach safety": [
         "ce3c0d50d766"
       ],
       "Story: Enforce outreach safety / Outreach starts unarmed and requires a fresh signed approval": [
-        "54970ccb985b",
+        "581b7b9d72f9",
         "33dc20e2cf21"
       ],
       "Story: Enforce outreach safety / Sticky global STOP blocks outreach forever": [
-        "26886e241e94",
-        "ccdc977b27aa",
+        "dc8ae198e935",
+        "c257b320c300",
         "4999057eaa1a"
       ],
       "Story: Enforce outreach safety / Claims Truth Guard blocks unapproved phrases when enabled": [
@@ -36,12 +36,12 @@
         "64dd6895e84e"
       ],
       "Story: Enforce outreach safety / Homou approval staging requires clean claims, active market, non-suppression, and lease": [
-        "dd4526908c6e",
-        "788c2636b3d9",
+        "00852332e34c",
+        "8d4a2ecea1e5",
         "6b3b1bb96dca"
       ],
       "## Story: Configure composable project modules": [
-        "9fc2c3de2380"
+        "a60f30c220bf"
       ],
       "Story: Configure composable project modules / Core modules stay active while optional modules toggle per project": [
         "e39c4cdb326c",
@@ -50,6 +50,11 @@
       "Story: Configure composable project modules / Sync defaults to autogtm.xyz and allows a custom URL override": [
         "72fe649f939d",
         "4b6a4a38a5ba"
+      ],
+      "Story: Configure composable project modules / Team sharing stays off until someone switches it on": [
+        "aba33ae7bab9",
+        "a1bbcd40dbef",
+        "6c45d2cbf3b7"
       ],
       "## Story: Run free-first enrichment within budget": [
         "01b7e1e19d01"

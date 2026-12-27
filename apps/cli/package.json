@@ -9,18 +9,15 @@
   "scripts": {
     "cli": "node src/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --passWithNoTests=false"
   },
   "dependencies": {
     "@autogtm/engine": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "playwright": "catalog:",
     "typescript": "catalog:",
-    "uqr": "catalog:",
     "vibestack": "https://github.com/SlopDotCash/vibestack/releases/download/v0.7.2/vibestack-0.7.2.tgz",
-    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

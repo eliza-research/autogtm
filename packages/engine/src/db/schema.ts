@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
   homou_token_ref TEXT,
   brief_json TEXT NOT NULL DEFAULT '{}',
   modules_json TEXT NOT NULL DEFAULT '{}',
-  safety_json TEXT NOT NULL DEFAULT '{"armed":false,"autoSend":false,"budgetCapCents":2500,"dailySendCap":30}',
+  safety_json TEXT NOT NULL DEFAULT '{"armed":false,"autoSend":false,"budgetCapCents":2500}',
   sync_mode TEXT NOT NULL DEFAULT 'local',
   sync_url TEXT NOT NULL DEFAULT 'https://autogtm.xyz',
   created_at INTEGER NOT NULL,
@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS outreach_drafts (
   homou_company_id TEXT,
   homou_contact_id TEXT,
   homou_approval_id TEXT,
+  homou_approval_url TEXT,
   recipient_email TEXT,
   recipient_handle TEXT,
   signal_id TEXT REFERENCES signals(id),
@@ -177,7 +178,10 @@ CREATE TABLE IF NOT EXISTS suppressions (
   value_hint TEXT,
   source_workspace_id TEXT,
   created_by TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  delivered_to_json TEXT NOT NULL DEFAULT '[]',
+  alias_of TEXT,
+  old_code INTEGER NOT NULL DEFAULT 1
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS entity_links (
@@ -244,5 +248,3 @@ export const SIDECAR_TABLES = [
   "entity_links",
   "_sync",
 ] as const;
-
-export const CANONICAL_TABLES = SIDECAR_TABLES;

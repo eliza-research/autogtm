@@ -1,148 +1,48 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
-import { isJsonObject, readNonEmptyString, readNumber } from "../core/json.ts";
-import type { SyncPullApplyReport } from "../core/types.ts";
-import { createUlid } from "../core/ulid.ts";
-import { queryOne } from "../db/database.ts";
+import { isJsonObject, parseJsonObject, readNonEmptyString, readNumber, readString } from "../core/json.ts";
+import type { JsonObject } from "../core/json.ts";
+import type { SuppressionRow, SyncPullApplyReport } from "../core/types.ts";
+import { createUlid, isUlid } from "../core/ulid.ts";
+import { inTransaction, queryOne, replaceHomouId } from "../db/database.ts";
+import { insertSuppression } from "../db/suppressions.ts";
+import { getFieldClock, isSyncedTable, markStopKnown, setFieldClock, setJsonField, splitJsonColumn, SYNCED_COLUMNS } from "./outbox.ts";
+import type { SyncedTable } from "./outbox.ts";
 
-const ALLOWED_PATCH_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
-  workspaces: new Set([
-    "slug",
-    "name",
-    "domain",
-    "homou_url",
-    "homou_profile_dir",
-    "homou_token_ref",
-    "brief_json",
-    "modules_json",
-    "safety_json",
-    "sync_mode",
-    "sync_url",
-    "updated_at",
-    "deleted_at",
-  ]),
-  segments: new Set([
-    "pipeline_slug",
-    "slug",
-    "name",
-    "status",
-    "ignored_reason",
-    "verdict",
-    "icp_json",
-    "experiment_json",
-    "repeat_queries_json",
-    "demand_score",
-    "aeo_score",
-    "owner_id",
-    "updated_at",
-    "deleted_at",
-  ]),
-  claims: new Set([
-    "code",
-    "polarity",
-    "category",
-    "status",
-    "text",
-    "pattern_regex",
-    "source_url",
-    "evidence_grade",
-    "requires_review",
-    "expires_at",
-    "updated_at",
-    "deleted_at",
-  ]),
-  signals: new Set([
-    "pipeline_slug",
-    "homou_company_id",
-    "homou_contact_id",
-    "segment_id",
-    "kind",
-    "lane",
-    "tier",
-    "score",
-    "source_adapter",
-    "external_id",
-    "source_url",
-    "repeat_query",
-    "summary",
-    "evidence_json",
-    "status",
-    "observed_at",
-    "expires_at",
-    "updated_at",
-    "deleted_at",
-  ]),
-  outreach_drafts: new Set([
-    "pipeline_slug",
-    "segment_id",
-    "homou_company_id",
-    "homou_contact_id",
-    "homou_approval_id",
-    "recipient_email",
-    "recipient_handle",
-    "signal_id",
-    "sequence_key",
-    "touch_number",
-    "cadence_mode",
-    "channel",
-    "copy_variant",
-    "subject",
-    "body",
-    "claim_citations_json",
-    "lint_status",
-    "lint_findings_json",
-    "copy_sha256",
-    "status",
-    "approval_token_sig",
-    "approved_by",
-    "approved_at",
-    "scheduled_for",
-    "expires_at",
-    "lease_fencing_token",
-    "created_by",
-    "updated_at",
-    "deleted_at",
-  ]),
-  content_items: new Set([
-    "pipeline_slug",
-    "segment_id",
-    "account_handle",
-    "platform",
-    "format",
-    "topic_pillar",
-    "title",
-    "body_md",
-    "first_reply_md",
-    "media_artifact_sha256",
-    "claim_citations_json",
-    "lint_status",
-    "lint_findings_json",
-    "status",
-    "approval_token_sig",
-    "approved_by",
-    "approved_at",
-    "scheduled_for",
-    "published_at",
-    "external_post_url",
-    "metrics_json",
-    "created_by",
-    "updated_at",
-    "deleted_at",
-  ]),
-  entity_links: new Set([
-    "local_kind",
-    "local_key",
-    "homou_table",
-    "homou_id",
-    "metadata_json",
-    "updated_at",
-  ]),
+const SQLITE_CONSTRAINT = 19;
+const JSON_FIELD = /^(metadata_json|modules_json|brief_json)\.(.+)$/;
+const NATURAL_KEYS: Readonly<Partial<Record<SyncedTable, readonly string[]>>> = {
+  segments: ["slug"],
+  claims: ["code"],
+  signals: ["source_adapter", "external_id"],
+  entity_links: ["local_kind", "local_key"],
 };
+const REFERENCES: Readonly<Partial<Record<SyncedTable, Readonly<Record<string, "segments" | "signals">>>>> = {
+  signals: { segment_id: "segments" },
+  outreach_drafts: { segment_id: "segments", signal_id: "signals" },
+  content_items: { segment_id: "segments" },
+};
+const HOMOU_IDS: ReadonlySet<string> = new Set([
+  "homou_company_id",
+  "homou_contact_id",
+  "metadata_json.org_id",
+  "metadata_json.contact_id",
+]);
 
-function compareHlc(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
+type OpOutcome = "applied" | "stale" | "rejected";
+
+function requiredValues(table: SyncedTable, rowId: string): Record<string, SQLInputValue> {
+  const nowMs = Date.now();
+  return {
+    workspaces: {},
+    segments: { slug: rowId, name: rowId },
+    claims: { code: rowId, polarity: "say", text: "" },
+    signals: { kind: "switching_pain", source_adapter: "sync", summary: "", observed_at: nowMs },
+    enrichment_runs: { waterfall_tier: "2_public_dns_mx", provider: "sync", status: "hit", actor_id: "sync", created_at: nowMs },
+    outreach_drafts: { channel: "email", body: "", copy_sha256: "", created_by: "sync" },
+    content_items: { account_handle: "@synced", platform: "x", format: "post", body_md: "", created_by: "sync" },
+    entity_links: { local_kind: "record", local_key: rowId, homou_table: "companies", homou_id: rowId },
+  }[table];
 }
 
 function toSqlValue(value: unknown): SQLInputValue {
@@ -152,383 +52,237 @@ function toSqlValue(value: unknown): SQLInputValue {
   return JSON.stringify(value);
 }
 
-function readOpKind(op: Record<string, unknown>): "patch" | "append" | "suppress" {
-  const raw = readNonEmptyString(op, "op_kind") ?? readNonEmptyString(op, "kind") ?? "patch";
-  if (raw === "append" || raw === "suppress") return raw;
-  return "patch";
+function writeRow(db: DatabaseSync, sql: string, values: readonly SQLInputValue[]): OpOutcome {
+  try {
+    db.prepare(sql).run(...values);
+    return "applied";
+  } catch (err) {
+    if (err instanceof Error && "errcode" in err && (Number(err.errcode) & 0xff) === SQLITE_CONSTRAINT) return "rejected";
+    throw err;
+  }
 }
 
-function readOpTable(op: Record<string, unknown>): string {
-  return (
-    readNonEmptyString(op, "table_name") ??
-    readNonEmptyString(op, "entityTable") ??
-    readNonEmptyString(op, "entity_table") ??
-    ""
-  );
-}
-
-function readOpRowId(op: Record<string, unknown>): string {
-  return (
-    readNonEmptyString(op, "row_id") ??
-    readNonEmptyString(op, "entityId") ??
-    readNonEmptyString(op, "entity_id") ??
-    ""
-  );
-}
-
-function readOpFields(op: Record<string, unknown>): Record<string, unknown> {
-  if (isJsonObject(op["fields"])) return op["fields"];
-  if (isJsonObject(op["payload"])) return op["payload"];
-  return {};
-}
-
-function getFieldClock(db: DatabaseSync, workspaceId: string, fieldKey: string): string | null {
-  const row = queryOne<{ hlc: string | null }>(
+function findAlias(db: DatabaseSync, workspaceId: string, kind: SyncedTable | "homou", id: string): string {
+  const alias = queryOne<{ payload_json: string }>(
     db,
-    "SELECT hlc FROM _sync WHERE workspace_id = ? AND record_kind = 'field_clock' AND record_key = ? LIMIT 1",
+    "SELECT payload_json FROM _sync WHERE workspace_id = ? AND record_kind = 'field_clock' AND record_key = ? AND hlc IS NULL",
     workspaceId,
-    fieldKey,
+    `alias:${kind}:${id}`,
   );
-  return row?.hlc ?? null;
+  return alias ? String(JSON.parse(alias.payload_json)) : id;
 }
 
-function setFieldClock(
-  db: DatabaseSync,
-  workspaceId: string,
-  fieldKey: string,
-  hlc: string,
-  nowMs: number,
-): void {
+function saveAlias(db: DatabaseSync, workspaceId: string, kind: SyncedTable | "homou", from: string, to: string): void {
   db.prepare(
-    `INSERT INTO _sync (id, workspace_id, record_kind, record_key, hlc, status, payload_json, updated_at)
-     VALUES (?, ?, 'field_clock', ?, ?, 'active', '{}', ?)
-     ON CONFLICT(workspace_id, record_kind, record_key)
-     DO UPDATE SET hlc = excluded.hlc, updated_at = excluded.updated_at`,
-  ).run(createUlid(nowMs), workspaceId, fieldKey, hlc, nowMs);
+    `INSERT OR REPLACE INTO _sync (id, workspace_id, record_kind, record_key, payload_json, updated_at) VALUES (?, ?, 'field_clock', ?, ?, ?)`,
+  ).run(createUlid(), workspaceId, `alias:${kind}:${from}`, JSON.stringify(to), Date.now());
 }
 
-function applyPatchOp(
-  db: DatabaseSync,
-  workspaceId: string,
-  table: string,
-  rowId: string,
-  hlc: string,
-  fields: Record<string, unknown>,
-  nowMs: number,
-): "applied" | "stale" {
-  const allowed = ALLOWED_PATCH_COLUMNS[table];
-  if (!allowed || !rowId) {
-    return "stale";
-  }
-  const winningEntries: Array<[string, SQLInputValue]> = [];
-  for (const [col, val] of Object.entries(fields)) {
-    if (!allowed.has(col)) continue;
-    const fieldKey = `${table}:${rowId}:${col}`;
-    const currentHlc = getFieldClock(db, workspaceId, fieldKey);
-    if (currentHlc !== null && compareHlc(hlc, currentHlc) <= 0) {
-      continue;
+function renameRow(db: DatabaseSync, workspaceId: string, table: SyncedTable, from: string, to: string): void {
+  db.exec("PRAGMA defer_foreign_keys = ON");
+  db.prepare(`UPDATE ${table} SET id = ? WHERE id = ?`).run(to, from);
+  for (const [owner, columns] of Object.entries(REFERENCES)) {
+    for (const [column, target] of Object.entries(columns)) {
+      if (target === table) db.prepare(`UPDATE ${owner} SET ${column} = ? WHERE ${column} = ?`).run(to, from);
     }
-    winningEntries.push([col, toSqlValue(val)]);
   }
-  if (winningEntries.length === 0) {
-    return "stale";
-  }
-
-  const existing = queryOne<{ id: string }>(db, `SELECT id FROM ${table} WHERE id = ? LIMIT 1`, rowId);
-  if (existing) {
-    const sets = winningEntries.map(([col]) => `${col} = ?`);
-    const values = winningEntries.map(([, val]) => val);
-    if (!winningEntries.some(([col]) => col === "updated_at")) {
-      sets.push("updated_at = ?");
-      values.push(nowMs);
-    }
-    values.push(rowId);
-    db.prepare(`UPDATE ${table} SET ${sets.join(", ")} WHERE id = ?`).run(...values);
-  } else {
-    const rowCols: string[] = ["id"];
-    const rowVals: SQLInputValue[] = [rowId];
-    if (table !== "workspaces") {
-      rowCols.push("workspace_id");
-      rowVals.push(workspaceId);
-    }
-    for (const [col, val] of winningEntries) {
-      rowCols.push(col);
-      rowVals.push(val);
-    }
-    if (!rowCols.includes("updated_at")) {
-      rowCols.push("updated_at");
-      rowVals.push(nowMs);
-    }
-    if (table === "workspaces" && !rowCols.includes("created_at")) {
-      rowCols.push("created_at");
-      rowVals.push(nowMs);
-    }
-    if (table === "segments") {
-      if (!rowCols.includes("slug")) {
-        rowCols.push("slug");
-        rowVals.push(rowId);
-      }
-      if (!rowCols.includes("name")) {
-        rowCols.push("name");
-        rowVals.push(rowId);
-      }
-    } else if (table === "claims") {
-      if (!rowCols.includes("code")) {
-        rowCols.push("code");
-        rowVals.push(rowId);
-      }
-      if (!rowCols.includes("polarity")) {
-        rowCols.push("polarity");
-        rowVals.push("say");
-      }
-      if (!rowCols.includes("text")) {
-        rowCols.push("text");
-        rowVals.push("");
-      }
-    } else if (table === "signals") {
-      if (!rowCols.includes("kind")) {
-        rowCols.push("kind");
-        rowVals.push("switching_pain");
-      }
-      if (!rowCols.includes("source_adapter")) {
-        rowCols.push("source_adapter");
-        rowVals.push("sync");
-      }
-      if (!rowCols.includes("summary")) {
-        rowCols.push("summary");
-        rowVals.push("");
-      }
-      if (!rowCols.includes("observed_at")) {
-        rowCols.push("observed_at");
-        rowVals.push(nowMs);
-      }
-    } else if (table === "outreach_drafts") {
-      if (!rowCols.includes("channel")) {
-        rowCols.push("channel");
-        rowVals.push("email");
-      }
-      if (!rowCols.includes("body")) {
-        rowCols.push("body");
-        rowVals.push("");
-      }
-      if (!rowCols.includes("copy_sha256")) {
-        rowCols.push("copy_sha256");
-        rowVals.push("");
-      }
-      if (!rowCols.includes("created_by")) {
-        rowCols.push("created_by");
-        rowVals.push("sync");
-      }
-    } else if (table === "content_items") {
-      if (!rowCols.includes("account_handle")) {
-        rowCols.push("account_handle");
-        rowVals.push("@synced");
-      }
-      if (!rowCols.includes("platform")) {
-        rowCols.push("platform");
-        rowVals.push("x");
-      }
-      if (!rowCols.includes("format")) {
-        rowCols.push("format");
-        rowVals.push("post");
-      }
-      if (!rowCols.includes("body_md")) {
-        rowCols.push("body_md");
-        rowVals.push("");
-      }
-      if (!rowCols.includes("created_by")) {
-        rowCols.push("created_by");
-        rowVals.push("sync");
-      }
-    } else if (table === "entity_links") {
-      if (!rowCols.includes("local_kind")) {
-        rowCols.push("local_kind");
-        rowVals.push("record");
-      }
-      if (!rowCols.includes("local_key")) {
-        rowCols.push("local_key");
-        rowVals.push(rowId);
-      }
-      if (!rowCols.includes("homou_table")) {
-        rowCols.push("homou_table");
-        rowVals.push("companies");
-      }
-      if (!rowCols.includes("homou_id")) {
-        rowCols.push("homou_id");
-        rowVals.push(rowId);
-      }
-    } else if (table === "workspaces") {
-      if (!rowCols.includes("slug")) {
-        rowCols.push("slug");
-        rowVals.push(rowId);
-      }
-      if (!rowCols.includes("name")) {
-        rowCols.push("name");
-        rowVals.push(rowId);
-      }
-    }
-    const placeholders = rowCols.map(() => "?").join(", ");
-    db.prepare(`INSERT OR IGNORE INTO ${table} (${rowCols.join(", ")}) VALUES (${placeholders})`).run(...rowVals);
-  }
-
-  for (const [col] of winningEntries) {
-    setFieldClock(db, workspaceId, `${table}:${rowId}:${col}`, hlc, nowMs);
-  }
-  return "applied";
-}
-
-function applyAppendOp(
-  db: DatabaseSync,
-  workspaceId: string,
-  table: string,
-  rowId: string,
-  fields: Record<string, unknown>,
-  nowMs: number,
-): "applied" | "stale" {
-  if (table !== "enrichment_runs" || !rowId) {
-    return "stale";
-  }
-  const existing = queryOne<{ id: string }>(db, "SELECT id FROM enrichment_runs WHERE id = ? LIMIT 1", rowId);
-  if (existing) {
-    return "stale";
-  }
+  const start = `${table}:${from}:`;
   db.prepare(
-    `INSERT OR IGNORE INTO enrichment_runs (
-      id, workspace_id, homou_company_id, homou_contact_id, waterfall_tier, provider, status,
-      fields_written_json, holds_json, credits_used, cost_cents, provenance_url, actor_id, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    rowId,
+    `UPDATE OR REPLACE _sync SET record_key = ? || substr(record_key, ?)
+     WHERE workspace_id = ? AND record_kind = 'field_clock' AND record_key >= ? AND record_key < ?`,
+  ).run(`${table}:${to}:`, start.length + 1, workspaceId, start, `${table}:${from};`);
+  saveAlias(db, workspaceId, table, from, to);
+}
+
+function resolveRowId(db: DatabaseSync, workspaceId: string, table: SyncedTable, givenId: string, fields: JsonObject): string {
+  const rowId = findAlias(db, workspaceId, table, givenId);
+  const keys = NATURAL_KEYS[table] ?? [];
+  if (keys.length === 0 || keys.some((key) => typeof fields[key] !== "string")) return rowId;
+  if (queryOne(db, `SELECT id FROM ${table} WHERE id = ?`, rowId)) return rowId;
+  const twin = queryOne<{ id: string }>(
+    db,
+    `SELECT id FROM ${table} WHERE workspace_id = ? AND ${keys.map((key) => `${key} = ?`).join(" AND ")}`,
     workspaceId,
-    readNonEmptyString(fields, "homou_company_id") ?? null,
-    readNonEmptyString(fields, "homou_contact_id") ?? null,
-    readNonEmptyString(fields, "waterfall_tier") ?? "2_public_dns_mx",
-    readNonEmptyString(fields, "provider") ?? "sync",
-    readNonEmptyString(fields, "status") ?? "hit",
-    typeof fields["fields_written_json"] === "string" ? fields["fields_written_json"] : JSON.stringify(fields["fields"] ?? {}),
-    typeof fields["holds_json"] === "string" ? fields["holds_json"] : "[]",
-    readNumber(fields, "credits_used") ?? 0,
-    readNumber(fields, "cost_cents") ?? 0,
-    readNonEmptyString(fields, "provenance_url") ?? null,
-    readNonEmptyString(fields, "actor_id") ?? "sync",
-    readNumber(fields, "created_at") ?? nowMs,
+    ...keys.map((key) => String(fields[key])),
   );
-  return "applied";
+  if (!twin) return rowId;
+  if (twin.id < rowId) {
+    saveAlias(db, workspaceId, table, rowId, twin.id);
+    return twin.id;
+  }
+  renameRow(db, workspaceId, table, twin.id, rowId);
+  return rowId;
+}
+
+function readFields(db: DatabaseSync, workspaceId: string, table: SyncedTable, given: JsonObject): JsonObject {
+  const fields: JsonObject = {};
+  for (const [column, value] of Object.entries(given)) {
+    const name = JSON_FIELD.exec(column)?.[1] ?? column;
+    if (!(SYNCED_COLUMNS[table] as readonly string[]).includes(name) || column === "modules_json.enabled.sync") continue;
+    const sentInParts = Object.keys(given).some((other) => other.startsWith(`${column}.`));
+    if (!sentInParts) Object.assign(fields, splitJsonColumn(column, value));
+  }
+  for (const [field, value] of Object.entries(fields)) {
+    if (typeof value !== "string") continue;
+    const target = REFERENCES[table]?.[field];
+    if (HOMOU_IDS.has(field)) fields[field] = findAlias(db, workspaceId, "homou", value);
+    if (field === "metadata_json.segment_id") fields[field] = findAlias(db, workspaceId, "segments", value);
+    if (!target) continue;
+    const id = findAlias(db, workspaceId, target, value);
+    const isKnown = queryOne(db, `SELECT id FROM ${target} WHERE id = ?`, id) !== undefined;
+    fields[field] = isKnown ? id : null;
+    if (!isKnown && table === "outreach_drafts") fields["status"] = "paused_gate";
+  }
+  return fields;
+}
+
+function keepOwnHomouId(db: DatabaseSync, workspaceId: string, row: JsonObject, fields: JsonObject): JsonObject {
+  const own = String(row["homou_id"]);
+  const { homou_id: theirs, ...rest } = fields;
+  if (typeof theirs !== "string" || theirs === own) return fields;
+  if (isUlid(own) && !isUlid(theirs)) {
+    replaceHomouId(db, workspaceId, own, theirs);
+    saveAlias(db, workspaceId, "homou", own, theirs);
+    return fields;
+  }
+  saveAlias(db, workspaceId, "homou", theirs, own);
+  return rest;
+}
+
+function applyRowOp(
+  db: DatabaseSync,
+  workspaceId: string,
+  op: { kind: string; table: string; rowId: string; hlc: string; fields: JsonObject },
+): OpOutcome {
+  const { table, hlc } = op;
+  if (!isSyncedTable(table)) return "stale";
+  if (!op.rowId || !hlc) return "rejected";
+  const given = readFields(db, workspaceId, table, op.fields);
+  const rowId = resolveRowId(db, workspaceId, table, op.rowId, given);
+  const row = queryOne<JsonObject>(db, `SELECT * FROM ${table} WHERE id = ?`, rowId);
+  const owner = row?.[table === "workspaces" ? "id" : "workspace_id"];
+  if (row ? owner !== workspaceId : table === "workspaces") return "rejected";
+  if (row && op.kind === "append") return "stale";
+
+  const fields = row && table === "entity_links" ? keepOwnHomouId(db, workspaceId, row, given) : given;
+  const mustStop = fields["metadata_json.restriction"] === "do_not_contact";
+  const isStopped = parseJsonObject(readNonEmptyString(row ?? {}, "metadata_json"))["restriction"] === "do_not_contact";
+  const winning = Object.entries(fields).filter(([field]) => {
+    if (field === "metadata_json.restriction" || field === "metadata_json.readiness") {
+      if (mustStop) return true;
+      if (isStopped) return false;
+    }
+    const clock = getFieldClock(db, workspaceId, `${table}:${rowId}:${field}`);
+    return !clock || hlc > clock.hlc;
+  });
+  if (winning.length === 0) return "stale";
+
+  const next = new Map<string, SQLInputValue>([
+    ...(row ? [] : Object.entries(requiredValues(table, rowId))),
+    ...(table === "enrichment_runs" ? [] : [["updated_at", Date.now()] as const]),
+  ]);
+  for (const [field, value] of winning) {
+    const [, column, path] = JSON_FIELD.exec(field) ?? [];
+    if (column && path) next.set(column, setJsonField(column, readString(Object.fromEntries(next), column) ?? readString(row ?? {}, column) ?? "{}", path, value));
+    else next.set(field, toSqlValue(value));
+  }
+  const columns = [...next.keys()];
+  const outcome = row
+    ? writeRow(db, `UPDATE ${table} SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE id = ?`, [...next.values(), rowId])
+    : writeRow(
+        db,
+        `INSERT INTO ${table} (id, workspace_id, ${columns.join(", ")}) VALUES (?, ?${", ?".repeat(columns.length)})`,
+        [rowId, workspaceId, ...next.values()],
+      );
+  if (outcome === "applied") {
+    for (const [field, value] of winning) {
+      setFieldClock(db, workspaceId, `${table}:${rowId}:${field}`, { hlc, value_json: JSON.stringify(value ?? null) });
+    }
+  }
+  return outcome;
 }
 
 export function applyPulledSyncData(
   db: DatabaseSync,
   workspaceId: string,
-  params: {
-    ops: readonly Record<string, unknown>[];
-    suppressions: readonly Record<string, unknown>[];
-    leases: readonly Record<string, unknown>[];
-    nowMs?: number;
-  },
+  params: { ops: readonly JsonObject[]; suppressions: readonly JsonObject[]; leases: readonly JsonObject[] },
 ): SyncPullApplyReport {
-  const nowMs = params.nowMs ?? Date.now();
-  let opsApplied = 0;
-  let opsSkippedStale = 0;
-  let suppressionsApplied = 0;
-  let leasesUpdated = 0;
+  const nowMs = Date.now();
+  const report: SyncPullApplyReport = { opsApplied: 0, opsSkippedStale: 0, opsRejected: 0, suppressionsApplied: 0, leasesUpdated: 0 };
+  const suppress = (digest: string, source: JsonObject) => {
+    const added = insertSuppression(db, {
+      digest,
+      kind: (readNonEmptyString(source, "kind") ?? "email") as SuppressionRow["kind"],
+      reason: (readNonEmptyString(source, "reason") ?? "stop") as SuppressionRow["reason"],
+      source_workspace_id: workspaceId,
+      created_by: "sync",
+      alias_of: readNonEmptyString(source, "alias_of") ?? null,
+      old_code: source["old_code"] === 0 ? 0 : 1,
+    });
+    markStopKnown(db, workspaceId, digest, readNonEmptyString(source, "hlc") ?? "0");
+    if (added) report.suppressionsApplied += 1;
+  };
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  inTransaction(db, () => {
     for (const item of params.suppressions) {
-      const digest = readNonEmptyString(item, "digest") ?? readNonEmptyString(item, "targetHash");
-      if (!digest) continue;
-      const result = db
-        .prepare(
-          `INSERT OR IGNORE INTO suppressions (
-            digest, scope, kind, reason, value_hint, source_workspace_id, created_by, created_at
-          ) VALUES (?, 'global', ?, ?, NULL, ?, 'sync:pull', ?)`,
-        )
-        .run(
-          digest,
-          readNonEmptyString(item, "kind") ?? "email",
-          readNonEmptyString(item, "reason") ?? "stop",
-          workspaceId,
-          nowMs,
-        );
-      if (Number(result.changes) > 0) {
-        suppressionsApplied += 1;
-      }
+      const digest = readNonEmptyString(item, "targetHash");
+      if (digest) suppress(digest, item);
     }
 
     for (const op of params.ops) {
-      const kind = readOpKind(op);
-      const table = readOpTable(op);
-      const rowId = readOpRowId(op);
-      const hlc = readNonEmptyString(op, "hlc") ?? `${String(nowMs).padStart(15, "0")}-000000-sync`;
-      const fields = readOpFields(op);
-
+      const kind = readNonEmptyString(op, "op_kind") ?? readNonEmptyString(op, "kind") ?? "patch";
+      const rowId = readNonEmptyString(op, "row_id") ?? readNonEmptyString(op, "entityId") ?? "";
+      const fields = isJsonObject(op["fields"]) ? op["fields"] : isJsonObject(op["payload"]) ? op["payload"] : {};
       if (kind === "suppress") {
-        const digest =
-          readNonEmptyString(op, "targetHash") ??
-          readNonEmptyString(fields, "digest") ??
-          readNonEmptyString(fields, "targetHash") ??
-          rowId;
-        if (digest) {
-          const result = db
-            .prepare(
-              `INSERT OR IGNORE INTO suppressions (
-                digest, scope, kind, reason, value_hint, source_workspace_id, created_by, created_at
-              ) VALUES (?, 'global', ?, ?, NULL, ?, 'sync:op', ?)`,
-            )
-            .run(
-              digest,
-              readNonEmptyString(fields, "kind") ?? "email",
-              readNonEmptyString(op, "reason") ?? readNonEmptyString(fields, "reason") ?? "stop",
-              workspaceId,
-              nowMs,
-            );
-          if (Number(result.changes) > 0) {
-            suppressionsApplied += 1;
-          }
-          opsApplied += 1;
-        }
+        suppress(readNonEmptyString(op, "targetHash") ?? rowId, { ...op, ...fields, kind: fields["kind"] });
+        report.opsApplied += 1;
         continue;
       }
-
-      if (kind === "append") {
-        const outcome = applyAppendOp(db, workspaceId, table, rowId, fields, nowMs);
-        if (outcome === "applied") opsApplied += 1;
-        else opsSkippedStale += 1;
+      if (readNonEmptyString(op, "deviceId")?.startsWith("homou-")) {
+        report.opsSkippedStale += 1;
         continue;
       }
-
-      const outcome = applyPatchOp(db, workspaceId, table, rowId, hlc, fields, nowMs);
-      if (outcome === "applied") opsApplied += 1;
-      else opsSkippedStale += 1;
+      const outcome = applyRowOp(db, workspaceId, {
+        kind,
+        table: readNonEmptyString(op, "table_name") ?? readNonEmptyString(op, "entityTable") ?? "",
+        rowId,
+        hlc: readNonEmptyString(op, "hlc") ?? "",
+        fields,
+      });
+      if (outcome === "applied") report.opsApplied += 1;
+      else if (outcome === "stale") report.opsSkippedStale += 1;
+      else report.opsRejected += 1;
     }
 
     for (const item of params.leases) {
       const targetKey = readNonEmptyString(item, "targetKey");
       const ownerId = readNonEmptyString(item, "ownerId");
       if (!targetKey || !ownerId) continue;
-      const fencingToken = readNumber(item, "fencingToken") ?? 1;
-      const expiresAt = readNumber(item, "expiresAt") ?? nowMs + 60_000;
-      db.prepare(
-        `INSERT INTO _sync (
-          id, workspace_id, record_kind, record_key, holder_id, fencing_token, expires_at, status, payload_json, updated_at
-        ) VALUES (?, ?, 'lease_cache', ?, ?, ?, ?, 'active', '{}', ?)
-        ON CONFLICT(workspace_id, record_kind, record_key)
-        DO UPDATE SET holder_id = excluded.holder_id, fencing_token = excluded.fencing_token,
-                      expires_at = excluded.expires_at, status = 'active', updated_at = excluded.updated_at`,
-      ).run(createUlid(nowMs), workspaceId, targetKey, ownerId, fencingToken, expiresAt, nowMs);
-      leasesUpdated += 1;
+      saveLease(db, workspaceId, {
+        targetKey,
+        ownerId,
+        fencingToken: readNumber(item, "fencingToken") ?? 1,
+        expiresAt: readNumber(item, "expiresAt") ?? nowMs + 60_000,
+        status: "active",
+      });
+      report.leasesUpdated += 1;
     }
+  });
+  return report;
+}
 
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
-
-  return {
-    opsApplied,
-    opsSkippedStale,
-    suppressionsApplied,
-    leasesUpdated,
-  };
+export function saveLease(
+  db: DatabaseSync,
+  workspaceId: string,
+  lease: { targetKey: string; ownerId: string; fencingToken: number; expiresAt: number; status: "active" | "released" },
+): void {
+  const nowMs = Date.now();
+  db.prepare(
+    `INSERT INTO _sync (
+      id, workspace_id, record_kind, record_key, holder_id, fencing_token, expires_at, status, payload_json, updated_at
+    ) VALUES (?, ?, 'lease_cache', ?, ?, ?, ?, ?, '{}', ?)
+    ON CONFLICT(workspace_id, record_kind, record_key)
+    DO UPDATE SET holder_id = excluded.holder_id, fencing_token = excluded.fencing_token,
+                  expires_at = excluded.expires_at, status = excluded.status, updated_at = excluded.updated_at`,
+  ).run(createUlid(nowMs), workspaceId, lease.targetKey, lease.ownerId, lease.fencingToken, lease.expiresAt, lease.status, nowMs);
 }

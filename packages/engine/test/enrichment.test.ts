@@ -1,6 +1,7 @@
 // spec/engine/index.md, "Story: Run free-first enrichment within budget"
 import { describe, expect, it } from "vitest";
 import { createEngine, createInMemoryDatabase } from "../src/index.ts";
+import { engineWithHomou } from "./fake-homou.ts";
 
 describe("Story: Run free-first enrichment within budget", () => {
   it("runs zero-cost tiers first, records typed holds, writes back to Homou, and gates paid BYOK calls", async () => {
@@ -16,18 +17,18 @@ describe("Story: Run free-first enrichment within budget", () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db, { fetchImpl: fakeFetch });
     try {
-      await engine.setup({ op: "init", name: "EnrichCo", slug: "enrichco", homou_url: "http://127.0.0.1:4747" });
+      await engine.execute("gtm_setup", { op: "init", name: "EnrichCo", slug: "enrichco", homou_url: "http://127.0.0.1:4747" });
       const contact = (
-        await engine.crm({ op: "contact.upsert", name: "Unsourced Lead", holds: ["find_email"] })
+        await engine.execute("gtm_crm", { op: "contact.upsert", name: "Unsourced Lead", holds: ["find_email"] })
       ).data?.["contact"] as { id: string; readiness: string };
       expect(contact.readiness).toBe("needs_email");
 
-      const freePreview = await engine.enrich({ op: "preview", tier: "PublicDnsMx" });
+      const freePreview = await engine.execute("gtm_enrich", { op: "preview", tier: "PublicDnsMx" });
       expect(freePreview.ok).toBe(true);
       expect(freePreview.data?.["freeTier"]).toBe(true);
       expect(freePreview.data?.["estimatedCents"]).toBe(0);
 
-      const freeRun = await engine.enrich({
+      const freeRun = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "PublicDnsMx",
         contact_id: contact.id,
@@ -41,7 +42,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       expect(updated.email).toBe("lead@company.example");
       expect(updated.readiness).toBe("ready");
 
-      const blockedNoFree = await engine.enrich({
+      const blockedNoFree = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "hunter",
@@ -51,7 +52,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       });
       expect(blockedNoFree.ok).toBe(false);
 
-      const blockedNoPreview = await engine.enrich({
+      const blockedNoPreview = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "hunter",
@@ -61,7 +62,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       });
       expect(blockedNoPreview.ok).toBe(false);
 
-      const paidPreview = await engine.enrich({
+      const paidPreview = await engine.execute("gtm_enrich", {
         op: "preview",
         tier: "ByokApi",
         provider: "hunter",
@@ -72,7 +73,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       expect(paidPreview.data?.["estimatedCents"]).toBe(12);
       expect(paidPreview.data?.["permitted"]).toBe(true);
 
-      const paidRun = await engine.enrich({
+      const paidRun = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "hunter",
@@ -86,7 +87,7 @@ describe("Story: Run free-first enrichment within budget", () => {
       const runRow = paidRun.data?.["run"] as { holds_json: string };
       expect(runRow.holds_json).toContain("validate_catch_all");
 
-      const blockedOverCap = await engine.enrich({
+      const blockedOverCap = await engine.execute("gtm_enrich", {
         op: "run",
         tier: "ByokApi",
         provider: "apollo",
@@ -97,10 +98,59 @@ describe("Story: Run free-first enrichment within budget", () => {
       });
       expect(blockedOverCap.ok).toBe(false);
 
-      const runsList = await engine.enrich({ op: "list" });
+      const runsList = await engine.execute("gtm_enrich", { op: "list" });
       expect((runsList.data?.["runs"] as unknown[]).length).toBeGreaterThanOrEqual(5);
     } finally {
       engine.close();
+    }
+  });
+
+  it("keeps a verified address when a run finds something else, and says when it found nothing", async () => {
+    const homou = await engineWithHomou();
+    try {
+      const { contact } = (await homou.run("gtm_crm", {
+        op: "contact.upsert",
+        name: "Vic Tor",
+        email: "vic@acme.example",
+        email_status: "vendor_verified",
+      })) as { contact: { id: string } };
+      const run = { op: "run", tier: "AgentResearch", contact_id: contact.id };
+      expect(await homou.run("gtm_enrich", { ...run, fields: { title: "VP Infra", line_level: "atl" } })).toMatchObject({
+        run: { status: "hit", provider: "agent_research" },
+        contact: { email: "vic@acme.example", email_status: "vendor_verified", title: "VP Infra", line_level: "atl", holds: [], readiness: "ready" },
+      });
+      expect(await homou.run("gtm_enrich", { ...run, fields: { email: "v.tor@acme.example", email_status: "inferred_only" } })).toMatchObject({
+        contact: { email: "vic@acme.example", email_status: "vendor_verified", inferred_email: "v.tor@acme.example" },
+      });
+      expect(await homou.run("gtm_enrich", { op: "run", tier: "PublicDnsMx" })).toMatchObject({ run: { status: "miss", holds_json: "[]" } });
+
+      const guessed = (await homou.run("gtm_crm", {
+        op: "contact.upsert",
+        name: "Gus Guess",
+        email: "gus@acme.example",
+        email_status: "inferred_only",
+      })) as { contact: { id: string } };
+      const verified = await homou.run("gtm_enrich", { ...run, contact_id: guessed.contact.id, fields: { email_status: "vendor_verified" } });
+      expect(verified).toMatchObject({ contact: { email: "gus@acme.example", inferred_email: null, readiness: "ready" } });
+    } finally {
+      homou.close();
+    }
+  });
+
+  it("takes the budget and the price from the project, never from the caller, and refuses unknown tiers", async () => {
+    const homou = await engineWithHomou();
+    try {
+      const paid = { op: "run", tier: "ByokApi", provider: "apollo", free_exhausted: true, previewed: true, fields: { title: "CTO" } };
+      expect((await homou.engine.execute("gtm_enrich", { ...paid, estimated_cents: 0, budget_cap_cents: 0 })).ok).toBe(false);
+      expect(await homou.run("gtm_enrich", { ...paid, estimated_cents: 0, budget_cap_cents: 999_999 })).toMatchObject({
+        run: { cost_cents: 15 },
+        budgetCapCents: 2500,
+      });
+      await homou.run("gtm_setup", { op: "budget.set", budget_cap_cents: 20 });
+      expect((await homou.engine.execute("gtm_enrich", { ...paid, budget_cap_cents: 5000 })).error).toContain("remaining budget (5c)");
+      expect((await homou.engine.execute("gtm_enrich", { ...paid, tier: "byok" })).error).toContain("Unknown tier");
+    } finally {
+      homou.close();
     }
   });
 });

@@ -13,7 +13,7 @@ description: Draft, lint, pace, and stage multichannel outreach using Reply Meth
 ## When to Use
 - Turning `ready` contacts (from `04-gtm-enrichment`) and `hot`/`warm` trigger signals (from `05-gtm-signals`) into crisp multichannel drafts (Email, SMS, LinkedIn, X, Telegram, Reddit).
 - Running deliverability health checks via `homou_mailboxes` before starting a wave.
-- Running deterministic copy, mobile-length, and Claims Register linting before presenting drafts to a human in Homou `/review`.
+- Running Claims Register linting, and checking length, links and footer yourself, before presenting drafts to a human in Homou `/review`.
 
 ## Inputs & Prerequisites
 - Contacts with `readiness: "ready"`, verified channel addresses (zero `inferred_only` emails), and zero `suppressions` hits.
@@ -61,14 +61,15 @@ Target **`<= 75` words** (hard mobile ceiling **`<= 100` words** excluding STOP 
 
 ### 4. Enforce Claims + Active-Market + STOP + Lease Gate (`canStageToHomou`)
 Before staging into Homou `/review`:
-- `gtm outreach draft.stage` automatically verifies: (a) recipient is NOT in `suppressions`, (b) segment is `active`, and (c) every `dont_say` regex + `requires_review` gate in `claims` passes.
+- `gtm outreach draft.stage` does not check word count, calendar links or the STOP footer; check those yourself. It verifies: (a) recipient is NOT in `suppressions`, (b) segment is `active`, and (c) every `dont_say` regex + `requires_review` gate in `claims` passes.
 - Any `dont_say` violation locks the draft in `~/.autogtm/gtm.sqlite` (`lint_status: "blocked"`, `status: "paused_gate"`) and **refuses staging to Homou**.
-- `gtm outreach draft.stage_homou` enforces the formally verified `canStageToHomou` guard and pushes clean drafts to Homou `POST /api/ai/approvals` (`tool: "send_email"` or `"send_sms"`), where a human reviews and clicks **Approve** in Homou's `/review` queue!
+- `gtm outreach draft.stage_homou` enforces the `canStageToHomou` guard, refuses drafts that are held, skipped or expired and channels other than email and sms, and pushes clean drafts to Homou `POST /api/ai/approvals` (`tool: "send_email"` or `"send_sms"`), where a person says yes under **For review**. Before that it hands Homou every `STOP` it does not have yet and reads the contact there. When either fails, or the contact is stopped or has another address, nothing is staged. The draft needs a `contact_id` that Homou knows. When somebody opts out while Homou takes the text, it is taken back at once.
 
 ### 5. Zero Autonomous Sends (`armed: false`, `autoSend: false`, `always_ask`)
-- **NEVER call `draft.approve` or direct `POST /api/messages` autonomously.**
+- **AutoGTM approves nothing.** The only yes is the one a person gives in Homou under **For review**; an approval an older version saved no longer counts. `homou_call` refuses `POST /api/messages`.
 - Personal API Tokens created by `gtm homou bootstrap` enforce `outboundMode: "always_ask"` at Homou's HTTP boundary (`403 approval_required` on self-approval or direct send!).
-- Editing any approved draft re-hashes `copy_sha256`, invalidating `approval_token_sig` and returning it to `pending_approval`.
+- Every draft is for exactly one contact, address, number or handle; `Kim Lee` or two numbers are refused. An edited draft stays on hold (`onHold` says why) when the person is stopped or a reply may be an opt-out.
+- Editing, holding or skipping a staged draft withdraws it from Homou's review first, and fails if Homou cannot be reached. When a teammate's computer staged it, the answer carries `stillInHomou: true`: their copy takes the text back at its next `gtm sync pull`.
 
 ## Exact CLI / MCP Tool Calls
 
@@ -85,19 +86,18 @@ pnpm gtm outreach draft.stage --workspace-id <slug> \
   --subject "h200 cluster queue" \
   --body "Dana — saw Acme is hiring 3 GPU infra engineers citing AWS waits. We provision dedicated bare-metal H200 clusters in under 48 hours (S1). Worth a 2-min capacity sheet?\n\nReply STOP to opt out."
 
-# 2. Inspect queue & edit if needed (editing invalidates any previous approval signature)
+# 2. Inspect queue & edit if needed (editing takes a staged text back from Homou)
 pnpm gtm outreach draft.list --workspace-id <slug> --pipeline-slug gpu-sales --status pending_approval
 pnpm gtm outreach draft.edit --workspace-id <slug> --id <draft_id> --body "..."
 
 # 3. Stage clean draft into Homou /review approval queue (enforces canStageToHomou!)
 pnpm gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id> --owner-id "alice@alphacompute"
 
-# 4. Human-only actions (ONLY execute on explicit human instruction!)
-pnpm gtm outreach draft.approve --workspace-id <slug> --id <draft_id> --approved-by "alice@alphacompute"
+# 4. Take a draft out of the queue
 pnpm gtm outreach draft.hold --workspace-id <slug> --id <draft_id>
 pnpm gtm outreach draft.skip --workspace-id <slug> --id <draft_id>
 
-# 5. Full dispatch safety preflight (checks armed, autoSend=false, fresh sig, STOP, active market, Claims, Lease)
+# 5. Full dispatch safety preflight (armed as the project says, a person's yes in Homou, STOP, active market, Claims, Lease)
 pnpm gtm outreach dispatch.check --workspace-id <slug> --id <draft_id> --owner-id "alice@alphacompute"
 ```
 

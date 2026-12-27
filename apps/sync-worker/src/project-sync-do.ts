@@ -128,10 +128,6 @@ export class ProjectSyncDO {
     this.#wsFactory = options?.wsFactory ?? getWorkersWebSocketPair();
   }
 
-  get store(): ProjectSyncStore {
-    return this.#store;
-  }
-
   #broadcast(message: WsHeadNotification | WsLeaseNotification | WsSuppressNotification): void {
     const encoded = JSON.stringify(message);
     for (const socket of this.#state.getWebSockets()) {
@@ -225,7 +221,7 @@ export class ProjectSyncDO {
       if (!parsed) {
         return jsonResponse({ ok: false, error: "invalid_push_payload" }, 400);
       }
-      const result = this.#store.pushOpsWithMeta(parsed.ops, this.#now());
+      const result = this.#store.pushOps(parsed.ops, this.#now());
       if (result.newSuppressions.length > 0) {
         this.#broadcast({
           type: "suppress",

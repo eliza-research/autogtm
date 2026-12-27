@@ -39,11 +39,11 @@ Respect native platform distribution mechanics:
 ### 3. Run Live Claims Linting & Human-Gated Approval (`armed: false`, `autoSend: false`)
 - Every `gtm content upsert` runs active `dont_say` regexes and `requires_review` (`ir`/`legal`/`founder`) checks automatically.
 - Any `lint_status: "blocked"` post cannot be approved, scheduled, or published until edited cleanly.
-- **Never publish autonomously.** Stage finished posts in `status: "pending_approval"` for explicit human OK (signing `approval_token_sig`, and holding a DO lease if `sync` is ON).
+- **Never publish autonomously.** Stage finished posts in `status: "pending_approval"` for explicit human OK. AutoGTM approves nothing and publishes nothing: a post cannot be set to `approved`. Set `scheduled` or `published` only after a person did it.
 
 ### 4. Maintain Standing Answers & Harvest High-Fit Engagers → `gtm_signals`
 - **Standing Answers (`standing.upsert`):** Store approved, concise answers (`FAQ1`, `FAQ2`, ...) for recurring comment-section questions, and mirror them into Homou Knowledge (`homou_knowledge_files`) so inbox replies (`07-gtm-inbox`) and Homou Ask AI share the exact same truth. Escalate novel or sensitive questions to the human owner instead of improvising.
-- **Engager Harvesting (`engager.promote`):** Review commenters, quote-posters, and inbound DMers on published posts. Immediately discard suppressed handles (`suppressions`), and promote high-fit ICP engagers into **`gtm_signals`** (`kind: "content_engager"`, `lane: "trigger"`) so they flow seamlessly into `04-gtm-enrichment` and `06-gtm-outreach`!
+- **Engager Harvesting (`engager.promote`):** Review commenters, quote-posters, and inbound DMers on published posts. Promote high-fit ICP engagers (suppressed handles are refused) into **`gtm_signals`** (`kind: "content_engager"`, `lane: "trigger"`) so they flow seamlessly into `04-gtm-enrichment` and `06-gtm-outreach`!
 
 ## Exact CLI / MCP Tool Calls
 

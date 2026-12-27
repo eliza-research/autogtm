@@ -80,6 +80,16 @@ describe("Outreach guards", () => {
     ["Remove my address from your database", "SuppressForever"],
     ["Leave me alone", "SuppressForever"],
     ["Never contact me again", "SuppressForever"],
+    ["I no longer wish to receive these emails", "SuppressForever"],
+    ["I do not want to receive any more emails from you", "SuppressForever"],
+    ["I don't want your emails", "SuppressForever"],
+    ["Quit emailing me", "SuppressForever"],
+    ["Please don't reach out again", "SuppressForever"],
+    ["Take my name off your list", "SuppressForever"],
+    ["Please remove this address from your list", "SuppressForever"],
+    ["I don't want to wait, can we meet on Monday?", "PauseWave"],
+    ["Please take my name off the title slide, then send the deck", "PauseWave"],
+    ["We no longer use them, so tell me more", "PauseWave"],
     ["Great, let us talk by the end of the week. Can you send the deck?", "PauseWave"],
     ["Sorry, this landed in my spam folder. Are you GDPR compliant?", "PauseWave"],
   ])("reads %j as %s", async (body_text, outcome) => {
@@ -95,6 +105,9 @@ describe("Outreach guards", () => {
     "We want to opt out of the AWS contract, can you help?",
     "Bitte keine weiteren E-Mails",
     "Cancel",
+    "No longer interested",
+    "Please cease all contact",
+    "Fuck off",
   ])("asks a person to read %j", async (body_text) => {
     const reply = await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", body_text });
     expect(reply).toMatchObject({ waveOutcome: "PauseWave", message: { triage_bucket: "check_stop", check_stop: true } });
@@ -184,6 +197,10 @@ describe("Outreach guards", () => {
     }
     expect(homou.approvals.size).toBe(0);
     expect(await refusal("homou_call", { method: "PATCH", path: "/contacts/c2", body: { dnd: { all: false } } })).toContain("never off");
+    for (const dnd of [{}, { sms: true }]) await homou.run("homou_call", { method: "PATCH", path: "/contacts/c2", body: { dnd } });
+    expect(homou.contacts.get("c2")).toMatchObject({ dnd: { all: true, sms: true } });
+    await homou.run("homou_call", { method: "PATCH", path: "/contacts/c1", body: { dnd: { sms: true }, city: "Ghent" } });
+    expect(homou.contacts.get("c1")).toMatchObject({ dnd: { sms: true }, city: "Ghent" });
 
     await homou.run("homou_call", post({ args: JSON.stringify({ ...clean, cc: '"Lee, Bob" <bob@acme.example>' }) }));
     expect([...homou.approvals.values()]).toMatchObject([{ status: "pending", args: { ...clean, cc: '"Lee, Bob" <bob@acme.example>' } }]);

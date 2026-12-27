@@ -1,7 +1,7 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { isJsonObject } from "../core/json.ts";
 import type { OutreachDraftRow } from "../core/types.ts";
-import { requireWorkspace } from "../db/database.ts";
+import { queryAll, requireWorkspace } from "../db/database.ts";
 import { createHomouBridge } from "../homou/bridge.ts";
 import { homouTokenRef, loadEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
@@ -45,6 +45,13 @@ export function saveDraftStatus(ctx: EngineContext, draft: OutreachDraftRow, sta
       Date.now(),
       draft.id,
     );
+}
+
+export function listOpenDrafts(ctx: EngineContext): OutreachDraftRow[] {
+  return queryAll<OutreachDraftRow>(
+    ctx.db,
+    "SELECT * FROM outreach_drafts WHERE deleted_at IS NULL AND status IN ('draft', 'pending_approval', 'approved', 'staged')",
+  );
 }
 
 export async function pauseDrafts(ctx: EngineContext, drafts: readonly OutreachDraftRow[]): Promise<{ paused: number; stillInHomou: number }> {

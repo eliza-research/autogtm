@@ -9,8 +9,8 @@ import type { HomouBridge } from "../homou/bridge.ts";
 import { deliverStops } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
 import { resolveHomouBridge } from "./context.ts";
-import { isRecipientStopped } from "./gates.ts";
-import { pauseDrafts, saveDraftStatus, takeBack } from "./review.ts";
+import { isRecipientBlocked } from "./gates.ts";
+import { listOpenDrafts, pauseDrafts, saveDraftStatus, takeBack } from "./review.ts";
 
 function fenceContact(ctx: EngineContext, contact: Pick<EntityLinkRow, "workspace_id" | "local_key" | "homou_id">): void {
   upsertEntityLink(ctx.db, {
@@ -62,8 +62,7 @@ export async function enforceStops(
   for (const contact of contacts) {
     if (isTargetSuppressed(ctx.db, contactTargets(parseJsonObject(contact.metadata_json)))) fenceContact(ctx, contact);
   }
-  const open = queryAll<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE status IN ('draft', 'pending_approval', 'approved', 'staged')");
-  const { paused } = await pauseDrafts(ctx, open.filter((draft) => isRecipientStopped(ctx, draft)));
+  const { paused } = await pauseDrafts(ctx, listOpenDrafts(ctx).filter((draft) => isRecipientBlocked(ctx, draft)));
   return { paused, ...(await catchUpWithHomou(ctx, connectedHomous(ctx), addresses)) };
 }
 

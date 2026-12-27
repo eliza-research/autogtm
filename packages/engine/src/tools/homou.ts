@@ -107,8 +107,17 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
   }
 
   let body = readObject(args, "body");
-  if (/^\/contacts\/[^/]+$/.test(parsed.route) && Object.values(readObject(body, "dnd")).some((on) => on !== true)) {
-    return errResponse("homou_call", op, "Do not disturb can be switched on here, never off. A person switches it off in Homou.");
+  const contactId = /^\/contacts\/([^/]+)$/.exec(parsed.route)?.[1];
+  if (contactId && "dnd" in body) {
+    const dnd = readObject(body, "dnd");
+    if (Object.values(dnd).some((on) => on !== true)) {
+      return errResponse("homou_call", op, "Do not disturb can be switched on here, never off. A person switches it off in Homou.");
+    }
+    const contact = await bridge.getContact(contactId);
+    if (!contact.ok || !isJsonObject(contact.data)) {
+      return errResponse("homou_call", op, `Do not disturb was not changed, because the contact could not be read: ${contact.error ?? contact.status}`);
+    }
+    body = { ...body, dnd: { ...readObject(contact.data, "dnd"), ...dnd } };
   }
   if (method === "POST" && parsed.route === "/ai/approvals") {
     const approval = readApproval(args, body);

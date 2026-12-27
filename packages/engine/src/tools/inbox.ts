@@ -6,12 +6,13 @@ import type { JsonObject } from "../core/json.ts";
 import { guessTargetKind, normalizeSuppressionTarget } from "../core/safety.ts";
 import type { OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { findContact, findEntityLink, listEntityLinks, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
+import { findContact, findEntityLink, listEntityLinks, queryOne, upsertEntityLink } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { draftMessage, isRecipientBlocked } from "./gates.ts";
 import { ownWords, readOptOut } from "./opt-out.ts";
 import { createDraft } from "./outreach.ts";
-import { pauseDrafts } from "./review.ts";
+import { listOpenDrafts, pauseDrafts } from "./review.ts";
 import { recordStop } from "./stops.ts";
 
 const OUT_OF_OFFICE = /\b(?:out of office|automatic reply|auto-reply|ooo|on vacation|returning on|away until)\b/;
@@ -44,7 +45,8 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
   const threadKey = readNonEmptyString(args, "thread_key") ?? `${channel}:${sender.toLowerCase()}`;
   const earlier = parseJsonObject(findEntityLink(ctx.db, ws.id, "thread_message", threadKey)?.metadata_json);
   const explicitContact = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id");
-  const contactLink = findContact(ctx.db, ws.id, explicitContact ?? normalizeSuppressionTarget(sender, fromKind) ?? sender);
+  const cleanSender = normalizeSuppressionTarget(sender, fromKind) ?? sender;
+  const contactLink = findContact(ctx.db, ws.id, explicitContact ?? cleanSender);
   const contactId = contactLink?.homou_id ?? explicitContact ?? null;
   const companyId =
     readNonEmptyString(args, "homou_company_id") ??
@@ -111,21 +113,12 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
         nowMs,
       });
     }
-    const drafts = await pauseDrafts(
-      ctx,
-      queryAll<OutreachDraftRow>(
-        ctx.db,
-        `SELECT * FROM outreach_drafts
-         WHERE workspace_id = ? AND deleted_at IS NULL AND status IN ('draft', 'pending_approval', 'approved', 'staged')
-           AND (homou_company_id = ? OR homou_contact_id = ? OR recipient_email = ? COLLATE NOCASE
-             OR ltrim(recipient_handle, '@') = ltrim(?, '@') COLLATE NOCASE)`,
-        ws.id,
-        companyId,
-        contactId,
-        sender,
-        sender,
-      ),
-    );
+    const isAnswered = (draft: OutreachDraftRow) =>
+      draft.workspace_id === ws.id &&
+      ((companyId !== null && draft.homou_company_id === companyId) ||
+        (contactId !== null && draft.homou_contact_id === contactId) ||
+        draftMessage(draft).targets.some(({ value, kind }) => normalizeSuppressionTarget(value, kind) === cleanSender));
+    const drafts = await pauseDrafts(ctx, listOpenDrafts(ctx).filter((draft) => isAnswered(draft) || (mayBeStop && isRecipientBlocked(ctx, draft))));
     return okResponse("gtm_inbox", op, {
       ...reply,
       draftsPaused: drafts.paused,

@@ -81,8 +81,9 @@ function checkRecipient(ctx: EngineContext, workspaceId: string, message: Pick<O
   };
 }
 
-export function isRecipientStopped(ctx: EngineContext, draft: OutreachDraftRow): boolean {
-  return checkRecipient(ctx, draft.workspace_id, draftMessage(draft)).suppressed;
+export function isRecipientBlocked(ctx: EngineContext, draft: OutreachDraftRow): boolean {
+  const { suppressed, possibleStopUnread } = checkRecipient(ctx, draft.workspace_id, draftMessage(draft));
+  return recipientBlocked(suppressed, possibleStopUnread);
 }
 
 export function checkSendGates(ctx: EngineContext, ws: WorkspaceRow, message: OutgoingMessage, ownerId = ctx.actorId): SendGates {

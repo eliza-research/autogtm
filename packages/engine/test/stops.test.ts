@@ -169,4 +169,35 @@ describe("STOP is forever", () => {
     const contacts = (await homou.run("gtm_crm", { op: "contact.list", workspace_id: "two", readiness: "fenced" }))["contacts"];
     expect(contacts).toMatchObject([{ restriction: "do_not_contact" }]);
   });
+
+  it.each([
+    [{ op: "stop.add", target: "stop.example", kind: "domain" }, ["denied", "denied"]],
+    [{ op: "stop.add", target: "(555) 010-2222", kind: "phone" }, ["failed", "denied"]],
+    [{ op: "ingest", from_addr: "Eve@stop.example", body_text: "Not interested" }, ["denied", "denied"]],
+    [{ op: "ingest", from_addr: "(555) 010-2222", channel: "sms", homou_contact_id: "c-eve", body_text: "Not interested" }, ["denied", "denied"]],
+  ])("sends nothing that waits for the same person in another project after %j", async (args, expected) => {
+    homou.addContact({ id: "c-eve", firstName: "Eve", email: "eve@stop.example", phone: "+15550102222" });
+    homou.addContact({ id: "c-ann", firstName: "Ann", email: "ann@fine.example" });
+    await homou.run("gtm_setup", { op: "init", name: "Two", slug: "two", homou_url: "http://127.0.0.1:4747" });
+    const waiting = async (contact_id: string, channel: string) => {
+      const draft = await stage({ workspace_id: "two", contact_id, channel });
+      return String((await homou.run("gtm_outreach", { op: "draft.stage_homou", workspace_id: "two", id: draft["id"] }))["homouApprovalId"]);
+    };
+    const [email, sms, other] = [await waiting("c-eve", "email"), await waiting("c-eve", "sms"), await waiting("c-ann", "email")];
+    await homou.run("gtm_inbox", { workspace_id: "fake", ...args });
+    for (const approval of [email, sms, other]) homou.sayYes(approval);
+    expect([email, sms].map((approval) => homou.approvals.get(approval)?.["status"])).toEqual(expected);
+    expect(homou.sent).toMatchObject([{ to: "ann@fine.example" }]);
+  });
+
+  it("pauses the texts to somebody who answers from the same number written another way", async () => {
+    const eve = await stage({ recipient_handle: "+1 555 010 2222", channel: "sms" });
+    const ann = await stage({ recipient_handle: "+1 555 010 3333", channel: "sms" });
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "(555) 010-2222", channel: "sms", body_text: "Sure, call me tomorrow" });
+    const drafts = (await homou.run("gtm_outreach", { op: "draft.list" }))["drafts"] as Row[];
+    expect(Object.fromEntries(drafts.map((draft) => [draft["id"], draft["status"]]))).toEqual({
+      [String(eve["id"])]: "paused_gate",
+      [String(ann["id"])]: "pending_approval",
+    });
+  });
 });

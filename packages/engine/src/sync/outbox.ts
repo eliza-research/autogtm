@@ -220,6 +220,13 @@ export function acceptRemoteProject(db: DatabaseSync, workspaceId: string): void
   }
 }
 
+export function forgetRemoteProject(db: DatabaseSync, workspaceId: string): void {
+  db.prepare(
+    `DELETE FROM _sync WHERE workspace_id = ?
+     AND (record_kind = 'cursor' OR (record_kind = 'field_clock' AND hlc = '0' AND record_key LIKE 'workspaces:%'))`,
+  ).run(workspaceId);
+}
+
 function queueRow(ctx: Pick<EngineContext, "db" | "deviceId">, workspaceId: string, table: SyncedTable, row: JsonObject): void {
   const { db, deviceId } = ctx;
   const rowId = String(row["id"]);

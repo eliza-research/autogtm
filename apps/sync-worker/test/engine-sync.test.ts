@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createEngine, createInMemoryDatabase, deriveSyncKeys, type AutoGtmEngine } from "@autogtm/engine";
+import { createEngine, createInMemoryDatabase, deriveSyncKeys, saveEncryptedSecret, type AutoGtmEngine } from "@autogtm/engine";
 import { createFakeHomou, type FakeHomou } from "../../../packages/engine/test/fake-homou.ts";
 import { createHarness, type TestHarness } from "./harness.ts";
 
@@ -12,12 +12,14 @@ type Row = Record<string, unknown>;
 describe("AutoGTM engines syncing through the real worker", () => {
   let dir: string;
   let harness: TestHarness;
+  let servers: Map<string, TestHarness>;
   let uploads: string[];
   let engines: AutoGtmEngine[];
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "autogtm-engine-sync-"));
     harness = createHarness(Date.now());
+    servers = new Map();
     uploads = [];
     engines = [];
   });
@@ -35,7 +37,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
         const url = new URL(input instanceof Request ? input.url : input);
         if (url.hostname === "homou.test") return homou ? homou.fetchImpl(input, init) : Promise.reject(new Error("connection refused"));
         if (typeof init?.body === "string") uploads.push(init.body);
-        return harness.request(`${url.pathname}${url.search}`, init);
+        return (servers.get(url.hostname) ?? harness).request(`${url.pathname}${url.search}`, init);
       },
     });
     engines.push(engine);
@@ -364,6 +366,41 @@ describe("AutoGTM engines syncing through the real worker", () => {
     await joinProject(bob, credentials);
     expect((await bob.execute("gtm_sync", { op: "join", ...credentials, secret_key: "agtm_sec_wrong" })).error).toContain("unauthorized");
     await sync(bob, "pull");
+  });
+
+  it("joins only what a teammate has uploaded, and keeps the key of every server", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-16", { name: "Sixteen" });
+    const early = await alice.execute("gtm_sync", { op: "join", ...credentials, secret_key: "agtm_sec_wrong" });
+    expect(early.error).toContain("has to run gtm sync push first");
+    await sync(alice, "push");
+
+    const other = { project_id: "team-16", secret_key: "agtm_sec_other_server" };
+    servers.set("other.example", createHarness(Date.now()));
+    const carol = teammate("carol");
+    await run(carol, "gtm_setup", { op: "init", id: "team-16", name: "Sixteen", slug: "team-16" });
+    await run(carol, "gtm_setup", { op: "modules.enable", module: "sync" });
+    saveEncryptedSecret("sync:team-16", other.secret_key, join(dir, "carol", "secrets.enc"));
+    await sync(carol, "share", { url: "https://other.example" });
+    await sync(carol, "push");
+
+    await sync(alice, "join", { ...other, url: "https://other.example" });
+    await sync(alice, "pull");
+    await sync(alice, "config", { url: "https://autogtm.xyz" });
+    await sync(alice, "pull");
+    expect((await sync(alice, "share"))["secret_key"]).toBe(credentials.secret_key);
+  });
+
+  it("sends the project itself after a join that did not work", async () => {
+    const alice = teammate("alice");
+    await run(alice, "gtm_setup", { op: "init", id: "team-17", name: "Seventeen", slug: "team-17" });
+    await run(alice, "gtm_setup", { op: "modules.enable", module: "sync" });
+    expect((await alice.execute("gtm_sync", { op: "join", project_id: "team-17", secret_key: "agtm_sec_wrong" })).ok).toBe(false);
+    const shared = await sync(alice, "share");
+    await sync(alice, "push");
+    const bob = teammate("bob");
+    const joined = await joinProject(bob, { project_id: "team-17", secret_key: String(shared["secret_key"]) });
+    expect(joined).toMatchObject({ workspace: { name: "Seventeen" } });
   });
 
   // spec/engine/index.md, "Story: Enforce outreach safety"

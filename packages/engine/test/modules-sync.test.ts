@@ -318,6 +318,18 @@ describe("Story: Configure composable project modules", () => {
     }
   });
 
+  it("still takes the records an older version writes into a new database", () => {
+    const db = createInMemoryDatabase();
+    try {
+      db.exec("INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('ws1', 'old', 'Old copy', 1, 1)");
+      const insert = db.prepare("INSERT INTO _sync (id, workspace_id, record_kind, record_key, updated_at) VALUES (?, 'ws1', ?, 'key', 1)");
+      for (const kind of ["cursor", "outbox_op", "field_clock", "lease_cache", "local_sender", "artifact_ref", "secret_ref"]) insert.run(kind, kind);
+      expect(() => insert.run("typo", "typo")).toThrow("CHECK");
+    } finally {
+      db.close();
+    }
+  });
+
   it("never overwrites secrets it cannot open", () => {
     const dir = mkdtempSync(join(tmpdir(), "autogtm-secrets-"));
     const secretsPath = join(dir, "secrets.enc");
@@ -348,7 +360,7 @@ describe("Story: Configure composable project modules", () => {
       import { ensureSyncSecret, saveEncryptedSecret } from ${JSON.stringify(module)};
       while (Date.now() < ${startAt});
       saveEncryptedSecret("key-${i}", "value-${i}", ${JSON.stringify(secretsPath)});
-      console.log(ensureSyncSecret("shared", ${JSON.stringify(secretsPath)}));`;
+      console.log(ensureSyncSecret({ id: "shared", sync_url: "" }, ${JSON.stringify(secretsPath)}));`;
     try {
       const printed = await Promise.all(
         [1, 2, 3, 4].map(async (i) => (await promisify(execFile)(process.execPath, ["--input-type=module", "-e", program(i)])).stdout.trim()),

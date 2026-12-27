@@ -9,8 +9,8 @@ import { parseWorkspaceModules, queryAll, queryOne, requireWorkspace } from "../
 import { insertSuppression } from "../db/suppressions.ts";
 import { describeHomouSync } from "../homou/launcher.ts";
 import { applyPulledSyncData, saveLease } from "../sync/applier.ts";
-import { acceptRemoteProject, markStopKnown, queueChanges } from "../sync/outbox.ts";
-import { ensureSyncSecret, loadSyncSecret, saveEncryptedSecret } from "../sync/secrets.ts";
+import { acceptRemoteProject, forgetRemoteProject, markStopKnown, queueChanges } from "../sync/outbox.ts";
+import { ensureSyncSecret, loadSyncSecret, saveSyncSecret } from "../sync/secrets.ts";
 import { runSyncWatch } from "../sync/watch.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace, SHARING_IS_OFF } from "./context.ts";
@@ -33,7 +33,7 @@ function saveSyncSettings(ctx: EngineContext, ws: Pick<WorkspaceRow, "id" | "syn
 }
 
 function findSyncKey(ctx: EngineContext, ws: WorkspaceRow): string | undefined {
-  return ws.sync_mode === "local" ? undefined : loadSyncSecret(ws.id, ctx.secretsPath);
+  return ws.sync_mode === "local" ? undefined : loadSyncSecret(ws, ctx.secretsPath);
 }
 
 function readCursor(ctx: EngineContext, workspaceId: string, key: "head" | "suppressions"): number | undefined {
@@ -105,18 +105,25 @@ async function handleJoin(ctx: EngineContext, args: JsonObject): Promise<ToolRes
   }
   const problem = await findHomouSyncProblem(ctx, known);
   if (problem) return errResponse("gtm_sync", "join", problem);
-  if (readCursor(ctx, projectId, "head") === undefined) acceptRemoteProject(ctx.db, projectId);
+  const isFirstJoin = readCursor(ctx, projectId, "head") === undefined;
+  if (isFirstJoin) acceptRemoteProject(ctx.db, projectId);
   const ws = saveSyncSettings(ctx, {
     id: projectId,
     sync_url: normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"]),
     sync_mode: readBoolean(args, "e2e") === false ? "cloud" : "cloud_e2e",
   });
   const pulled = await pullChanges(ctx, ws, secretKey, 0);
-  if (!pulled.ok) {
+  const failure = !pulled.ok
+    ? (pulled.error ?? "the pull failed")
+    : pulled.data?.["headSeq"] === 0
+      ? `${ws.sync_url} has nothing of this project yet, so it cannot check the key. Whoever shares it has to run gtm sync push first`
+      : undefined;
+  if (failure) {
     saveSyncSettings(ctx, known);
-    return errResponse("gtm_sync", "join", `Not joined: ${pulled.error ?? "the pull failed"}. A key that was saved before is still there`);
+    if (isFirstJoin) forgetRemoteProject(ctx.db, projectId);
+    return errResponse("gtm_sync", "join", `Not joined: ${failure}. A key that was saved before is still there`);
   }
-  saveEncryptedSecret(`sync:${projectId}`, secretKey, ctx.secretsPath);
+  saveSyncSecret(ws, secretKey, ctx.secretsPath);
   return okResponse("gtm_sync", "join", {
     ...pulled.data,
     ops: undefined,
@@ -397,7 +404,7 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
       sync_url: normalizeSyncUrl(ws.sync_url),
       head_seq: readCursor(ctx, ws.id, "head") ?? 0,
       pending_ops: pendingOps,
-      credentials_ready: syncCredentialsReady(ws.id, loadSyncSecret(ws.id, ctx.secretsPath) !== undefined),
+      credentials_ready: syncCredentialsReady(ws.id, loadSyncSecret(ws, ctx.secretsPath) !== undefined),
       leases,
     });
   }
@@ -408,12 +415,9 @@ export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise
     const problem = await findHomouSyncProblem(ctx, ws);
     if (problem) return errResponse("gtm_sync", op, problem);
     const encrypted = readBoolean(args, "e2e") ?? ws.sync_mode !== "cloud";
-    const secretKey = ensureSyncSecret(ws.id, ctx.secretsPath);
-    const updated = saveSyncSettings(ctx, {
-      id: ws.id,
-      sync_url: normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url),
-      sync_mode: encrypted ? "cloud_e2e" : "cloud",
-    });
+    const sync_url = normalizeSyncUrl(readString(args, "url") ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url);
+    const secretKey = ensureSyncSecret({ id: ws.id, sync_url }, ctx.secretsPath);
+    const updated = saveSyncSettings(ctx, { id: ws.id, sync_url, sync_mode: encrypted ? "cloud_e2e" : "cloud" });
     const url = updated.sync_url === defaultSyncUrl ? "" : ` --url ${updated.sync_url}`;
     return okResponse("gtm_sync", op, {
       project_id: ws.id,

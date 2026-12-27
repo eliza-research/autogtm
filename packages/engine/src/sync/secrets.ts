@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isJsonObject } from "../core/json.ts";
-import { decryptText, encryptText } from "../core/safety.ts";
+import { decryptText, encryptText, normalizeSyncUrl } from "../core/safety.ts";
+import type { WorkspaceRow } from "../core/types.ts";
 import { normalizeHomouBaseUrl } from "../homou/bridge.ts";
 
 export function defaultSecretsPath(): string {
@@ -15,6 +16,8 @@ export function defaultSecretsPath(): string {
   }
   return join(homedir(), ".autogtm", "secrets.enc");
 }
+
+type SyncTarget = Pick<WorkspaceRow, "id" | "sync_url">;
 
 const LOCK_WAIT_MS = 15_000;
 
@@ -89,16 +92,29 @@ export function homouTokenRef(workspaceId: string, homouUrl: string | undefined)
   return `homou:${workspaceId}${homouUrl ? `@${normalizeHomouBaseUrl(homouUrl)}` : ""}`;
 }
 
-export function loadSyncSecret(workspaceId: string, secretsPath: string): string | undefined {
-  return loadEncryptedSecret(`sync:${workspaceId}`, secretsPath)?.trim() || process.env["AUTOGTM_SYNC_SECRET"]?.trim() || undefined;
+function syncKeyRefs({ id, sync_url }: SyncTarget): [string, string] {
+  return [`sync:${id}@${normalizeSyncUrl(sync_url)}`, `sync:${id}`];
 }
 
-export function ensureSyncSecret(workspaceId: string, secretsPath: string): string {
+export function loadSyncSecret(target: SyncTarget, secretsPath: string): string | undefined {
+  const saved = syncKeyRefs(target).map((ref) => loadEncryptedSecret(ref, secretsPath)?.trim());
+  return saved.find(Boolean) || process.env["AUTOGTM_SYNC_SECRET"]?.trim() || undefined;
+}
+
+export function saveSyncSecret(target: SyncTarget, secretKey: string, secretsPath: string): void {
+  withSecretsLock(secretsPath, () => {
+    const [atServer, first] = syncKeyRefs(target);
+    writeSecret(atServer, secretKey, secretsPath);
+    if (!loadEncryptedSecret(first, secretsPath)) writeSecret(first, secretKey, secretsPath);
+  });
+}
+
+export function ensureSyncSecret(target: SyncTarget, secretsPath: string): string {
   return withSecretsLock(secretsPath, () => {
-    const existing = loadSyncSecret(workspaceId, secretsPath);
+    const existing = loadSyncSecret(target, secretsPath);
     if (existing) return existing;
     const generated = `agtm_sec_${randomBytes(24).toString("hex")}`;
-    writeSecret(`sync:${workspaceId}`, generated, secretsPath);
+    writeSecret(`sync:${target.id}`, generated, secretsPath);
     return generated;
   });
 }

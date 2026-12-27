@@ -121,7 +121,7 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  bootstrap             Ensure project, pipelines & segments, create encrypted hm_live_* token (always_ask), hand over every STOP, print MCP setup",
     "                        (--workspace-id <slug> [--homou-url http://127.0.0.1:4747])",
     "  start                 Launch local Homou server from detected HOMOU_DIR / ../homou ([--port 4747] [--data-dir ~/.homou/default])",
-    "  call                  Guarded /api/* request (--method GET|POST|PATCH|PUT|DELETE --path /api/... [--body '{...}'])",
+    "  call                  Guarded /api/* request (--method GET|POST|PATCH --path /api/... [--body '{...}'])",
     "",
     "Note: For full 15-tool native CRM/projects/segments MCP access (`homou_projects_segments`), run `homou mcp` alongside `gtm mcp` (see `gtm setup connect --client all`).",
   ],

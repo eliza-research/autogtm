@@ -220,6 +220,10 @@ describe("AutoGTM v2 CLI", () => {
       ]);
       expect(approve.code).toBe(0);
 
+      const typo = await invoke(["outreach", "draft.list", "--workspace-id", workspaceId, "--statsu", "approved"]);
+      expect(typo.code).toBe(1);
+      expect(typo.err).toContain('gtm_outreach does not know \\"statsu\\"');
+
       const dispatchCheck = await invoke([
         "outreach",
         "dispatch.check",

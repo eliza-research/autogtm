@@ -2,6 +2,7 @@
 import { readNonEmptyString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { ToolDefinition, ToolName, ToolResponse } from "../core/types.ts";
+import { queryAll } from "../db/database.ts";
 import { queueChanges } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse } from "./context.ts";
@@ -15,6 +16,49 @@ import { runOutreachTool } from "./outreach.ts";
 import { runSetupTool } from "./setup.ts";
 import { runSignalsTool } from "./signals.ts";
 import { runSyncTool } from "./sync.ts";
+
+type InputSchema = Readonly<Record<string, unknown>>;
+
+const NUMBER = { type: "number" };
+const FLAG = { type: "boolean" };
+const OBJECT = { type: "object" };
+const LIST = { type: "array", items: { type: "string" } };
+const PROJECT: InputSchema = {
+  workspace_id: { type: "string", description: "Project slug or id. Needed for every change once there is more than one project." },
+  workspace: { type: "string", description: "Same as workspace_id" },
+  project_id: { type: "string", description: "Same as workspace_id" },
+};
+
+function texts(...names: string[]): InputSchema {
+  return Object.fromEntries(names.map((name) => [name, { type: "string" }]));
+}
+
+const CLAIM_INPUTS: InputSchema = {
+  ...texts("code", "text", "polarity", "category", "pattern_regex", "source_url", "evidence_grade", "requires_review", "status"),
+  expires_at: NUMBER,
+};
+const DRAFT_INPUTS: InputSchema = {
+  ...texts(
+    "segment_id",
+    "contact_id",
+    "homou_contact_id",
+    "org_id",
+    "homou_company_id",
+    "email",
+    "recipient_email",
+    "recipient_handle",
+    "signal_id",
+    "sequence_key",
+    "cadence_mode",
+    "channel",
+    "copy_variant",
+    "subject",
+    "body",
+  ),
+  touch_number: NUMBER,
+  scheduled_for: NUMBER,
+  expires_at: NUMBER,
+};
 
 export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
@@ -44,26 +88,18 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "list",
           ],
         },
-        workspace_id: { type: "string" },
-        pipeline_slug: { type: "string" },
-        project_name: { type: "string" },
-        name: { type: "string" },
-        slug: { type: "string" },
-        homou_url: { type: "string" },
-        homou_profile_dir: { type: "string" },
-        homou_token: { type: "string" },
-        homou_dir: { type: "string" },
+        ...PROJECT,
+        ...texts("name", "slug", "id", "project_name", "domain", "preset", "module", "goal", "pipeline_slug", "client", "db"),
+        ...texts("homou_url", "url", "homou_profile_dir", "homou_token", "token", "token_name", "homou_dir"),
         status: { type: "string", enum: ["active", "paused"] },
-        goal: { type: "string" },
-        stages: { type: "array", items: { type: "string" } },
-        domain: { type: "string" },
-        module: { type: "string" },
-        budget_cap_cents: { type: "integer" },
-        preset: { type: "string" },
-        client: { type: "string" },
+        stages: LIST,
+        budget_cap_cents: NUMBER,
+        brief: OBJECT,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["init", "list", "status", "today", "connect", "homou.status", "pipeline.list"],
   },
   {
     name: "gtm_markets",
@@ -86,14 +122,22 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "demand.record",
           ],
         },
-        workspace_id: { type: "string" },
-        pipeline_slug: { type: "string" },
-        status: { type: "string", enum: ["active", "testing", "paused", "ignored"] },
-        reason: { type: "string" },
-        include_ignored: { type: "boolean" },
+        ...PROJECT,
+        ...CLAIM_INPUTS,
+        ...texts("id", "name", "slug", "segment_id", "pipeline_slug", "reason", "ignored_reason", "verdict", "icp_summary", "notes"),
+        status: { type: "string", description: "Segment: active, testing, paused, ignored. Claim: verified, spec, unverified, deprecated." },
+        include_ignored: FLAG,
+        icp: OBJECT,
+        experiment: OBJECT,
+        repeat_queries: LIST,
+        demand_score: NUMBER,
+        aeo_score: NUMBER,
+        scoreboard: OBJECT,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["segment.list", "claim.list", "scoreboard.get"],
   },
   {
     name: "gtm_crm",
@@ -118,16 +162,24 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "search",
           ],
         },
-        workspace_id: { type: "string" },
-        pipeline_slug: { type: "string" },
-        readiness: { type: "string" },
-        stage: { type: "string" },
-        q: { type: "string" },
-        page: { type: "integer" },
-        limit: { type: "integer" },
+        ...PROJECT,
+        ...texts("id", "name", "domain", "canonical_domain", "website", "location", "dossier_md"),
+        ...texts("email", "email_status", "phone", "x_handle", "linkedin_url", "title", "role", "line_level", "readiness", "restriction"),
+        ...texts("org_id", "homou_company_id", "contact_id", "homou_contact_id", "homou_project_id", "segment_id", "homou_segment_id"),
+        ...texts("pipeline_slug", "stage", "priority", "q", "query"),
+        holds: LIST,
+        score: NUMBER,
+        value_cents: NUMBER,
+        deadline_at: NUMBER,
+        overwrite: FLAG,
+        items: { type: "array", items: { type: "object" } },
+        page: NUMBER,
+        limit: NUMBER,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["org.list", "org.get", "contact.list", "contact.get", "workbook.query", "search"],
   },
   {
     name: "gtm_enrich",
@@ -137,16 +189,21 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       type: "object",
       properties: {
         op: { type: "string", enum: ["preview", "run", "list"] },
-        workspace_id: { type: "string" },
-        tier: { type: "string" },
-        provider: { type: "string" },
-        homou_contact_id: { type: "string" },
-        contact_id: { type: "string" },
-        free_exhausted: { type: "boolean" },
-        previewed: { type: "boolean" },
+        ...PROJECT,
+        ...texts("tier", "provider", "contact_id", "homou_contact_id", "org_id", "homou_company_id", "provenance_url"),
+        free_exhausted: FLAG,
+        previewed: FLAG,
+        fields: OBJECT,
+        holds: LIST,
+        count: NUMBER,
+        credits_used: NUMBER,
+        estimated_cents: NUMBER,
+        budget_cap_cents: NUMBER,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["preview", "list"],
   },
   {
     name: "gtm_signals",
@@ -156,11 +213,19 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       type: "object",
       properties: {
         op: { type: "string", enum: ["record", "list", "dismiss", "stage_draft", "event.upsert"] },
-        workspace_id: { type: "string" },
-        pipeline_slug: { type: "string" },
+        ...PROJECT,
+        ...DRAFT_INPUTS,
+        ...texts("id", "pipeline_slug", "summary", "title", "kind", "lane", "tier", "status", "stage", "next_step", "eligibility_verdict"),
+        ...texts("source_adapter", "external_id", "source_url", "repeat_query"),
+        evidence: OBJECT,
+        score: NUMBER,
+        observed_at: NUMBER,
+        deadline_at: NUMBER,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["list"],
   },
   {
     name: "gtm_outreach",
@@ -182,11 +247,17 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "dispatch.check",
           ],
         },
-        workspace_id: { type: "string" },
-        pipeline_slug: { type: "string" },
+        ...PROJECT,
+        ...DRAFT_INPUTS,
+        ...texts("id", "draft_id", "pipeline_slug", "owner_id", "approved_by", "status"),
+        stage_homou: FLAG,
+        armed: FLAG,
+        auto_send: FLAG,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["draft.list", "dispatch.check"],
   },
   {
     name: "gtm_inbox",
@@ -196,11 +267,16 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       type: "object",
       properties: {
         op: { type: "string", enum: ["ingest", "list", "reply.stage", "stop.add"] },
-        workspace_id: { type: "string" },
-        pipeline_slug: { type: "string" },
+        ...PROJECT,
+        ...texts("from_addr", "from", "to_addr", "channel", "subject", "body_text", "body", "thread_key", "thread_status", "reply_kind"),
+        ...texts("contact_id", "homou_contact_id", "org_id", "homou_company_id", "draft_id", "pipeline_slug", "triage_bucket", "ooo_resume_on"),
+        ...texts("target", "email", "kind", "reason"),
+        occurred_at: NUMBER,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["list"],
   },
   {
     name: "gtm_content",
@@ -210,11 +286,17 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       type: "object",
       properties: {
         op: { type: "string", enum: ["upsert", "list", "standing.upsert", "standing.list", "engager.promote"] },
-        workspace_id: { type: "string" },
-        pipeline_slug: { type: "string" },
+        ...PROJECT,
+        ...CLAIM_INPUTS,
+        ...texts("id", "pipeline_slug", "segment_id", "account_handle", "platform", "format", "topic_pillar", "title", "body_md", "body", "first_reply_md"),
+        ...texts("handle", "engager", "content_id", "summary", "contact_id", "homou_contact_id", "org_id", "homou_company_id"),
+        score: NUMBER,
+        scheduled_for: NUMBER,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["list", "standing.list"],
   },
   {
     name: "gtm_sync",
@@ -238,10 +320,20 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "status",
           ],
         },
-        workspace_id: { type: "string" },
+        ...PROJECT,
+        ...texts("secret_key", "url", "sync_mode", "mode", "target_key", "contact_id", "owner_id"),
+        e2e: FLAG,
+        remote: FLAG,
+        since: NUMBER,
+        fencing_token: NUMBER,
+        ttl_seconds: NUMBER,
+        max_frames: NUMBER,
+        max_attempts: NUMBER,
       },
       required: ["op"],
+      additionalProperties: false,
     },
+    withoutProject: ["join", "status"],
   },
   {
     name: "homou_call",
@@ -253,14 +345,13 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         method: { type: "string", enum: ["GET", "POST", "PATCH"] },
         path: { type: "string" },
         body: { type: "object" },
-        workspace_id: { type: "string" },
-        segment_id: { type: "string" },
-        contact_id: { type: "string" },
-        email: { type: "string" },
-        owner_id: { type: "string" },
+        ...PROJECT,
+        ...texts("segment_id", "contact_id", "email", "handle", "owner_id"),
       },
       required: ["path"],
+      additionalProperties: false,
     },
+    withoutProject: ["GET"],
   },
 ];
 
@@ -281,8 +372,24 @@ const RUN_TOOL: Readonly<Record<ToolName, (ctx: EngineContext, args: JsonObject)
   homou_call: runHomouCallTool,
 };
 
+function describeRefusal(ctx: EngineContext, toolName: ToolName, args: JsonObject): string | null {
+  const tool = TOOL_DEFINITIONS.find((def) => def.name === toolName);
+  if (!tool) return `Unknown tool "${toolName}"`;
+  const known = Object.keys(tool.inputSchema.properties);
+  const unknown = Object.keys(args).filter((name) => args[name] !== undefined && !known.includes(name));
+  if (unknown.length > 0) return `${toolName} does not know ${unknown.map((name) => `"${name}"`).join(", ")}. Nothing was done. It takes: ${known.join(", ")}`;
+
+  const action = toolName === "homou_call" ? (readNonEmptyString(args, "method") ?? "GET").toUpperCase() : readNonEmptyString(args, "op");
+  const naming = [...Object.keys(PROJECT), ...(action === "homou.bootstrap" ? ["slug", "project_name", "name"] : [])];
+  if (!action || tool.withoutProject.includes(action) || naming.some((name) => readNonEmptyString(args, name))) return null;
+  const slugs = queryAll<{ slug: string }>(ctx.db, "SELECT slug FROM workspaces WHERE deleted_at IS NULL ORDER BY slug").map((ws) => ws.slug);
+  return slugs.length > 1 ? `Say which project this is for: workspace_id is one of ${slugs.join(", ")}. Nothing was done` : null;
+}
+
 export async function executeTool(ctx: EngineContext, toolName: ToolName, args: JsonObject): Promise<ToolResponse> {
   try {
+    const refusal = describeRefusal(ctx, toolName, args);
+    if (refusal) return errResponse(toolName, readNonEmptyString(args, "op") ?? "", refusal);
     const startedMs = Date.now();
     const response = await RUN_TOOL[toolName](ctx, args);
     queueChanges(ctx, startedMs);

@@ -1,6 +1,6 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import type { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -104,6 +104,47 @@ describe("Story: Configure composable project modules", () => {
       const answers = lines.map((line) => JSON.parse(line) as { id: number; result: { isError?: boolean; structuredContent?: { error?: string } } });
       expect(answers.map((answer) => [answer.id, answer.result.isError])).toEqual([[1, true], [2, false], [3, undefined]]);
       expect(answers[0]?.result.structuredContent?.error).toContain("no such table");
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("lists every input a tool reads and refuses the ones it does not know", async () => {
+    const engine = createEngine(createInMemoryDatabase());
+    const toolsDir = join(import.meta.dirname, "../src/tools");
+    try {
+      for (const { name, inputSchema } of TOOL_DEFINITIONS) {
+        const source = readFileSync(join(toolsDir, `${name.replace(/^gtm_|_call$/g, "")}.ts`), "utf8");
+        const read = [...source.matchAll(/\bargs(?:, |\[)"([a-z_0-9]+)"/g)].map((match) => match[1] ?? "");
+        expect(read.length).toBeGreaterThan(3);
+        expect(read.filter((input) => !Object.hasOwn(inputSchema.properties, input))).toEqual([]);
+        expect(inputSchema.additionalProperties).toBe(false);
+        const refused = await engine.execute(name, { op: "list", workspce_id: "x" });
+        expect(refused.error).toMatch(new RegExp(`${name} does not know .*"workspce_id".*It takes: .*workspace_id`));
+      }
+    } finally {
+      engine.close();
+    }
+  });
+
+  it("wants the project named for a change once there are two, and never guesses", async () => {
+    const engine = createEngine(createInMemoryDatabase());
+    const claim = { op: "claim.upsert", code: "S1", text: "Provisioned in 48 hours" };
+    try {
+      await engine.execute("gtm_setup", { op: "init", name: "One", slug: "one" });
+      expect((await engine.execute("gtm_markets", claim)).ok).toBe(true);
+      await engine.execute("gtm_setup", { op: "init", name: "Two", slug: "two" });
+      for (const [tool, args] of [
+        ["gtm_markets", claim],
+        ["gtm_inbox", { op: "stop.add", target: "kim@acme.example" }],
+        ["gtm_setup", { op: "modules.enable", module: "claims" }],
+        ["gtm_setup", { op: "homou.bootstrap" }],
+        ["homou_call", { method: "POST", path: "/tasks", body: { title: "x" } }],
+      ] as const) {
+        expect((await engine.execute(tool, args)).error).toContain("workspace_id is one of one, two");
+      }
+      expect((await engine.execute("gtm_markets", { op: "claim.list" })).ok).toBe(true);
+      expect((await engine.execute("gtm_markets", { ...claim, workspace_id: "two" })).ok).toBe(true);
     } finally {
       engine.close();
     }

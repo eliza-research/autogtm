@@ -389,7 +389,8 @@ export interface ToolDefinition {
   name: ToolName;
   noun: string;
   description: string;
-  inputSchema: Record<string, unknown>;
+  inputSchema: { type: "object"; properties: Readonly<Record<string, unknown>>; required: readonly string[]; additionalProperties: false };
+  withoutProject: readonly string[];
 }
 
 export interface ToolResponse {

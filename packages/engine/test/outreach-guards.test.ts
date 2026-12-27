@@ -47,7 +47,8 @@ describe("Outreach guards", () => {
     expect(await refusal("homou_call", { ...approval, workspace_id: "typo" })).toBe("Workspace not found");
     expect(homou.calls).toEqual([]);
 
-    await homou.run("homou_call", { path: "contacts?limit=5", homou_url: "https://other.example" });
+    expect(await refusal("homou_call", { path: "contacts?limit=5", homou_url: "https://other.example" })).toContain('does not know "homou_url"');
+    await homou.run("homou_call", { path: "contacts?limit=5" });
     expect(homou.calls).toMatchObject([{ url: "http://127.0.0.1:4747/api/contacts?limit=5", authorized: true }]);
   });
 

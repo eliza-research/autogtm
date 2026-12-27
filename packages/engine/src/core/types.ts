@@ -365,16 +365,10 @@ export interface SyncKeys {
   edgeAuthHash: string;
 }
 
-export interface HomouBridgeConfig {
-  baseUrl: string;
-  token?: string;
-  fetchImpl?: typeof fetch;
-}
-
-export interface HomouApiResponse<T = unknown> {
+export interface HomouApiResponse {
   ok: boolean;
   status: number;
-  data?: T;
+  data?: unknown;
   error?: string;
 }
 

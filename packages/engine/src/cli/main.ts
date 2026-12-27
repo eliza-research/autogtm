@@ -199,10 +199,11 @@ async function runHomouCommand(engine: AutoGtmEngine, subOp: string, parsed: Ret
   if (subOp === "start") {
     const port = readNumber(flags, "port");
     const dataDir = readNonEmptyString(flags, "data_dir");
-    const report = startHomouServer({
+    const report = await startHomouServer({
       ...(port !== undefined ? { port } : {}),
       ...(dataDir ? { dataDir } : {}),
       ...(homouDir ? { homouDir } : {}),
+      ...fetchImpl,
     });
     return { ok: report.started, tool: "homou_call", op: subOp, data: { ...report } };
   }

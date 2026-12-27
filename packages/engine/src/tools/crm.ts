@@ -15,6 +15,7 @@ import type { EntityLinkRow, ToolResponse, WorkspaceRow } from "../core/types.ts
 import { createUlid } from "../core/ulid.ts";
 import { findEntityLink, indexFtsGtm, listEntityLinks, queryAll, upsertEntityLink } from "../db/database.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
+import { splitName } from "../homou/mirror.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, isTargetSuppressed, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
@@ -28,14 +29,6 @@ function linkToRecord(link: EntityLinkRow): Record<string, unknown> {
     homou_table: link.homou_table,
     homou_id: link.homou_id,
     updated_at: link.updated_at,
-  };
-}
-
-function splitName(fullName: string): { firstName: string; lastName: string } {
-  const parts = fullName.trim().split(/\s+/);
-  return {
-    firstName: parts[0] ?? fullName.trim(),
-    lastName: parts.slice(1).join(" "),
   };
 }
 

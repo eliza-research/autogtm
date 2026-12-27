@@ -7,6 +7,7 @@ import { computeCopySha256, hashSuppressionTarget, lintCopyAgainstClaims } from 
 import type { OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
 import { findEntityLink, listEntityLinks, parseWorkspaceModules, queryOne, upsertEntityLink } from "../db/database.ts";
+import { mapHomouBlocklistReason } from "../homou/mirror.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, getWorkspaceClaims, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
@@ -29,13 +30,6 @@ function extractResumeDate(body: string): string | null {
   return iso?.[1] ?? null;
 }
 
-function mapHomouBlocklistReason(reason: string): "unsubscribed" | "bounced" | "manual" | "competitor_conflict" {
-  if (reason === "competitor_conflict") return "competitor_conflict";
-  if (reason === "unsubscribe" || reason === "stop") return "unsubscribed";
-  if (reason === "bounce_hard") return "bounced";
-  return "manual";
-}
-
 async function mirrorStopToHomou(
   ctx: EngineContext,
   ws: WorkspaceRow,
@@ -49,8 +43,8 @@ async function mirrorStopToHomou(
   if (!bridge) {
     return false;
   }
-  const values = kind === "email" || kind === "domain" ? [target] : [];
-  const res = await bridge.addBlocklist(values, {
+  const res = await bridge.addBlocklist({
+    ...(kind === "email" || kind === "domain" ? { values: [target] } : {}),
     digests: [digest],
     reason: mapHomouBlocklistReason(reason),
     sticky: true,

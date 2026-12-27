@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { mkdtempSync, rmSync } from "node:fs";
+import type { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -19,8 +20,8 @@ import {
   migrateToHomou,
   runCli,
   SIDECAR_TABLES,
-  startHomouServer,
   startMcpServer,
+  startHomouServer,
   TOOL_DEFINITIONS,
 } from "../src/index.ts";
 
@@ -58,7 +59,10 @@ describe("Story: Configure composable project modules", () => {
       const targets = connectRes.data?.["targets"] as Array<{ client: string; mcpServers?: Record<string, unknown> }>;
       const claudeCfg = targets.find((t) => t.client === "claude");
       expect(claudeCfg?.mcpServers).toHaveProperty("homou");
-      expect(claudeCfg?.mcpServers).toHaveProperty("autogtm");
+      const autogtm = claudeCfg?.mcpServers?.["autogtm"] as { command: string; args: string[] };
+      expect(autogtm.command).toBe(process.execPath);
+      expect(existsSync(autogtm.args[0] ?? "")).toBe(true);
+      expect(autogtm.args[1]).toBe("mcp");
 
       const unknownResp = await handleMcpRequest(engine, {
         id: 4,
@@ -152,10 +156,7 @@ describe("Story: Configure composable project modules", () => {
     expect(seenHeaders[1]?.auth).toBe("Bearer hm_live_testtoken");
     expect(seenHeaders[1]?.xCrm).toBeNull();
 
-    await localBridge.importContactsCsv("email,name\na@example.com,Alice\n");
-    await localBridge.acquireLock({ contactId: "c_99", ownerId: "alice", ttlSeconds: 120 });
-    await localBridge.getLock("c_99");
-    expect(seenHeaders.some((h) => h.url.endsWith("/api/contacts/import-csv"))).toBe(true);
+    await localBridge.request({ method: "GET", path: "/locks", query: { targetKey: "contact:c_99" } });
     expect(seenHeaders.some((h) => h.url.endsWith("/api/locks?targetKey=contact%3Ac_99"))).toBe(true);
 
     const db = createInMemoryDatabase();
@@ -203,17 +204,26 @@ describe("Story: Configure composable project modules", () => {
       });
       expect(sigRes.ok).toBe(true);
       const signalId = (sigRes.data?.["signal"] as { id: string }).id;
-      const stageFromSig = await engine.execute("gtm_signals", { op: "stage_draft", workspace_id: "alpha-compute", signal_id: signalId });
-      expect(stageFromSig.ok).toBe(true);
+      const stageArgs = { op: "stage_draft", workspace_id: "alpha-compute", signal_id: signalId };
+      const stageFromSig = await engine.execute("gtm_signals", {
+        ...stageArgs,
+        subject: "256-gpu expansion",
+        body: "Saw the 256-GPU expansion. Worth a 2-minute capacity sheet?",
+      });
+      expect(stageFromSig.data?.["draft"]).toMatchObject({ signal_id: signalId, subject: "256-gpu expansion", status: "pending_approval" });
 
-      const contentRes = await engine.execute("gtm_content", {
+      const post = {
         op: "upsert",
         workspace_id: "alpha-compute",
         platform: "x",
         body_md: "Short launch note",
         first_reply_md: "Link + proof in first reply",
-      });
-      expect(contentRes.ok).toBe(true);
+      };
+      const contentOff = await engine.execute("gtm_content", post);
+      expect(contentOff.ok).toBe(false);
+      expect(contentOff.error).toContain("modules.enable");
+      await engine.execute("gtm_setup", { op: "modules.enable", workspace_id: "alpha-compute", module: "content" });
+      expect((await engine.execute("gtm_content", post)).ok).toBe(true);
 
       const homouLockRes = await engine.execute("homou_call", {
         method: "POST",
@@ -453,16 +463,23 @@ describe("Story: Configure composable project modules", () => {
 
     try {
       const bridge = createHomouBridge({ baseUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
-      expect((await bridge.createProject({ slug: "bridge-proj", name: "Bridge Proj" })).ok).toBe(true);
-      expect((await bridge.updateProject("proj_1", { status: "paused" })).ok).toBe(true);
-      expect((await bridge.createSegment({ projectId: "proj_1", slug: "s1", name: "Segment 1", status: "active" })).ok).toBe(true);
-      expect((await bridge.updateSegment("seg_1", { status: "ignored", ignoredReason: "Low ACV" })).ok).toBe(true);
-      expect((await bridge.deleteSegment("seg_1")).ok).toBe(true);
-      expect((await bridge.listCompanies({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
-      expect((await bridge.listContacts({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
-      expect((await bridge.listOpportunities({ projectId: "proj_1", segmentId: "seg_1" })).ok).toBe(true);
-      expect((await bridge.pushCloudflareSync()).ok).toBe(true);
-      expect((await bridge.pullCloudflareSync()).ok).toBe(true);
+      expect((await bridge.createProject({ slug: "bridge-proj", name: "Bridge Proj", status: "active" })).ok).toBe(true);
+      const segment = {
+        projectId: "proj_1",
+        slug: "s1",
+        name: "Segment 1",
+        status: "active" as const,
+        ignoredReason: null,
+        icpSummary: null,
+        disqualifiers: null,
+        demandScore: null,
+        aeoScore: null,
+        notes: null,
+      };
+      expect((await bridge.createSegment(segment)).ok).toBe(true);
+      expect((await bridge.updateSegment("seg_1", { ...segment, status: "ignored", ignoredReason: "Low ACV" })).ok).toBe(true);
+      expect((await bridge.listCompanies({ projectId: "proj_1", segmentId: "seg_1", limit: 10 })).ok).toBe(true);
+      expect((await bridge.listContacts({ projectId: "proj_1", segmentId: "seg_1", limit: 10 })).ok).toBe(true);
       expect(seenUrls.some((u) => u.includes("/api/companies?projectId=proj_1&segmentId=seg_1"))).toBe(true);
 
       const db = createInMemoryDatabase();
@@ -576,11 +593,31 @@ describe("Story: Configure composable project modules", () => {
       const bootWsId = typeof parsedBoot.data?.["workspaceId"] === "string" ? parsedBoot.data["workspaceId"] : "";
       expect(loadEncryptedSecret(`sync:${bootWsId}`, secretsPath)).toMatch(/^agtm_sec_/);
 
-      const detected = detectHomouInstallation({ homouDir: join(dir, "nonexistent"), cwd: dir, env: { PATH: "" } });
-      expect(detected.mode === "dir" || detected.mode === "none").toBe(true);
+      const missingDir = join(dir, "missing");
+      expect(detectHomouInstallation({ homouDir: missingDir, cwd: dir, env: { PATH: "" } }).mode).toBe("none");
+      const spawned: string[] = [];
+      const spawnImpl = ((_command: string, args: readonly string[]) => {
+        spawned.push(args[0] ?? "");
+        return { pid: 4242, exitCode: null, unref: () => {} };
+      }) as unknown as typeof spawn;
+      const startMissing = await startHomouServer({ homouDir: missingDir, cwd: dir, env: { PATH: "" }, spawnImpl });
+      expect(startMissing.started).toBe(false);
+      expect(spawned).toEqual([]);
 
-      const startMissing = startHomouServer({ homouDir: join(dir, "missing"), cwd: dir, env: { PATH: "" } });
-      expect(typeof startMissing.started).toBe("boolean");
+      const homouDir = join(dir, "homou");
+      const serverEntry = join(homouDir, "server", "index.ts");
+      mkdirSync(join(homouDir, "server"), { recursive: true });
+      writeFileSync(serverEntry, "");
+      let healthChecks = 0;
+      const slowHealth: typeof fetch = () => {
+        healthChecks += 1;
+        return healthChecks < 3 ? Promise.reject(new Error("starting")) : Promise.resolve(new Response("{}"));
+      };
+      const startOptions = { homouDir, dataDir: join(dir, "homou-data"), env: { PATH: "" }, spawnImpl, fetchImpl: slowHealth };
+      expect(await startHomouServer(startOptions)).toMatchObject({ started: true, pid: 4242 });
+      expect(spawned).toEqual([serverEntry]);
+      expect(await startHomouServer(startOptions)).toMatchObject({ started: true, pid: null });
+      expect(spawned).toHaveLength(1);
 
       const src = new DatabaseSync(srcPath);
       src.exec(`

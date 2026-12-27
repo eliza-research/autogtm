@@ -1,21 +1,23 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import { spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { isJsonObject, parseJsonObject, readNonEmptyString, readStringArray } from "../core/json.ts";
-import type { JsonObject } from "../core/json.ts";
+import { isJsonObject, readNonEmptyString } from "../core/json.ts";
 import { normalizeSyncUrl } from "../core/safety.ts";
-import { DEFAULT_SYNC_URL } from "../core/types.ts";
 import type { SegmentRow, WorkspaceRow } from "../core/types.ts";
-import { parseWorkspaceModules, queryAll, upsertEntityLink } from "../db/database.ts";
+import { wait } from "../core/wait.ts";
+import { defaultHomouProfileDir, parseWorkspaceModules, queryAll } from "../db/database.ts";
 import { ensureSyncSecret, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "../tools/context.ts";
 import { createHomouBridge } from "./bridge.ts";
 import type { HomouBridge } from "./bridge.ts";
+import { extractHomouList, mirrorPipelines, mirrorSegments } from "./mirror.ts";
 
 export const DEFAULT_HOMOU_URL = "http://127.0.0.1:4747";
+const START_TIMEOUT_MS = 15_000;
+const START_POLL_MS = 250;
+const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 
 export interface HomouDetectionResult {
   found: boolean;
@@ -68,7 +70,7 @@ export interface HomouStartOptions {
   homouDir?: string;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
-  detached?: boolean;
+  fetchImpl?: typeof fetch;
   spawnImpl?: typeof spawn;
 }
 
@@ -83,37 +85,27 @@ export interface HomouStartReport {
   error?: string;
 }
 
-export function extractHomouList(data: unknown, keys: readonly string[] = ["items", "projects", "segments", "pipelines"]): JsonObject[] {
-  if (Array.isArray(data)) {
-    return data.filter(isJsonObject);
-  }
-  if (isJsonObject(data)) {
-    for (const key of keys) {
-      const candidate = data[key];
-      if (Array.isArray(candidate)) {
-        return candidate.filter(isJsonObject);
-      }
-    }
-  }
-  return [];
-}
-
 export function buildDualMcpConnectTargets(
   requestedClient = "all",
   dbPath?: string,
-  homouUrl?: string,
-  syncUrl?: string,
+  homouUrl = DEFAULT_HOMOU_URL,
 ): Record<string, unknown>[] {
   const targets =
     requestedClient === "all"
       ? ["claude", "codex", "cursor", "antigravity", "chatgpt"]
       : [requestedClient.toLowerCase()];
-  const resolvedHomouUrl = homouUrl ?? DEFAULT_HOMOU_URL;
-  const resolvedSyncUrl = syncUrl ?? DEFAULT_SYNC_URL;
-  const autogtmEnv = dbPath ? { AUTOGTM_DB: dbPath } : {};
-  const homouEnv = { CRM_URL: resolvedHomouUrl };
-  const autogtmEntry = { command: "gtm", args: ["mcp"], env: autogtmEnv };
-  const homouEntry = { command: "homou", args: ["mcp"], env: homouEnv };
+  const homou = detectHomouInstallation();
+  const homouEnv = { CRM_URL: homouUrl };
+  const mcpServers = {
+    homou: homou.homouDir
+      ? { command: process.execPath, args: [join(homou.homouDir, "server", "mcp", "cli.ts"), "mcp"], env: homouEnv }
+      : { command: homou.binaryPath ?? "homou", args: ["mcp"], env: homouEnv },
+    autogtm: {
+      command: process.execPath,
+      args: [join(REPO_ROOT, "apps", "cli", "src", "main.ts"), "mcp"],
+      env: dbPath ? { AUTOGTM_DB: resolve(dbPath) } : {},
+    },
+  };
   const pathByClient: Record<string, string> = {
     claude: "~/.claude.json",
     "claude-desktop": "~/Library/Application Support/Claude/claude_desktop_config.json",
@@ -125,36 +117,31 @@ export function buildDualMcpConnectTargets(
   return targets.map((client) => {
     if (client === "codex") {
       return {
-        client: "codex",
+        client,
         configPath: "~/.codex/config.toml",
-        snippet: [
-          `[mcp_servers.homou]`,
-          `command = "homou"`,
-          `args = ["mcp"]`,
-          ``,
-          `[mcp_servers.autogtm]`,
-          `command = "gtm"`,
-          `args = ["mcp"]`,
-        ].join("\n"),
-        mcpServers: { homou: homouEntry, autogtm: autogtmEntry },
+        snippet: Object.entries(mcpServers)
+          .map(([name, server]) => {
+            const env = Object.entries(server.env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+            return [
+              `[mcp_servers.${name}]`,
+              `command = ${JSON.stringify(server.command)}`,
+              `args = ${JSON.stringify(server.args)}`,
+              ...(env.length > 0 ? [`env = { ${env.join(", ")} }`] : []),
+            ].join("\n");
+          })
+          .join("\n\n"),
+        mcpServers,
       };
     }
     if (client === "chatgpt") {
       return {
-        client: "chatgpt",
+        client,
         transport: "streamable_http",
-        endpoints: {
-          homou: `${resolvedHomouUrl}/api/mcp`,
-          autogtm: `${resolvedSyncUrl}/v2/mcp`,
-        },
-        note: "Connect Homou native Streamable HTTP MCP (Bearer hm_live_*) alongside AutoGTM GTM MCP side-by-side.",
+        endpoints: { homou: `${homouUrl}/api/mcp` },
+        note: "ChatGPT needs an address it can reach over HTTP. Homou has one (Bearer hm_live_*). AutoGTM runs over stdio only.",
       };
     }
-    return {
-      client,
-      configPath: pathByClient[client] ?? "~/.mcp.json",
-      mcpServers: { homou: homouEntry, autogtm: autogtmEntry },
-    };
+    return { client, configPath: pathByClient[client] ?? "~/.mcp.json", mcpServers };
   });
 }
 
@@ -184,18 +171,10 @@ export function detectHomouInstallation(options?: {
   env?: NodeJS.ProcessEnv;
 }): HomouDetectionResult {
   const env = options?.env ?? process.env;
-  const cwd = options?.cwd ?? process.cwd();
-  const repoRoot = resolve(import.meta.dirname, "../../../..");
-  const dirCandidates: string[] = [];
-  if (options?.homouDir && options.homouDir.trim().length > 0) {
-    dirCandidates.push(resolve(options.homouDir.trim()));
-  }
-  const envDir = env["HOMOU_DIR"];
-  if (envDir && envDir.trim().length > 0) {
-    dirCandidates.push(resolve(envDir.trim()));
-  }
-  dirCandidates.push(resolve(cwd, "..", "homou"));
-  dirCandidates.push(resolve(dirname(repoRoot), "homou"));
+  const givenDir = options?.homouDir?.trim() || env["HOMOU_DIR"]?.trim();
+  const dirCandidates = givenDir
+    ? [resolve(givenDir)]
+    : [resolve(options?.cwd ?? process.cwd(), "..", "homou"), resolve(dirname(REPO_ROOT), "homou")];
 
   for (const dir of dirCandidates) {
     const serverEntry = isValidHomouDir(dir);
@@ -210,7 +189,7 @@ export function detectHomouInstallation(options?: {
     }
   }
 
-  const binaryPath = findBinaryOnPath("homou", env);
+  const binaryPath = givenDir ? null : findBinaryOnPath("homou", env);
   if (binaryPath) {
     return {
       found: true,
@@ -228,13 +207,6 @@ export function detectHomouInstallation(options?: {
     serverEntry: null,
     binaryPath: null,
   };
-}
-
-export function extractDisqualifiersText(icp: JsonObject): string | null {
-  const rawStr = readNonEmptyString(icp, "disqualifiers");
-  if (rawStr) return rawStr;
-  const arr = readStringArray(icp, "disqualifiers");
-  return arr.length > 0 ? arr.join("; ") : null;
 }
 
 export async function getHomouStatus(options?: {
@@ -292,8 +264,8 @@ export async function getHomouStatus(options?: {
     running: true,
     health: healthRes.data ?? null,
     version,
-    projectsCount: projectsRes.ok ? extractHomouList(projectsRes.data, ["projects", "items"]).length : 0,
-    segmentsCount: segmentsRes.ok ? extractHomouList(segmentsRes.data, ["segments", "items"]).length : 0,
+    projectsCount: projectsRes.ok ? extractHomouList(projectsRes.data, "projects").length : 0,
+    segmentsCount: segmentsRes.ok ? extractHomouList(segmentsRes.data, "segments").length : 0,
     mcpAvailable: mcpRes.ok,
     cloudflareSync: cfSyncRes.ok ? (cfSyncRes.data ?? null) : null,
     installation,
@@ -305,7 +277,7 @@ export async function ensureHomouProject(
   ws: { id: string; slug: string; name: string; domain: string | null; homou_project_id?: string | null },
 ): Promise<{ projectId: string; created: boolean } | null> {
   const existingRes = await bridge.listProjects();
-  const existing = existingRes.ok ? extractHomouList(existingRes.data, ["projects", "items"]) : [];
+  const existing = existingRes.ok ? extractHomouList(existingRes.data, "projects") : [];
   const matched = existing.find(
     (p) =>
       (ws.homou_project_id && readNonEmptyString(p, "id") === ws.homou_project_id) ||
@@ -338,13 +310,11 @@ export async function bootstrapHomouWorkspace(
   const homouUrl =
     options.homouUrl?.trim() ||
     ws.homou_url?.trim() ||
-    ctx.homouUrl?.trim() ||
     process.env["AUTOGTM_HOMOU_URL"]?.trim() ||
     DEFAULT_HOMOU_URL;
-  const existingToken =
-    options.homouToken?.trim() ||
-    (ws.homou_token_ref ? loadEncryptedSecret(ws.homou_token_ref, ctx.secretsPath) : undefined) ||
-    ctx.homouToken;
+  const savedToken =
+    ws.homou_token_ref && homouUrl === ws.homou_url ? loadEncryptedSecret(ws.homou_token_ref, ctx.secretsPath) : undefined;
+  const existingToken = options.homouToken?.trim() || savedToken;
 
   const bridge = createHomouBridge({
     baseUrl: homouUrl,
@@ -368,113 +338,19 @@ export async function bootstrapHomouWorkspace(
     };
   }
   const homouProjectId = projectResult.projectId;
-  const nowMs = Date.now();
   const modules = parseWorkspaceModules(ws.modules_json);
-
-  const existingPipesRes = await bridge.listPipelines({ projectId: homouProjectId });
-  const existingPipes = existingPipesRes.ok ? extractHomouList(existingPipesRes.data, ["pipelines", "items"]) : [];
-  const pipelineIdBySlug = new Map<string, string>();
-  let pipelinesSynced = 0;
-
-  for (const pipe of modules.pipelines) {
-    const matchedPipe = existingPipes.find(
-      (p) =>
-        (readNonEmptyString(p, "name")?.toLowerCase() === pipe.name.toLowerCase() ||
-          readNonEmptyString(p, "name")?.toLowerCase() === pipe.slug.toLowerCase()) &&
-        (!readNonEmptyString(p, "projectId") || readNonEmptyString(p, "projectId") === homouProjectId),
-    );
-    let homouPipeId = matchedPipe ? readNonEmptyString(matchedPipe, "id") : undefined;
-    if (!homouPipeId) {
-      const createdPipe = await bridge.createPipeline({
-        name: pipe.name,
-        projectId: homouProjectId,
-        stages: pipe.stages.map((stageName) => ({ name: stageName })),
-      });
-      if (createdPipe.ok && isJsonObject(createdPipe.data)) {
-        homouPipeId = readNonEmptyString(createdPipe.data, "id");
-      }
-    }
-    if (homouPipeId) {
-      pipelineIdBySlug.set(pipe.slug, homouPipeId);
-      pipelinesSynced += 1;
-      upsertEntityLink(ctx.db, {
-        workspaceId: ws.id,
-        localKind: "pipeline",
-        localKey: pipe.slug,
-        homouTable: "pipelines",
-        homouId: homouPipeId,
-        metadata: { slug: pipe.slug, name: pipe.name, projectId: homouProjectId },
-        nowMs,
-      });
-    }
-  }
-
-  const segments = queryAll<SegmentRow>(
+  const pipelines = await mirrorPipelines(bridge, ctx.db, ws.id, homouProjectId, modules.pipelines);
+  const segments = await mirrorSegments(
+    bridge,
     ctx.db,
-    "SELECT * FROM segments WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY updated_at ASC",
     ws.id,
+    homouProjectId,
+    queryAll<SegmentRow>(
+      ctx.db,
+      "SELECT * FROM segments WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY updated_at ASC",
+      ws.id,
+    ),
   );
-  const existingSegmentsRes = await bridge.listSegments({ projectId: homouProjectId, includeIgnored: true });
-  const existingSegments = existingSegmentsRes.ok ? extractHomouList(existingSegmentsRes.data, ["segments", "items"]) : [];
-  let segmentsSynced = 0;
-
-  for (const seg of segments) {
-    const icp = parseJsonObject(seg.icp_json);
-    const icpSummary = readNonEmptyString(icp, "summary") ?? null;
-    const disqualifiers = extractDisqualifiersText(icp);
-    const notes = readNonEmptyString(icp, "notes") ?? null;
-    const pipelineId = pipelineIdBySlug.get(seg.pipeline_slug) ?? null;
-    const matchedSeg = existingSegments.find((s) => readNonEmptyString(s, "slug") === seg.slug);
-    let homouSegmentId = matchedSeg ? readNonEmptyString(matchedSeg, "id") : undefined;
-
-    if (homouSegmentId) {
-      await bridge.updateSegment(homouSegmentId, {
-        projectId: homouProjectId,
-        pipelineId,
-        name: seg.name,
-        status: seg.status,
-        ignoredReason: seg.ignored_reason,
-        icpSummary,
-        disqualifiers,
-        demandScore: seg.demand_score,
-        aeoScore: seg.aeo_score,
-        notes,
-      });
-      segmentsSynced += 1;
-    } else {
-      const createdSeg = await bridge.createSegment({
-        projectId: homouProjectId,
-        pipelineId,
-        slug: seg.slug,
-        name: seg.name,
-        status: seg.status,
-        ignoredReason: seg.ignored_reason,
-        icpSummary,
-        disqualifiers,
-        demandScore: seg.demand_score,
-        aeoScore: seg.aeo_score,
-        notes,
-      });
-      if (createdSeg.ok && isJsonObject(createdSeg.data)) {
-        homouSegmentId = readNonEmptyString(createdSeg.data, "id");
-        if (homouSegmentId) {
-          segmentsSynced += 1;
-        }
-      }
-    }
-
-    if (homouSegmentId) {
-      upsertEntityLink(ctx.db, {
-        workspaceId: ws.id,
-        localKind: "segment",
-        localKey: seg.slug,
-        homouTable: "segments",
-        homouId: homouSegmentId,
-        metadata: { slug: seg.slug, segment_id: seg.id, projectId: homouProjectId, pipelineId, status: seg.status },
-        nowMs,
-      });
-    }
-  }
 
   let tokenRef = ws.homou_token_ref;
   let tokenCreated = false;
@@ -505,16 +381,14 @@ export async function bootstrapHomouWorkspace(
   const configuredSyncUrl = normalizeSyncUrl(options.syncUrl ?? process.env["AUTOGTM_SYNC_URL"] ?? ws.sync_url);
   let nextSyncMode = ws.sync_mode;
   if (syncEnabled) {
-    const syncSecret = ensureSyncSecret(ws.id, ctx.secretsPath);
-    const useE2e = ws.sync_mode === "local" ? true : ws.sync_mode === "cloud_e2e";
     if (ws.sync_mode === "local") {
       nextSyncMode = "cloud_e2e";
     }
     const cfRes = await bridge.configureCloudflareSync({
       projectId: ws.id,
-      secretKey: syncSecret,
+      secretKey: ensureSyncSecret(ws.id, ctx.secretsPath),
       url: configuredSyncUrl,
-      e2e: useE2e,
+      e2e: nextSyncMode === "cloud_e2e",
     });
     if (cfRes.ok) {
       cloudflareSyncConfigured = true;
@@ -522,12 +396,12 @@ export async function bootstrapHomouWorkspace(
     }
   }
 
-  const profileDir = ws.homou_profile_dir ?? join(homedir(), ".homou", "profiles", ws.slug);
+  const profileDir = ws.homou_profile_dir ?? defaultHomouProfileDir(ws.slug);
   ctx.db
     .prepare(
       "UPDATE workspaces SET homou_url = ?, homou_project_id = ?, homou_profile_dir = ?, homou_token_ref = ?, sync_mode = ?, sync_url = ?, updated_at = ? WHERE id = ?",
     )
-    .run(bridge.baseUrl, homouProjectId, profileDir, tokenRef, nextSyncMode, configuredSyncUrl, nowMs, ws.id);
+    .run(bridge.baseUrl, homouProjectId, profileDir, tokenRef, nextSyncMode, configuredSyncUrl, Date.now(), ws.id);
 
   return {
     ok: true,
@@ -537,19 +411,19 @@ export async function bootstrapHomouWorkspace(
       homouUrl: bridge.baseUrl,
       homouProjectId,
       projectCreated: projectResult.created,
-      pipelinesSynced,
-      segmentsSynced,
+      pipelinesSynced: pipelines.size,
+      segmentsSynced: segments.size,
       tokenRef,
       tokenCreated,
       tokenPrefix,
       cloudflareSyncConfigured,
       cloudflareSyncUrl,
-      mcpSetup: buildDualMcpConnectTargets(options.client ?? "all", options.dbPath, bridge.baseUrl, configuredSyncUrl),
+      mcpSetup: buildDualMcpConnectTargets(options.client ?? "all", options.dbPath, bridge.baseUrl),
     },
   };
 }
 
-export function startHomouServer(options: HomouStartOptions = {}): HomouStartReport {
+export async function startHomouServer(options: HomouStartOptions = {}): Promise<HomouStartReport> {
   const port = options.port ?? 4747;
   const dataDir = options.dataDir ? resolve(options.dataDir) : join(homedir(), ".homou", "default");
   const url = `http://127.0.0.1:${port}`;
@@ -559,43 +433,38 @@ export function startHomouServer(options: HomouStartOptions = {}): HomouStartRep
     ...(options.cwd ? { cwd: options.cwd } : {}),
     env,
   });
-
-  if (!detected.found || detected.mode !== "dir" || !detected.homouDir || !detected.serverEntry) {
+  const report = { pid: null, port, url, dataDir, homouDir: detected.homouDir, command: null };
+  if (!detected.homouDir || !detected.serverEntry) {
     return {
+      ...report,
       started: false,
-      pid: null,
-      port,
-      url,
-      dataDir,
-      homouDir: detected.homouDir,
-      command: null,
       error: "Homou server directory not found. Set HOMOU_DIR=/path/to/homou or clone Homou at ../homou.",
     };
   }
+  const bridge = createHomouBridge({ baseUrl: url, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
+  if ((await bridge.getHealth()).ok) {
+    return { ...report, started: true };
+  }
 
   mkdirSync(dataDir, { recursive: true });
-  const spawner = options.spawnImpl ?? spawn;
-  const detached = options.detached ?? true;
-  const child: ChildProcess = spawner(process.execPath, [detected.serverEntry], {
+  const child = (options.spawnImpl ?? spawn)(process.execPath, [detected.serverEntry], {
     cwd: detected.homouDir,
-    env: {
-      ...env,
-      CRM_PORT: String(port),
-      CRM_DATA_DIR: dataDir,
-    },
-    detached,
+    env: { ...env, CRM_PORT: String(port), CRM_DATA_DIR: dataDir },
+    detached: true,
     stdio: "ignore",
   });
-  if (detached && typeof child.unref === "function") {
-    child.unref();
+  child.unref();
+  const started = { ...report, pid: child.pid ?? null, command: `${process.execPath} ${detected.serverEntry}` };
+  for (let waitedMs = 0; waitedMs < START_TIMEOUT_MS && child.exitCode === null; waitedMs += START_POLL_MS) {
+    if ((await bridge.getHealth()).ok) return { ...started, started: true };
+    await wait(START_POLL_MS);
   }
   return {
-    started: true,
-    pid: child.pid ?? null,
-    port,
-    url,
-    dataDir,
-    homouDir: detected.homouDir,
-    command: `${process.execPath} ${detected.serverEntry}`,
+    ...started,
+    started: false,
+    error:
+      child.exitCode === null
+        ? `Homou was started but does not answer at ${url}/api/health yet`
+        : `Homou stopped right away with exit code ${child.exitCode}. Run the command yourself to see why.`,
   };
 }

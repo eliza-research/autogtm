@@ -1,7 +1,6 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { isMarketStatus, marketEligibleForOutreach } from "../../gen/engine.ts";
 import {
-  isJsonObject,
   parseJsonObject,
   readBoolean,
   readNonEmptyString,
@@ -14,101 +13,97 @@ import {
 import type { JsonObject } from "../core/json.ts";
 import type { ClaimRow, MarketStatus, SegmentRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { findEntityLink, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
-import { extractDisqualifiersText, extractHomouList } from "../homou/launcher.ts";
+import { queryAll, queryOne } from "../db/database.ts";
+import { mirrorSegments } from "../homou/mirror.ts";
+import { queueRow } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, recordOutboxOp, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 
-async function mirrorSegmentToHomou(
+const CLAIM_POLARITIES: readonly string[] = ["say", "dont_say", "standing_answer", "lesson"] satisfies ClaimRow["polarity"][];
+const CLAIM_STATUSES: readonly string[] = ["verified", "spec", "unverified", "deprecated"] satisfies ClaimRow["status"][];
+const CLAIM_REVIEWS: readonly string[] = ["none", "ir", "legal", "founder"] satisfies ClaimRow["requires_review"][];
+
+async function mirrorSegment(
+  ctx: EngineContext,
+  ws: WorkspaceRow,
+  segment: SegmentRow | undefined,
+): Promise<{ homouMirrored: boolean; homouSegmentId: string | null }> {
+  const bridge = resolveHomouBridge(ctx, ws);
+  const homouSegmentId =
+    bridge && segment
+      ? ((await mirrorSegments(bridge, ctx.db, ws.id, ws.homou_project_id ?? undefined, [segment])).get(segment.id) ?? null)
+      : null;
+  return { homouMirrored: homouSegmentId !== null, homouSegmentId };
+}
+
+function describeInvalidClaim(claim: Pick<ClaimRow, "polarity" | "status" | "requires_review" | "pattern_regex">): string | null {
+  if (!CLAIM_POLARITIES.includes(claim.polarity)) return `Unknown polarity "${claim.polarity}"; expected ${CLAIM_POLARITIES.join(", ")}`;
+  if (!CLAIM_STATUSES.includes(claim.status)) return `Unknown claim status "${claim.status}"; expected ${CLAIM_STATUSES.join(", ")}`;
+  if (!CLAIM_REVIEWS.includes(claim.requires_review)) {
+    return `Unknown requires_review "${claim.requires_review}"; expected ${CLAIM_REVIEWS.join(", ")}`;
+  }
+  try {
+    new RegExp(claim.pattern_regex ?? "", "i");
+    return null;
+  } catch {
+    return `pattern_regex is not a valid regular expression: ${claim.pattern_regex ?? ""}`;
+  }
+}
+
+export function saveClaim(
   ctx: EngineContext,
   ws: WorkspaceRow,
   args: JsonObject,
-  segment: SegmentRow,
-  nowMs: number,
-): Promise<{ mirrored: boolean; homouSegmentId: string | null }> {
-  const bridge = resolveHomouBridge(ctx, ws, args);
-  if (!bridge) {
-    return { mirrored: false, homouSegmentId: null };
-  }
-  const existingLink = findEntityLink(ctx.db, ws.id, "segment", segment.slug);
-  const pipelineLink = findEntityLink(ctx.db, ws.id, "pipeline", segment.pipeline_slug);
-  const projectId = ws.homou_project_id ?? undefined;
-  const pipelineId = pipelineLink?.homou_id ?? undefined;
-  const icp = parseJsonObject(segment.icp_json);
-  const icpSummary = readNonEmptyString(icp, "summary") ?? null;
-  const disqualifiers = extractDisqualifiersText(icp);
-  const notes = readNonEmptyString(icp, "notes") ?? null;
-
-  let homouSegmentId: string | null = existingLink?.homou_id ?? null;
-  if (!homouSegmentId) {
-    const listRes = await bridge.listSegments({
-      ...(projectId ? { projectId } : {}),
-      includeIgnored: true,
-    });
-    if (listRes.ok) {
-      const matched = extractHomouList(listRes.data, ["segments", "items"]).find(
-        (s) => readNonEmptyString(s, "slug") === segment.slug,
-      );
-      homouSegmentId = matched ? (readNonEmptyString(matched, "id") ?? null) : null;
-    }
-  }
-
-  if (homouSegmentId) {
-    const patchRes = await bridge.updateSegment(homouSegmentId, {
-      ...(projectId ? { projectId } : {}),
-      ...(pipelineId ? { pipelineId } : {}),
-      name: segment.name,
-      status: segment.status,
-      ignoredReason: segment.ignored_reason,
-      icpSummary,
-      disqualifiers,
-      demandScore: segment.demand_score,
-      aeoScore: segment.aeo_score,
-      notes,
-    });
-    if (patchRes.ok) {
-      upsertEntityLink(ctx.db, {
-        workspaceId: ws.id,
-        localKind: "segment",
-        localKey: segment.slug,
-        homouTable: "segments",
-        homouId: homouSegmentId,
-        metadata: { slug: segment.slug, segment_id: segment.id, status: segment.status },
-        nowMs,
-      });
-      return { mirrored: true, homouSegmentId };
-    }
-  }
-
-  const createRes = await bridge.createSegment({
-    ...(projectId ? { projectId } : {}),
-    ...(pipelineId ? { pipelineId } : {}),
-    slug: segment.slug,
-    name: segment.name,
-    status: segment.status,
-    ignoredReason: segment.ignored_reason,
-    icpSummary,
-    disqualifiers,
-    demandScore: segment.demand_score,
-    aeoScore: segment.aeo_score,
-    notes,
-  });
-  if (!createRes.ok) {
-    return { mirrored: false, homouSegmentId };
-  }
-  const createdId = isJsonObject(createRes.data) ? (readNonEmptyString(createRes.data, "id") ?? homouSegmentId) : homouSegmentId;
-  if (createdId) {
-    upsertEntityLink(ctx.db, {
-      workspaceId: ws.id,
-      localKind: "segment",
-      localKey: segment.slug,
-      homouTable: "segments",
-      homouId: createdId,
-      metadata: { slug: segment.slug, segment_id: segment.id, status: segment.status },
+  defaults: Pick<ClaimRow, "polarity" | "category" | "evidence_grade">,
+): { claim: ClaimRow } | { error: string } {
+  const code = readNonEmptyString(args, "code");
+  const text = readNonEmptyString(args, "text");
+  if (!code || !text) return { error: "A claim requires code and text" };
+  const existing = queryOne<ClaimRow>(ctx.db, "SELECT * FROM claims WHERE workspace_id = ? AND code = ?", ws.id, code);
+  const claim = {
+    polarity: (readNonEmptyString(args, "polarity") ?? existing?.polarity ?? defaults.polarity) as ClaimRow["polarity"],
+    category: readNonEmptyString(args, "category") ?? existing?.category ?? defaults.category,
+    status: (readNonEmptyString(args, "status") ?? existing?.status ?? "verified") as ClaimRow["status"],
+    pattern_regex: readString(args, "pattern_regex") ?? existing?.pattern_regex ?? null,
+    source_url: readString(args, "source_url") ?? existing?.source_url ?? null,
+    evidence_grade: readNonEmptyString(args, "evidence_grade") ?? existing?.evidence_grade ?? defaults.evidence_grade,
+    requires_review: (readNonEmptyString(args, "requires_review") ?? existing?.requires_review ?? "none") as ClaimRow["requires_review"],
+    expires_at: readNumber(args, "expires_at") ?? existing?.expires_at ?? null,
+  };
+  const invalid = describeInvalidClaim(claim);
+  if (invalid) return { error: invalid };
+  const nowMs = Date.now();
+  const id = existing?.id ?? createUlid(nowMs);
+  ctx.db
+    .prepare(
+      `INSERT INTO claims (
+        id, workspace_id, code, polarity, category, status, text, pattern_regex, source_url,
+        evidence_grade, requires_review, expires_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        polarity = excluded.polarity, category = excluded.category, status = excluded.status, text = excluded.text,
+        pattern_regex = excluded.pattern_regex, source_url = excluded.source_url, evidence_grade = excluded.evidence_grade,
+        requires_review = excluded.requires_review, expires_at = excluded.expires_at, updated_at = excluded.updated_at,
+        deleted_at = NULL`,
+    )
+    .run(
+      id,
+      ws.id,
+      code,
+      claim.polarity,
+      claim.category,
+      claim.status,
+      text,
+      claim.pattern_regex,
+      claim.source_url,
+      claim.evidence_grade,
+      claim.requires_review,
+      claim.expires_at,
       nowMs,
-    });
-  }
-  return { mirrored: true, homouSegmentId: createdId };
+    );
+  queueRow(ctx, ws.id, "claims", id);
+  const saved = queryOne<ClaimRow>(ctx.db, "SELECT * FROM claims WHERE id = ?", id);
+  return saved ? { claim: saved } : { error: `Claim ${code} was not saved` };
 }
 
 async function handleSegmentOps(
@@ -124,8 +119,6 @@ async function handleSegmentOps(
       return errResponse("gtm_markets", op, "segment.upsert requires name");
     }
     const slug = slugify(readNonEmptyString(args, "slug") ?? name);
-    const pipelineSlug = readNonEmptyString(args, "pipeline_slug") ?? "default";
-    const verdict = readNonEmptyString(args, "verdict") ?? "test_first";
     const rawStatus = readNonEmptyString(args, "status");
     if (rawStatus && !isMarketStatus(rawStatus)) {
       return errResponse("gtm_markets", op, `Invalid market status "${rawStatus}"; expected active, testing, paused, or ignored`);
@@ -177,14 +170,12 @@ async function handleSegmentOps(
           nowMs,
           existing.id,
         );
+      queueRow(ctx, ws.id, "segments", existing.id);
       const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", existing.id);
-      recordOutboxOp(ctx, ws.id, "patch", "segments", existing.id, { slug, name, status: nextStatus, verdict });
-      const mirrored = updated ? await mirrorSegmentToHomou(ctx, ws, args, updated, nowMs) : { mirrored: false, homouSegmentId: null };
       return okResponse("gtm_markets", op, {
         segment: updated,
         eligibleForOutreach: marketEligibleForOutreach(nextStatus),
-        homouMirrored: mirrored.mirrored,
-        homouSegmentId: mirrored.homouSegmentId,
+        ...(await mirrorSegment(ctx, ws, updated)),
       });
     }
 
@@ -201,12 +192,12 @@ async function handleSegmentOps(
       .run(
         id,
         ws.id,
-        pipelineSlug,
+        readNonEmptyString(args, "pipeline_slug") ?? "default",
         slug,
         name,
         status,
         ignoredReason,
-        verdict,
+        readNonEmptyString(args, "verdict") ?? "test_first",
         JSON.stringify(icpObj),
         JSON.stringify(experiment),
         JSON.stringify(repeatQueries),
@@ -215,14 +206,12 @@ async function handleSegmentOps(
         ctx.actorId,
         nowMs,
       );
+    queueRow(ctx, ws.id, "segments", id);
     const created = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", id);
-    recordOutboxOp(ctx, ws.id, "patch", "segments", id, { slug, name, status, verdict });
-    const mirrored = created ? await mirrorSegmentToHomou(ctx, ws, args, created, nowMs) : { mirrored: false, homouSegmentId: null };
     return okResponse("gtm_markets", op, {
       segment: created,
       eligibleForOutreach: marketEligibleForOutreach(status),
-      homouMirrored: mirrored.mirrored,
-      homouSegmentId: mirrored.homouSegmentId,
+      ...(await mirrorSegment(ctx, ws, created)),
     });
   }
 
@@ -247,14 +236,12 @@ async function handleSegmentOps(
     ctx.db
       .prepare("UPDATE segments SET status = ?, ignored_reason = ?, updated_at = ? WHERE id = ?")
       .run(status, ignoredReason, nowMs, existing.id);
+    queueRow(ctx, ws.id, "segments", existing.id);
     const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", existing.id);
-    recordOutboxOp(ctx, ws.id, "patch", "segments", existing.id, { status, ignored_reason: ignoredReason });
-    const mirrored = updated ? await mirrorSegmentToHomou(ctx, ws, args, updated, nowMs) : { mirrored: false, homouSegmentId: null };
     return okResponse("gtm_markets", op, {
       segment: updated,
       eligibleForOutreach: marketEligibleForOutreach(status),
-      homouMirrored: mirrored.mirrored,
-      homouSegmentId: mirrored.homouSegmentId,
+      ...(await mirrorSegment(ctx, ws, updated)),
     });
   }
 
@@ -322,84 +309,14 @@ export async function runMarketsTool(ctx: EngineContext, args: JsonObject): Prom
     ctx.db
       .prepare("UPDATE segments SET demand_score = ?, aeo_score = ?, verdict = ?, updated_at = ? WHERE id = ?")
       .run(demandScore, aeoScore, verdict, nowMs, seg.id);
+    queueRow(ctx, ws.id, "segments", seg.id);
     const updated = queryOne<SegmentRow>(ctx.db, "SELECT * FROM segments WHERE id = ?", seg.id);
-    recordOutboxOp(ctx, ws.id, "patch", "segments", seg.id, { demand_score: demandScore, aeo_score: aeoScore, verdict });
     return okResponse("gtm_markets", op, { segment: updated });
   }
 
   if (op === "claim.upsert") {
-    const code = readNonEmptyString(args, "code");
-    const text = readNonEmptyString(args, "text");
-    const polarity = readNonEmptyString(args, "polarity") ?? "say";
-    if (!code || !text) {
-      return errResponse("gtm_markets", op, "claim.upsert requires code and text");
-    }
-    const category = readNonEmptyString(args, "category") ?? "product";
-    const status = readNonEmptyString(args, "status") ?? "verified";
-    const patternRegex = readString(args, "pattern_regex") ?? null;
-    const sourceUrl = readString(args, "source_url") ?? null;
-    const evidenceGrade = readNonEmptyString(args, "evidence_grade") ?? "B";
-    const requiresReview = readNonEmptyString(args, "requires_review") ?? "none";
-    const expiresAt = readNumber(args, "expires_at") ?? null;
-
-    const existing = queryOne<ClaimRow>(
-      ctx.db,
-      "SELECT * FROM claims WHERE workspace_id = ? AND code = ?",
-      ws.id,
-      code,
-    );
-    if (existing) {
-      ctx.db
-        .prepare(
-          `UPDATE claims
-           SET polarity = ?, category = ?, status = ?, text = ?, pattern_regex = ?, source_url = ?,
-               evidence_grade = ?, requires_review = ?, expires_at = ?, updated_at = ?, deleted_at = NULL
-           WHERE id = ?`,
-        )
-        .run(
-          polarity,
-          category,
-          status,
-          text,
-          patternRegex,
-          sourceUrl,
-          evidenceGrade,
-          requiresReview,
-          expiresAt,
-          nowMs,
-          existing.id,
-        );
-      const updated = queryOne<ClaimRow>(ctx.db, "SELECT * FROM claims WHERE id = ?", existing.id);
-      recordOutboxOp(ctx, ws.id, "patch", "claims", existing.id, { code, polarity, text });
-      return okResponse("gtm_markets", op, { claim: updated });
-    }
-
-    const id = createUlid(nowMs);
-    ctx.db
-      .prepare(
-        `INSERT INTO claims (
-          id, workspace_id, code, polarity, category, status, text, pattern_regex, source_url,
-          evidence_grade, requires_review, expires_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        ws.id,
-        code,
-        polarity,
-        category,
-        status,
-        text,
-        patternRegex,
-        sourceUrl,
-        evidenceGrade,
-        requiresReview,
-        expiresAt,
-        nowMs,
-      );
-    const created = queryOne<ClaimRow>(ctx.db, "SELECT * FROM claims WHERE id = ?", id);
-    recordOutboxOp(ctx, ws.id, "patch", "claims", id, { code, polarity, text });
-    return okResponse("gtm_markets", op, { claim: created });
+    const saved = saveClaim(ctx, ws, args, { polarity: "say", category: "product", evidence_grade: "B" });
+    return "error" in saved ? errResponse("gtm_markets", op, saved.error) : okResponse("gtm_markets", op, saved);
   }
 
   if (op === "claim.list") {
@@ -432,7 +349,7 @@ export async function runMarketsTool(ctx: EngineContext, args: JsonObject): Prom
       return errResponse("gtm_markets", op, "Claim not found");
     }
     ctx.db.prepare("UPDATE claims SET deleted_at = ?, updated_at = ? WHERE id = ?").run(nowMs, nowMs, existing.id);
-    recordOutboxOp(ctx, ws.id, "patch", "claims", existing.id, { deleted_at: nowMs });
+    queueRow(ctx, ws.id, "claims", existing.id);
     return okResponse("gtm_markets", op, { deleted: true, id: existing.id, code: existing.code });
   }
 
@@ -443,7 +360,7 @@ export async function runMarketsTool(ctx: EngineContext, args: JsonObject): Prom
     ctx.db
       .prepare("UPDATE workspaces SET brief_json = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(nextBrief), nowMs, ws.id);
-    recordOutboxOp(ctx, ws.id, "patch", "workspaces", ws.id, { brief_json: JSON.stringify(nextBrief) });
+    queueRow(ctx, ws.id, "workspaces", ws.id);
     return okResponse("gtm_markets", op, { scoreboard: metrics });
   }
 

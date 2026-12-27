@@ -772,7 +772,7 @@ async function pushWorkspaceToHomou(
 
 export async function migrateToHomou(options: MigrateToHomouOptions): Promise<MigrateToHomouReport> {
   if (!existsSync(options.sourceDbPath)) {
-    throw new Error(`Source database not found: ${options.sourceDbPath}`);
+    throw new Error(`There is no old database at ${options.sourceDbPath}, so there is nothing to move`);
   }
   const targetDbPath = options.targetDbPath ?? defaultDbPath();
   const dryRun = options.dryRun === true;

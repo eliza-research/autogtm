@@ -215,6 +215,16 @@ async function runHomouCommand(engine: AutoGtmEngine, subOp: string, parsed: Ret
 }
 
 export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<CliRunResult> {
+  try {
+    return await runCommand(argv, io);
+  } catch (err) {
+    const message = `${err instanceof Error ? err.message : String(err)}\n`;
+    (io.stderr ?? ((chunk: string) => { process.stderr.write(chunk); }))(message);
+    return { exitCode: 1, output: message };
+  }
+}
+
+async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunResult> {
   const writeOut = io.stdout ?? ((chunk: string) => { process.stdout.write(chunk); });
   const writeErr = io.stderr ?? ((chunk: string) => { process.stderr.write(chunk); });
   const parsed = parseArgv(argv);

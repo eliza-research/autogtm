@@ -407,6 +407,11 @@ describe("AutoGTM v2 CLI", () => {
       });
       expect(sub.status).toBe(1);
       expect(sub.stderr).toContain("Unknown command");
+
+      const oldFile = path.join(dir, "v2.sqlite");
+      const migrate = spawnSync(process.execPath, [mainPath, "migrate-homou", "--source", oldFile, "--dry-run"], { cwd: repoRoot, encoding: "utf8" });
+      expect(migrate.status).toBe(1);
+      expect(migrate.stderr).toBe(`There is no old database at ${oldFile}, so there is nothing to move\n`);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

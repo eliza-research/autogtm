@@ -557,7 +557,7 @@ describe("Story: Configure composable project modules", () => {
       expect(statusReport.projectsCount).toBeGreaterThanOrEqual(2);
       expect(statusReport.segmentsCount).toBeGreaterThanOrEqual(2);
 
-      const cliStatus = await runCli(["homou", "status", "--homou-url", "http://127.0.0.1:4747"], {
+      const cliStatus = await runCli(["homou", "status", "--homou-url", "http://127.0.0.1:4747", "--db", join(dir, "status.sqlite")], {
         stdout: () => {},
         stderr: () => {},
         fetchImpl: fakeFetch,

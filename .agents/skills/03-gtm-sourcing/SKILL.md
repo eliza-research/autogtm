@@ -5,99 +5,88 @@ description: Build and maintain the canonical Homou-backed CRM and Clay-style wo
 
 # Step 03 — Sourcing, Canonical CRM & Multi-Pipeline Workbooks (`03-gtm-sourcing`)
 
-**Primary Tool:** `gtm_crm` (`gtm crm ...`) + native Homou MCP (`homou_companies`, `homou_contacts`, `homou_deals`, `homou_projects_segments`, `homou_lists_fields`)  
-**Module Tier:** Core (`multi_pipeline` and `events` fields activate when those modules are enabled)
+**Primary Tool:** `gtm_crm` (`gtm crm ...`)  
+**Native Homou Companion:** `homou_companies`, `homou_contacts`, `homou_deals`, `homou_projects_segments`, `homou_lists_fields`  
+**Module Tier:** Core (`multi_pipeline` and `events` fields work when those modules are enabled)
 
-> **Homou Canonical CRM Architecture (`Project → Pipeline → Segment → Automation`):** Homou (`crm.db`) is the canonical store for `projects`, `pipelines`, `segments`, `companies`, `contacts`, `opportunities`, `smart_lists`, `custom_fields`, and duplicate merging. AutoGTM's thin sidecar (`~/.autogtm/gtm.sqlite`) maintains deterministic `entity_links`, `fts_gtm` full-text search, and cross-venture SHA-256 `suppressions`. When `homou_url` is configured, `gtm_crm` delegates live reads/writes directly to Homou via `HomouBridge` with automatic `projectId` and `segmentId` scoping — and NEVER writes `inferred_only` emails into Homou's primary `contacts.email` field!
+> **Where records live:** Homou holds the companies, contacts, deals and lists. AutoGTM keeps links to them, a full-text search and the `STOP` codes in `~/.autogtm/gtm.sqlite`. With a Homou connected, `gtm_crm` reads and writes there, inside the right project and segment; without one it keeps working on this computer.
 
 ## When to Use
 - Building target account and decision-maker lists for an `active` market from `02-gtm-markets`.
 - Sourcing from web directories, GitHub orgs/stargazers, job boards, Luma/event speaker & attendee rosters, YC/investor portfolios, or local CSV/JSON files.
-- Running diff-aware bulk imports without duplicating organizations or clobbering human-verified fields.
-- Mapping one canonical company across multiple campaign tracks (`pipelines`) and saving reusable Homou Smart Lists.
+- Bulk imports that neither duplicate organizations nor overwrite what a person checked.
+- Putting one company on several pipelines, and saving reusable Homou Smart Lists.
 
 ## Inputs & Prerequisites
 - At least one `active` market segment from `02-gtm-markets` with explicit ICP and hard disqualifiers.
-- Project linked to Homou via `gtm homou bootstrap` (optional — degrades cleanly offline to `entity_links` in `gtm.sqlite`).
+- Optional: the project connected to Homou with `gtm homou bootstrap`.
 
 ## Step-by-Step Workflow
 
-### 1. Source Across High-Signal Channels (Strictly Inside Active Market ICP)
-Match every candidate against the active market's ICP and drop disqualifiers immediately:
+### 1. Source Across High-Signal Channels (Strictly Inside the Active ICP)
+Check every candidate against the active market's ICP and drop disqualifiers at once:
 - **Web Directories & Ecosystems:** YC directory, Product Hunt, G2 category leaders, cloud marketplaces, partner ecosystems, local/vertical registries.
 - **GitHub & Developer Ecosystems:** Repo contributors/maintainers, org members, issue reporters hitting incumbent limits, enterprise stars.
 - **Events, CfPs & Communities:** Conference speaker/sponsor lists, Luma/Meetup rosters, grant recipient lists (tag deadlines when `events` is ON).
-- **Hiring & Funding Feeds:** Companies actively hiring for the exact problem space or recently funded (`Series A–C`).
-- Record provenance (`source_url`, `observed_at`, `evidence_grade`) on every sourced account so downstream copy never hallucinates context.
+- **Hiring & Funding Feeds:** Companies hiring for the exact problem space or recently funded (`Series A–C`).
 
-### 2. Enforce Deterministic Deduplication & Write-to-Empty Imports
-- **Organizations (`companies`):** Normalize `canonical_domain` (lowercase, strip `https://`, `www.`, trailing paths/queries). One domain = **one canonical company record** inside the project.
-- **Contacts (`contacts`):** Match by lowercase `email` first, then `(name + org_id)`. Use Homou `homou_contacts` (`find_duplicates` / `merge`) to collapse legacy dupes cleanly.
-- **Write-to-Empty Default:** `import.json` fills empty fields and leaves known ones, and existing deals, as they are. Pass `"overwrite": true` to replace them. An item's `title` is the person's job title; name the deal with `deal_title` (default: the company name).
-- **Sticky Global `STOP` Check on Ingest:** Any email, domain, handle, or phone matching `suppressions` is immediately tagged `readiness: "fenced"`, `restriction: "do_not_contact"` (and `dnd: { all: true, email: true }` in Homou).
+Save where every company and person came from, so that later copy never invents context. `gtm crm` has no field for a source: record the link with `gtm enrich run --org-id <org_id>` or `--contact-id <contact_id>` and `--provenance-url <link>`, which notes the time itself, and write how sure you are into the dossier (`04-gtm-enrichment`).
 
-### 3. Tag ATL vs. BTL Decision Makers (Max 2–3 Contacts per Org per Wave)
-Avoid spray-and-pray contact dumps. Select 1–3 high-leverage people per account and tag `line_level`:
+### 2. Say Where an Address Comes From
+Give every address its `email_status`. Only `published` (it stands on a public page) and `vendor_verified` (a paid lookup confirmed it) count. **An address without a status does not count as published:** the person stays on `needs_email` until somebody says where the address stands, and the answer says so in `emailNote`. It does not replace an address that is already saved either; then `emailNote` says which one stays. Never guess one from a name and a domain.
+
+### 3. Keep One Record per Company and Person
+- **Organizations:** One `canonical_domain` (lowercase, without `https://`, `www.`, path or query) = **one company** inside the project.
+- **Contacts:** Matched by lowercase `email` first, then by name + company. Collapse old duplicates with `homou_contacts` (`duplicates`, then `merge`).
+- **Imports fill empty fields only:** `import.json` leaves known fields and existing deals as they are. Pass `--overwrite true` to replace them. An item's `title` is the person's job title; name the deal with `deal_title` (default: the company name). The answer lists what it did not know under `ignoredFields`.
+- **Sticky Global `STOP` on ingest:** Any email, domain, handle, or phone matching `suppressions` is tagged `readiness: "fenced"`, `restriction: "do_not_contact"` (and do not disturb in Homou) at once. Never mark such a person `ready`.
+
+### 4. Tag ATL vs. BTL Decision Makers (Max 2–3 Contacts per Org per Wave)
+Select 1–3 high-leverage people per account and tag `line_level`:
 - **`atl` (Above-the-Line — Economic Buyer / Budget Owner):** Founder, CEO, CTO, VP Engineering/Infra, Head of Security, Managing Partner, Hiring Manager. Pitch business outcomes, speed, and risk reduction.
 - **`btl` (Below-the-Line — Technical Champion / Evaluator):** Staff Engineer, Principal Architect, DevOps/Infra Lead, Security Researcher, Operations Manager. Pitch technical proof, benchmarks, and frictionless evaluation.
 
-### 4. Map Multi-Pipeline Participation & Homou Smart Lists
-- **One Canonical Company, Multiple Pipelines:** If `multi_pipeline` is ON, attach separate opportunities/entries (`gpu-sales`, `capital`, `events`) to the **same** `companyId` — never create duplicate companies for separate pipelines.
-- **Scope with `projectId` + `segmentId`:** Pass `homou_project_id` (automatic after `gtm homou bootstrap`) and `segment_id` so records appear cleanly under the right Project and Segment in Homou's UI (`/segments`).
-- **Save Smart Lists (`homou_lists_fields`):** Create reusable Homou Smart Lists (e.g., `Track: gpu-sales`, `Ready ATL Buyers`, `Needs Email Hold`) using structured `filters: { match: "all", conditions: [...] }`.
+### 5. Pipelines, Segments & Homou Smart Lists
+- **One company, several pipelines:** With `multi_pipeline` ON, attach separate entries (`gpu-sales`, `capital`, `events`) to the **same** company; never create a second company for a second pipeline.
+- **Segment:** Pass `segment_id`, so that records appear under the right Segment in Homou. The Homou project is filled in by itself after `gtm homou bootstrap`.
+- **Smart Lists (`homou_lists_fields`):** Save reusable lists (e.g., `Track: gpu-sales`, `Ready ATL Buyers`, `Needs Email Hold`) with `filters: { match: "all", conditions: [...] }`.
 
-### 5. Use Graduated Readiness & Typed Holds (Never Hard Freshness Cliffs)
-Keep valid prospects visible with explicit next-step states instead of deleting them:
+### 6. Use Readiness & Typed Holds Instead of Deleting People
 - `readiness`: `unverified` | `needs_email` | `needs_fresh_check` | `held` | `ready` | `replied` | `fenced`.
-- Typed `holds`: `find_email`, `validate_catch_all`, `stale_source`, `needs_ir_review`, `conflict_check`.
+- `holds`: `find_email`, `validate_catch_all`, `stale_source`, `needs_ir_review`, `conflict_check`. Nobody with an open hold gets an email, whatever the `readiness` says, except an answer to their reply. `find_email` goes away once an address with a source is saved. Lift the others by saving the contact with the `--holds` that are left (`'[]'` for none).
 
-## Exact CLI / MCP Tool Calls
+## Commands
 
 ```sh
-# 1. Diff-aware bulk JSON import (dedupes by domain/email, scopes to workspace & Homou project)
+# 1. Bulk JSON import (dedupes by domain/email; the address says where it comes from)
 pnpm gtm crm import.json --workspace-id <slug> \
-  --items '[{"org_name":"Acme AI","domain":"acme-ai.io","contact_name":"Dana Rivera","email":"dana@acme-ai.io","pipeline_slug":"gpu-sales","stage":"qualified"}]'
+  --items '[{"org_name":"Acme AI","domain":"acme.example","contact_name":"Dana Rivera","email":"dana@acme.example","email_status":"published","pipeline_slug":"gpu-sales","stage":"qualified"}]'
 
-# 2. Upsert canonical org + ATL/BTL contact + multi-pipeline opportunity (with segment_id)
+# 2. One company, one person without an address yet, one deal
 pnpm gtm crm org.upsert --workspace-id <slug> \
-  --domain acme-ai.io --name "Acme AI" --location "San Francisco" --segment-id <segment_slug_or_homou_id>
-
+  --domain acme.example --name "Acme AI" --location "San Francisco" --segment-id <segment_slug_or_homou_id>
 pnpm gtm crm contact.upsert --workspace-id <slug> --org-id <org_id> --segment-id <segment_slug_or_homou_id> \
   --name "Dana Rivera" --title "VP Infrastructure" --role buyer --line-level atl \
-  --linkedin-url "https://linkedin.com/in/danarivera" --readiness needs_email --holds '["find_email"]'
-
+  --linkedin-url "https://www.linkedin.com/in/dana-rivera-example" --readiness needs_email --holds '["find_email"]'
 pnpm gtm crm entry.upsert --workspace-id <slug> --org-id <org_id> --contact-id <contact_id> \
   --pipeline-slug gpu-sales --segment-id <segment_slug_or_homou_id> \
   --title "Acme AI — Bare-Metal Cluster" --stage research --priority P1 --score 84 --value-cents 24000000
 
-# 3. Advance deal stage cleanly
+# 3. Move a deal
 pnpm gtm crm entry.set_stage --workspace-id <slug> --org-id <org_id> --pipeline-slug gpu-sales --stage meeting
 
-# 4. Paginated Clay-style workbook query & FTS5 search
+# 4. Workbook query, lists & search
 pnpm gtm crm workbook.query --workspace-id <slug> \
   --pipeline-slug gpu-sales --readiness ready --stage qualified --q "Acme" --page 1 --limit 50
-
 pnpm gtm crm org.list --workspace-id <slug> --segment-id <segment_slug_or_homou_id> --limit 50
 pnpm gtm crm contact.list --workspace-id <slug> --readiness needs_email
 pnpm gtm crm search --workspace-id <slug> --query "bare metal" --limit 25
 
-# 5. Fence a competitor or excluded domain globally (mirrors to Homou blocklist)
-pnpm gtm inbox stop.add --workspace-id <slug> --kind domain --target competitor.com --reason competitor_conflict
+# 5. Fence a competitor or excluded domain for every project (goes to Homou's never-email list)
+pnpm gtm inbox stop.add --workspace-id <slug> --kind domain --target competitor.example --reason competitor_conflict
 ```
 
-**MCP Equivalent (`gtm_crm` + `homou_companies` / `homou_contacts` / `homou_deals` / `homou_lists_fields`):**
-- `{"op": "import.json", "workspace_id": "<slug>", "items": [...]}`
-- `{"op": "org.upsert" | "org.list" | "org.get", "workspace_id": "<slug>", "segment_id": "...", ...}`
-- `{"op": "contact.upsert" | "contact.list" | "contact.get", "workspace_id": "<slug>", "segment_id": "...", ...}`
-- `{"op": "entry.upsert" | "entry.set_stage", "workspace_id": "<slug>", ...}`
-- `{"op": "workbook.query", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales", "readiness": "ready", "page": 1, "limit": 50}`
-- `{"op": "search", "workspace_id": "<slug>", "query": "..."}`
-
-## Verification & Exit Criteria
-- [ ] Every sourced company has a normalized `canonical_domain` (zero duplicate domains in the project) and valid `projectId` / `segmentId`.
-- [ ] Every decision maker is tagged `atl` or `btl` with an explicit `readiness` state and typed `holds`.
-- [ ] Zero suppressed domains, emails, or handles are marked `ready`.
-- [ ] Multi-track companies share ONE canonical org linked across multiple pipeline opportunities.
+As a tool call every flag is an input with `_` for `-`: `gtm_crm` `{"op": "contact.upsert", "workspace_id": "<slug>", "name": "...", "email": "...", "email_status": "published"}`. `org.get` and `contact.get` take an `id`.
 
 ## Next Skill Handoff
-- Proceed to [`04-gtm-enrichment`](../04-gtm-enrichment/SKILL.md) to resolve missing emails, verify MX/catch-all status, and pin 5-bullet account dossiers using the `$0`-first waterfall.
+- [`04-gtm-enrichment`](../04-gtm-enrichment/SKILL.md) once every person has an `atl`/`btl` tag, a `readiness` and its `holds`: it finds missing addresses and writes the account dossiers, `$0` sources first.

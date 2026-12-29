@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createEngine, createInMemoryDatabase, deriveSyncKeys, saveEncryptedSecret, type AutoGtmEngine } from "@autogtm/engine";
+import { createEngine, createInMemoryDatabase, deriveSyncKeys, saveEncryptedSecret, type AutoGtmEngine, type SyncWebSocketFactory } from "@autogtm/engine";
 import { createFakeHomou, type FakeHomou } from "../../../packages/engine/test/fake-homou.ts";
 import { createHarness, type TestHarness } from "./harness.ts";
 
@@ -28,8 +28,18 @@ describe("AutoGTM engines syncing through the real worker", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  const liveChannel: SyncWebSocketFactory = (url, headers) => {
+    const listeners = new Map<string, () => void>();
+    void harness.request(new URL(url).pathname, { headers: { ...headers, upgrade: "websocket" } }).then((res) => {
+      if (res.status === 200) listeners.get("open")?.();
+      listeners.get("close")?.();
+    });
+    return { addEventListener: (type: string, listener: unknown) => void listeners.set(type, listener as () => void), close: () => {} };
+  };
+
   function teammate(name: string, homou?: FakeHomou): AutoGtmEngine {
     const engine = createEngine(createInMemoryDatabase(), {
+      webSocketFactory: liveChannel,
       actorId: name,
       deviceId: name,
       secretsPath: join(dir, name, "secrets.enc"),
@@ -133,7 +143,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
     await alice.execute("gtm_markets", { op: "claim.upsert", code: "S1", text: "Provisioned in 48 hours" });
     await sync(alice, "push");
     uploads.length = 0;
-    await bob.execute("gtm_crm", { op: "contact.upsert", name: "Secret Person", email: "secret@person.example" });
+    await bob.execute("gtm_crm", { op: "contact.upsert", name: "Secret Person", email: "secret@person.example", email_status: "published" });
     await sync(bob, "push");
     expect(uploads.length).toBeGreaterThan(0);
     expect(uploads.some((body) => body.includes("secret@person.example"))).toBe(false);
@@ -159,6 +169,17 @@ describe("AutoGTM engines syncing through the real worker", () => {
     await joinProject(bob, credentials);
     expect(await claims(bob)).toHaveLength(450);
     expect(await sync(bob, "pull")).toMatchObject({ ops: [], opsApplied: 0 });
+  });
+
+  it("sends long texts in several parts, so that none is too large for the server", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-18");
+    for (let i = 0; i < 6; i += 1) await run(alice, "gtm_content", { op: "upsert", id: `post-${i}`, body_md: `${i}${"x".repeat(3_000_000)}` });
+    expect(await sync(alice, "push")).toMatchObject({ pushed: 7, accepted: 7 });
+    const bob = teammate("bob");
+    await joinProject(bob, credentials);
+    const posts = bob.db.prepare("SELECT substr(body_md, 1, 1) AS nr, length(body_md) AS size FROM content_items ORDER BY nr").all();
+    expect(posts).toEqual(Array.from({ length: 6 }, (_, i) => ({ nr: String(i), size: 3_000_001 })));
   });
 
   it("keeps the newest edit of every field, whoever pulls first", async () => {
@@ -389,6 +410,16 @@ describe("AutoGTM engines syncing through the real worker", () => {
     await sync(alice, "config", { url: "https://autogtm.xyz" });
     await sync(alice, "pull");
     expect((await sync(alice, "share"))["secret_key"]).toBe(credentials.secret_key);
+  });
+
+  it("watches a project from its first push on, and ends when the server refuses the key", async () => {
+    const alice = teammate("alice");
+    await shareProject(alice, "team-19");
+    expect((await alice.execute("gtm_sync", { op: "watch" })).error).toContain("Run gtm sync push first");
+    await sync(alice, "push");
+    expect(await sync(alice, "watch", { max_attempts: 1 })).toMatchObject({ opened: true, pullsTriggered: 1 });
+    for (const ref of ["sync:team-19", "sync:team-19@https://autogtm.xyz"]) saveEncryptedSecret(ref, "agtm_sec_wrong", join(dir, "alice", "secrets.enc"));
+    expect((await alice.execute("gtm_sync", { op: "watch" })).error).toContain("refused: unauthorized");
   });
 
   it("sends the project itself after a join that did not work", async () => {

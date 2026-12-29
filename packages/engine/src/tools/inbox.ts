@@ -6,25 +6,31 @@ import type { JsonObject } from "../core/json.ts";
 import { guessTargetKind, isExactlyOne, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
 import type { EntityLinkRow, OutreachDraftRow, SuppressionRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid } from "../core/ulid.ts";
-import { findContact, findEntityLink, listEntityLinks, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
-import { draftTargets, holdDrafts, isRecipientBlocked, listOpenDrafts, readSafetyState } from "../db/suppressions.ts";
+import { findContact, findEntityLink, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
+import { draftTargets, holdDrafts, isRecipientBlocked, listOpenDrafts, readSafetyState, readStopReason } from "../db/suppressions.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { describeCover, errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { readOptOut } from "./opt-out.ts";
 import type { Mail } from "./opt-out.ts";
-import { createDraft } from "./outreach.ts";
+import { createDraft, expiryFor } from "./outreach.ts";
 import { countHeld, withdrawOutdated } from "./review.ts";
 import { recordStop } from "./stops.ts";
+import { answerKey, findCompanyOf, listThreads } from "./threads.ts";
 
+const REPLY_KINDS: readonly string[] = ["LiveReply", "OooAway", "StopSignal"] satisfies ReplyKind[];
 const OUT_OF_OFFICE = /\b(?:out of office|automatic reply|auto-reply|ooo|on vacation|returning on|away until)\b/;
+const DELIVERY_REPORT = /^(?:mailer-daemon|postmaster|microsoftexchange[0-9a-f]{32})@/;
+const NOT_A_REPLY =
+  "This is a delivery report, not a reply. Nothing was saved. If the mail failed for good, record the address it could not reach with stop.add and reason bounce_hard. A delay is no reason to stop anybody.";
+const NO_RETURN_DATE =
+  "No return date in the future was read, so nothing was moved. Ingest the reply again with ooo_resume_on as YYYY-MM-DD.";
 const CHECK_STOP =
   "This may be an opt-out. Nothing can be drafted to this person until the reply is read: record it with stop.add, or clear it with reply.read.";
 
 function detectReply(explicit: string | undefined, reply: Mail, sentToThem: readonly Mail[]): { kind: ReplyKind; mayBeStop: boolean } {
   const { optOut, words } = readOptOut(reply, sentToThem);
   if (optOut === "stop" || explicit === "StopSignal") return { kind: "StopSignal", mayBeStop: false };
-  if (explicit === "LiveReply") return { kind: explicit, mayBeStop: false };
-  const isAway = explicit === "OooAway" || OUT_OF_OFFICE.test(`${reply.subject?.toLowerCase() ?? ""} ${words}`);
+  const isAway = explicit ? explicit === "OooAway" : OUT_OF_OFFICE.test(`${reply.subject?.toLowerCase() ?? ""} ${words}`);
   return { kind: isAway ? "OooAway" : "LiveReply", mayBeStop: optOut === "unsure" };
 }
 
@@ -40,6 +46,11 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
   if (!fromAddr) {
     return errResponse("gtm_inbox", op, "ingest requires from_addr");
   }
+  const givenKind = readNonEmptyString(args, "reply_kind");
+  if (givenKind && !REPLY_KINDS.includes(givenKind)) {
+    return errResponse("gtm_inbox", op, `reply_kind is one of ${REPLY_KINDS.join(", ")}, not "${givenKind}". Nothing was saved`);
+  }
+  const stopLabel = readStopReason(readNonEmptyString(args, "triage_bucket")) ?? readStopReason(readNonEmptyString(args, "thread_status"));
   const { kind: fromKind } = readRecipient(fromAddr);
   const sender = fromKind === "email" ? (normalizeSuppressionTarget(fromAddr, "email") ?? fromAddr) : fromAddr;
   const channel = readNonEmptyString(args, "channel") ?? "email";
@@ -47,13 +58,14 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
   const threadKey = readNonEmptyString(args, "thread_key") ?? `${channel}:${sender.toLowerCase()}`;
   const explicitContact = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id");
   const cleanSender = normalizeSuppressionTarget(sender, fromKind) ?? sender;
+  if (DELIVERY_REPORT.test(cleanSender)) return errResponse("gtm_inbox", op, NOT_A_REPLY);
   const contactLink = findContact(ctx.db, ws.id, explicitContact ?? cleanSender);
   const contactId = contactLink?.homou_id ?? explicitContact ?? null;
   const companyId =
     readNonEmptyString(args, "homou_company_id") ??
     readNonEmptyString(args, "org_id") ??
     readNonEmptyString(parseJsonObject(contactLink?.metadata_json), "org_id") ??
-    null;
+    (fromKind === "email" ? findCompanyOf(ctx, ws.id, cleanSender) : null);
 
   const sentToThem = queryAll<Mail>(
     ctx.db,
@@ -62,7 +74,7 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
     sender,
     sender,
   );
-  const { kind: replyKind, mayBeStop } = detectReply(readNonEmptyString(args, "reply_kind"), { subject, body: bodyText }, sentToThem);
+  const { kind: replyKind, mayBeStop } = detectReply(stopLabel ? "StopSignal" : givenKind, { subject, body: bodyText }, sentToThem);
   const outcome = classifyReply(replyKind);
   const deferredUntil =
     outcome === "DeferUntilResume" ? (readNonEmptyString(args, "ooo_resume_on") ?? extractResumeDate(bodyText)) : null;
@@ -124,7 +136,7 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
   };
 
   if (outcome === "SuppressForever") {
-    const stop = await recordStop(ctx, ws, { value: sender, kind: fromKind, reason: "stop", contactId });
+    const stop = await recordStop(ctx, ws, { value: sender, kind: fromKind, reason: stopLabel ?? "stop", contactId });
     if ("error" in stop) return errResponse("gtm_inbox", op, `STOP not recorded: ${stop.error}`, reply);
     return okResponse("gtm_inbox", op, { ...reply, suppressed: true, ...stop });
   }
@@ -140,14 +152,14 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
       nowMs,
     });
   }
+  const isTheirs = (draft: OutreachDraftRow) =>
+    (contactId !== null && draft.homou_contact_id === contactId) ||
+    draftTargets(draft).some(({ value, kind }) => normalizeSuppressionTarget(value, kind) === cleanSender);
   let paused = {};
   if (outcome === "PauseWave" || mayBeStop) {
     const state = readSafetyState(ctx.db);
     const isAnswered = (draft: OutreachDraftRow) =>
-      draft.workspace_id === ws.id &&
-      ((companyId !== null && draft.homou_company_id === companyId) ||
-        (contactId !== null && draft.homou_contact_id === contactId) ||
-        draftTargets(draft).some(({ value, kind }) => normalizeSuppressionTarget(value, kind) === cleanSender));
+      draft.workspace_id === ws.id && ((companyId !== null && draft.homou_company_id === companyId) || isTheirs(draft));
     const drafts = listOpenDrafts(ctx.db).filter(
       (draft) => (outcome === "PauseWave" && isAnswered(draft)) || (mayBeStop && isRecipientBlocked(state, draft)),
     );
@@ -156,16 +168,20 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
     paused = { draftsPaused: countHeld(ctx, drafts), draftsStillInHomou };
   }
 
+  if (outcome !== "DeferUntilResume") return okResponse("gtm_inbox", op, { ...reply, ...paused });
+
   const resumeMs = deferredUntil ? Date.parse(deferredUntil) : Number.NaN;
-  if (Number.isFinite(resumeMs) && contactId) {
-    ctx.db
-      .prepare(
-        `UPDATE outreach_drafts SET scheduled_for = ?, updated_at = ?
-         WHERE workspace_id = ? AND homou_contact_id = ? AND status IN ('pending_approval', 'approved', 'staged')`,
-      )
-      .run(resumeMs, nowMs, ws.id, contactId);
-  }
-  return okResponse("gtm_inbox", op, { ...reply, ...paused });
+  if (Number.isNaN(resumeMs) || resumeMs <= nowMs) return okResponse("gtm_inbox", op, { ...reply, ...paused, notDeferred: NO_RETURN_DATE });
+  const waiting = listOpenDrafts(ctx.db).filter((draft) => draft.workspace_id === ws.id && isTheirs(draft) && (draft.scheduled_for ?? 0) < resumeMs);
+  const defer = ctx.db.prepare(
+    `UPDATE outreach_drafts
+     SET status = CASE status WHEN 'staged' THEN 'pending_approval' ELSE status END,
+         scheduled_for = ?, expires_at = MAX(expires_at, ?), updated_at = ?
+     WHERE id = ?`,
+  );
+  for (const draft of waiting) defer.run(resumeMs, expiryFor(resumeMs), nowMs, draft.id);
+  const draftsStillInHomou = await withdrawOutdated(ctx);
+  return okResponse("gtm_inbox", op, { ...reply, ...paused, draftsDeferred: waiting.length, draftsStillInHomou });
 }
 
 export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -184,15 +200,7 @@ export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promis
     if (kind !== "email" && kind !== "domain" && kind !== "handle" && kind !== "phone") {
       return errResponse("gtm_inbox", op, `Unknown kind "${kind}"; expected email, domain, handle, or phone`);
     }
-    const rawReason = readNonEmptyString(args, "reason");
-    const reason: SuppressionRow["reason"] =
-      rawReason === "unsubscribe" ||
-      rawReason === "bounce_hard" ||
-      rawReason === "do_not_contact" ||
-      rawReason === "gdpr_forget" ||
-      rawReason === "competitor_conflict"
-        ? rawReason
-        : "stop";
+    const reason = readStopReason(readNonEmptyString(args, "reason")) ?? "stop";
     const stop = await recordStop(ctx, ws, { value: target, kind, reason });
     if ("error" in stop) return errResponse("gtm_inbox", op, stop.error);
     return okResponse("gtm_inbox", op, {
@@ -213,10 +221,9 @@ export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promis
       const remote = await bridge.listConversations({ limit: 50 });
       if (remote.ok) homouConversations = remote.data ?? null;
     }
-    const messages = listEntityLinks(ctx.db, ws.id, "thread_message", 100)
-      .map((l) => parseJsonObject(l.metadata_json))
+    const messages = listThreads(ctx, ws.id, 100)
       .filter((m) => !threadStatus || m["thread_status"] === threadStatus);
-    return okResponse("gtm_inbox", op, { messages, homouConversations });
+    return okResponse("gtm_inbox", op, { messages, homouConversations, homouConversationsCover: describeCover() });
   }
 
   if (op === "reply.read") {
@@ -254,15 +261,17 @@ export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promis
     const prevSubject = readNonEmptyString(latest, "subject");
     const from = readNonEmptyString(latest, "from_addr") ?? "";
     const sender = readRecipient(from);
-    const created = await createDraft(ctx, ws, {
+    const answer = {
       pipeline_slug: readNonEmptyString(args, "pipeline_slug"),
       homou_company_id: latest["homou_company_id"],
       homou_contact_id: latest["homou_contact_id"],
+      sequence_key: answerKey(threadLink.homou_id),
       ...(sender.kind === "email" ? { recipient_email: from } : isExactlyOne(sender) ? { recipient_handle: from } : {}),
       channel: latest["channel"],
       subject: readNonEmptyString(args, "subject") ?? (prevSubject ? `Re: ${prevSubject.replace(/^re:\s*/i, "")}` : undefined),
       body,
-    });
+    };
+    const created = await createDraft(ctx, ws, answer, true);
     if ("error" in created) return errResponse("gtm_inbox", op, created.error);
     return okResponse("gtm_inbox", op, created);
   }

@@ -5,7 +5,7 @@ import { readNonEmptyString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { ClaimLeaseRow, ClaimRow, OptionalModule, ToolName, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
-import { createHomouBridge } from "../homou/bridge.ts";
+import { createHomouBridge, normalizeHomouBaseUrl } from "../homou/bridge.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { loadEncryptedSecret } from "../sync/secrets.ts";
 import type { SyncWebSocketFactory } from "../sync/watch.ts";
@@ -40,19 +40,26 @@ export function resolveWorkspace(db: DatabaseSync, args: JsonObject): WorkspaceR
   return queryOne<WorkspaceRow>(db, "SELECT * FROM workspaces WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1");
 }
 
+function readTokenVariable(homouUrl: string): string | undefined {
+  const url = process.env["AUTOGTM_HOMOU_URL"];
+  return url && normalizeHomouBaseUrl(url) === normalizeHomouBaseUrl(homouUrl) ? process.env["AUTOGTM_HOMOU_TOKEN"] : undefined;
+}
+
 export function resolveHomouBridge(ctx: EngineContext, ws: WorkspaceRow): HomouBridge | null {
-  const url = ws.homou_url ?? process.env["AUTOGTM_HOMOU_URL"];
-  if (!url || url.trim().length === 0) {
-    return null;
-  }
-  const token =
-    (ws.homou_token_ref ? loadEncryptedSecret(ws.homou_token_ref, ctx.secretsPath) : undefined) ??
-    process.env["AUTOGTM_HOMOU_TOKEN"];
+  const url = ws.homou_url?.trim();
+  if (!url) return null;
+  const token = (ws.homou_token_ref ? loadEncryptedSecret(ws.homou_token_ref, ctx.secretsPath) : undefined) ?? readTokenVariable(url);
   return createHomouBridge({
     baseUrl: url,
     ...(token ? { token } : {}),
     fetchImpl: ctx.fetchImpl,
   });
+}
+
+export function describeCover(homouProjectId?: string | null): string {
+  return homouProjectId
+    ? "Only what belongs to this project in Homou. What has no project there is left out"
+    : "Everything in this Homou, whatever project it belongs to";
 }
 
 export const SHARING_IS_OFF =

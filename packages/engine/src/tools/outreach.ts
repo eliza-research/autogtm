@@ -11,12 +11,14 @@ import { HOMOU_TOO_OLD } from "../homou/launcher.ts";
 import { learnStops } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { checkSendGates, checkStagingGates, draftMessage, HOMOU_SEND_TOOLS } from "./gates.ts";
+import { checkSendGates, checkStagingGates, draftMessage, HOMOU_SEND_TOOLS, isExpired } from "./gates.ts";
 import type { OutgoingMessage } from "./gates.ts";
 import { saveDraftStatus, takeBack } from "./review.ts";
 import type { ReviewState } from "./review.ts";
 import { catchUpWithHomou } from "./stops.ts";
+import { findCompanyOf, isAnswerKey, listThreads } from "./threads.ts";
 
+const DRAFT_LIFE_MS = 7 * 86_400_000;
 const DRAFT_OPS: ReadonlySet<string> = new Set(["draft.edit", "draft.hold", "draft.skip", "draft.stage_homou", "dispatch.check"]);
 
 function getDraft(ctx: EngineContext, id: string): OutreachDraftRow {
@@ -25,11 +27,21 @@ function getDraft(ctx: EngineContext, id: string): OutreachDraftRow {
   return draft;
 }
 
+export function expiryFor(scheduledFor: number | null): number {
+  return Math.max(Date.now(), scheduledFor ?? 0) + DRAFT_LIFE_MS;
+}
+
+function homouTime(at: number): string {
+  const iso = new Date(at).toISOString();
+  return iso.endsWith("T00:00:00.000Z") ? iso.replace(/T.*$/, "T09:00") : iso;
+}
+
 function describeReview(review: ReviewState): JsonObject {
   return review.text === "waiting" ? { stillInHomou: true, note: review.problem } : {};
 }
 
 async function takeBackForChange(ctx: EngineContext, draft: OutreachDraftRow): Promise<ReviewState | { error: string }> {
+  if (draft.status === "sent") return { error: "Homou already approved this text" };
   const review = await takeBack(ctx, draft);
   if (review.text === "sent") {
     saveDraftStatus(ctx, draft, "sent", review);
@@ -47,7 +59,7 @@ async function stageToHomou(
   if (draft.status !== "pending_approval" && draft.status !== "approved") {
     return { staged: false, error: `Draft is ${draft.status}; edit it to put it back in the queue` };
   }
-  if (draft.expires_at !== null && draft.expires_at <= Date.now()) return { staged: false, error: "Draft has expired; stage a new one" };
+  if (isExpired(draft)) return { staged: false, error: "Draft has expired; draft.edit gives it another week" };
   if (draft.homou_approval_id) return { staged: false, error: "An earlier text of this draft still waits in another Homou" };
   const tool = HOMOU_SEND_TOOLS[draft.channel];
   if (!tool) return { staged: false, error: `Homou sends email and sms only; a ${draft.channel} message has to be sent by hand` };
@@ -75,6 +87,7 @@ async function stageToHomou(
       contactId: draft.homou_contact_id,
       ...(tool === "send_email" ? { subject: draft.subject?.trim() ? draft.subject : "(no subject)" } : {}),
       body: draft.body,
+      ...(draft.scheduled_for !== null && draft.scheduled_for > Date.now() ? { scheduledAt: homouTime(draft.scheduled_for) } : {}),
     },
     summary: `AutoGTM draft ${draft.id} (${draft.pipeline_slug}, sha256:${draft.copy_sha256.slice(0, 12)})`,
   });
@@ -110,9 +123,11 @@ export async function createDraft(
   ctx: EngineContext,
   ws: WorkspaceRow,
   args: JsonObject,
+  isAnswer = false,
 ): Promise<{ draft: OutreachDraftRow; lint: ClaimsLintResult } | { error: string }> {
   const body = readNonEmptyString(args, "body");
   if (!body) return { error: "A draft requires body" };
+  if (!isAnswer && isAnswerKey(readNonEmptyString(args, "sequence_key"))) return { error: "Only an answer has a sequence_key like this. Write it with gtm_inbox reply.stage" };
   const subject = readNonEmptyString(args, "subject") ?? null;
   const segmentId = readNonEmptyString(args, "segment_id") ?? null;
   const givenEmail = readNonEmptyString(args, "recipient_email") ?? readNonEmptyString(args, "email");
@@ -125,12 +140,15 @@ export async function createDraft(
   const contactId = readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? null;
   if (!contactId && !email && !handle) return { error: "Say who this is for: contact_id, email or recipient_handle" };
   const message = {
+    channel: readNonEmptyString(args, "channel") ?? "email",
     segmentId,
     contactId,
     to: email ?? null,
     targets: [...(email ? [{ value: email, kind: "email" as const }] : []), ...(handle ? [readRecipient(handle)] : [])],
     subject,
     body,
+    pipelineSlug: readNonEmptyString(args, "pipeline_slug"),
+    isAnswer,
   };
   await learnFromHomou(ctx, ws, checkSendGates(ctx, ws, message).recipient.contactId);
   return inTransaction(ctx.db, () => saveDraft(ctx, ws, message, args));
@@ -142,12 +160,13 @@ function saveDraft(
   message: OutgoingMessage,
   args: JsonObject,
 ): { draft: OutreachDraftRow; lint: ClaimsLintResult } | { error: string } {
-  const { segmentId, subject, body } = message;
+  const { channel, segmentId, subject, body } = message;
   const { recipient, segment, lint, draftReasons } = checkSendGates(ctx, ws, message);
   if (draftReasons.length > 0) return { error: `Cannot draft: ${draftReasons.join("; ")}` };
 
   const nowMs = Date.now();
   const id = createUlid(nowMs);
+  const scheduledFor = readNumber(args, "scheduled_for") ?? null;
   ctx.db
     .prepare(
       `INSERT INTO outreach_drafts (
@@ -162,7 +181,7 @@ function saveDraft(
       ws.id,
       readNonEmptyString(args, "pipeline_slug") ?? segment?.pipeline_slug ?? "default",
       segmentId,
-      readNonEmptyString(args, "homou_company_id") ?? readNonEmptyString(args, "org_id") ?? recipient.companyId,
+      readNonEmptyString(args, "homou_company_id") ?? readNonEmptyString(args, "org_id") ?? recipient.companyId ?? (recipient.email ? findCompanyOf(ctx, ws.id, recipient.email) : null),
       recipient.contactId,
       recipient.email,
       readNonEmptyString(args, "recipient_handle") ?? recipient.handle,
@@ -170,7 +189,7 @@ function saveDraft(
       readNonEmptyString(args, "sequence_key") ?? null,
       readNumber(args, "touch_number") ?? 1,
       readNonEmptyString(args, "cadence_mode") ?? "single_touch",
-      readNonEmptyString(args, "channel") ?? "email",
+      channel,
       readNonEmptyString(args, "copy_variant") ?? "A",
       subject,
       body,
@@ -179,24 +198,38 @@ function saveDraft(
       JSON.stringify(lint.findings),
       computeCopySha256(subject, body),
       lint.status === "blocked" ? "paused_gate" : "pending_approval",
-      readNumber(args, "scheduled_for") ?? null,
-      readNumber(args, "expires_at") ?? nowMs + 7 * 86_400_000,
+      scheduledFor,
+      readNumber(args, "expires_at") ?? expiryFor(scheduledFor),
       ctx.actorId,
       nowMs,
     );
   return { draft: getDraft(ctx, id), lint };
 }
 
+function notesOnColdDraft(ctx: EngineContext, draft: OutreachDraftRow): string[] {
+  const { workspace_id, segment_id, homou_company_id } = draft;
+  const off = queryAll<{ name: string }>(
+    ctx.db,
+    "SELECT name FROM segments WHERE workspace_id = ? AND status <> 'active' AND deleted_at IS NULL ORDER BY name",
+    workspace_id,
+  ).map((segment) => segment.name);
+  const unanswered = listThreads(ctx, workspace_id).find(
+    (thread) => thread["thread_status"] === "hot" && homou_company_id !== null && thread["homou_company_id"] === homou_company_id,
+  );
+  return [
+    ...(segment_id || off.length === 0 ? [] : [`No segment_id was given, so nobody checked that this is none of the segments that are off: ${off.join(", ")}`]),
+    ...(unanswered ? [`Somebody at this company wrote and has no answer yet (${readString(unanswered, "thread_key") ?? ""})`] : []),
+  ];
+}
+
 export function saveStagedDraft(
   ctx: EngineContext,
   ws: WorkspaceRow,
   message: OutgoingMessage,
-  tool: string,
   approval: { id: string; url: string },
 ): { draft: OutreachDraftRow } | { error: string } {
   return inTransaction(ctx.db, () => {
-    const channel = Object.keys(HOMOU_SEND_TOOLS).find((name) => HOMOU_SEND_TOOLS[name] === tool);
-    const created = saveDraft(ctx, ws, message, { channel });
+    const created = saveDraft(ctx, ws, message, {});
     if ("error" in created) return created;
     ctx.db
       .prepare("UPDATE outreach_drafts SET status = 'staged', homou_approval_id = ?, homou_approval_url = ? WHERE id = ?")
@@ -217,7 +250,8 @@ async function editDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDr
       .prepare(
         `UPDATE outreach_drafts
          SET subject = ?, body = ?, claim_citations_json = ?, lint_status = ?, lint_findings_json = ?,
-             copy_sha256 = ?, approval_token_sig = NULL, approved_by = NULL, approved_at = NULL, updated_at = ?
+             copy_sha256 = ?, approval_token_sig = NULL, approved_by = NULL, approved_at = NULL, updated_at = ?,
+             expires_at = MAX(expires_at, ?)
          WHERE id = ?`,
       )
       .run(
@@ -228,6 +262,7 @@ async function editDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDr
         JSON.stringify(gates.lint.findings),
         computeCopySha256(subject, body),
         Date.now(),
+        expiryFor(draft.scheduled_for),
         draft.id,
       );
     return gates;
@@ -245,7 +280,7 @@ async function dispatchCheck(ctx: EngineContext, ws: WorkspaceRow, draft: Outrea
   const review = draft.homou_approval_id ? await resolveHomouBridge(ctx, ws)?.getApproval(draft.homou_approval_id) : undefined;
   const signed = review?.ok === true && isJsonObject(review.data) && review.data["status"] === "approved";
   const edited = draft.status !== "staged" || draft.copy_sha256 !== computeCopySha256(draft.subject, draft.body);
-  const approvalOk = approvalValid(signed, edited, draft.expires_at !== null && draft.expires_at <= Date.now());
+  const approvalOk = approvalValid(signed, edited, isExpired(draft));
   const gates = checkSendGates(ctx, ws, draftMessage(draft), readNonEmptyString(args, "owner_id"));
   const { suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned } = gates;
   const marketEligible = gates.marketStatus === "active";
@@ -253,7 +288,7 @@ async function dispatchCheck(ctx: EngineContext, ws: WorkspaceRow, draft: Outrea
   return okResponse("gtm_outreach", "dispatch.check", {
     draft_id: draft.id,
     allowed:
-      marketEligible && canDispatch(armed, autoSend, approvalOk, suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned),
+      gates.draftReasons.length === 0 && canDispatch(armed, autoSend, approvalOk, suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned),
     homouStageAllowed: gates.stageAllowed,
     reasons: [
       ...(armed ? [] : ["workspace is disarmed (armed=false)"]),
@@ -282,12 +317,14 @@ export async function runOutreachTool(ctx: EngineContext, args: JsonObject): Pro
   if (op === "draft.stage") {
     const created = await createDraft(ctx, ws, args);
     if ("error" in created) return errResponse("gtm_outreach", op, created.error);
+    const notes = notesOnColdDraft(ctx, created.draft);
     const homouStage =
       readBoolean(args, "stage_homou") === true ? await stageToHomou(ctx, ws, created.draft, args) : undefined;
     return okResponse("gtm_outreach", op, {
       draft: getDraft(ctx, created.draft.id),
       lint: created.lint,
       defaultSafe: outreachDefaultSafe(safety.armed, safety.autoSend),
+      ...(notes.length > 0 ? { notes } : {}),
       ...(homouStage ? { homouStage } : {}),
     });
   }

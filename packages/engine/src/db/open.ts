@@ -1,5 +1,5 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { mkdirSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,9 +7,10 @@ import { inTransaction, queryOne } from "./database.ts";
 import { SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./schema.ts";
 import { applyStops } from "./suppressions.ts";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const LOCK_WAIT_MS = 15_000;
 const SQLITE_BUSY = 5;
+const OWNER_ONLY = 0o600;
 
 function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: string }>;
@@ -155,8 +156,30 @@ function upgradeDatabase(db: DatabaseSync): void {
   });
 }
 
+function allowing(code: "EEXIST" | "ENOENT", work: () => void): void {
+  try {
+    work();
+  } catch (err) {
+    if (!(err instanceof Error && "code" in err && err.code === code)) throw err;
+  }
+}
+
+function keepPrivate(dbPath: string): void {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  allowing("EEXIST", () => {
+    closeSync(openSync(dbPath, "ax", OWNER_ONLY));
+  });
+  const { mode, uid } = statSync(dbPath);
+  if ((mode & 0o077) === 0 || uid !== process.getuid?.()) return;
+  for (const path of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    allowing("ENOENT", () => {
+      chmodSync(path, OWNER_ONLY);
+    });
+  }
+}
+
 export function openDatabase(dbPath = defaultDbPath()): DatabaseSync {
-  if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
+  if (dbPath !== ":memory:") keepPrivate(dbPath);
   const db = new DatabaseSync(dbPath, { timeout: LOCK_WAIT_MS });
   db.exec("PRAGMA foreign_keys = ON;");
   upgradeDatabase(db);

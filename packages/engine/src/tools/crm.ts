@@ -10,8 +10,10 @@ import {
   readString,
   readStringArray,
   slugify,
+  whyUnreadable,
 } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
+import { isGuessedEmail, isSameAddress, isVerifiedEmail, NAME_THE_SOURCE, NO_SOURCE, openHolds, placeEmail, readHomouEmail } from "../core/email-status.ts";
 import type { EntityLinkRow, HomouApiResponse, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { normalizeSuppressionTarget } from "../core/recipients.ts";
 import { createUlid, isUlid } from "../core/ulid.ts";
@@ -21,7 +23,7 @@ import type { HomouBridge } from "../homou/bridge.ts";
 import { contactFromHomou, extractHomouList, homouStageId, splitName } from "../homou/mirror.ts";
 import { isSilenced, learnStops } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { describeCover, errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { withdrawOutdated } from "./review.ts";
 import { catchUpWithHomou, connectedHomous } from "./stops.ts";
 
@@ -220,9 +222,10 @@ async function handleOrgOps(
   if (op === "org.list") {
     const limit = readNumber(args, "limit") ?? 100;
     if (bridge) {
-      const res = await bridge.listCompanies({ limit, ...resolveScope(ctx, ws, args) });
+      const scope = resolveScope(ctx, ws, args);
+      const res = await bridge.listCompanies({ limit, ...scope });
       if (res.ok) {
-        return okResponse("gtm_crm", op, { orgs: res.data ?? [], source: "homou" });
+        return okResponse("gtm_crm", op, { orgs: res.data ?? [], source: "homou", covers: describeCover(scope.projectId) });
       }
     }
     const links = listEntityLinks(ctx.db, ws.id, "org", limit);
@@ -240,10 +243,6 @@ async function handleOrgOps(
   const link = findEntityLink(ctx.db, ws.id, "org", ref);
   if (!link) return errResponse("gtm_crm", op, "Organization not found");
   return okResponse("gtm_crm", op, { org: linkToRecord(link), source: "sidecar" });
-}
-
-export function isVerifiedEmail(emailStatus: string | undefined): boolean {
-  return emailStatus === "published" || emailStatus === "vendor_verified";
 }
 
 export function contactReadiness(contact: JsonObject, requested?: string): string {
@@ -281,6 +280,20 @@ export function contactToHomou(contact: JsonObject): JsonObject {
   };
 }
 
+export async function clearGuess(bridge: HomouBridge | null, contact: JsonObject, inHomou: unknown): Promise<HomouApiResponse | undefined> {
+  const { id, email } = isJsonObject(inHomou) ? inHomou : {};
+  if (contact["email"] || contact["email_status"] === NO_SOURCE || typeof id !== "string" || typeof email !== "string") return undefined;
+  return isGuessedEmail(contact, email) ? bridge?.updateContact(id, { email: null }) : undefined;
+}
+
+export function noteOnEmail(contact: JsonObject, given: { email?: string | undefined; status?: string | undefined }): { emailNote?: string } {
+  const main = readNonEmptyString(contact, "email");
+  const isLeftOut = main && given.email && !given.status && !isSameAddress(main, given.email);
+  const address = isLeftOut ? given.email : !main && contact["email_status"] === NO_SOURCE ? readNonEmptyString(contact, "inferred_email") : undefined;
+  if (!address) return {};
+  return { emailNote: `${main ? `${main} stays the address. ` : ""}Nobody said where ${address} comes from, so it counts as a guess and is not used. ${NAME_THE_SOURCE}` };
+}
+
 async function handleContactOps(
   ctx: EngineContext,
   ws: WorkspaceRow,
@@ -311,19 +324,25 @@ async function handleContactOps(
             homouTable: "contacts",
             localKey,
             get: bridge?.getContact,
-            metadata: (contact) => ({ ...contactFromHomou(contact), ...(isSilenced(contact) ? { restriction: "do_not_contact" } : {}) }),
+            metadata: (contact) => ({
+              ...contactFromHomou(contact),
+              ...readHomouEmail(contact),
+              ...(isSilenced(contact) ? { restriction: "do_not_contact" } : {}),
+            }),
           })
         : undefined);
     if (existing && "error" in existing) return errResponse("gtm_crm", op, existing.error);
     const earlier = parseJsonObject(existing?.metadata_json);
     const overwrite = readBoolean(args, "overwrite") ?? true;
 
-    const knownEmail = readNonEmptyString(earlier, "email") ?? readNonEmptyString(earlier, "inferred_email");
-    const nextEmail = overwrite ? (email ?? knownEmail) : (knownEmail ?? email);
-    const emailStatus =
-      (overwrite || !earlier["email_status"] ? readNonEmptyString(args, "email_status") : undefined) ??
-      (nextEmail?.toLowerCase() === knownEmail?.toLowerCase() ? readNonEmptyString(earlier, "email_status") : undefined) ??
-      (nextEmail ? "published" : "unknown");
+    const main = readNonEmptyString(earlier, "email");
+    const keepsMain = !overwrite && main !== undefined;
+    const namesSource = (readNonEmptyString(earlier, "email_status") ?? NO_SOURCE) === NO_SOURCE && (!email || email === main?.toLowerCase());
+    const givenStatus = readNonEmptyString(args, "email_status");
+    const emailFields = placeEmail(earlier, {
+      email: keepsMain || !email ? undefined : email,
+      status: keepsMain && !namesSource ? undefined : givenStatus,
+    });
     const fields: JsonObject = {
       ...mergeFields(
         earlier,
@@ -339,10 +358,8 @@ async function handleContactOps(
         },
         overwrite,
       ),
-      email: emailStatus === "inferred_only" ? null : (nextEmail ?? null),
-      inferred_email: emailStatus === "inferred_only" ? (nextEmail ?? null) : null,
-      email_status: emailStatus,
-      holds: readStringArray("holds" in args ? args : earlier, "holds"),
+      ...emailFields,
+      holds: "holds" in args || !existing ? readStringArray(args, "holds") : openHolds(earlier, emailFields),
     };
     const suppressed = isStopped(readStops(ctx.db), [...contactTargets(fields), ...contactTargets(earlier)]);
     const requested = readNonEmptyString(args, "restriction") ?? readNonEmptyString(earlier, "restriction") ?? "none";
@@ -351,7 +368,7 @@ async function handleContactOps(
       restriction: suppressed || earlier["restriction"] === "do_not_contact" ? "do_not_contact" : requested,
     };
     const metadata = { ...merged, readiness: contactReadiness(merged, readNonEmptyString(args, "readiness")) };
-    const { link, inHomou, homou } = await saveRecord(ctx, ws, {
+    const { link, inHomou, homou: saved } = await saveRecord(ctx, ws, {
       kind: "contact",
       localKey,
       homouTable: "contacts",
@@ -361,13 +378,15 @@ async function handleContactOps(
       scope: resolveScope(ctx, ws, args),
       ...(bridge ? { create: bridge.createContact, update: bridge.updateContact } : {}),
     });
+    const cleared = await clearGuess(bridge, metadata, inHomou);
+    const homou = cleared?.ok === false ? { homouDelegated: false, homouError: cleared.error ?? `Homou HTTP ${cleared.status}` } : saved;
     indexFtsGtm(
       ctx.db,
       ws.id,
       "contact",
       link.homou_id,
       readString(metadata, "name") ?? name,
-      `${readString(metadata, "title") ?? ""} ${nextEmail ?? ""}`,
+      `${readString(metadata, "title") ?? ""} ${emailFields.email ?? emailFields.inferred_email ?? ""}`,
     );
     if (isJsonObject(inHomou) && merged["restriction"] !== "do_not_contact") learnStops(ctx.db, ws.id, [{ ...inHomou, id: link.homou_id }]);
     const readSaved = () => linkToRecord(findEntityLink(ctx.db, ws.id, "contact", link.id) ?? link);
@@ -376,16 +395,23 @@ async function handleContactOps(
     if (readSaved()["restriction"] === "do_not_contact" || isStopped(stops, contactTargets(readSaved()))) applyStops(ctx.db);
     if (readNonEmptyString(args, "restriction") === "do_not_contact") confirmStops(ctx.db, contactTargets(readSaved()), ctx.actorId);
     const contact = readSaved();
-    return okResponse("gtm_crm", op, { contact, created: !existing, suppressed: contact["restriction"] === "do_not_contact", ...homou });
+    return okResponse("gtm_crm", op, {
+      contact,
+      created: !existing,
+      suppressed: contact["restriction"] === "do_not_contact",
+      ...noteOnEmail(contact, { email: email ?? undefined, status: givenStatus }),
+      ...homou,
+    });
   }
 
   if (op === "contact.list") {
     const limit = readNumber(args, "limit") ?? 100;
     const readiness = readNonEmptyString(args, "readiness");
     if (bridge && !readiness) {
-      const res = await bridge.listContacts({ limit, ...resolveScope(ctx, ws, args) });
+      const scope = resolveScope(ctx, ws, args);
+      const res = await bridge.listContacts({ limit, ...scope });
       if (res.ok) {
-        return okResponse("gtm_crm", op, { contacts: res.data ?? [], source: "homou" });
+        return okResponse("gtm_crm", op, { contacts: res.data ?? [], source: "homou", covers: describeCover(scope.projectId) });
       }
     }
     const links = listEntityLinks(ctx.db, ws.id, "contact", limit).map(linkToRecord);
@@ -498,9 +524,14 @@ async function importItems(
   const op = "import.json";
   const items = readArray(args, "items").filter(isJsonObject);
   if (items.length === 0) return errResponse("gtm_crm", op, "import.json requires a non-empty items array");
+  const unreadable = items.flatMap((item, row) =>
+    ["score", "value_cents", "deadline_at"].flatMap((field) => whyUnreadable(item, field) ?? []).map((why) => `Row ${row + 1}: ${why}`),
+  );
+  if (unreadable.length > 0) return errResponse("gtm_crm", op, `${unreadable.join(". ")}. Nothing was imported`);
   const overwrite = readBoolean(args, "overwrite") ?? false;
   const created = { orgs: 0, contacts: 0, entries: 0 };
   const errors = new Set<string>();
+  let withoutSource = 0;
   const ignored = new Set(items.flatMap((item) => Object.keys(item)).filter((field) => !IMPORT_FIELDS.includes(field)));
   const saved = (kind: keyof typeof created, res: ToolResponse, field: string): string | undefined => {
     if (!res.ok || !res.data) {
@@ -508,6 +539,7 @@ async function importItems(
       return undefined;
     }
     if (res.data["created"] === true) created[kind] += 1;
+    if (res.data["emailNote"]) withoutSource += 1;
     const homouError = readNonEmptyString(res.data, "homouError");
     if (homouError) errors.add(homouError);
     return isJsonObject(res.data[field]) ? readNonEmptyString(res.data[field], "id") : undefined;
@@ -546,6 +578,7 @@ async function importItems(
     orgsCreated: created.orgs,
     contactsCreated: created.contacts,
     entriesCreated: created.entries,
+    ...(withoutSource > 0 ? { emailNote: `Addresses without email_status: ${withoutSource}. They count as guesses and are not used. ${NAME_THE_SOURCE}` } : {}),
     ...(ignored.size > 0 ? { ignoredFields: [...ignored] } : {}),
     ...(errors.size > 0 ? { errors: [...errors] } : {}),
   });
@@ -647,7 +680,7 @@ export async function runCrmTool(ctx: EngineContext, args: JsonObject): Promise<
       const remote = await bridge.search(query);
       if (remote.ok) homouHits = remote.data ?? null;
     }
-    return okResponse("gtm_crm", op, { query, hits: localHits, homouHits });
+    return okResponse("gtm_crm", op, { query, hits: localHits, homouHits, homouHitsCover: describeCover() });
   }
 
   return errResponse("gtm_crm", op, `Unsupported gtm_crm op "${op}"`);

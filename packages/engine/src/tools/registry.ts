@@ -1,11 +1,11 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { readNonEmptyString } from "../core/json.ts";
+import { readNonEmptyString, whyUnreadable } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { ToolDefinition, ToolName, ToolResponse } from "../core/types.ts";
 import { queryAll } from "../db/database.ts";
 import { queueChanges } from "../sync/outbox.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse } from "./context.ts";
+import { errResponse, resolveWorkspace } from "./context.ts";
 import { runContentTool } from "./content.ts";
 import { IMPORT_FIELDS, runCrmTool } from "./crm.ts";
 import { runEnrichTool } from "./enrich.ts";
@@ -24,7 +24,7 @@ const FLAG = { type: "boolean" };
 const OBJECT = { type: "object" };
 const LIST = { type: "array", items: { type: "string" } };
 const PROJECT: InputSchema = {
-  workspace_id: { type: "string", description: "Project slug or id. Needed for every change once there is more than one project." },
+  workspace_id: { type: "string", description: "Project slug or id. Once there is more than one project, every change and every read of people, companies or Homou needs it." },
   workspace: { type: "string", description: "Same as workspace_id" },
   project_id: { type: "string", description: "Same as workspace_id" },
 };
@@ -90,7 +90,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         },
         ...PROJECT,
         ...texts("name", "slug", "id", "project_name", "domain", "preset", "module", "goal", "pipeline_slug", "client", "db"),
-        ...texts("homou_url", "url", "homou_profile_dir", "homou_token", "token", "token_name", "homou_dir"),
+        ...texts("homou_url", "url", "homou_token", "token", "token_name", "homou_dir"),
         status: { type: "string", enum: ["active", "paused"] },
         stages: LIST,
         budget_cap_cents: NUMBER,
@@ -99,7 +99,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       required: ["op"],
       additionalProperties: false,
     },
-    withoutProject: ["init", "list", "status", "today", "connect", "homou.status", "pipeline.list"],
+    withoutProject: ["init", "list", "pipeline.list"],
   },
   {
     name: "gtm_markets",
@@ -179,7 +179,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       required: ["op"],
       additionalProperties: false,
     },
-    withoutProject: ["org.list", "org.get", "contact.list", "contact.get", "workbook.query", "search"],
+    withoutProject: [],
   },
   {
     name: "gtm_enrich",
@@ -203,7 +203,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       required: ["op"],
       additionalProperties: false,
     },
-    withoutProject: ["preview", "list"],
+    withoutProject: ["preview"],
   },
   {
     name: "gtm_signals",
@@ -225,7 +225,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       required: ["op"],
       additionalProperties: false,
     },
-    withoutProject: ["list"],
+    withoutProject: [],
   },
   {
     name: "gtm_outreach",
@@ -254,7 +254,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       required: ["op"],
       additionalProperties: false,
     },
-    withoutProject: ["draft.list", "dispatch.check"],
+    withoutProject: [],
   },
   {
     name: "gtm_inbox",
@@ -273,7 +273,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       required: ["op"],
       additionalProperties: false,
     },
-    withoutProject: ["list"],
+    withoutProject: [],
   },
   {
     name: "gtm_content",
@@ -298,7 +298,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_sync",
     noun: "sync",
-    description: "Team sharing between computers, off until the sync module is switched on for a project. Two people work together best by signing in to one hosted Homou. Share and join a project, push and pull its changes (https://autogtm.xyz or a custom URL), watch for changes, and manage Claim Leases.",
+    description: "Team sharing between computers, off until the sync module is switched on for a project. Two people work together best by signing in to one hosted Homou. Share and join a project, push and pull its changes (https://autogtm.xyz or a custom URL), watch for changes from a terminal, and manage Claim Leases.",
     inputSchema: {
       type: "object",
       properties: {
@@ -335,7 +335,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "homou_call",
     noun: "homou",
-    description: "Read any Homou /api/* endpoint, and write plain CRM records, locks and new approvals (POST /api/ai/approvals is checked with canStageToHomou). It cannot send a message or approve one. Use native `homou` MCP for full 15-tool CRM/projects/segments access (`homou_projects_segments`).",
+    description: "Read any Homou /api/* endpoint (everything in that Homou, unless the path has a projectId), and write plain CRM records, locks and new approvals (POST /api/ai/approvals is checked with canStageToHomou). It cannot send a message or approve one. Use native `homou` MCP for full CRM/projects/segments access (`homou_projects_segments`).",
     inputSchema: {
       type: "object",
       properties: {
@@ -348,7 +348,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
       required: ["path"],
       additionalProperties: false,
     },
-    withoutProject: ["GET"],
+    withoutProject: [],
   },
 ];
 
@@ -369,18 +369,44 @@ const RUN_TOOL: Readonly<Record<ToolName, (ctx: EngineContext, args: JsonObject)
   homou_call: runHomouCallTool,
 };
 
+const NAMED_OTHERWISE: ReadonlyMap<string, readonly string[]> = new Map([
+  ["homou.bootstrap", ["slug", "project_name", "name"]],
+  ["homou.status", ["homou_url", "url"]],
+  ["connect", ["homou_url"]],
+]);
+const NOT_GIVEN: ReadonlySet<unknown> = new Set([undefined, null, ""]);
+const NAMES_NO_PROJECT: ReadonlySet<string> = new Set(["init", "list", ...NAMED_OTHERWISE.keys()]);
+
+function isNamedBy(args: JsonObject, names: readonly string[]): boolean {
+  return names.some((name) => readNonEmptyString(args, name));
+}
+
+function isList(value: unknown): boolean {
+  return Array.isArray(value) || (typeof value === "string" && value.trim().startsWith("["));
+}
+
 function describeRefusal(ctx: EngineContext, toolName: ToolName, args: JsonObject): string | null {
   const tool = TOOL_DEFINITIONS.find((def) => def.name === toolName);
   if (!tool) return `Unknown tool "${toolName}"`;
   const known = Object.keys(tool.inputSchema.properties);
   const unknown = Object.keys(args).filter((name) => args[name] !== undefined && !known.includes(name));
   if (unknown.length > 0) return `${toolName} does not know ${unknown.map((name) => `"${name}"`).join(", ")}. Nothing was done. It takes: ${known.join(", ")}`;
+  const unreadable = known.flatMap((name) => (tool.inputSchema.properties[name] === NUMBER ? (whyUnreadable(args, name) ?? []) : []))[0];
+  if (unreadable) return `${unreadable}. Nothing was done`;
+  const noList = known.find((name) => tool.inputSchema.properties[name] === LIST && !NOT_GIVEN.has(args[name]) && !isList(args[name]));
+  if (noList) return `${noList} must be a list, such as ["${String(args[noList])}"]. Nothing was done`;
 
   const action = toolName === "homou_call" ? (readNonEmptyString(args, "method") ?? "GET").toUpperCase() : readNonEmptyString(args, "op");
-  const naming = [...Object.keys(PROJECT), ...(action === "homou.bootstrap" ? ["slug", "project_name", "name"] : [])];
-  if (!action || tool.withoutProject.includes(action) || naming.some((name) => readNonEmptyString(args, name))) return null;
+  const naming = [...Object.keys(PROJECT), ...(NAMED_OTHERWISE.get(action ?? "") ?? [])];
+  if (tool.withoutProject.includes(action ?? "") || isNamedBy(args, naming)) return null;
   const slugs = queryAll<{ slug: string }>(ctx.db, "SELECT slug FROM workspaces WHERE deleted_at IS NULL ORDER BY slug").map((ws) => ws.slug);
   return slugs.length > 1 ? `Say which project this is for: workspace_id is one of ${slugs.join(", ")}. Nothing was done` : null;
+}
+
+function nameProject(ctx: EngineContext, args: JsonObject, response: ToolResponse): ToolResponse {
+  if (response.tool === "gtm_setup" && NAMES_NO_PROJECT.has(response.op) && !isNamedBy(args, Object.keys(PROJECT))) return response;
+  const ws = resolveWorkspace(ctx.db, args);
+  return ws ? { ...response, project: { slug: ws.slug, homou_url: ws.homou_url } } : response;
 }
 
 export async function executeTool(ctx: EngineContext, toolName: ToolName, args: JsonObject): Promise<ToolResponse> {
@@ -390,7 +416,7 @@ export async function executeTool(ctx: EngineContext, toolName: ToolName, args: 
     const startedMs = Date.now();
     const response = await RUN_TOOL[toolName](ctx, args);
     queueChanges(ctx, startedMs);
-    return response;
+    return nameProject(ctx, args, response);
   } catch (err) {
     return errResponse(toolName, readNonEmptyString(args, "op") ?? "", err instanceof Error ? err.message : String(err));
   }

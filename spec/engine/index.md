@@ -97,7 +97,9 @@ Check lawClaimsBlockStopsDispatch(armed of boolean, approvalOk of boolean, syncE
 
 A human reply pauses the organization's active sequence immediately. An out-of-office
 auto-reply defers the next touch until the parsed return date instead of pausing the wave,
-and a `STOP` signal triggers permanent suppression.
+and a `STOP` signal triggers permanent suppression. A deferred text that already waits for a
+yes is taken back, and Homou gets the date with the text when it is staged again. A text
+planned for a day after the return keeps that day.
 
 ```rules
 Choice ReplyKind is one of LiveReply or OooAway or StopSignal.
@@ -167,7 +169,11 @@ Before AutoGTM stages any outbound draft into Homou's human approval queue (`POS
 the draft must pass Claims Truth Guard (when `claims` is enabled), target an `active` market,
 target a non-suppressed recipient, and hold an active Contact Claim Lease when `sync` is enabled.
 That Homou must also have every recorded STOP on its never-email list first, so it can refuse on
-its own what AutoGTM would refuse.
+its own what AutoGTM would refuse. A paused pipeline stages nothing and a contact on hold gets no
+email, except the answer to somebody who wrote. No email goes to a guess, which every address is
+that was saved without its source. An address that a person typed into Homou is no guess. A text
+that waits in the queue is taken back when its market, pipeline, wording, address, age or an
+open hold would no longer let it in.
 
 ```rules
 Check canStageToHomou(marketStatus of string, suppressed of boolean,

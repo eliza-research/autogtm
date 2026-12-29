@@ -1,6 +1,6 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import {
   deriveSyncKeys,
   encryptText,
   ensureSchemaMigrations,
+  handleMcpRequest,
   hashSuppressionTarget,
   loadEncryptedSecret,
   MODULE_PRESETS,
@@ -330,6 +331,26 @@ describe("Story: Configure composable project modules", () => {
     }
   });
 
+  it("keeps the database readable by its owner only, a new one and one from before", () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-owner-only-"));
+    const readModes = () => Object.fromEntries(readdirSync(join(dir, "new")).map((file) => [file, (statSync(join(dir, "new", file)).mode & 0o777).toString(8)]));
+    const dbPath = join(dir, "new", "gtm.sqlite");
+    const allPrivate = { "gtm.sqlite": "600", "gtm.sqlite-shm": "600", "gtm.sqlite-wal": "600" };
+    try {
+      const first = openDatabase(dbPath);
+      first.exec("INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('ws1', 'one', 'One', 1, 1)");
+      expect(readModes()).toEqual(allPrivate);
+      for (const file of Object.keys(allPrivate)) chmodSync(join(dir, "new", file), 0o644);
+      const second = openDatabase(dbPath);
+      expect(readModes()).toEqual(allPrivate);
+      expect(second.prepare("SELECT name FROM workspaces").all()).toMatchObject([{ name: "One" }]);
+      second.close();
+      first.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("never overwrites secrets it cannot open", () => {
     const dir = mkdtempSync(join(tmpdir(), "autogtm-secrets-"));
     const secretsPath = join(dir, "secrets.enc");
@@ -426,6 +447,7 @@ describe("Story: Configure composable project modules", () => {
       deviceId: "d1",
       maxAttempts: 4,
       waitForRetry: (delayMs: number) => Promise.resolve(void waits.push(delayMs)),
+      checkServer: () => Promise.resolve(),
       onHead: () => Promise.reject(new Error("pull failed")),
       onSuppress: () => Promise.resolve(),
       onLease: () => {},
@@ -445,5 +467,65 @@ describe("Story: Configure composable project modules", () => {
       close() {},
     });
     await expect(runSyncWatch({ ...watch, webSocketFactory: oneHead })).rejects.toThrow("pull failed");
+  });
+
+  const channelThat = (...script: ("opens and drops" | "stays closed")[]): SyncWebSocketFactory => () => {
+    const step = script.shift() ?? "stays closed";
+    const listeners = new Map<string, (event: { data: unknown }) => void>();
+    void Promise.resolve().then(() => {
+      if (step === "opens and drops") listeners.get("open")?.({ data: null });
+      listeners.get("close")?.({ data: null });
+    });
+    return { addEventListener: (type: string, listener: (event: { data: unknown }) => void) => void listeners.set(type, listener), close: () => {} };
+  };
+
+  it("keeps watching through dropped connections, catches up each time, and stops when the server refuses the key", async () => {
+    let pulls = 0;
+    let checks = 0;
+    const watch = {
+      syncUrl: "https://sync.example",
+      projectId: "p1",
+      authToken: "secret-token",
+      deviceId: "d1",
+      waitForRetry: () => Promise.resolve(),
+      onHead: () => Promise.resolve(void (pulls += 1)),
+      onSuppress: () => Promise.resolve(),
+      onLease: () => {},
+      checkServer: () => {
+        checks += 1;
+        return checks < 8 ? Promise.resolve() : Promise.reject(new Error("unauthorized"));
+      },
+    };
+    const drops = channelThat("opens and drops", "opens and drops", "stays closed", "opens and drops");
+    await expect(runSyncWatch({ ...watch, webSocketFactory: drops })).rejects.toThrow("unauthorized");
+    expect([pulls, checks]).toEqual([3, 8]);
+
+    checks = 0;
+    expect(await runSyncWatch({ ...watch, webSocketFactory: channelThat() })).toMatchObject({ opened: false, attempts: 5 });
+  });
+
+  it("says that a live channel never opened, and leaves an agent's connection free", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "autogtm-watch-"));
+    const engine = createEngine(createInMemoryDatabase(), {
+      secretsPath: join(dir, "secrets.enc"),
+      fetchImpl: () => Promise.reject(new Error("offline")),
+      webSocketFactory: channelThat("stays closed", "opens and drops", "stays closed"),
+    });
+    try {
+      await engine.execute("gtm_setup", { op: "init", name: "P", slug: "p" });
+      await engine.execute("gtm_setup", { op: "modules.enable", module: "sync" });
+      await engine.execute("gtm_sync", { op: "share" });
+      const watch = { op: "watch", max_attempts: 1 };
+      expect(await engine.execute("gtm_sync", watch)).toMatchObject({ ok: false, error: expect.stringContaining("never opened") as string });
+      expect((await engine.execute("gtm_sync", watch)).error).toContain("a pull failed");
+
+      const viaMcp = await handleMcpRequest(engine, { id: 1, method: "tools/call", params: { name: "gtm_sync", arguments: watch } });
+      expect(viaMcp?.result).toMatchObject({ isError: true, structuredContent: { error: expect.stringContaining("gtm_sync pull") as string } });
+      const status = await handleMcpRequest(engine, { id: 2, method: "tools/call", params: { name: "gtm_sync", arguments: { op: "status" } } });
+      expect(status?.result).toMatchObject({ isError: false });
+    } finally {
+      engine.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

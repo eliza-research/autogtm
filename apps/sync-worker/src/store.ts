@@ -29,10 +29,6 @@ export interface SqlExecutor {
   exec(query: string, ...bindings: readonly SqlValue[]): SqlCursor;
 }
 
-export type AuthCheckResult =
-  | { readonly ok: true; readonly claimed: boolean }
-  | { readonly ok: false };
-
 export type LeaseAcquireResult =
   | { readonly ok: true; readonly status: 200; readonly lease: LeaseRecord }
   | { readonly ok: false; readonly status: 403; readonly error: "suppressed"; readonly targetKey: string }
@@ -203,19 +199,18 @@ export class ProjectSyncStore {
     );
   }
 
-  verifyAuth(tokenHashHex: string, allowClaim: boolean): AuthCheckResult {
+  hasKey(): boolean {
+    return this.#getMeta("auth_hash") !== null;
+  }
+
+  acceptsKey(tokenHashHex: string): boolean {
     const existing = this.#getMeta("auth_hash");
-    if (existing === null) {
-      if (allowClaim) {
-        this.#setMeta("auth_hash", tokenHashHex);
-        return { ok: true, claimed: true };
-      }
-      return { ok: true, claimed: false };
-    }
-    if (timingSafeEqual(existing, tokenHashHex)) {
-      return { ok: true, claimed: false };
-    }
-    return { ok: false };
+    return existing === null || timingSafeEqual(existing, tokenHashHex);
+  }
+
+  claimKey(tokenHashHex: string): boolean {
+    if (!this.hasKey()) this.#setMeta("auth_hash", tokenHashHex);
+    return this.acceptsKey(tokenHashHex);
   }
 
   setEdgeAuthHash(edgeTokenHashHex: string): void {

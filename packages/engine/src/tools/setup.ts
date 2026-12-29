@@ -16,7 +16,6 @@ import { createUlid } from "../core/ulid.ts";
 import {
   createWorkspace,
   DEFAULT_PIPELINE_STAGES,
-  defaultHomouProfileDir,
   defaultModulesConfig,
   inTransaction,
   parseSafetyConfig,
@@ -27,14 +26,20 @@ import {
 } from "../db/database.ts";
 import { applyStops } from "../db/suppressions.ts";
 import { createHomouBridge } from "../homou/bridge.ts";
-import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, describeHomouSync, getHomouStatus } from "../homou/launcher.ts";
+import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, describeHomouSync, findHomouProject, getHomouStatus } from "../homou/launcher.ts";
 import { forgetDelivery } from "../homou/stops.ts";
 import { homouTokenRef, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
-import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { describeCover, errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { catchUpWithHomou } from "./stops.ts";
+import { holdOutdated, readAnswers } from "./review.ts";
+import { listThreads } from "./threads.ts";
 
 const SHOWN_HINTS = 10;
+
+function listSome(items: readonly string[]): string {
+  return [...items.slice(0, SHOWN_HINTS), ...(items.length > SHOWN_HINTS ? [`${items.length - SHOWN_HINTS} more`] : [])].join(", ");
+}
 
 function applyPreset(modules: WorkspaceModulesConfig, presetKey: string): boolean {
   const preset = MODULE_PRESETS[presetKey];
@@ -220,47 +225,54 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
   const liveToday = await bridge?.getToday();
   const homouConnected = liveToday?.ok ?? false;
   applyStops(ctx.db);
+  const failed = homouConnected ? await readAnswers(ctx, ws.id) : [];
+  const outdated = holdOutdated(ctx).filter(({ draft }) => draft.workspace_id === ws.id);
   const caughtUp = bridge && homouConnected ? await catchUpWithHomou(ctx, [{ workspaceId: ws.id, bridge }]) : undefined;
   const ownSync = bridge && homouConnected ? await describeHomouSync(bridge) : null;
   const oldStops = queryAll<Pick<SuppressionRow, "value_hint">>(
     ctx.db,
     "SELECT value_hint FROM suppressions WHERE old_code <> 0 AND created_by NOT LIKE 'sync%' ORDER BY created_at",
   ).map((stop) => stop.value_hint ?? "no hint");
-  const hints = [...oldStops.slice(0, SHOWN_HINTS), ...(oldStops.length > SHOWN_HINTS ? [`${oldStops.length - SHOWN_HINTS} more`] : [])];
+  const threads = listThreads(ctx, ws.id);
+  const unread = threads.filter((thread) => thread["check_stop"] === true).map((thread) => readString(thread, "thread_key") ?? "");
   const warnings = [
-    ...(ownSync ? [ownSync.warning] : []),
+    ...(ownSync?.warnings ?? []),
     ...(caughtUp && !caughtUp.homouUpToDate ? ["Homou did not take every STOP, or did not say who asked for no contact there"] : []),
     ...(caughtUp && caughtUp.stoppedInHomou > 0
       ? [`New contacts with do not disturb in Homou: ${caughtUp.stoppedInHomou}. They are stopped here too, on every channel, and drafts to them are on hold`]
       : []),
+    ...(unread.length > 0
+      ? [`Replies that may be a STOP and wait to be read: ${unread.length} (${listSome(unread)}). Nothing can be drafted to these people until then`]
+      : []),
+    ...(failed.length > 0 ? [`Texts that got a yes but that Homou could not send: ${failed.length} (${listSome(failed)})`] : []),
+    ...(outdated.length > 0
+      ? [`Texts put on hold, because something changed after they were staged: ${outdated.length} (${listSome([...new Set(outdated.flatMap(({ reasons }) => reasons))])})`]
+      : []),
     ...(caughtUp && caughtUp.stillInHomou > 0 ? [`${caughtUp.stillInHomou} outdated texts still wait in a Homou review queue`] : []),
     ...(oldStops.length > 0
       ? [
-          `STOPs from an older version that are known as codes only: ${oldStops.length} (${hints.join(", ")}). They hold in the usual spellings. Add each again with gtm_inbox stop.add, then every spelling counts and this line goes away`,
+          `STOPs from an older version that are known as codes only: ${oldStops.length} (${listSome(oldStops)}). They hold in the usual spellings. Add each again with gtm_inbox stop.add, then every spelling counts and this line goes away`,
         ]
       : []),
   ];
 
-  const pendingDrafts = inPipeline("outreach_drafts", "status = 'pending_approval'");
+  const pendingDrafts = inPipeline("outreach_drafts", `status = 'pending_approval' AND (expires_at IS NULL OR expires_at > ${Date.now()})`);
+  const stagedDrafts = inPipeline("outreach_drafts", "status = 'staged'");
   const blockedDrafts = inPipeline("outreach_drafts", "lint_status = 'blocked'");
   const newSignals = inPipeline("signals", "status = 'new'");
   const linkedEntries = count("entity_links", "workspace_id = ? AND local_kind = 'entry'", ws.id);
-  const hotReplies = count(
-    "entity_links",
-    "workspace_id = ? AND local_kind = 'thread_message' AND json_extract(metadata_json, '$.thread_status') = 'hot'",
-    ws.id,
-  );
+  const hotReplies = threads.filter((thread) => thread["thread_status"] === "hot").length;
   const suppressions = count("suppressions", "alias_of IS NULL");
 
-  const summaryLine = `${pendingDrafts} drafts await OK · ${hotReplies} hot replies · ${linkedEntries} tracked deals · ${newSignals} new signals`;
-  const nextAction =
-    hotReplies > 0
-      ? "Triage hot inbox replies first via gtm_inbox / homou_inbox"
-      : pendingDrafts > 0
-        ? "Stage pending drafts with gtm_outreach draft.stage_homou, then a person says yes in Homou's For review"
-        : newSignals > 0
-          ? "Promote fresh high-intent signals via gtm_signals"
-          : "Source or enrich target accounts via gtm_crm / gtm_enrich";
+  const summaryLine = `${pendingDrafts + stagedDrafts} drafts await OK · ${hotReplies} hot replies · ${linkedEntries} tracked deals · ${newSignals} new signals`;
+  const plays: readonly [number, string][] = [
+    [unread.length, `Read the replies that may be a STOP first (${unread.length}), then gtm_inbox stop.add or reply.read`],
+    [hotReplies, "Triage hot inbox replies first via gtm_inbox / homou_inbox"],
+    [stagedDrafts, `A person has to answer the texts that wait in Homou under For review: ${stagedDrafts}`],
+    [pendingDrafts, "Stage pending drafts with gtm_outreach draft.stage_homou, then a person says yes in Homou's For review"],
+    [newSignals, "Promote fresh high-intent signals via gtm_signals"],
+  ];
+  const nextAction = plays.find(([waiting]) => waiting > 0)?.[1] ?? "Source or enrich target accounts via gtm_crm / gtm_enrich";
 
   return okResponse("gtm_setup", op, {
     workspace: {
@@ -270,7 +282,6 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
       domain: ws.domain,
       homou_url: ws.homou_url,
       homou_project_id: ws.homou_project_id,
-      homou_profile_dir: ws.homou_profile_dir,
       sync_mode: ws.sync_mode,
       sync_url: ws.sync_url,
     },
@@ -282,6 +293,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     homou: {
       configured: bridge !== null,
       connected: homouConnected,
+      covers: describeCover(),
       today: homouConnected ? (liveToday?.data ?? null) : null,
     },
     warnings,
@@ -289,13 +301,21 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     nextAction,
     counts: {
       pendingDrafts,
+      stagedDrafts,
       blockedDrafts,
+      possibleStops: unread.length,
       hotReplies,
       linkedEntries,
       newSignals,
       suppressions,
     },
   });
+}
+
+function chooseHomouUrl(args: JsonObject, saved?: string | null): string {
+  const url = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? saved ?? process.env["AUTOGTM_HOMOU_URL"]?.trim();
+  if (!url) throw new Error("Say which Homou this project belongs to: homou_url is its address, for example http://127.0.0.1:4747. Nothing was done");
+  return url;
 }
 
 function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): WorkspaceRow | undefined {
@@ -315,8 +335,7 @@ function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): Work
     id: createUlid(),
     slug,
     name,
-    homou_url: readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? null,
-    homou_profile_dir: readNonEmptyString(args, "homou_profile_dir") ?? null,
+    homou_url: chooseHomouUrl(args),
     modules,
     sync_mode: "local",
     sync_url: DEFAULT_SYNC_URL,
@@ -346,7 +365,6 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
         domain: ws.domain,
         homou_url: ws.homou_url,
         homou_project_id: ws.homou_project_id,
-        homou_profile_dir: ws.homou_profile_dir,
         sync_mode: ws.sync_mode,
         sync_url: ws.sync_url,
         modules: parseWorkspaceModules(ws.modules_json),
@@ -384,7 +402,6 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
         name,
         domain,
         homou_url: readNonEmptyString(args, "homou_url") ?? null,
-        homou_profile_dir: readNonEmptyString(args, "homou_profile_dir") ?? null,
         homou_token_ref: homouToken ? tokenRef : null,
         brief_json: JSON.stringify(readObject(args, "brief")),
         modules,
@@ -408,16 +425,18 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     const dbPath = readNonEmptyString(args, "db");
     const project = resolveWorkspace(ctx.db, args);
     if (!project && resolveWorkspace(ctx.db, {})) return errResponse("gtm_setup", op, "Workspace not found");
-    const homouUrl = readNonEmptyString(args, "homou_url") ?? project?.homou_url ?? DEFAULT_HOMOU_URL;
+    const homouUrl = readNonEmptyString(args, "homou_url") ?? (project ? project.homou_url : DEFAULT_HOMOU_URL);
     return okResponse("gtm_setup", op, {
       homou_url: homouUrl,
-      targets: buildDualMcpConnectTargets(requested, dbPath, homouUrl),
+      targets: buildDualMcpConnectTargets(requested, dbPath, homouUrl, project && project.homou_url === homouUrl ? `homou-${project.slug}` : "homou"),
+      ...(homouUrl ? {} : { note: "This project has no Homou yet, so its settings are left out. Connect one with gtm_setup homou.connect and homou_url, then print them again" }),
     });
   }
 
   if (op === "homou.status") {
     const wsOpt = resolveWorkspace(ctx.db, args);
-    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? wsOpt?.homou_url ?? undefined;
+    if (!wsOpt && readNonEmptyString(args, "workspace_id")) return errResponse("gtm_setup", op, "Workspace not found");
+    const homouUrl = wsOpt ? chooseHomouUrl(args, wsOpt.homou_url) : (readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url"));
     const homouDir = readNonEmptyString(args, "homou_dir");
     const status = await getHomouStatus({
       ...(homouUrl ? { homouUrl } : {}),
@@ -432,13 +451,12 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     if (!bootWs) {
       return errResponse("gtm_setup", op, "No workspace found; pass --workspace-id <slug> or run gtm_setup init first");
     }
-    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url");
     const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
     const tokenName = readNonEmptyString(args, "token_name");
     const client = readNonEmptyString(args, "client");
     const dbPath = readNonEmptyString(args, "db");
     const result = await bootstrapHomouWorkspace(ctx, bootWs, {
-      ...(homouUrl ? { homouUrl } : {}),
+      homouUrl: chooseHomouUrl(args, bootWs.homou_url),
       ...(homouToken ? { homouToken } : {}),
       ...(tokenName ? { tokenName } : {}),
       ...(client ? { client } : {}),
@@ -456,8 +474,7 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
   }
 
   if (op === "homou.connect") {
-    const homouUrl = readNonEmptyString(args, "homou_url") ?? readNonEmptyString(args, "url") ?? ws.homou_url ?? DEFAULT_HOMOU_URL;
-    const homouProfileDir = readNonEmptyString(args, "homou_profile_dir") ?? ws.homou_profile_dir ?? defaultHomouProfileDir(ws.slug);
+    const homouUrl = chooseHomouUrl(args, ws.homou_url);
     const homouToken = readNonEmptyString(args, "homou_token") ?? readNonEmptyString(args, "token");
     const known = homouTokenRef(ws.id, homouUrl);
     const savedTokenRef = homouUrl === ws.homou_url ? ws.homou_token_ref : loadEncryptedSecret(known, ctx.secretsPath) ? known : null;
@@ -471,14 +488,22 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     }
     const tokenRef = homouToken ? known : savedTokenRef;
     ctx.db
-      .prepare("UPDATE workspaces SET homou_url = ?, homou_profile_dir = ?, homou_token_ref = ?, updated_at = ? WHERE id = ?")
-      .run(homouUrl, homouProfileDir, tokenRef, Date.now(), ws.id);
-    const connection = await resolveHomouBridge(ctx, requireWorkspace(ctx.db, ws.id))?.ping();
+      .prepare(
+        `UPDATE workspaces SET homou_project_id = CASE homou_url WHEN ? THEN homou_project_id END,
+           homou_url = ?, homou_token_ref = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(homouUrl, homouUrl, tokenRef, Date.now(), ws.id);
+    const bridge = resolveHomouBridge(ctx, requireWorkspace(ctx.db, ws.id));
+    const connection = await bridge?.ping();
+    const listed = connection?.ok ? await bridge?.listProjects() : undefined;
+    if (listed?.ok) ctx.db.prepare("UPDATE workspaces SET homou_project_id = ? WHERE id = ?").run(findHomouProject(listed, ws) ?? null, ws.id);
+    const homouProjectId = requireWorkspace(ctx.db, ws.id).homou_project_id;
     const delivery = connection?.ok ? await deliverEverything(ctx, ws.id) : {};
     return okResponse("gtm_setup", op, {
       workspace_id: ws.id,
       homou_url: homouUrl,
-      homou_profile_dir: homouProfileDir,
+      homou_project_id: homouProjectId,
+      covers: describeCover(homouProjectId),
       has_token: Boolean(tokenRef),
       reachable: connection?.ok ?? false,
       ...delivery,

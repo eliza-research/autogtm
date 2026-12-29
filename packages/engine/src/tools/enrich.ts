@@ -1,13 +1,14 @@
 // spec/engine/index.md, "Story: Run free-first enrichment within budget"
 import { canRunPaidEnrich, isFreeTier, tierRank } from "../../gen/engine.ts";
-import { parseJsonObject, readBoolean, readNonEmptyString, readNumber, readObject, readStringArray } from "../core/json.ts";
+import { isVerifiedEmail, openHolds, placeEmail, readHomouEmail } from "../core/email-status.ts";
+import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readObject, readStringArray } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { EnrichTier, EnrichmentRunRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { createUlid, isUlid } from "../core/ulid.ts";
 import { findContact, parseSafetyConfig, queryAll, queryOne, upsertEntityLink } from "../db/database.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { changedOnly, contactReadiness, contactToHomou, isVerifiedEmail } from "./crm.ts";
+import { changedOnly, clearGuess, contactReadiness, contactToHomou, noteOnEmail } from "./crm.ts";
 
 const PROVIDER_COST_CENTS: Readonly<Record<string, number>> = {
   apollo: 15,
@@ -55,35 +56,28 @@ async function applyToContact(
   ctx: EngineContext,
   ws: WorkspaceRow,
   contactId: string,
-  found: { fields: JsonObject; holds: readonly string[]; paid: boolean },
-): Promise<{ contact: Record<string, unknown> | null; homouUpdated: boolean }> {
-  const { fields, holds, paid } = found;
+  found: { fields: JsonObject; holds: readonly string[] },
+): Promise<{ contact: Record<string, unknown> | null; homouUpdated: boolean; emailNote?: string }> {
+  const { fields, holds } = found;
+  const bridge = resolveHomouBridge(ctx, ws);
   const link = findContact(ctx.db, ws.id, contactId);
-  const earlier = parseJsonObject(link?.metadata_json);
+  const given = { email: readNonEmptyString(fields, "email"), status: readNonEmptyString(fields, "email_status") };
+  const isAboutEmail = given.email !== undefined || given.status !== undefined;
+  const inHomou = !link && isAboutEmail && !isUlid(contactId) ? (await bridge?.getContact(contactId))?.data : undefined;
+  const earlier: JsonObject = link ? parseJsonObject(link.metadata_json) : readHomouEmail(isJsonObject(inHomou) ? inHomou : {});
   if (earlier["restriction"] === "do_not_contact") return { contact: null, homouUpdated: false };
 
-  const nextEmail = readNonEmptyString(fields, "email");
-  const nextStatus = readNonEmptyString(fields, "email_status") ?? (nextEmail ? (paid ? "vendor_verified" : "published") : undefined);
-  const guessOnly = nextStatus === "inferred_only";
-  const knownEmail = readNonEmptyString(earlier, "email");
   const catchAll = readBoolean(fields, "catch_all");
-  const keepsVerified = guessOnly && knownEmail !== undefined;
-  const email = guessOnly
-    ? (knownEmail ?? null)
-    : (nextEmail ?? knownEmail ?? (isVerifiedEmail(nextStatus) ? readNonEmptyString(earlier, "inferred_email") : undefined) ?? null);
-  const openHolds = readStringArray(earlier, "holds").filter(
-    (hold) => !(email && (hold === "find_email" || hold === "verify_email")) && !(catchAll === false && hold === "validate_catch_all"),
-  );
+  const emailFields = placeEmail(earlier, given);
+  const stillOpen = openHolds(earlier, emailFields)?.filter((hold) => !(catchAll === false && hold === "validate_catch_all"));
   const extras = Object.entries(fields).filter(([key]) => !CONTACT_IDENTITY_FIELDS.has(key));
 
   const merged: JsonObject = {
     ...earlier,
     ...Object.fromEntries(extras.filter(([key]) => earlier[key] === undefined || earlier[key] === null || earlier[key] === "")),
-    email,
-    inferred_email: guessOnly ? (nextEmail ?? earlier["inferred_email"] ?? null) : email ? null : (earlier["inferred_email"] ?? null),
-    email_status: keepsVerified ? earlier["email_status"] : (nextStatus ?? earlier["email_status"] ?? "unknown"),
+    ...emailFields,
     catch_all: catchAll ?? earlier["catch_all"] ?? false,
-    holds: [...new Set([...openHolds, ...holds])],
+    holds: stillOpen || holds.length > 0 ? [...new Set([...(stillOpen ?? []), ...holds])] : undefined,
   };
   const readiness = contactReadiness({ ...merged, readiness: earlier["readiness"] === "replied" ? "replied" : undefined });
   const metadata: JsonObject = { ...merged, readiness };
@@ -98,11 +92,11 @@ async function applyToContact(
     });
   }
   const homouId = link?.homou_id ?? contactId;
-  const bridge = resolveHomouBridge(ctx, ws);
-  const { email: homouEmail, custom } = contactToHomou(link || nextStatus ? metadata : Object.fromEntries(extras));
+  const { email: homouEmail, custom } = contactToHomou(link || isAboutEmail ? metadata : Object.fromEntries(extras));
   const updated =
     bridge && !isUlid(homouId) ? await bridge.updateContact(homouId, { ...(homouEmail ? { email: homouEmail } : {}), custom }) : undefined;
-  return { contact: link ? { ...metadata, id: homouId } : null, homouUpdated: updated?.ok ?? false };
+  const cleared = await clearGuess(bridge, metadata, updated?.data);
+  return { contact: link ? { ...metadata, id: homouId } : null, homouUpdated: (cleared ?? updated)?.ok ?? false, ...noteOnEmail(metadata, given) };
 }
 
 export async function runEnrichTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -202,7 +196,7 @@ export async function runEnrichTool(ctx: EngineContext, args: JsonObject): Promi
   }
 
   const applied = contactId
-    ? await applyToContact(ctx, ws, contactId, { fields, holds: [...holds], paid: !free })
+    ? await applyToContact(ctx, ws, contactId, { fields, holds: [...holds] })
     : { contact: null, homouUpdated: false };
   return okResponse("gtm_enrich", op, {
     run: queryOne<EnrichmentRunRow>(ctx.db, "SELECT * FROM enrichment_runs WHERE id = ?", runId),

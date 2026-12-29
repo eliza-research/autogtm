@@ -36,7 +36,7 @@ export interface DeploySummary {
 const MAX_SUMMARY_OUTPUT = 8192;
 
 const DEPLOY_HELP = [
-  "Usage: gtm deploy [--stage <name>] [--dry-run] [--verify] [--destroy] [--url <url>] [--json]",
+  "Usage: gtm deploy [--stage <name>] [--dry-run] [--verify] [--destroy [--confirm <stage>]] [--url <url>] [--json]",
   "",
   "Plan, deploy, verify, or destroy the AutoGTM Cloudflare stack via Alchemy v2 (alchemy.run.ts).",
   "",
@@ -45,6 +45,7 @@ const DEPLOY_HELP = [
   "      --dry-run       Run an Alchemy v2 plan without modifying Cloudflare resources",
   "      --verify        Probe the deployed URL (or explicit --url)",
   "      --destroy       Destroy the target stage",
+  "      --confirm       The name of the stage again. Production is not destroyed without it",
   "      --url <url>     Explicit URL to probe with --verify",
   "      --json          Emit structured JSON output",
   "  -h, --help          Show this help",
@@ -196,6 +197,7 @@ export async function runDeployCommand(
         "dry-run": { type: "boolean", default: false },
         verify: { type: "boolean", default: false },
         destroy: { type: "boolean", default: false },
+        confirm: { type: "string" },
         url: { type: "string" },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -232,6 +234,10 @@ export async function runDeployCommand(
     emitError(io, json, "Cannot combine --verify with --dry-run or --destroy.");
     return 2;
   }
+  if (parsed.values.confirm !== undefined && !destroy) {
+    emitError(io, json, "Flag --confirm requires --destroy.");
+    return 2;
+  }
   if (url !== undefined && !verify) {
     emitError(io, json, "Flag --url requires --verify.");
     return 2;
@@ -248,6 +254,11 @@ export async function runDeployCommand(
   const configPath = path.join(options.rootDir, "alchemy.run.ts");
   const configRel = path.relative(options.rootDir, configPath) || "alchemy.run.ts";
   const target = resolveStage({ stage, cwd: options.rootDir, env });
+  if (destroy && target.kind === "production" && parsed.values.confirm !== target.stage) {
+    const command = `gtm deploy --destroy --stage ${target.stage} --confirm ${target.stage}`;
+    emitError(io, json, `This takes down the live sync server that shared projects use. Nothing was done. To do it: ${command}`);
+    return 2;
+  }
 
   if (verify && url) {
     const receipt = await verifyDeploymentEndpoints(

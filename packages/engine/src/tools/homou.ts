@@ -62,7 +62,8 @@ function readApproval(args: JsonObject, body: JsonObject): { message: OutgoingMe
   );
   if (contactIds.size > 1) return { error: `One request writes to one contact, but this names ${[...contactIds].join(" and ")}` };
   const tool = readNonEmptyString(body, "tool") ?? "";
-  if (!Object.values<string>(HOMOU_SEND_TOOLS).includes(tool)) {
+  const channel = Object.keys(HOMOU_SEND_TOOLS).find((name) => HOMOU_SEND_TOOLS[name] === tool);
+  if (!channel) {
     return { error: `Only ${Object.values(HOMOU_SEND_TOOLS).join(" and ")} to one contact can wait for a yes here, not "${tool}"` };
   }
   const targets: OutreachTarget[] = [];
@@ -75,6 +76,7 @@ function readApproval(args: JsonObject, body: JsonObject): { message: OutgoingMe
   }
   return {
     message: {
+      channel,
       segmentId: readNonEmptyString(args, "segment_id") ?? readNonEmptyString(body, "segment_id") ?? null,
       contactId: [...contactIds][0] ?? null,
       to: readNonEmptyString(input, "to") ?? readNonEmptyString(input, "email") ?? null,
@@ -108,7 +110,7 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
     return errResponse(
       "homou_call",
       op,
-      "Homou URL not configured. Set homou_url on the workspace via gtm_setup homou.connect, or set AUTOGTM_HOMOU_URL.",
+      "This project has no Homou yet. Connect it with gtm_setup homou.connect and homou_url.",
     );
   }
 
@@ -161,7 +163,7 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
   const text = readNonEmptyString({ ...readObject(body, "args"), ...readObject(body, "input") }, "body");
   const saved =
     message && approvalId
-      ? saveStagedDraft(ctx, ws, { ...message, body: text ?? message.body }, String(body["tool"]), { id: approvalId, url: bridge.baseUrl })
+      ? saveStagedDraft(ctx, ws, { ...message, body: text ?? message.body }, { id: approvalId, url: bridge.baseUrl })
       : undefined;
   if (approvalId && saved && "error" in saved) {
     const denied = await bridge.denyApproval(approvalId);

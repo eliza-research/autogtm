@@ -128,17 +128,17 @@ describe("Story: Enforce outreach safety", () => {
         op: "ingest",
         from_addr: "ooo@other.example",
         subject: "Automatic reply: Out of office",
-        body_text: "I am out of office and returning on 2027-01-12.",
+        body_text: "I am out of office and returning on 2099-01-12.",
       });
       expect(oooRes.ok).toBe(true);
       expect(oooRes.data?.["waveOutcome"]).toBe("DeferUntilResume");
       expect(oooRes.data?.["wavePaused"]).toBe(false);
-      expect(oooRes.data?.["deferredUntil"]).toBe("2027-01-12");
+      expect(oooRes.data?.["deferredUntil"]).toBe("2099-01-12");
 
       const dOooAfter = (await engine.execute("gtm_outreach", { op: "draft.list" })).data?.["drafts"] as OutreachDraftRow[];
       const updatedOoo = dOooAfter.find((d) => d.id === dOoo.id);
       expect(updatedOoo?.status).toBe("pending_approval");
-      expect(updatedOoo?.scheduled_for).toBe(Date.parse("2027-01-12"));
+      expect(updatedOoo?.scheduled_for).toBe(Date.parse("2099-01-12"));
 
       const dLive = (
         await engine.execute("gtm_outreach", { op: "draft.stage", org_id: orgId, contact_id: c1.id, body: "Touch 2 for org" })

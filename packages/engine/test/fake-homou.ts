@@ -18,6 +18,7 @@ export interface HomouCall {
 
 export interface FakeHomou {
   calls: HomouCall[];
+  projects: Row[];
   contacts: Map<string, Row>;
   approvals: Map<string, Row>;
   neverEmail: Row[];
@@ -38,6 +39,7 @@ const PIPELINE = { id: "pipe-sales", name: "sales", stages: ["research", "meetin
 
 export function createFakeHomou(newId: (made: number) => string = () => randomUUID()): FakeHomou {
   const calls: HomouCall[] = [];
+  const projects: Row[] = [];
   const contacts = new Map<string, Row>();
   const records = new Map<string, Row>();
   const approvals = new Map<string, Row>();
@@ -55,9 +57,13 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
     return row;
   };
 
-  const answer = (method: string, path: string, body: Row): [unknown, number?] => {
+  const answer = (method: string, path: string, body: Row, projectId: string | null): [unknown, number?] => {
     const [, table = "", id = "", action = ""] = /^\/([^/]+)(?:\/([^/]+))?(?:\/(.+))?$/.exec(path) ?? [];
     if (path === "/pipelines" && method === "GET") return [[PIPELINE]];
+    if (path === "/projects") {
+      if (method === "POST") projects.push({ id: `project-${projects.length + 1}`, ...body });
+      return [method === "POST" ? projects.at(-1) : projects];
+    }
     if (path === "/contacts/query") {
       const offset = Number(body["offset"] ?? 0);
       return [{ total: contacts.size, rows: [...contacts.values()].slice(offset, offset + Number(body["limit"] ?? 50)) }];
@@ -93,14 +99,18 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
     }
     if (table === "contacts" || method === "PATCH") {
       const record = store.get(id);
-      if (!record) return id ? [{ error: "Not found" }, 404] : [{ total: contacts.size, rows: [...contacts.values()] }];
-      return [method === "PATCH" ? Object.assign(record, body) : record];
+      const rows = [...contacts.values()].filter((contact) => !projectId || contact["projectId"] === projectId);
+      if (!record) return id ? [{ error: "Not found" }, 404] : [{ total: rows.length, rows }];
+      if (method !== "PATCH") return [record];
+      const custom = Object.entries({ ...(record["custom"] as Row | undefined), ...(body["custom"] as Row | undefined) }).filter(([, value]) => value !== null && value !== "");
+      return [Object.assign(record, body, table === "contacts" ? { custom: Object.fromEntries(custom) } : {})];
     }
     return [{ ok: true }];
   };
 
   return {
     calls,
+    projects,
     contacts,
     approvals,
     neverEmail,
@@ -129,7 +139,7 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
       const method = init?.method ?? "GET";
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Row) : {};
       calls.push({ method, url: url.toString(), path, authorized: new Headers(init?.headers).has("authorization"), body });
-      const [value, status = 200] = answer(method, path, body);
+      const [value, status = 200] = answer(method, path, body, url.searchParams.get("projectId"));
       return Promise.resolve(new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } }));
     },
   };

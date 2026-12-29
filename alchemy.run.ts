@@ -1,6 +1,5 @@
 import path from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare/Providers";
-import * as R2 from "@alchemy.run/cloudflare/R2";
 import * as Workers from "@alchemy.run/cloudflare/Workers";
 import * as Alchemy from "alchemy";
 import type { State } from "alchemy/State/State";
@@ -50,11 +49,6 @@ export default Alchemy.Stack(
       productionDomains,
     });
 
-    const blobs = yield* R2.Bucket("AutoGtmBlobs").pipe(
-      Alchemy.AdoptPolicy.adopt(true),
-      Alchemy.RemovalPolicy.retain(),
-    );
-
     const syncWorker = yield* Workers.Worker("SyncWorker", {
       main: syncWorkerEntry,
       workersDev: true,
@@ -64,9 +58,8 @@ export default Alchemy.Stack(
           className: "ProjectSyncDO",
           storage: "sqlite",
         }),
-        AUTOGTM_BLOBS: blobs,
       },
-    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+    }).pipe(Alchemy.AdoptPolicy.adopt(true), Alchemy.RemovalPolicy.retain(stageTarget.kind === "production"));
 
     if (ctx.dev) {
       return {

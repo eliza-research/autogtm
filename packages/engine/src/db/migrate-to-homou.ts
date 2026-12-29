@@ -1,17 +1,17 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isVerifiedEmail } from "../core/email-status.ts";
+import type { EmailFields } from "../core/email-status.ts";
 import { isJsonObject, parseJsonObject, readNonEmptyString, readStringArray } from "../core/json.ts";
 import type { MarketStatus, MigrateToHomouOptions, MigrateToHomouReport, PipelineDefinition, SuppressionRow, WorkspaceMigrationCounts } from "../core/types.ts";
-import { createHomouBridge } from "../homou/bridge.ts";
+import { createHomouBridge, normalizeHomouBaseUrl } from "../homou/bridge.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { ensureHomouProject } from "../homou/launcher.ts";
 import { homouStageId, mirrorPipelines, mirrorSegments, splitName } from "../homou/mirror.ts";
 import { exchangeStops } from "../homou/stops.ts";
-import { findEntityLink, indexFtsGtm, inTransaction, parseWorkspaceModules, queryAll, upsertEntityLink } from "./database.ts";
+import { findEntityLink, indexFtsGtm, inTransaction, parseWorkspaceModules, queryAll, requireWorkspace, upsertEntityLink } from "./database.ts";
 import { defaultDbPath, openDatabase } from "./open.ts";
 import { applyStops, insertSuppression, markDoNotContact } from "./suppressions.ts";
 
@@ -355,11 +355,17 @@ function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): Works
   };
 }
 
+function placeOldEmail(contact: SourceContactRow): EmailFields & Pick<SourceContactRow, "readiness"> {
+  const { email, inferred_email, readiness } = contact;
+  const email_status = email || inferred_email ? contact.email_status : null;
+  if (!email || isVerifiedEmail(contact.email_status)) return { email, inferred_email, email_status, readiness };
+  return { email: null, inferred_email: email, email_status, readiness: readiness === "ready" ? "needs_email" : readiness };
+}
+
 function writeWorkspaceToSidecar(
   dstDb: DatabaseSync,
   bundle: WorkspaceSourceBundle,
   homouUrl: string | null,
-  homouProfileDir: string,
 ): number {
   const { ws, segments, claims, signals, drafts, contentItems, orgs, contacts, promotedEntries, orgUuidByOldId, contactUuidByOldId } = bundle;
   const saveNewLink = (link: Parameters<typeof upsertEntityLink>[1]) => {
@@ -372,13 +378,13 @@ function writeWorkspaceToSidecar(
     dstDb
       .prepare(
         `INSERT INTO workspaces (
-          id, slug, name, domain, homou_url, homou_profile_dir, brief_json, modules_json,
+          id, slug, name, domain, homou_url, brief_json, modules_json,
           safety_json, sync_mode, sync_url, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, json_set(?, '$.enabled.sync', json('false')), ?, 'local', ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET homou_url = COALESCE(excluded.homou_url, workspaces.homou_url)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, json_set(?, '$.enabled.sync', json('false')), ?, 'local', ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET homou_url = COALESCE(workspaces.homou_url, excluded.homou_url)`,
       )
       .run(
-        ws.id, ws.slug, ws.name, ws.domain, homouUrl, homouProfileDir, ws.brief_json,
+        ws.id, ws.slug, ws.name, ws.domain, homouUrl, ws.brief_json,
         JSON.stringify(parseWorkspaceModules(ws.modules_json)), ws.safety_json, ws.sync_url, ws.created_at, ws.updated_at,
       );
 
@@ -487,8 +493,6 @@ function writeWorkspaceToSidecar(
     }
 
     for (const contact of contacts) {
-      const safeEmail = contact.email_status === "inferred_only" ? null : contact.email;
-      const inferredEmail = contact.email_status === "inferred_only" ? (contact.email ?? contact.inferred_email) : contact.inferred_email;
       linksWritten += saveNewLink({
         workspaceId: ws.id,
         localKind: "contact",
@@ -498,14 +502,12 @@ function writeWorkspaceToSidecar(
         metadata: {
           name: contact.name,
           org_id: contact.org_id ? (orgUuidByOldId.get(contact.org_id) ?? null) : null,
-          email: safeEmail,
-          inferred_email: inferredEmail,
-          email_status: contact.email_status,
+          ...placeOldEmail(contact),
           title: contact.title,
           x_handle: contact.x_handle,
           linkedin_url: contact.linkedin_url,
           additionalPhones: readStringArray({ ...contact }, "phones_json"),
-          readiness: contact.readiness,
+          holds: readStringArray({ ...contact }, "holds_json"),
           restriction: contact.restriction,
         },
         nowMs: contact.updated_at,
@@ -646,9 +648,7 @@ async function pushWorkspaceToHomou(
   const resolvedContactIdByOld = new Map<string, string>();
   for (const contact of bundle.contacts) {
     const { firstName, lastName } = splitName(contact.name);
-    const isInferred = contact.email_status === "inferred_only";
-    const safeEmail = isInferred ? undefined : (contact.email ?? undefined);
-    const inferredEmail = isInferred ? (contact.email ?? contact.inferred_email ?? undefined) : (contact.inferred_email ?? undefined);
+    const { email, inferred_email, email_status, readiness } = placeOldEmail(contact);
     const companyId = contact.org_id ? resolvedCompanyIdByOld.get(contact.org_id) : undefined;
     const segmentId = contact.org_id ? resolvedSegmentIdByOldOrg.get(contact.org_id) : undefined;
     const created = await bridge.createContact({
@@ -657,16 +657,16 @@ async function pushWorkspaceToHomou(
       lastName,
       ...(projectId ? { projectId } : {}),
       ...(segmentId ? { segmentId } : {}),
-      ...(safeEmail ? { email: safeEmail } : {}),
+      ...(email ? { email } : {}),
       ...(companyId ? { companyId } : {}),
       ...(contact.restriction === "do_not_contact" ? { dnd: { all: true, email: true } } : {}),
       custom: {
-        gtm_email_status: contact.email_status,
-        ...(inferredEmail ? { gtm_inferred_email: inferredEmail } : {}),
+        ...(email_status ? { gtm_email_status: email_status } : {}),
+        ...(inferred_email ? { gtm_inferred_email: inferred_email } : {}),
         ...(contact.linkedin_url ? { gtm_linkedin_url: contact.linkedin_url } : {}),
         ...(contact.x_handle ? { gtm_x_handle: contact.x_handle } : {}),
         ...(contact.line_level ? { gtm_line_level: contact.line_level } : {}),
-        gtm_readiness: contact.readiness,
+        gtm_readiness: readiness,
         gtm_holds: readStringArray({ ...contact }, "holds_json"),
         gtm_restriction: contact.restriction,
       },
@@ -733,7 +733,6 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
   }
   const targetDbPath = options.targetDbPath ?? defaultDbPath();
   const dryRun = options.dryRun === true;
-  const profilesRoot = options.homouProfilesRoot ?? join(homedir(), ".homou", "profiles");
 
   const srcDb = new DatabaseSync(options.sourceDbPath, { readOnly: true });
   const dstDb = dryRun ? null : openDatabase(targetDbPath);
@@ -768,19 +767,17 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
         : null;
     const homouReachable = sharedBridge ? (await sharedBridge.ping()).ok : false;
 
-    for (let idx = 0; idx < workspaces.length; idx += 1) {
-      const ws = workspaces[idx];
-      if (!ws) continue;
-      const homouProfileDir = join(profilesRoot, ws.slug);
+    for (const ws of workspaces) {
       const bundle = loadWorkspaceBundle(srcDb, ws);
 
       if (dstDb) {
-        totalEntityLinks += writeWorkspaceToSidecar(dstDb, bundle, homouUrl, homouProfileDir);
+        totalEntityLinks += writeWorkspaceToSidecar(dstDb, bundle, homouUrl);
       }
+      const connectedTo = dstDb ? requireWorkspace(dstDb, ws.id).homou_url : homouUrl;
 
       const homouPush =
-        sharedBridge && homouReachable && dstDb
-          ? await pushWorkspaceToHomou(bundle, sharedBridge, dstDb, idx === 0)
+        sharedBridge && homouReachable && dstDb && normalizeHomouBaseUrl(connectedTo ?? "") === sharedBridge.baseUrl
+          ? await pushWorkspaceToHomou(bundle, sharedBridge, dstDb, !workspaceReports.some((report) => report.pushedToHomou))
           : {
               pushedToHomou: false,
               homouProjectId: null,
@@ -799,8 +796,7 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
       workspaceReports.push({
         slug: ws.slug,
         workspaceId: ws.id,
-        homouProfileDir,
-        homouUrl,
+        homouUrl: connectedTo,
         segments: bundle.segments.length,
         claims: bundle.claims.length,
         standingAnswers: bundle.standingAnswers.length,
@@ -813,7 +809,7 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
         orgsSource: bundle.orgs.length,
         dossierNotes: bundle.orgs.filter((o) => Boolean(o.dossier_md && o.dossier_md.trim().length > 0)).length,
         contactsSource: bundle.contacts.length,
-        inferredEmailsKeptCustomOnly: bundle.contacts.filter((c) => c.email_status === "inferred_only").length,
+        inferredEmailsKeptCustomOnly: bundle.contacts.map(placeOldEmail).filter((c) => !c.email && c.inferred_email).length,
         entriesSource: bundle.entries.length,
         activeOpenDeals: bundle.activeOpenDeals,
         deadlineEntries: bundle.deadlineEntries,
@@ -822,10 +818,10 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
       });
     }
 
-    const [first] = workspaceReports;
+    const pushed = workspaceReports.find((report) => report.pushedToHomou);
     if (dstDb) applyStops(dstDb);
-    if (dstDb && sharedBridge && homouReachable && first) {
-      first.homouBlocklistPushed = (await exchangeStops(dstDb, [{ workspaceId: first.workspaceId, bridge: sharedBridge }])).delivered;
+    if (dstDb && sharedBridge && pushed) {
+      pushed.homouBlocklistPushed = (await exchangeStops(dstDb, [{ workspaceId: pushed.workspaceId, bridge: sharedBridge }])).delivered;
     }
 
     return {

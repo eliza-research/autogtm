@@ -115,7 +115,7 @@ describe("CRM records", () => {
     expect(await homou.run("gtm_crm", guessed)).toMatchObject({ contact: { email: null, inferred_email: "g@acme.example", readiness: "needs_email" } });
     expect(homou.calls.at(-1)?.body).not.toHaveProperty("email");
 
-    const held = { op: "contact.upsert", name: "Held", email: "h@acme.example", holds: ["validate_catch_all"], readiness: "ready" };
+    const held = { op: "contact.upsert", name: "Held", email: "h@acme.example", email_status: "published", holds: ["validate_catch_all"], readiness: "ready" };
     expect(await homou.run("gtm_crm", held)).toMatchObject({ contact: { readiness: "held" } });
     expect(await homou.run("gtm_crm", { ...held, holds: [] })).toMatchObject({ contact: { readiness: "ready" } });
   });
@@ -129,7 +129,7 @@ describe("CRM records", () => {
     const unknown = await homou.engine.execute("gtm_crm", { op: "contact.upsert", id: "c-nobody", name: "Nobody" });
     expect(unknown.error).toContain("Leave id out to create a new one");
     expect(homou.contacts.size).toBe(1);
-    const zed = await homou.run("gtm_crm", { op: "contact.upsert", name: "Zed", email: "Zed <ZED@acme.example>" });
+    const zed = await homou.run("gtm_crm", { op: "contact.upsert", name: "Zed", email: "Zed <ZED@acme.example>", email_status: "published" });
     expect(zed).toMatchObject({ created: true, contact: { email: "zed@acme.example" } });
   });
 

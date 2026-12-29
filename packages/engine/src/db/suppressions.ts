@@ -12,6 +12,17 @@ type NewSuppression = Pick<SuppressionRow, "digest" | "kind" | "reason" | "sourc
   Partial<Pick<SuppressionRow, "value_hint" | "created_at" | "alias_of" | "old_code">>;
 
 export const FROM_HOMOU = "homou";
+const STOP_LABELS: ReadonlyMap<string, SuppressionRow["reason"]> = new Map([
+  ["stop", "stop"],
+  ["closed_stop", "stop"],
+  ["unsubscribe", "unsubscribe"],
+  ["unsubscribed", "unsubscribe"],
+  ["opt_out", "unsubscribe"],
+  ["bounce_hard", "bounce_hard"],
+  ["do_not_contact", "do_not_contact"],
+  ["gdpr_forget", "gdpr_forget"],
+  ["competitor_conflict", "competitor_conflict"],
+]);
 
 export interface StopList {
   saved: Set<string>;
@@ -31,12 +42,17 @@ interface Person {
   addresses: Set<string>;
   digests: string[];
   isStopped: boolean;
+  created_by?: string;
 }
 
 interface SafetyState {
   stops: StopList;
   people: Person[];
   holds: { address: string | null; contactId: string | null }[];
+}
+
+export function readStopReason(label: string | undefined): SuppressionRow["reason"] | undefined {
+  return STOP_LABELS.get(label?.toLowerCase().replaceAll(/[\s-]+/g, "_") ?? "");
 }
 
 export function insertSuppression(db: DatabaseSync, row: NewSuppression): boolean {
@@ -256,17 +272,21 @@ export function markDoNotContact(db: DatabaseSync, workspaceId: string, contactI
   }
 }
 
-function saveStopsFromThreads(db: DatabaseSync, stops: StopList): OutreachTarget[] {
+function saveStopsFromThreads(db: DatabaseSync): OutreachTarget[] {
+  const stops = readStops(db);
   const threads = queryAll<Pick<EntityLinkRow, "workspace_id" | "metadata_json" | "updated_at">>(
     db,
-    `SELECT workspace_id, metadata_json, updated_at FROM entity_links
-     WHERE local_kind = 'thread_message' AND json_extract(metadata_json, '$.event_type') = 'stop'`,
+    "SELECT workspace_id, metadata_json, updated_at FROM entity_links WHERE local_kind = 'thread_message'",
   );
   return threads.flatMap((thread) => {
-    const from = readNonEmptyString(parseJsonObject(thread.metadata_json), "from_addr");
-    if (!from) return [];
+    const message = parseJsonObject(thread.metadata_json);
+    const from = readNonEmptyString(message, "from_addr");
+    const contactId = readNonEmptyString(message, "homou_contact_id");
+    const reason = readStopReason(readNonEmptyString(message, "triage_bucket")) ?? (message["event_type"] === "stop" ? "stop" : undefined);
+    if (!from || !reason) return [];
     const target = readRecipient(from);
-    saveStop(db, stops, target, { reason: "stop", source_workspace_id: thread.workspace_id, created_by: "stop-thread", created_at: thread.updated_at });
+    const isNew = saveStop(db, stops, target, { reason, source_workspace_id: thread.workspace_id, created_by: "stop-thread", created_at: thread.updated_at });
+    if (isNew && contactId) markDoNotContact(db, thread.workspace_id, contactId);
     return [target];
   });
 }
@@ -286,17 +306,17 @@ function listOwnTargets(person: Person, people: readonly Person[]): OutreachTarg
   });
 }
 
-export function applyStops(db: DatabaseSync, silencedInHomou: readonly JsonObject[] = []): OutreachDraftRow[] {
+export function applyStops(db: DatabaseSync, stoppedInHomou: readonly { contact: JsonObject; created_by: string }[] = []): OutreachDraftRow[] {
   return inTransaction(db, () => {
+    const answered = saveStopsFromThreads(db);
     const state = readSafetyState(db);
-    const answered = saveStopsFromThreads(db, state.stops);
     if (queryAll(db, "SELECT digest FROM suppressions WHERE old_code = 1 LIMIT 1").length > 0) {
       const drafts = queryAll<OutreachDraftRow>(db, "SELECT * FROM outreach_drafts WHERE recipient_email IS NOT NULL OR recipient_handle IS NOT NULL");
       explainOldCodes(db, state.stops, [...answered, ...state.people.flatMap((person) => person.targets), ...drafts.flatMap(draftTargets)]);
       db.exec("UPDATE suppressions SET old_code = 2 WHERE old_code = 1");
     }
     const stops = withoutOldCodes(state.stops);
-    const people = [...silencedInHomou.map((contact) => ({ ...describePerson(contact), isStopped: true })), ...state.people];
+    const people = [...stoppedInHomou.map(({ contact, created_by }) => ({ ...describePerson(contact), isStopped: true, created_by })), ...state.people];
     for (let isDone = false; !isDone; ) {
       isDone = true;
       const nameAtNumber = (person: Person) => (person.name ? listNumbers(person).map((number) => `${number} ${person.name ?? ""}`) : []);
@@ -310,7 +330,7 @@ export function applyStops(db: DatabaseSync, silencedInHomou: readonly JsonObjec
       }
       for (const person of people.filter((other) => other.isStopped)) {
         const { workspace_id = null } = person.link ?? {};
-        const row = { reason: "do_not_contact", source_workspace_id: workspace_id, created_by: person.link ? "contact" : FROM_HOMOU } as const;
+        const row = { reason: "do_not_contact", source_workspace_id: workspace_id, created_by: person.created_by ?? "contact" } as const;
         for (const target of listOwnTargets(person, people)) {
           if (saveStop(db, stops, target, row)) isDone = false;
         }

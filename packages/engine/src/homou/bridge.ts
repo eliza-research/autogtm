@@ -60,6 +60,8 @@ export interface HomouBridge {
   getToday: () => Promise<HomouApiResponse>;
   search: (q: string) => Promise<HomouApiResponse>;
   getCloudflareSyncStatus: () => Promise<HomouApiResponse>;
+  getSupabaseStatus: () => Promise<HomouApiResponse>;
+  getHostStatus: () => Promise<HomouApiResponse>;
   createToken: (body: { name: string; outboundMode: "always_ask" }) => Promise<HomouApiResponse>;
 }
 
@@ -155,6 +157,8 @@ export function createHomouBridge(config: { baseUrl: string; token?: string; fet
     getToday: () => request({ method: "GET", path: "/reports/today" }),
     search: (q) => request({ method: "GET", path: "/search", query: { q } }),
     getCloudflareSyncStatus: () => request({ method: "GET", path: "/sync/cloudflare/status" }),
+    getSupabaseStatus: () => request({ method: "GET", path: "/supabase/status" }),
+    getHostStatus: () => request({ method: "GET", path: "/host" }),
     createToken: (body) => request({ method: "POST", path: "/tokens", body }),
   };
 }

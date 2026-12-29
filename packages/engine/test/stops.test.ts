@@ -129,7 +129,7 @@ describe("STOP is forever", () => {
     const again = await homou.run("gtm_crm", { op: "contact.upsert", id: pat["id"], name: "Pat", email: "pat@new.example", restriction: "none", readiness: "ready" });
     expect(again).toMatchObject({ suppressed: true, contact: { restriction: "do_not_contact", readiness: "fenced" } });
     expect(await refusal("gtm_outreach", { op: "draft.stage", email: "pat@new.example", body: "hello" })).toContain("STOP");
-    const ann = await homou.run("gtm_crm", { op: "contact.upsert", name: "Ann", email: "ann@acme.example", restriction: "none" });
+    const ann = await homou.run("gtm_crm", { op: "contact.upsert", name: "Ann", email: "ann@acme.example", email_status: "published", restriction: "none" });
     expect(ann).toMatchObject({ suppressed: false, contact: { readiness: "ready" } });
   });
 
@@ -266,7 +266,7 @@ describe("STOP is forever", () => {
   it.each([{ sms: true }, { email: true }, { call: true }, { all: true }])("counts %j in Homou as a STOP on every channel and in every project", async (dnd) => {
     await homou.run("gtm_setup", { op: "init", name: "Two", slug: "two", homou_url: "http://127.0.0.1:4747" });
     const save = async (name: string, address: string) =>
-      (await homou.run("gtm_crm", { op: "contact.upsert", workspace_id: "fake", name, email: address, linkedin_url: `https://www.linkedin.com/in/${name.toLowerCase()}-x` }))["contact"] as Row;
+      (await homou.run("gtm_crm", { op: "contact.upsert", workspace_id: "fake", name, email: address, email_status: "published", linkedin_url: `https://www.linkedin.com/in/${name.toLowerCase()}-x` }))["contact"] as Row;
     const [kim, ann] = [await save("Kim", "kim@acme.example"), await save("Ann", "ann@acme.example")];
     const waiting = await stage({ workspace_id: "fake", contact_id: kim["id"], channel: "linkedin" });
     const elsewhere = await stage({ workspace_id: "two", email: "kim@acme.example" });
@@ -321,7 +321,7 @@ describe("STOP is forever", () => {
     const desk = { op: "contact.upsert", workspace_id: "two", phone: args["channel"] ? "+14155550199" : "+14155550122" };
     const again = await save("two", "Kim Lee", { email: "kim@acme.example" });
     const byPhone = await save("two", "Kim Lee", { phone: "+14155550122" });
-    const ann = await save("two", "Ann Ray", { ...desk, email: "ann@acme.example" });
+    const ann = await save("two", "Ann Ray", { ...desk, email: "ann@acme.example", email_status: "published" });
     await homou.run("gtm_inbox", { workspace_id: "fake", ...args, contact_id: args["channel"] ? undefined : kim });
     for (const recipient of [{ contact_id: again }, { contact_id: byPhone, channel: "sms" }, { email: "kim@acme.example" }, { recipient_handle: "@kimlee", channel: "x" }]) {
       expect(await refusal("gtm_outreach", { op: "draft.stage", workspace_id: "two", body: "hello", ...recipient })).toContain("STOP");

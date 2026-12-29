@@ -53,6 +53,17 @@ export function readArray(obj: JsonObject, key: string): unknown[] {
   return typeof val === "string" ? parseJsonArray(val) : Array.isArray(val) ? val : [];
 }
 
+const YEAR_2001 = 978_307_200_000;
+
+export function whyUnreadable(obj: JsonObject, key: string): string | undefined {
+  const value = obj[key];
+  if (value === undefined || value === null || value === "") return undefined;
+  const number = readNumber(obj, key);
+  if (number === undefined) return `${key} must be a number, not ${JSON.stringify(value)}. A time is in milliseconds since 1970`;
+  const isInSeconds = /_(?:at|for)$/.test(key) && number > 0 && number < YEAR_2001;
+  return isInSeconds ? `${key} ${number} lies before 2001. A time is in milliseconds since 1970, not in seconds` : undefined;
+}
+
 export function readStringArray(obj: JsonObject, key: string): string[] {
   return readArray(obj, key).filter((item): item is string => typeof item === "string");
 }

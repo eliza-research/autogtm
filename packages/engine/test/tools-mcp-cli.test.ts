@@ -69,13 +69,14 @@ describe("Story: Configure composable project modules", () => {
       await engine.execute("gtm_setup", { op: "init", name: "Elsewhere", slug: "elsewhere", homou_url: "http://127.0.0.1:5795" });
       const readUrls = async (args: Record<string, unknown>) => {
         const configs = (await engine.execute("gtm_setup", { op: "connect", client: "claude", ...args })).data?.["targets"];
-        return (configs as Array<{ mcpServers: { homou: { env: Record<string, string> } } }>).map((config) => config.mcpServers.homou.env["CRM_URL"]);
+        const servers = (configs as Array<{ mcpServers: Record<string, { env: Record<string, string> }> }>)[0]?.mcpServers ?? {};
+        return Object.entries(servers).flatMap(([name, { env }]) => (name === "autogtm" ? [] : [[name, env["CRM_URL"]]]));
       };
-      expect(await readUrls({ workspace_id: "elsewhere" })).toEqual(["http://127.0.0.1:5795"]);
-      expect(await readUrls({ homou_url: "https://crm.example" })).toEqual(["https://crm.example"]);
+      expect(await readUrls({ workspace_id: "elsewhere" })).toEqual([["homou-elsewhere", "http://127.0.0.1:5795"]]);
+      expect(await readUrls({ homou_url: "https://crm.example" })).toEqual([["homou", "https://crm.example"]]);
       expect((await engine.execute("gtm_setup", { op: "connect", workspace_id: "typo" })).error).toBe("Workspace not found");
       await engine.execute("gtm_setup", { op: "init", name: "No Homou", slug: "no-homou" });
-      expect(await readUrls({ workspace_id: "no-homou" })).toEqual(["http://127.0.0.1:4747"]);
+      expect(await readUrls({ workspace_id: "no-homou" })).toEqual([]);
 
       const unknownResp = await handleMcpRequest(engine, {
         id: 4,
@@ -190,10 +191,39 @@ describe("Story: Configure composable project modules", () => {
       },
     });
     try {
-      const refused = await engine.execute("gtm_setup", { op: "homou.bootstrap", slug: "new-project" });
+      const refused = await engine.execute("gtm_setup", { op: "homou.bootstrap", slug: "new-project", homou_url: "http://127.0.0.1:4747" });
       expect(refused.error).toContain("too old");
       const status = await engine.execute("gtm_setup", { op: "homou.status" });
-      expect(status.data?.["warnings"]).toEqual([expect.stringContaining("too old")]);
+      expect(status.data?.["warnings"]).toEqual([expect.stringContaining("too old"), expect.stringContaining("could not check whether this Homou uploads")]);
+    } finally {
+      engine.close();
+    }
+  });
+
+  it.each([
+    ["is off", { "/supabase/status": { project: null }, "/host": { phase: "here", online: false } }, []],
+    ["is off, and the Homou is a hosted one", { "/host": { phase: "away", online: true } }, []],
+    ["goes to Supabase", { "/supabase/status": { project: { name: "crm-copy" } }, "/host": { phase: "here" } }, ['every project, to the Supabase project "crm-copy"']],
+    ["went online", { "/supabase/status": { project: null }, "/host": { phase: "away", online: false, address: "https://crm.example" } }, ["every project: https://crm.example"]],
+    ["goes to Cloudflare", { "/sync/cloudflare/status": { configured: true, url: "https://sync.example" } }, ["every project, to https://sync.example"]],
+    ["cannot be read", {}, ["could not check whether this Homou uploads"]],
+    ["is known only in part", { "/sync/cloudflare/status": { configured: false }, "/supabase/status": 403, "/host": 500 }, ["No answer about Supabase, a copy online."]],
+    ["goes to Cloudflare, and the rest is unknown", { "/sync/cloudflare/status": { configured: true, url: "https://sync.example" }, "/host": 403 }, ["No answer about a copy online.", "every project, to https://sync.example"]],
+  ])("says so when the data of a Homou %s", async (_name, pages, expected) => {
+    const engine = createEngine(createInMemoryDatabase(), {
+      fetchImpl: (input) => {
+        const path = new URL(input instanceof Request ? input.url : input).pathname.replace("/api", "");
+        const known: Record<string, unknown> = { "/health": { ok: true }, "/projects": [], "/segments": [], "/reports/today": {}, "/contacts/query": { rows: [] }, ...pages };
+        const page = known[path];
+        const status = typeof page === "number" ? page : page ? 200 : 404;
+        return Promise.resolve(Response.json(status === 200 ? page : { error: "No" }, { status }));
+      },
+    });
+    try {
+      await engine.execute("gtm_setup", { op: "init", name: "One", slug: "one", homou_url: "http://127.0.0.1:4747" });
+      for (const op of ["today", "homou.status"]) {
+        expect((await engine.execute("gtm_setup", { op })).data?.["warnings"]).toEqual(expected.map((text) => expect.stringContaining(text) as string));
+      }
     } finally {
       engine.close();
     }
@@ -440,6 +470,8 @@ describe("Story: Configure composable project modules", () => {
         INSERT INTO contacts VALUES ('cnt_3', 'ws_1', NULL, 'Kim Lee', NULL, 'buyer', NULL, 'kim@acme.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
         INSERT INTO contacts VALUES ('cnt_4', 'ws_1', NULL, 'Rival One', NULL, 'buyer', NULL, 'rival@corp.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'do_not_contact', '{}', 1, NULL);
         INSERT INTO contacts VALUES ('cnt_5', 'ws_2', NULL, 'Rival One', NULL, 'buyer', NULL, 'rival@corp.example', 'published', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_6', 'ws_1', NULL, 'Una Ray', NULL, 'buyer', NULL, 'una@acme.example', 'unknown', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'ready', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO contacts VALUES ('cnt_7', 'ws_1', NULL, 'Hal Fox', NULL, 'buyer', NULL, NULL, 'unknown', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'needs_email', '["needs_ir_review"]', 'none', '{}', 1, NULL);
         INSERT INTO outreach_drafts VALUES ('drf_2', 'ws_1', 'gpu-sales', NULL, NULL, 'cnt_3', NULL, NULL, 1, 'single_touch', 'linkedin', 'A', NULL, 'to kim', '[]', 'pass', '[]', 'abc', 'pending_approval', NULL, NULL, NULL, NULL, NULL, NULL, 'op', 1, NULL);
       `);
       later.close();
@@ -454,6 +486,17 @@ describe("Story: Configure composable project modules", () => {
           .get(kimId);
       const second = await moveAgain();
       expect(readKim(second)).toEqual({ status: "pending_approval", restriction: "none" });
+      expect(pushedContacts.find((c) => c["firstName"] === "Kim")).toMatchObject({ email: "kim@acme.example", custom: { gtm_readiness: "ready" } });
+      const una = pushedContacts.find((c) => c["firstName"] === "Una");
+      expect(una).toMatchObject({ custom: { gtm_inferred_email: "una@acme.example", gtm_readiness: "needs_email" } });
+      expect(una).not.toHaveProperty("email");
+      expect(second.db.prepare("SELECT metadata_json FROM entity_links WHERE homou_id = ?").get(String(una?.["id"]))?.["metadata_json"]).toContain('"email":null,"inferred_email":"una@acme.example"');
+      const hal = pushedContacts.find((c) => c["firstName"] === "Hal");
+      expect(hal).toMatchObject({ custom: { gtm_holds: ["needs_ir_review"] } });
+      expect(hal?.["custom"]).not.toHaveProperty("gtm_email_status");
+      expect((await second.execute("gtm_crm", { op: "contact.list", workspace_id: "alpha-compute", readiness: "needs_email" })).data?.["contacts"]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "Hal Fox", email_status: null, holds: ["needs_ir_review"] })]),
+      );
       const toRival = { op: "draft.stage", workspace_id: "two", contact_id: deterministicUuidV5("contact:ws_2:cnt_5"), body: "hello" };
       expect((await second.execute("gtm_outreach", toRival)).error).toContain("STOP");
       const stop = { op: "ingest", workspace_id: "alpha-compute", from_addr: "kim.private@mail.example", contact_id: kimId, body_text: "STOP" };
@@ -815,7 +858,24 @@ describe("Story: Configure composable project modules", () => {
         sync_mode: "local",
         modules: { enabled: { sync: false, claims: true } },
       });
+      expect(multiReport.workspaces.map((ws) => ws.homouUrl)).toEqual(["http://127.0.0.1:4747", "http://127.0.0.1:4747"]);
+
+      moved.db.exec("UPDATE workspaces SET homou_url = 'http://private.test' WHERE slug = 'grace'");
       moved.close();
+      for (const list of [companiesCreated, contactsCreated, oppsCreated, blocklistCalls]) list.length = 0;
+      const again = await migrateToHomou({ sourceDbPath: srcPath, targetDbPath: dbPath, homouUrl: "http://127.0.0.1:4747/", fetchImpl: fakeFetch });
+      expect(again.workspaces).toMatchObject([
+        { slug: "grace", homouUrl: "http://private.test", pushedToHomou: false, homouContactsPushed: 0 },
+        { slug: "slop-cash", homouUrl: "http://127.0.0.1:4747", pushedToHomou: true, homouContactsPushed: 1 },
+      ]);
+      expect(contactsCreated).toMatchObject([{ firstName: "Pat" }]);
+      expect(JSON.stringify([companiesCreated, contactsCreated, oppsCreated])).not.toContain("oak.care");
+      expect(blocklistCalls).toHaveLength(1);
+      const kept = createEngine(openDatabase(dbPath));
+      expect((await kept.execute("gtm_setup", { op: "list" })).data?.["workspaces"]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ slug: "grace", homou_url: "http://private.test" })]),
+      );
+      kept.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

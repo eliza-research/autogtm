@@ -6,8 +6,6 @@ import {
   type DurableObjectNamespaceLike,
   type DurableObjectStateLike,
   type HibernatedWebSocket,
-  type R2BucketLike,
-  type R2ObjectBodyLike,
   type SqlExecutor,
   type SqlValue,
   type SyncWorkerEnv,
@@ -83,60 +81,8 @@ function createMockWsFactory(): {
   };
 }
 
-function createMemoryR2(): R2BucketLike & { readonly objects: Map<string, { bytes: Uint8Array; contentType: string }> } {
-  const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
-  return {
-    objects,
-    async put(key, value, options) {
-      let bytes: Uint8Array;
-      if (typeof value === "string") {
-        bytes = new TextEncoder().encode(value);
-      } else if (value instanceof Uint8Array) {
-        bytes = new Uint8Array(value);
-      } else if (value instanceof ArrayBuffer) {
-        bytes = new Uint8Array(value);
-      } else {
-        const chunks: Uint8Array[] = [];
-        const reader = value.getReader();
-        for (;;) {
-          const step = await reader.read();
-          if (step.done) break;
-          chunks.push(step.value);
-        }
-        const total = chunks.reduce((sum, part) => sum + part.byteLength, 0);
-        bytes = new Uint8Array(total);
-        let offset = 0;
-        for (const part of chunks) {
-          bytes.set(part, offset);
-          offset += part.byteLength;
-        }
-      }
-      objects.set(key, {
-        bytes,
-        contentType: options?.httpMetadata?.contentType ?? "application/octet-stream",
-      });
-    },
-    get(key): Promise<R2ObjectBodyLike | null> {
-      const entry = objects.get(key);
-      if (!entry) return Promise.resolve(null);
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(entry.bytes);
-          controller.close();
-        },
-      });
-      return Promise.resolve({
-        body,
-        size: entry.bytes.byteLength,
-        httpMetadata: { contentType: entry.contentType },
-      });
-    },
-  };
-}
-
 export interface TestHarness {
   readonly env: SyncWorkerEnv;
-  readonly r2: ReturnType<typeof createMemoryR2>;
   readonly getDO: (projectId: string) => ProjectSyncDO;
   readonly getSockets: (projectId: string) => readonly MockSocket[];
   readonly advanceClock: (deltaMs: number) => void;
@@ -145,7 +91,6 @@ export interface TestHarness {
 
 export function createHarness(initialTimeMs = 1_750_000_000_000): TestHarness {
   let nowMs = initialTimeMs;
-  const r2 = createMemoryR2();
   const instances = new Map<string, ProjectSyncDO>();
   const socketsByProject = new Map<string, MockSocket[]>();
 
@@ -190,12 +135,10 @@ export function createHarness(initialTimeMs = 1_750_000_000_000): TestHarness {
 
   const env: SyncWorkerEnv = {
     PROJECT_SYNC: namespace,
-    AUTOGTM_BLOBS: r2,
   };
 
   return {
     env,
-    r2,
     getDO(projectId: string) {
       return ensureProjectDO(projectId);
     },

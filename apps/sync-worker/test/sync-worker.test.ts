@@ -14,7 +14,7 @@ import {
   type PushResponse,
   type SyncOp,
 } from "../src/index.ts";
-import { createHarness } from "./harness.ts";
+import { createHarness, type TestHarness } from "./harness.ts";
 
 function authHeaders(
   secretKey: string,
@@ -28,6 +28,15 @@ function authHeaders(
     "content-type": "application/json",
     ...extra,
   };
+}
+
+async function startProject(harness: TestHarness, projectId: string, secretKey: string): Promise<void> {
+  const res = await harness.request(`/v2/workspaces/${projectId}/push`, {
+    method: "POST",
+    headers: authHeaders(secretKey, projectId),
+    body: JSON.stringify({ ops: [] }),
+  });
+  expect(res.status).toBe(200);
 }
 
 describe("AutoGTM v2 Cloudflare Sync Worker", () => {
@@ -115,12 +124,36 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     expect(wrongLease.status).toBe(401);
   });
 
+  it("gives a project to the first valid request, and nobody listens before that", async () => {
+    const [stranger, owner] = ["agtm_sec_stranger", "agtm_sec_owner"];
+    const send = async (harness: TestHarness, secret: string, path: string, body: unknown, extra: Record<string, string> = {}) =>
+      (await harness.request(`/v2/workspaces/p1/${path}`, { method: "POST", headers: authHeaders(secret, "p1", "dev", extra), body: JSON.stringify(body) })).status;
+    const listen = async (harness: TestHarness, secret: string, query = "") =>
+      (await harness.request(`/v2/workspaces/p1/ws${query}`, { headers: { ...(secret ? authHeaders(secret, "p1") : {}), upgrade: "websocket" } })).status;
+
+    const lease = { targetKey: "contact:c1", ownerId: "alice" };
+    for (const [path, body] of [["push", { ops: [] }], ["leases/acquire", lease], ["edge/register", { edgeAuthHash: "a".repeat(64) }]] as const) {
+      const harness = createHarness();
+      expect(await listen(harness, stranger)).toBe(409);
+      for (const invalid of ["push", "leases/acquire", "leases/renew", "leases/release", "edge/register"]) expect(await send(harness, stranger, invalid, { ops: "?" })).toBe(400);
+      expect(await send(harness, stranger, "push", { ops: [] }, { "x-sync-edge-hash": "not a hash" })).toBe(400);
+      expect(await send(harness, stranger, "leases/renew", { ...lease, fencingToken: 1 })).toBe(409);
+
+      expect(await send(harness, owner, path, body)).toBe(200);
+      expect(await send(harness, stranger, "push", { ops: [] })).toBe(401);
+      expect([await listen(harness, stranger), await listen(harness, owner)]).toEqual([401, 200]);
+      expect(await listen(harness, "", `?token=${deriveSyncKeys("p1", owner).authToken}`)).toBe(401);
+      expect(harness.getSockets("p1")).toHaveLength(1);
+    }
+  });
+
   it("converges push/pull deltas, deduplicates op_id, and broadcasts head updates to hibernated WebSockets", async () => {
     const harness = createHarness();
     const projectId = "proj_delta_ws";
     const secret = "agtm_sec_delta_secret";
     const headersA = authHeaders(secret, projectId, "dev_a");
     const headersB = authHeaders(secret, projectId, "dev_b");
+    await startProject(harness, projectId, secret);
 
     const wsRes = await harness.request(`/v2/workspaces/${projectId}/ws`, {
       headers: {
@@ -429,55 +462,46 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     expect(pullAfterRelease.leases).toHaveLength(0);
   });
 
-  it("uploads, SHA-256 verifies, and downloads content-addressed R2 blobs while rejecting mismatches", async () => {
+  it("refuses a request that is far too large, announced or not, and keeps nothing of it", async () => {
     const harness = createHarness();
-    const projectId = "proj_blobs";
-    const secret = "agtm_sec_blob_secret";
-    const wrongSecret = "agtm_sec_wrong_blob_secret";
-    const payloadBytes = new TextEncoder().encode("AutoGTM v2 dossier attachment payload");
-    const validHash = await sha256Hex(payloadBytes);
-    const wrongHash = "a".repeat(64);
+    const projectId = "proj_size_limit";
+    const push = async (secret: string, text: string, headers: Record<string, string> = {}) =>
+      harness.request(`/v2/workspaces/${projectId}/push`, {
+        method: "POST",
+        headers: authHeaders(secret, projectId, "dev_a", headers),
+        body: JSON.stringify({ ops: [{ opId: `op_${text.length}`, kind: "append", entityTable: "messages", entityId: "m1", hlc: "1", payload: { text } }] }),
+      });
+    const stranger = "agtm_sec_made_up";
+    expect((await push(stranger, "x".repeat(17 * 1024 * 1024))).status).toBe(413);
+    expect((await push(stranger, "short", { "content-length": String(10 ** 9) })).status).toBe(413);
+    const owner = await push("agtm_sec_owner", "x".repeat(5 * 1024 * 1024));
+    expect(await owner.json()).toMatchObject({ ok: true, headSeq: 1, accepted: 1 });
+  });
 
-    const mismatchRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${wrongHash}`, {
-      method: "PUT",
-      headers: authHeaders(secret, projectId, "dev_a", { "content-type": "text/plain" }),
-      body: payloadBytes,
-    });
-    expect(mismatchRes.status).toBe(400);
-    expect(await mismatchRes.json()).toEqual({ ok: false, error: "sha256_mismatch" });
+  it("answers a badly written project name with an error, and still knows an encoded one", async () => {
+    const harness = createHarness();
+    const headers = authHeaders("agtm_sec_owner", "proj_encoded");
+    for (const name of ["%E0%A4%A", "a%2Fb", "%20"]) {
+      const res = await harness.request(`/v2/workspaces/${name}/pull`, { headers });
+      expect([name, res.status, await res.json()]).toEqual([name, 400, { ok: false, error: "invalid_project_id" }]);
+    }
+    expect((await harness.request("/v2/workspaces/proj%5Fencoded/pull", { headers })).status).toBe(200);
+  });
 
-    const putRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${validHash}`, {
-      method: "PUT",
-      headers: authHeaders(secret, projectId, "dev_a", { "content-type": "text/plain" }),
-      body: payloadBytes,
-    });
-    expect(putRes.status).toBe(200);
-    expect(await putRes.json()).toEqual({
-      ok: true,
-      sha256: validHash,
-      sizeBytes: payloadBytes.byteLength,
-    });
-    expect(harness.r2.objects.has(`ws/${projectId}/${validHash}`)).toBe(true);
-
-    const unauthorizedGet = await harness.request(`/v2/workspaces/${projectId}/blobs/${validHash}`, {
-      method: "GET",
-      headers: authHeaders(wrongSecret, projectId, "dev_evil"),
-    });
-    expect(unauthorizedGet.status).toBe(401);
-
-    const getRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${validHash}`, {
-      method: "GET",
-      headers: authHeaders(secret, projectId, "dev_b"),
-    });
-    expect(getRes.status).toBe(200);
-    expect(getRes.headers.get("content-type")).toBe("text/plain");
-    expect(await getRes.text()).toBe("AutoGTM v2 dossier attachment payload");
-
-    const missingRes = await harness.request(`/v2/workspaces/${projectId}/blobs/${"b".repeat(64)}`, {
-      method: "GET",
-      headers: authHeaders(secret, projectId, "dev_b"),
-    });
-    expect(missingRes.status).toBe(404);
+  it("takes no file uploads", async () => {
+    const harness = createHarness();
+    const projectId = "proj_no_files";
+    const file = new TextEncoder().encode("anything");
+    for (const method of ["PUT", "GET"]) {
+      const res = await harness.request(`/v2/workspaces/${projectId}/blobs/${await sha256Hex(file)}`, {
+        method,
+        headers: authHeaders("agtm_sec_made_up", projectId),
+        ...(method === "PUT" ? { body: file } : {}),
+      });
+      expect([method, res.status]).toEqual([method, 404]);
+    }
+    const preflight = await harness.request(`/v2/workspaces/${projectId}/push`, { method: "OPTIONS", headers: { origin: "http://localhost:5173" } });
+    expect(preflight.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
   });
 
   it("passes zero-knowledge AES-256-GCM E2E encrypted ops through without inspecting plaintext", async () => {
@@ -862,6 +886,7 @@ describe("AutoGTM v2 Cloudflare Sync Worker", () => {
     const edgeHash = await sha256Hex(edgeToken);
     const primaryHeaders = authHeaders(secret, projectId, "dev_primary");
     const stopHash = await sha256Hex("stop-via-push@example.com");
+    await startProject(harness, projectId, secret);
 
     const wsRes = await harness.request(`/v2/workspaces/${projectId}/ws`, {
       headers: {

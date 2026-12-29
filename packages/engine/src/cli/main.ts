@@ -8,7 +8,7 @@ import { migrateToHomou } from "../db/migrate-to-homou.ts";
 import { defaultDbPath, openDatabase } from "../db/open.ts";
 import { createEngine } from "../engine.ts";
 import type { AutoGtmEngine } from "../engine.ts";
-import { getHomouStatus, startHomouServer } from "../homou/launcher.ts";
+import { startHomouServer } from "../homou/launcher.ts";
 import { startMcpServer } from "../mcp/server.ts";
 import { TOOL_DEFINITIONS } from "../tools/registry.ts";
 
@@ -30,13 +30,13 @@ const NOUN_TO_TOOL: Readonly<Record<string, ToolName>> = Object.fromEntries(
 
 const NOUN_HELP: Readonly<Record<string, string[]>> = {
   setup: [
-    "gtm setup — Project init, Homou profile connect, Today standup, tracks/pipelines, modules, presets, MCP wiring",
+    "gtm setup — Project init, Homou connect, Today standup, tracks/pipelines, modules, presets, MCP wiring",
     "",
     "Ops:",
     "  init                  Create a workspace (--name, --slug, --domain, --preset, [--homou-url], [--homou-token])",
     "  list                  List workspaces in gtm.sqlite",
     "  status | today        Daily summary line & live Homou Today status (--workspace-id, --pipeline-slug)",
-    "  homou.connect         Attach Homou URL, profile dir, and encrypted API token (--workspace-id, --homou-url, [--homou-token])",
+    "  homou.connect         Attach Homou URL and encrypted API token (--workspace-id, --homou-url, [--homou-token])",
     "  homou.bootstrap       One-command Homou setup: project, pipelines, segments, always_ask token, every STOP, dual MCP settings. Stays on this computer",
     "  homou.status          Check live Homou health, whether it is new enough, projects/segments counts, MCP, and whether its own sync is on",
     "  modules.enable        Enable optional module (--workspace-id, --module signals|content|claims|events|scoreboard|multi_pipeline|sync). sync is team sharing: off until you switch it on",
@@ -46,7 +46,7 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  pipeline.upsert       Create or update a campaign track (--workspace-id, --slug, --name, --status active|paused, --goal, --stages)",
     "  pipeline.set_status   Pause or reactivate a track (--workspace-id, --slug, --status active|paused)",
     "  pipeline.list         List tracks in a project (--workspace-id, [--status active|paused])",
-    "  connect               Print MCP configs for Claude Code, Codex, Cursor, Antigravity, ChatGPT (--client all|claude|codex|cursor|antigravity|chatgpt)",
+    "  connect               Print MCP configs for Claude Code, Codex, Cursor, Antigravity, ChatGPT (--client all|claude|codex|cursor|antigravity|chatgpt, --workspace-id once there are several projects)",
   ],
   markets: [
     "gtm markets — Target segments (ICP slices / PMF wedges) & lifecycle (active|testing|paused|ignored) mirrored to Homou /segments, demand/AEO, scoreboards, Claims Register",
@@ -117,13 +117,13 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "gtm homou — Homou lifecycle, one-command bootstrap, status check, and guarded /api/* bridge",
     "",
     "Ops:",
-    "  status                Check Homou health, version, projects/segments count, MCP, and whether its own sync is on (--homou-url http://127.0.0.1:4747)",
+    "  status                Check Homou health, version, projects/segments count, MCP, and whether its own sync is on (--workspace-id <slug> or --homou-url http://127.0.0.1:4747)",
     "  bootstrap             Ensure project, pipelines & segments, create encrypted hm_live_* token (always_ask), hand over every STOP, print MCP setup",
-    "                        (--workspace-id <slug> [--homou-url http://127.0.0.1:4747])",
+    "                        (--workspace-id <slug> --homou-url http://127.0.0.1:4747; the address is needed once per project)",
     "  start                 Launch local Homou server from detected HOMOU_DIR / ../homou ([--port 4747] [--data-dir ~/.homou/default])",
     "  call                  Guarded /api/* request (--method GET|POST|PATCH --path /api/... [--body '{...}'])",
     "",
-    "Note: For full 15-tool native CRM/projects/segments MCP access (`homou_projects_segments`), run `homou mcp` alongside `gtm mcp` (see `gtm setup connect --client all`).",
+    "Note: For full native CRM/projects/segments MCP access (`homou_projects_segments`), run `homou mcp` alongside `gtm mcp` (see `gtm setup connect --client all --workspace-id <slug>`).",
   ],
 };
 
@@ -155,7 +155,7 @@ export function formatCliHelp(): string {
     "  content    upsert | list | standing.upsert | standing.list | engager.promote",
     "  sync       config | share | join | push | pull | watch | lease.acquire | lease.renew | lease.release | status",
     "",
-    "Homou Lifecycle & Guarded Bridge (native 15-tool CRM/projects/segments MCP runs via `homou mcp`):",
+    "Homou Lifecycle & Guarded Bridge (native CRM/projects/segments MCP runs via `homou mcp`):",
     "  homou      status | bootstrap | start | call",
     "",
     "Runtime Commands:",
@@ -193,21 +193,19 @@ function parseArgv(argv: readonly string[]): { positionals: string[]; flags: Jso
 
 async function runHomouCommand(engine: AutoGtmEngine, subOp: string, parsed: ReturnType<typeof parseArgv>, io: CliIo): Promise<ToolResponse> {
   const { flags, dbPath } = parsed;
-  const homouDir = readNonEmptyString(flags, "homou_dir");
-  const fetchImpl = io.fetchImpl ? { fetchImpl: io.fetchImpl } : {};
   if (subOp === "status") {
-    const homouUrl = readNonEmptyString(flags, "homou_url") ?? readNonEmptyString(flags, "url");
-    const report = await getHomouStatus({ ...(homouUrl ? { homouUrl } : {}), ...(homouDir ? { homouDir } : {}), ...fetchImpl });
-    return { ok: report.running, tool: "homou_call", op: subOp, data: { ...report } };
+    const status = await engine.execute("gtm_setup", { ...flags, op: "homou.status" });
+    return { ...status, ok: status.data?.["running"] === true };
   }
   if (subOp === "start") {
     const port = readNumber(flags, "port");
+    const homouDir = readNonEmptyString(flags, "homou_dir");
     const dataDir = readNonEmptyString(flags, "data_dir");
     const report = await startHomouServer({
       ...(port !== undefined ? { port } : {}),
       ...(dataDir ? { dataDir } : {}),
       ...(homouDir ? { homouDir } : {}),
-      ...fetchImpl,
+      ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
     });
     return { ok: report.started, tool: "homou_call", op: subOp, data: { ...report } };
   }

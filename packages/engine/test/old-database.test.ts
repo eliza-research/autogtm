@@ -70,6 +70,25 @@ describe("A database from an older version", () => {
     expect(homou.sent).toMatchObject([{ to: "ann@corp.example" }]);
   });
 
+  it("records the STOP of a reply that an older version only labelled as one, and leaves the other replies alone", async () => {
+    const link = engine.db.prepare("INSERT INTO entity_links (id, workspace_id, local_kind, local_key, homou_table, homou_id, metadata_json, updated_at) VALUES (?, 'b', ?, ?, ?, ?, ?, 1)");
+    for (const [name, triage_bucket, contact] of [["una", "Unsubscribe", { homou_contact_id: "ann-b" }], ["sid", "stop"], ["bo", "bounce_hard"], ["pia", "positive"], ["nat", "not_interested"]] as const) {
+      const from_addr = `${name}@reply.example`;
+      link.run(`reply-${name}`, "thread_message", `email:${from_addr}`, "messages", `message-${name}`, JSON.stringify({ from_addr, triage_bucket, event_type: "reply", thread_status: "hot", ...contact }));
+    }
+    engine.db.exec("PRAGMA user_version = 2");
+    engine.close();
+    engine = createEngine(openDatabase(join(dir, "gtm.sqlite")), { secretsPath: join(dir, "secrets.enc"), fetchImpl: homou.fetchImpl });
+
+    const draft = async (email: string) => run("gtm_outreach", { op: "draft.stage", body: "hello", email });
+    for (const email of ["una@reply.example", "ann@corp.example", "sid@reply.example", "bo@reply.example"]) expect((await draft(email)).error).toContain("STOP");
+    for (const email of ["pia@reply.example", "nat@reply.example"]) expect((await draft(email)).ok).toBe(true);
+    expect(await listStatuses()).toMatchObject({ "to-ann": "paused_gate" });
+    expect(engine.db.prepare("SELECT reason FROM suppressions WHERE created_by = 'stop-thread' AND alias_of IS NULL ORDER BY reason").all()).toEqual([{ reason: "bounce_hard" }, { reason: "stop" }, { reason: "unsubscribe" }]);
+    expect((await run("gtm_setup", { op: "today" })).data).toMatchObject({ warnings: [], counts: { hotReplies: 2 } });
+    expect(homou.contacts.get("ann-b")).toMatchObject({ dnd: { all: true } });
+  });
+
   it("does not hold a draft again that a person put back in the queue after the update", async () => {
     await run("gtm_outreach", { op: "draft.hold", id: "to-ann" });
     await run("gtm_outreach", { op: "draft.edit", id: "to-ann", body: "hello Ann" });

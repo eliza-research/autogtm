@@ -5,53 +5,53 @@ description: Run AutoGTM v2's multi-platform Content Studio when the `content` m
 
 # Step 08 — Multi-Platform Content Studio & Engager Loop (`08-gtm-content`)
 
-**Primary Tool:** `gtm_content` (`gtm content ...`) + native Homou MCP (`homou_contacts`, `homou_knowledge_files`)  
-**Module Tier:** Toggleable (`content` module — owned cleanly by AutoGTM's `~/.autogtm/gtm.sqlite` sidecar since Homou intentionally leaves out social/content publishing; Standing Answers mirror into Homou Knowledge and high-fit engagers promote directly into `gtm_signals` + Homou contacts)
+**Primary Tool:** `gtm_content` (`gtm content ...`)  
+**Native Homou Companion:** `homou_contacts`, `homou_knowledge_files`  
+**Module Tier:** Toggleable (`content`; switch on with `gtm setup modules.enable --module content`)
 
 ## When to Use
-- Planning and drafting weekly organic posts, threads, launch kits, technical teardowns, articles, or short-video scripts across X, LinkedIn, Bluesky, Reddit, Hacker News, YouTube, TikTok, Instagram, Telegram, or newsletters.
-- Turning live `hook` signals (`05-gtm-signals`), AEO gaps (`02-gtm-markets`), and real inbox objections (`07-gtm-inbox`) into high-trust public proof.
-- Maintaining verified Standing Answers (`FAQ*`) for public Q&A and harvesting high-fit commenters/DMers back into the CRM pipeline.
+- Planning and drafting weekly posts, threads, launch kits, technical teardowns, articles, or short-video scripts for X, LinkedIn, Bluesky, Reddit, Hacker News, YouTube, TikTok, Instagram, Telegram, or newsletters.
+- Turning live `hook` signals (`05-gtm-signals`), AEO gaps (`02-gtm-markets`), and real inbox objections (`07-gtm-inbox`) into public proof.
+- Keeping verified Standing Answers (`FAQ*`), and bringing high-fit commenters back into the CRM.
 
 ## Inputs & Prerequisites
-- `content` module enabled (`gtm setup modules.enable --module content`).
-- Active `claims` register (if `claims` module is ON) and explicit brand `account_handle`s (strict brand firewall — never cross-post sister-brand claims!).
-- Media assets (screenshots, demo clips, diagrams, decks) referenced by content-addressed SHA-256 hash (`~/.autogtm/blobs/<sha256>` / R2) — never dump binary media into SQLite.
+- The Claims Register (if `claims` is ON) and an explicit `account_handle` per brand (strict brand firewall — never cross-post a sister brand's claims!).
+- Pictures, clips and decks stay as files (`~/.autogtm/blobs/<sha256>`), never in SQLite or Git. `gtm content` has no field for them: name the file when you show the draft.
+
+> **Does your Homou have a page Posts (tool `homou_posts`)?** Then put the posts there: people look at that page, and it does not show what `gtm content` saved. The Homou that the README installs has no such page yet.
 
 ## Step-by-Step Workflow
 
-### 1. Plan the Weekly Editorial Calendar (Mon–Sun Pillar Mix)
-Build a repeatable weekly mix per `(account_handle, platform)` grounded in real evidence (zero generic AI engagement-bait):
-- **35% Proof & Technical Teardowns:** Real benchmarks, architecture diagrams, before/after customer workflows, shipped metrics (`say` claims `S*`).
+### 1. Plan the Week (Mon–Sun Pillar Mix)
+Build a repeatable mix per `(account_handle, platform)` from real evidence (zero generic AI engagement-bait):
+- **35% Proof & Technical Teardowns:** Real benchmarks, architecture diagrams, before/after customer workflows, shipped metrics (`say` claims).
 - **25% Buyer Pain & Switching Insights:** Concrete `hook` signals from Reddit/HN/GitHub/sales calls naming the real cost of the status quo.
-- **25% Shipped Milestones & Build-in-Public:** Concise release notes, live demos, and changelogs showing velocity.
+- **25% Shipped Milestones & Build-in-Public:** Concise release notes, live demos, and changelogs.
 - **15% Community & AEO Standing Answers:** Direct answers to recurring buyer questions (`FAQ*`) that also improve LLM citation recall (`02-gtm-markets`).
 
-Rebalance pillar weights weekly from measured `metrics_json` (clicks, qualified replies, and engagers promoted to CRM — not vanity impressions).
+Rebalance weekly from what you measured: clicks, qualified replies, and engagers promoted to the CRM, not vanity impressions. AutoGTM has no field for these numbers; show them when you propose the new mix.
 
-### 2. Draft Using the Link-Free Main Post + First Reply Proof Split
-Respect native platform distribution mechanics:
-- **X / LinkedIn / Bluesky:** Keep external URLs **out of `body_md` (Main Post)** so feeds do not throttle reach. Deliver the complete standalone insight/proof in `body_md`, and put the verified demo URL, repo, benchmark, or signup CTA cleanly in **`first_reply_md`**.
+### 2. Link-Free Main Post + First Reply
+- **X / LinkedIn / Bluesky:** Keep external URLs **out of `body_md` (Main Post)**. It carries the complete insight on its own; the demo URL, repo, benchmark, or signup CTA goes into **`first_reply_md`**.
 - **Reddit / Hacker News:** Zero promotional tone; lead with primary technical details, reproducible data, and transparent disclosure.
-- **Short Video / Newsletter:** Write hook (first 3 seconds / subject line) → concrete proof → single clear takeaway.
-- Cite every factual claim in `claim_citations_json` and attach media via `media_artifact_sha256`.
+- **Short Video / Newsletter:** Hook (first 3 seconds / subject line) → concrete proof → single clear takeaway.
+- Readers see the text exactly as you save it: no claim codes like `S1` in it. AutoGTM recognizes a claim by its wording and lists it under `lint.citations`.
 
-### 3. Run Live Claims Linting & Human-Gated Approval (`armed: false`, `autoSend: false`)
-- Every `gtm content upsert` runs active `dont_say` regexes and `requires_review` (`ir`/`legal`/`founder`) checks automatically.
-- Any `lint_status: "blocked"` post cannot be approved, scheduled, or published until edited cleanly.
-- **Never publish autonomously.** Stage finished posts in `status: "pending_approval"` for explicit human OK. AutoGTM approves nothing and publishes nothing: a post cannot be set to `approved`. Set `scheduled` or `published` only after a person did it.
+### 3. Claims Check & a Person's Yes (`armed: false`, `autoSend: false`)
+- Every `upsert` is checked against `dont_say` and `requires_review` (`ir`/`legal`/`founder`). A `blocked` post goes back to `draft` until its text is clean.
+- **Never publish autonomously.** A finished post waits as `pending_approval` for a person's explicit OK. AutoGTM approves nothing and publishes nothing: a post cannot be set to `approved`. Set `scheduled` or `published` only after a person did it.
 
-### 4. Maintain Standing Answers & Harvest High-Fit Engagers → `gtm_signals`
-- **Standing Answers (`standing.upsert`):** Store approved, concise answers (`FAQ1`, `FAQ2`, ...) for recurring comment-section questions, and mirror them into Homou Knowledge (`homou_knowledge_files`) so inbox replies (`07-gtm-inbox`) and Homou Ask AI share the exact same truth. Escalate novel or sensitive questions to the human owner instead of improvising.
-- **Engager Harvesting (`engager.promote`):** Review commenters, quote-posters, and inbound DMers on published posts. Promote high-fit ICP engagers (suppressed handles are refused) into **`gtm_signals`** (`kind: "content_engager"`, `lane: "trigger"`) so they flow seamlessly into `04-gtm-enrichment` and `06-gtm-outreach`!
+### 4. Standing Answers & Engagers → `gtm_signals`
+- **`standing.upsert`:** Keep approved, concise answers (`FAQ1`, `FAQ2`, ...) to recurring questions, and copy them into Homou Knowledge (`homou_knowledge_files`), so that inbox replies (`07-gtm-inbox`) and Homou's Ask AI say the same. Take new or sensitive questions to the owner instead of improvising.
+- **`engager.promote`:** Look through commenters, quote-posters, and inbound DMers of published posts. It saves a high-fit one as a signal (`kind: "content_engager"`, `lane: "opening"`), once per post, and refuses suppressed handles. From there go on with `04-gtm-enrichment` and `06-gtm-outreach`.
 
-## Exact CLI / MCP Tool Calls
+## Commands
 
 ```sh
-# 1. Inspect editorial calendar by pipeline, platform, or status
-pnpm gtm content list --workspace-id <slug> --pipeline-slug gpu-sales --platform x
+# 1. Calendar by pipeline, platform, or status
+pnpm gtm content list --workspace-id <slug> --pipeline-slug gpu-sales --platform x --status pending_approval
 
-# 2. Draft a post using Main Post + First Reply proof split (auto-runs Claims lint!)
+# 2. Save a post (--platform x|linkedin|reddit|hn|bluesky|youtube|newsletter, --format post|thread|article|script)
 pnpm gtm content upsert --workspace-id <slug> \
   --pipeline-slug gpu-sales \
   --account-handle "@alphacompute" \
@@ -59,18 +59,18 @@ pnpm gtm content upsert --workspace-id <slug> \
   --format post \
   --topic-pillar benchmarks \
   --title "48-Hour Bare-Metal Turnup Breakdown" \
-  --body-md "Most AI infra teams wait 3 weeks for bare-metal H200s because brokers resell oversubscribed pools. Here is the exact 48-hour turnup breakdown from real single-tenant clusters (S1)." \
-  --first-reply-md "Full benchmark methodology + live availability: https://alphacompute.ai/benchmarks" \
+  --body-md "Most AI infra teams wait 3 weeks for bare-metal H200s because brokers resell oversubscribed pools. Here is the exact 48-hour turnup breakdown from real single-tenant clusters." \
+  --first-reply-md "Full benchmark methodology + live availability: https://alpha-compute.example/benchmarks" \
   --status pending_approval
 
-# 3. Maintain reusable Standing Answers (also mirror to Homou Knowledge!)
+# 3. Standing Answers
 pnpm gtm content standing.upsert --workspace-id <slug> \
   --code FAQ1 \
   --category architecture \
   --text "We deploy dedicated single-tenant bare-metal nodes with isolated VLANs and hardware attestation."
 pnpm gtm content standing.list --workspace-id <slug>
 
-# 4. Promote a high-fit commenter/DM engager straight into gtm_signals
+# 4. Save a high-fit commenter as a signal
 pnpm gtm content engager.promote --workspace-id <slug> \
   --pipeline-slug gpu-sales \
   --handle "@gpu_architect" \
@@ -78,19 +78,8 @@ pnpm gtm content engager.promote --workspace-id <slug> \
   --summary "Asked about 128x H200 private VLAN peering on benchmark thread"
 ```
 
-**MCP Equivalent (`gtm_content` + `homou_knowledge_files`):**
-- `{"op": "list", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales", "platform": "x", "status": "pending_approval"}`
-- `{"op": "upsert", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales", "account_handle": "...", "platform": "x|linkedin|reddit|hn|bluesky|youtube|newsletter", "format": "post|thread|article|script", "body_md": "...", "first_reply_md": "..."}`
-- `{"op": "standing.upsert", "workspace_id": "<slug>", "code": "FAQ1", "text": "...", "category": "architecture"}`
-- `{"op": "standing.list", "workspace_id": "<slug>"}`
-- `{"op": "engager.promote", "workspace_id": "<slug>", "handle": "@...", "content_id": "...", "pipeline_slug": "gpu-sales", "summary": "..."}`
-
-## Verification & Exit Criteria
-- [ ] Every queued post passed live Claims linting (`lint_status != "blocked"`) and obeys brand account firewalls.
-- [ ] Link-penalized feeds keep external URLs in `first_reply_md`, never `body_md`.
-- [ ] Zero posts were approved or published without explicit human confirmation.
-- [ ] Standing Answers are synced with Homou Knowledge and high-fit engagers are promoted into `gtm_signals` (deduplicated, suppression-checked).
+As a tool call every flag is an input with `_` for `-`: `gtm_content` `{"op": "list", "workspace_id": "<slug>", "platform": "x"}`.
 
 ## Next Skill Handoff
-- **Promoted high-fit engagers:** Hand off to [`05-gtm-signals`](../05-gtm-signals/SKILL.md) (or [`04-gtm-enrichment`](../04-gtm-enrichment/SKILL.md) → [`06-gtm-outreach`](../06-gtm-outreach/SKILL.md)) to convert public interest into warm 1:1 conversations.
-- **Public replies & DMs needing triage:** Hand off to [`07-gtm-inbox`](../07-gtm-inbox/SKILL.md).
+- **Promoted engagers:** [`05-gtm-signals`](../05-gtm-signals/SKILL.md), or [`04-gtm-enrichment`](../04-gtm-enrichment/SKILL.md) → [`06-gtm-outreach`](../06-gtm-outreach/SKILL.md).
+- **Public replies & DMs needing triage:** [`07-gtm-inbox`](../07-gtm-inbox/SKILL.md).

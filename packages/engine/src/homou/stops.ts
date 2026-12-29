@@ -4,7 +4,7 @@ import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { isExactlyOne, recordedDigests } from "../core/recipients.ts";
 import { sha256Hex } from "../core/safety.ts";
-import type { SuppressionRow } from "../core/types.ts";
+import type { SuppressionRow, WorkspaceRow } from "../core/types.ts";
 import { inTransaction, queryAll } from "../db/database.ts";
 import {
   applyStops,
@@ -16,12 +16,14 @@ import {
   readStops,
   withoutOldCodes,
 } from "../db/suppressions.ts";
+import { normalizeHomouBaseUrl } from "./bridge.ts";
 import type { HomouBridge } from "./bridge.ts";
 import { contactFromHomou } from "./mirror.ts";
 
 export interface ConnectedHomou {
   workspaceId: string;
   bridge: HomouBridge;
+  readable?: { digest: string; value: string };
 }
 
 const PAGE_SIZE = 500;
@@ -48,14 +50,14 @@ function mapReason(reason: SuppressionRow["reason"]): "unsubscribed" | "bounced"
   return "manual";
 }
 
-async function fillNeverEmailList(bridge: HomouBridge, stops: readonly SuppressionRow[], addresses: ReadonlyMap<string, string>): Promise<boolean> {
+async function fillNeverEmailList({ bridge, readable }: ConnectedHomou, stops: readonly SuppressionRow[]): Promise<boolean> {
   const listable = stops.filter(
     (stop) => (stop.kind === "email" || stop.kind === "domain") && stop.alias_of === null && stop.created_by !== FROM_HOMOU,
   );
   for (const reason of new Set(listable.map((stop) => mapReason(stop.reason)))) {
     const digests = listable.filter((stop) => mapReason(stop.reason) === reason).map((stop) => stop.digest);
-    const values = digests.flatMap((digest) => addresses.get(digest) ?? []);
-    const answer = await bridge.addBlocklist({ ...(values.length > 0 ? { values } : {}), digests, reason, sticky: true });
+    const values = readable && digests.includes(readable.digest) ? { values: [readable.value] } : {};
+    const answer = await bridge.addBlocklist({ ...values, digests, reason, sticky: true });
     const listed = Array.isArray(answer.data) ? answer.data.filter(isJsonObject) : [];
     const known = new Set(
       listed.flatMap((entry) => {
@@ -91,8 +93,21 @@ function listStoppedIds(db: DatabaseSync): Set<string> {
   return new Set(links.map((link) => link.homou_id));
 }
 
+function ownerFinder(db: DatabaseSync, workspaceId: string): (contact: JsonObject) => string | undefined {
+  const connected = queryAll<WorkspaceRow>(db, "SELECT * FROM workspaces WHERE deleted_at IS NULL AND homou_url IS NOT NULL");
+  const urlOf = (ws: WorkspaceRow | undefined) => normalizeHomouBaseUrl(ws?.homou_url ?? "");
+  const url = urlOf(connected.find((ws) => ws.id === workspaceId));
+  const inSameHomou = connected.filter((ws) => urlOf(ws) === url);
+  return (contact) => {
+    const projectId = readNonEmptyString(contact, "projectId");
+    if (projectId) return inSameHomou.find((ws) => ws.homou_project_id === projectId)?.id;
+    return inSameHomou.length > 1 ? undefined : workspaceId;
+  };
+}
+
 export function learnStops(db: DatabaseSync, workspaceId: string, contacts: readonly JsonObject[]): number {
   return inTransaction(db, () => {
+    const findOwner = ownerFinder(db, workspaceId);
     const stops = readStops(db);
     explainOldCodes(db, stops, contacts.flatMap(contactTargets));
     const stoppedIds = listStoppedIds(db);
@@ -103,9 +118,14 @@ export function learnStops(db: DatabaseSync, workspaceId: string, contacts: read
       stoppedIds.has(String(contact["id"])) || isStopped(withoutOldCodes(stops), contactTargets(contact));
     const unknown = contacts.filter((contact) => (isSilenced(contact) || isStoppedHere(contact)) && !isKnown(contact));
     if (unknown.length === 0) return 0;
-    for (const contact of unknown) markDoNotContact(db, workspaceId, String(contact["id"]), contactFromHomou(contact));
-    applyStops(db, unknown.filter(isSilenced));
-    return unknown.filter(isSilenced).length;
+    for (const contact of unknown) {
+      const owner = findOwner(contact);
+      markDoNotContact(db, owner ?? workspaceId, String(contact["id"]), owner ? contactFromHomou(contact) : {});
+    }
+    const silenced = unknown.filter(isSilenced);
+    const unowned = unknown.filter((contact) => !isSilenced(contact) && !findOwner(contact));
+    applyStops(db, [...silenced.map((contact) => ({ contact, created_by: FROM_HOMOU })), ...unowned.map((contact) => ({ contact, created_by: "contact" }))]);
+    return silenced.length;
   });
 }
 
@@ -129,14 +149,14 @@ async function silenceContacts(db: DatabaseSync, bridge: HomouBridge, contacts: 
 export async function exchangeStops(
   db: DatabaseSync,
   homous: readonly ConnectedHomou[],
-  addresses: ReadonlyMap<string, string> = new Map(),
 ): Promise<{ complete: boolean; delivered: number; learned: number }> {
   const read = await Promise.all(homous.map(async (homou) => ({ ...homou, contacts: await readAllContacts(homou.bridge) })));
   const learned = read.map(({ workspaceId, contacts }) => learnStops(db, workspaceId, contacts ?? []));
   const delivered = await Promise.all(
-    read.map(async ({ bridge, contacts }) => {
+    read.map(async ({ contacts, ...homou }) => {
+      const { bridge } = homou;
       const stops = undeliveredStops(db, bridge.baseUrl);
-      const isListed = await fillNeverEmailList(bridge, stops, addresses);
+      const isListed = await fillNeverEmailList(homou, stops);
       if (!isListed || !contacts || !(await silenceContacts(db, bridge, contacts))) return null;
       const save = db.prepare("UPDATE suppressions SET delivered_to_json = json_insert(delivered_to_json, '$[#]', ?) WHERE digest = ?");
       for (const stop of stops) save.run(bridge.baseUrl, stop.digest);

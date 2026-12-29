@@ -17,12 +17,14 @@ import { disabledModule, errResponse, getActiveLease, okResponse, resolveHomouBr
 import { enforceStops } from "./stops.ts";
 
 const PAGE_SIZE = 200;
+const PAGE_BYTES = 4 * 1024 * 1024;
+const REFUSALS = [400, 401, 403, 404];
 const NOT_SHARED = "This project is not shared yet. Run gtm_sync share, or join it with the line a teammate gives you";
 
 async function findHomouSyncProblem(ctx: EngineContext, ws: WorkspaceRow): Promise<string | null> {
   const bridge = resolveHomouBridge(ctx, ws);
   const ownSync = bridge ? await describeHomouSync(bridge) : null;
-  return ownSync?.projectId === ws.id ? ownSync.warning : null;
+  return ownSync?.cloudflareProjectId === ws.id ? (ownSync.warnings[0] ?? null) : null;
 }
 
 function saveSyncSettings(ctx: EngineContext, ws: Pick<WorkspaceRow, "id" | "sync_url" | "sync_mode">): WorkspaceRow {
@@ -63,7 +65,7 @@ async function callSyncServer(
   secretKey: string,
   path: string,
   body?: JsonObject,
-): Promise<{ ok: true; body: JsonObject } | { ok: false; error: string; body: JsonObject }> {
+): Promise<{ ok: true; body: JsonObject } | { ok: false; status: number; error: string; body: JsonObject }> {
   const { authToken, edgeAuthHash } = deriveSyncKeys(ws.id, secretKey);
   const syncUrl = normalizeSyncUrl(ws.sync_url);
   let response: Response;
@@ -79,11 +81,12 @@ async function callSyncServer(
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch (err) {
-    return { ok: false, error: `Sync server ${syncUrl} is unreachable: ${err instanceof Error ? err.message : String(err)}`, body: {} };
+    return { ok: false, status: 0, error: `Sync server ${syncUrl} is unreachable: ${err instanceof Error ? err.message : String(err)}`, body: {} };
   }
   const answer = parseJsonObject(await response.text());
   if (response.ok && answer["ok"] === true) return { ok: true, body: answer };
-  return { ok: false, error: readNonEmptyString(answer, "error") ?? `Sync server ${syncUrl} answered ${response.status}`, body: answer };
+  const { status } = response;
+  return { ok: false, status, error: readNonEmptyString(answer, "error") ?? `Sync server ${syncUrl} answered ${status}`, body: answer };
 }
 
 async function handleJoin(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -212,14 +215,18 @@ async function handlePush(ctx: EngineContext, ws: WorkspaceRow): Promise<ToolRes
   const { e2eKey } = deriveSyncKeys(ws.id, secretKey);
   const encrypted = ws.sync_mode !== "cloud";
   const totals = { pushed: 0, accepted: 0, duplicates: 0, headSeq: 0 };
-  let pending: SyncRecordRow[];
+  let hasMore: boolean;
   do {
-    pending = queryAll<SyncRecordRow>(
+    const waiting = queryAll<SyncRecordRow>(
       ctx.db,
       "SELECT * FROM _sync WHERE workspace_id = ? AND record_kind = 'outbox_op' AND status = 'pending' ORDER BY id ASC LIMIT ?",
       ws.id,
       PAGE_SIZE,
     );
+    let bytes = 0;
+    const tooMuch = waiting.findIndex((row) => (bytes += Buffer.byteLength(row.payload_json)) > PAGE_BYTES);
+    const pending = tooMuch === -1 ? waiting : waiting.slice(0, Math.max(1, tooMuch));
+    hasMore = pending.length < waiting.length || waiting.length === PAGE_SIZE;
     const ops = pending.map((row) => {
       const op = parseJsonObject(row.payload_json);
       return { ...op, encrypted, payload: encrypted ? encryptText("e2e1", JSON.stringify(op["payload"]), e2eKey) : op["payload"] };
@@ -233,7 +240,7 @@ async function handlePush(ctx: EngineContext, ws: WorkspaceRow): Promise<ToolRes
     totals.accepted += readNumber(answer.body, "accepted") ?? ops.length;
     totals.duplicates += readNumber(answer.body, "duplicates") ?? 0;
     totals.headSeq = readNumber(answer.body, "headSeq") ?? totals.headSeq;
-  } while (pending.length === PAGE_SIZE);
+  } while (hasMore);
   return okResponse("gtm_sync", "push", { ...totals, sync_url: normalizeSyncUrl(ws.sync_url) });
 }
 
@@ -321,6 +328,7 @@ async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObjec
   const secretKey = findSyncKey(ctx, ws);
   if (!secretKey) return errResponse("gtm_sync", "watch", NOT_SHARED);
   const maxFrames = readNumber(args, "max_frames");
+  const maxAttempts = readNumber(args, "max_attempts");
   const warnings = new Set<string>();
 
   const summary = await runSyncWatch({
@@ -328,9 +336,14 @@ async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObjec
     projectId: ws.id,
     authToken: deriveSyncKeys(ws.id, secretKey).authToken,
     deviceId: ctx.deviceId,
-    maxAttempts: readNumber(args, "max_attempts") ?? 1,
+    ...(maxAttempts !== undefined ? { maxAttempts } : {}),
     ...(maxFrames !== undefined ? { maxFrames } : {}),
     ...(ctx.webSocketFactory ? { webSocketFactory: ctx.webSocketFactory } : {}),
+    checkServer: async () => {
+      const answer = await callSyncServer(ctx, ws, secretKey, "pull?limit=1");
+      if (!answer.ok && REFUSALS.includes(answer.status)) throw new Error(`Stopped watching, because ${normalizeSyncUrl(ws.sync_url)} refused: ${answer.error}`);
+      if (answer.ok && answer.body["headSeq"] === 0) throw new Error(`There is nothing to watch yet: ${normalizeSyncUrl(ws.sync_url)} has nothing of this project. Run gtm sync push first`);
+    },
     onHead: async () => {
       const pulled = await handlePull(ctx, ws, {});
       if (!pulled.ok) throw new Error(`Stopped watching, because a pull failed: ${pulled.error ?? "unknown error"}`);
@@ -350,7 +363,9 @@ async function handleWatch(ctx: EngineContext, ws: WorkspaceRow, args: JsonObjec
     },
   });
 
-  return okResponse("gtm_sync", "watch", { project_id: ws.id, ...summary, warnings: [...warnings] });
+  const data = { project_id: ws.id, ...summary, warnings: [...warnings] };
+  if (!summary.opened) return errResponse("gtm_sync", "watch", `The live channel never opened, ${summary.attempts} tries at ${summary.url}`, data);
+  return okResponse("gtm_sync", "watch", data);
 }
 
 export async function runSyncTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {

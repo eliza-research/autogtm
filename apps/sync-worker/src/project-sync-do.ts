@@ -41,25 +41,8 @@ export interface DurableObjectNamespaceLike {
   get(id: unknown): DurableObjectStubLike;
 }
 
-export interface R2ObjectBodyLike {
-  readonly body: ReadableStream<Uint8Array>;
-  readonly size: number;
-  readonly httpMetadata?: { readonly contentType?: string };
-}
-
-export interface R2BucketLike {
-  put(
-    key: string,
-    value: ArrayBuffer | Uint8Array | ReadableStream<Uint8Array> | string,
-    options?: { readonly httpMetadata?: { readonly contentType?: string } },
-  ): Promise<unknown>;
-  get(key: string): Promise<R2ObjectBodyLike | null>;
-}
-
 export interface SyncWorkerEnv {
   readonly PROJECT_SYNC: DurableObjectNamespaceLike;
-  readonly AUTOGTM_BLOBS: R2BucketLike;
-  readonly ALLOWED_ORIGIN?: string;
 }
 
 export interface WebSocketPairFactory {
@@ -103,6 +86,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function unauthorized(): Response {
+  return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+}
+
 async function readJsonBody(request: Request): Promise<unknown> {
   try {
     return (await request.json()) as unknown;
@@ -139,30 +126,17 @@ export class ProjectSyncDO {
     }
   }
 
-  async #authenticate(request: Request, allowClaim: boolean, allowQueryToken = false): Promise<Response | null> {
-    const headerToken = extractBearerToken(request.headers.get("authorization"));
-    const queryToken = allowQueryToken ? new URL(request.url).searchParams.get("token")?.trim() ?? null : null;
-    const token = headerToken ?? (queryToken && queryToken.length > 0 ? queryToken : null);
-    if (!token) {
-      return jsonResponse({ ok: false, error: "unauthorized" }, 401);
-    }
-    const tokenHash = await sha256Hex(token);
-    const verdict = this.#store.verifyAuth(tokenHash, allowClaim);
-    if (!verdict.ok) {
-      return jsonResponse({ ok: false, error: "unauthorized" }, 401);
-    }
-    return null;
+  async #readKey(request: Request): Promise<string | Response> {
+    const token = extractBearerToken(request.headers.get("authorization"));
+    const tokenHash = token ? await sha256Hex(token) : null;
+    return tokenHash && this.#store.acceptsKey(tokenHash) ? tokenHash : unauthorized();
   }
 
   async #authenticateEdge(request: Request): Promise<Response | null> {
     const token = extractBearerToken(request.headers.get("authorization"));
-    if (!token) {
-      return jsonResponse({ ok: false, error: "unauthorized" }, 401);
-    }
+    if (!token) return unauthorized();
     const tokenHash = await sha256Hex(token);
-    if (!this.#store.verifyEdgeAuth(tokenHash)) {
-      return jsonResponse({ ok: false, error: "unauthorized" }, 401);
-    }
+    if (!this.#store.verifyEdgeAuth(tokenHash)) return unauthorized();
     return null;
   }
 
@@ -180,47 +154,26 @@ export class ProjectSyncDO {
     return legacy && legacy.length > 0 ? legacy : null;
   }
 
-  #applyOptionalEdgeHashHeader(request: Request): Response | null {
-    const headerHash = this.#readEdgeHashHeader(request);
-    if (!headerHash) return null;
-    if (!isValidSha256Hex(headerHash)) {
-      return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);
-    }
-    this.#store.setEdgeAuthHash(headerHash.toLowerCase());
-    return null;
-  }
-
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const projectId = request.headers.get("x-autogtm-project") ?? url.searchParams.get("projectId") ?? "";
 
-    if (pathname === "/internal/auth" && request.method === "POST") {
-      const body = await readJsonBody(request);
-      if (!isRecord(body) || typeof body.tokenHash !== "string" || body.tokenHash.length === 0) {
-        return jsonResponse({ ok: false, error: "invalid_request" }, 400);
-      }
-      const allowClaim = body.claim === true;
-      const verdict = this.#store.verifyAuth(body.tokenHash, allowClaim);
-      if (!verdict.ok) {
-        return jsonResponse({ ok: false, error: "unauthorized" }, 401);
-      }
-      return jsonResponse({ ok: true, claimed: verdict.claimed }, 200);
-    }
-
     if (pathname === "/push") {
       if (request.method !== "POST") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
       }
-      const authError = await this.#authenticate(request, true);
-      if (authError) return authError;
-      const edgeHeaderError = this.#applyOptionalEdgeHashHeader(request);
-      if (edgeHeaderError) return edgeHeaderError;
+      const key = await this.#readKey(request);
+      if (key instanceof Response) return key;
+      const edgeHash = this.#readEdgeHashHeader(request);
+      if (edgeHash && !isValidSha256Hex(edgeHash)) return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);
       const body = await readJsonBody(request);
       const parsed = parsePushRequest(body, this.#readDeviceHeader(request));
       if (!parsed) {
         return jsonResponse({ ok: false, error: "invalid_push_payload" }, 400);
       }
+      if (!this.#store.claimKey(key)) return unauthorized();
+      if (edgeHash) this.#store.setEdgeAuthHash(edgeHash);
       const result = this.#store.pushOps(parsed.ops, this.#now());
       if (result.newSuppressions.length > 0) {
         this.#broadcast({
@@ -240,8 +193,8 @@ export class ProjectSyncDO {
       if (request.method !== "GET") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
       }
-      const authError = await this.#authenticate(request, false);
-      if (authError) return authError;
+      const key = await this.#readKey(request);
+      if (key instanceof Response) return key;
       const sinceParam = url.searchParams.get("since");
       const limitParam = url.searchParams.get("limit");
       const sinceSuppressionParam = url.searchParams.get("sinceSuppressionSeq");
@@ -259,24 +212,16 @@ export class ProjectSyncDO {
       if (request.method !== "POST") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
       }
-      const authError = await this.#authenticate(request, true);
-      if (authError) return authError;
+      const key = await this.#readKey(request);
+      if (key instanceof Response) return key;
       const headerHash = this.#readEdgeHashHeader(request);
-      if (headerHash && headerHash.length > 0) {
-        if (!isValidSha256Hex(headerHash)) {
-          return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);
-        }
-        this.#store.setEdgeAuthHash(headerHash.toLowerCase());
-        return jsonResponse({ ok: true, edgeRegistered: true }, 200);
-      }
-      const parsed = parseEdgeRegisterRequest(await readJsonBody(request));
-      if (!parsed) {
-        return jsonResponse({ ok: false, error: "invalid_edge_register_payload" }, 400);
-      }
-      const resolvedHash = parsed.edgeAuthHash ?? (parsed.edgeToken ? await sha256Hex(parsed.edgeToken) : null);
+      if (headerHash && !isValidSha256Hex(headerHash)) return jsonResponse({ ok: false, error: "invalid_edge_hash" }, 400);
+      const parsed = headerHash ? { edgeAuthHash: headerHash } : parseEdgeRegisterRequest(await readJsonBody(request));
+      const resolvedHash = parsed?.edgeAuthHash ?? (parsed?.edgeToken ? await sha256Hex(parsed.edgeToken) : null);
       if (!resolvedHash) {
         return jsonResponse({ ok: false, error: "invalid_edge_register_payload" }, 400);
       }
+      if (!this.#store.claimKey(key)) return unauthorized();
       this.#store.setEdgeAuthHash(resolvedHash);
       return jsonResponse({ ok: true, edgeRegistered: true }, 200);
     }
@@ -310,12 +255,13 @@ export class ProjectSyncDO {
       if (request.method !== "POST") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
       }
-      const authError = await this.#authenticate(request, true);
-      if (authError) return authError;
+      const key = await this.#readKey(request);
+      if (key instanceof Response) return key;
       const parsed = parseLeaseAcquireRequest(await readJsonBody(request));
       if (!parsed) {
         return jsonResponse({ ok: false, error: "invalid_lease_payload" }, 400);
       }
+      if (!this.#store.claimKey(key)) return unauthorized();
       const result = this.#store.acquireLease(parsed, this.#now());
       if (result.ok) {
         this.#broadcast({
@@ -336,8 +282,8 @@ export class ProjectSyncDO {
       if (request.method !== "POST") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
       }
-      const authError = await this.#authenticate(request, true);
-      if (authError) return authError;
+      const key = await this.#readKey(request);
+      if (key instanceof Response) return key;
       const parsed = parseLeaseRenewRequest(await readJsonBody(request));
       if (!parsed) {
         return jsonResponse({ ok: false, error: "invalid_lease_payload" }, 400);
@@ -353,8 +299,8 @@ export class ProjectSyncDO {
       if (request.method !== "POST") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
       }
-      const authError = await this.#authenticate(request, true);
-      if (authError) return authError;
+      const key = await this.#readKey(request);
+      if (key instanceof Response) return key;
       const parsed = parseLeaseReleaseRequest(await readJsonBody(request));
       if (!parsed) {
         return jsonResponse({ ok: false, error: "invalid_lease_payload" }, 400);
@@ -376,8 +322,9 @@ export class ProjectSyncDO {
       if (request.method !== "GET") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
       }
-      const authError = await this.#authenticate(request, false, true);
-      if (authError) return authError;
+      const key = await this.#readKey(request);
+      if (key instanceof Response) return key;
+      if (!this.#store.hasKey()) return jsonResponse({ ok: false, error: "project_has_no_key_yet" }, 409);
       const upgradeHeader = request.headers.get("upgrade");
       if (!upgradeHeader || upgradeHeader.toLowerCase() !== "websocket") {
         return jsonResponse({ ok: false, error: "websocket_upgrade_required" }, 426);

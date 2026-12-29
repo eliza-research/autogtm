@@ -32,7 +32,7 @@ describe("Story: Run free-first enrichment within budget", () => {
         op: "run",
         tier: "PublicDnsMx",
         contact_id: contact.id,
-        fields: { email: "lead@company.example", catch_all: false },
+        fields: { email: "lead@company.example", email_status: "published", catch_all: false },
       });
       expect(freeRun.ok).toBe(true);
       expect(freeRun.data?.["spentCents"]).toBe(0);

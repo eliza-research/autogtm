@@ -1,6 +1,4 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { isJsonObject, parseJsonObject, readBoolean, readNonEmptyString, readNumber, readString, readStringArray } from "../core/json.ts";
 import { OPTIONAL_MODULES } from "../core/types.ts";
@@ -37,30 +35,25 @@ export function queryOne<T>(db: DatabaseSync, sql: string, ...params: SQLInputVa
   return db.prepare(sql).get(...params) as T | undefined;
 }
 
-export function defaultHomouProfileDir(slug: string): string {
-  return join(homedir(), ".homou", "profiles", slug);
-}
-
 export function createWorkspace(
   db: DatabaseSync,
   params: Pick<WorkspaceRow, "id" | "slug" | "name" | "sync_mode" | "sync_url"> &
-    Partial<Pick<WorkspaceRow, "domain" | "homou_url" | "homou_profile_dir" | "homou_token_ref" | "brief_json">> & {
+    Partial<Pick<WorkspaceRow, "domain" | "homou_url" | "homou_token_ref" | "brief_json">> & {
       modules: WorkspaceModulesConfig;
     },
 ): WorkspaceRow {
   const nowMs = Date.now();
   db.prepare(
     `INSERT INTO workspaces (
-      id, slug, name, domain, homou_url, homou_profile_dir, homou_token_ref,
+      id, slug, name, domain, homou_url, homou_token_ref,
       brief_json, modules_json, safety_json, sync_mode, sync_url, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     params.id,
     params.slug,
     params.name,
     params.domain ?? null,
     params.homou_url ?? null,
-    params.homou_profile_dir ?? defaultHomouProfileDir(params.slug),
     params.homou_token_ref ?? null,
     params.brief_json ?? "{}",
     JSON.stringify(params.modules),

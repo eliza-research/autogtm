@@ -2,7 +2,11 @@
 import { createInterface } from "node:readline";
 import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
 import type { AutoGtmEngine } from "../engine.ts";
+import { errResponse } from "../tools/context.ts";
 import { isToolName, TOOL_DEFINITIONS } from "../tools/registry.ts";
+
+const WATCH_NEEDS_A_TERMINAL =
+  "watch goes on until somebody stops it, and nothing else would be answered here meanwhile. Fetch changes with gtm_sync pull, or run gtm sync watch in a terminal";
 
 export interface McpJsonRpcRequest {
   jsonrpc?: string;
@@ -79,7 +83,8 @@ export async function handleMcpRequest(
         },
       };
     }
-    const result = await engine.execute(toolName, toolArgs);
+    const isWatch = toolName === "gtm_sync" && readNonEmptyString(toolArgs, "op") === "watch";
+    const result = isWatch ? errResponse(toolName, "watch", WATCH_NEEDS_A_TERMINAL) : await engine.execute(toolName, toolArgs);
     return {
       jsonrpc: "2.0",
       id,

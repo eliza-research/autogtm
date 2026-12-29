@@ -17,8 +17,6 @@ export {
   type DurableObjectNamespaceLike,
   type DurableObjectStateLike,
   type HibernatedWebSocket,
-  type R2BucketLike,
-  type R2ObjectBodyLike,
   type SyncWorkerEnv,
   type WebSocketPairFactory,
 } from "./project-sync-do.ts";

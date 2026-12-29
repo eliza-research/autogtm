@@ -339,6 +339,20 @@ describe("AutoGTM v2 CLI", () => {
       expect(output).toContain("FAST=1");
       expect(output).toContain("--fast-distilled plan --stage staging --config");
       expect(output).toContain("alchemy.run.ts");
+
+      const destroy = async (...flags: string[]) => {
+        const rec = createRecorder();
+        const code = await runAutoGtmCli(["deploy", "--destroy", "--json", ...flags], { rootDir: fakeRepo, io: rec.io, env: { PATH: process.env.PATH } });
+        return { code, ...parseJsonRecord(rec.out()) };
+      };
+      fs.writeFileSync(fakeAlchemy, `#!/bin/sh\necho "$*" >> ${path.join(fakeRepo, "calls")}\n`);
+      for (const flags of [[], ["--confirm", "staging"], ["--confirm", "yes"]]) {
+        expect(await destroy("--stage", "production", ...flags)).toMatchObject({ code: 2, ok: false, error: expect.stringContaining("--confirm production") as string });
+      }
+      expect(fs.existsSync(path.join(fakeRepo, "calls"))).toBe(false);
+      expect(await destroy("--stage", "production", "--confirm", "production")).toMatchObject({ code: 0, data: { action: "destroy", stage: "production" } });
+      expect(await destroy("--stage", "staging")).toMatchObject({ code: 0, data: { action: "destroy", stage: "staging" } });
+      expect(fs.readFileSync(path.join(fakeRepo, "calls"), "utf8").match(/destroy --stage \w+/g)).toEqual(["destroy --stage production", "destroy --stage staging"]);
     } finally {
       fs.rmSync(fakeRepo, { recursive: true, force: true });
     }
@@ -350,6 +364,7 @@ describe("AutoGTM v2 CLI", () => {
       ["deploy", "staging", "--json"],
       ["deploy", "--url", "https://example.com", "--json"],
       ["deploy", "--stage=", "--json"],
+      ["deploy", "--confirm", "production", "--json"],
     ]) {
       const rec = createRecorder();
       expect(await runAutoGtmCli(conflictArgv, { rootDir: repoRoot, io: rec.io })).toBe(2);

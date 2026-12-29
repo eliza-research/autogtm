@@ -115,7 +115,6 @@ export interface WorkspaceRow {
   domain: string | null;
   homou_url: string | null;
   homou_project_id: string | null;
-  homou_profile_dir: string | null;
   homou_token_ref: string | null;
   brief_json: string;
   modules_json: string;
@@ -339,6 +338,7 @@ export interface SyncPullApplyReport {
 
 export interface SyncWatchSummary {
   url: string;
+  opened: boolean;
   attempts: number;
   framesReceived: number;
   pullsTriggered: number;
@@ -401,6 +401,7 @@ export interface ToolResponse {
   ok: boolean;
   tool: ToolName;
   op: string;
+  project?: Pick<WorkspaceRow, "slug" | "homou_url">;
   data?: Record<string, unknown>;
   error?: string;
 }
@@ -411,7 +412,6 @@ export interface MigrateToHomouOptions {
   workspaceSlug?: string;
   homouUrl?: string;
   homouToken?: string;
-  homouProfilesRoot?: string;
   dryRun?: boolean;
   fetchImpl?: typeof fetch;
 }
@@ -419,7 +419,6 @@ export interface MigrateToHomouOptions {
 export interface WorkspaceMigrationCounts {
   slug: string;
   workspaceId: string;
-  homouProfileDir: string;
   homouUrl: string | null;
   segments: number;
   claims: number;

@@ -22,18 +22,17 @@ export function connectedHomous(ctx: EngineContext): ConnectedHomou[] {
 export async function catchUpWithHomou(
   ctx: EngineContext,
   homous: readonly ConnectedHomou[],
-  addresses: ReadonlyMap<string, string> = new Map(),
 ): Promise<{ homouUpToDate: boolean; stoppedInHomou: number; stillInHomou: number }> {
-  const { complete, learned } = await exchangeStops(ctx.db, homous, addresses);
+  const { complete, learned } = await exchangeStops(ctx.db, homous);
   return { homouUpToDate: complete, stoppedInHomou: learned, stillInHomou: await withdrawOutdated(ctx) };
 }
 
 export async function enforceStops(
   ctx: EngineContext,
-  addresses: ReadonlyMap<string, string> = new Map(),
+  homous = connectedHomous(ctx),
 ): Promise<{ homouUpToDate: boolean; paused: number; stillInHomou: number }> {
   const held = applyStops(ctx.db);
-  const { homouUpToDate, stillInHomou } = await catchUpWithHomou(ctx, connectedHomous(ctx), addresses);
+  const { homouUpToDate, stillInHomou } = await catchUpWithHomou(ctx, homous);
   return { homouUpToDate, paused: countHeld(ctx, held), stillInHomou };
 }
 
@@ -59,8 +58,9 @@ export async function recordStop(
     confirmStops(ctx.db, [{ value, kind }, ...(contactId ? listTargetsOf(ctx.db, contactId) : [])], ctx.actorId);
     if (contactId) markDoNotContact(ctx.db, ws.id, contactId);
   });
-  const readable = reason === "gdpr_forget" ? new Map<string, string>() : new Map([[digest, value]]);
-  const enforced = await enforceStops(ctx, readable);
+  const ownUrl = reason === "gdpr_forget" ? undefined : resolveHomouBridge(ctx, ws)?.baseUrl;
+  const homous = connectedHomous(ctx).map((homou) => (homou.bridge.baseUrl === ownUrl ? { ...homou, readable: { digest, value } } : homou));
+  const enforced = await enforceStops(ctx, homous);
   return {
     digest,
     homouBlocklistMirrored: enforced.homouUpToDate,

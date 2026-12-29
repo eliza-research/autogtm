@@ -24,15 +24,19 @@ type SyncWatchFrame =
   | { type: "suppress"; targetHashes: string[]; reason: SuppressionRow["reason"]; kind: SuppressionRow["kind"] }
   | { type: "lease"; targetKey: string; lease: WatchedLease | null };
 
+const TRIES_WITHOUT_OPENING = 5;
+const STEADY_MS = 30_000;
+
 export interface SyncWatchOptions {
   syncUrl: string;
   projectId: string;
   authToken: string;
   deviceId: string;
-  maxAttempts: number;
+  maxAttempts?: number;
   maxFrames?: number;
   webSocketFactory?: SyncWebSocketFactory;
   waitForRetry?: (delayMs: number) => Promise<void>;
+  checkServer: () => Promise<void>;
   onHead: () => Promise<void>;
   onSuppress: (frame: { targetHash: string; reason: SuppressionRow["reason"]; kind: SuppressionRow["kind"] }) => Promise<void>;
   onLease: (frame: { targetKey: string; lease: WatchedLease | null }) => void;
@@ -99,8 +103,9 @@ export async function runSyncWatch(options: SyncWatchOptions): Promise<SyncWatch
   const url = `${options.syncUrl.replace(/^http/, "ws")}/v2/workspaces/${encodeURIComponent(options.projectId)}/ws`;
   const openSocket = options.webSocketFactory ?? defaultWebSocketFactory;
   const waitForRetry = options.waitForRetry ?? wait;
-  const summary = { url, attempts: 0, framesReceived: 0, pullsTriggered: 0, suppressionsApplied: 0, leasesUpdated: 0 };
+  const summary = { url, opened: false, attempts: 0, framesReceived: 0, pullsTriggered: 0, suppressionsApplied: 0, leasesUpdated: 0 };
   const isDone = () => maxFrames !== undefined && summary.framesReceived >= maxFrames;
+  const mayTry = () => summary.attempts < (maxAttempts ?? (summary.opened ? Number.POSITIVE_INFINITY : TRIES_WITHOUT_OPENING));
 
   const applyFrame = async (frame: SyncWatchFrame) => {
     if (frame.type === "head") {
@@ -117,9 +122,12 @@ export async function runSyncWatch(options: SyncWatchOptions): Promise<SyncWatch
     }
   };
 
-  while (summary.attempts < maxAttempts && !isDone()) {
-    if (summary.attempts > 0) await waitForRetry(Math.min(30_000, 500 * 2 ** (summary.attempts - 1)));
+  let shortTries = 0;
+  while (mayTry() && !isDone()) {
+    if (summary.attempts > 0) await waitForRetry(Math.min(30_000, 500 * 2 ** Math.max(0, shortTries - 1)));
     summary.attempts += 1;
+    const startedMs = Date.now();
+    let isOpen = false;
     await new Promise<void>((resolve, reject) => {
       let pendingWork = Promise.resolve();
       const socket = openSocket(url, {
@@ -129,10 +137,8 @@ export async function runSyncWatch(options: SyncWatchOptions): Promise<SyncWatch
       const finish = () => {
         pendingWork.then(resolve, reject);
       };
-      socket.addEventListener("message", (event) => {
-        const frame = parseSyncWatchFrame(event.data);
-        if (!frame) return;
-        summary.framesReceived += 1;
+      const apply = (frame: SyncWatchFrame) => {
+        isOpen = true;
         pendingWork = pendingWork.then(() => applyFrame(frame));
         pendingWork.then(
           () => {
@@ -143,10 +149,22 @@ export async function runSyncWatch(options: SyncWatchOptions): Promise<SyncWatch
             socket.close();
           },
         );
+      };
+      socket.addEventListener("open", () => {
+        apply({ type: "head" });
+      });
+      socket.addEventListener("message", (event) => {
+        const frame = parseSyncWatchFrame(event.data);
+        if (!frame) return;
+        summary.framesReceived += 1;
+        apply(frame);
       });
       socket.addEventListener("close", finish);
       socket.addEventListener("error", finish);
     });
+    summary.opened ||= isOpen;
+    shortTries = Date.now() - startedMs < STEADY_MS ? shortTries + 1 : 0;
+    if (!isOpen) await options.checkServer();
   }
   return summary;
 }

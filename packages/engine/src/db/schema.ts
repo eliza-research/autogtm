@@ -120,6 +120,8 @@ CREATE TABLE IF NOT EXISTS outreach_drafts (
   touch_number INTEGER NOT NULL DEFAULT 1,
   cadence_mode TEXT NOT NULL DEFAULT 'single_touch',
   channel TEXT NOT NULL,
+  message_kind TEXT,
+  post_url TEXT,
   copy_variant TEXT DEFAULT 'A',
   subject TEXT,
   body TEXT NOT NULL,

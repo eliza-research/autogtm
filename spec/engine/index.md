@@ -165,15 +165,16 @@ Check lawActiveMarketIsEligible(status of string) when
 
 ### Homou approval staging requires clean claims, active market, non-suppression, and lease
 
-Before AutoGTM stages any outbound draft into Homou's human approval queue (`POST /api/ai/approvals`),
-the draft must pass Claims Truth Guard (when `claims` is enabled), target an `active` market,
+Before AutoGTM stages any outbound draft into Homou's human approval queue (`POST /api/ai/approvals`,
+or `POST /api/social` for a card on another site), the draft must pass Claims Truth Guard (when `claims` is enabled), target an `active` market,
 target a non-suppressed recipient, and hold an active Contact Claim Lease when `sync` is enabled.
 That Homou must also have every recorded STOP on its never-email list first, so it can refuse on
 its own what AutoGTM would refuse. A paused pipeline stages nothing and a contact on hold gets no
 email, except the answer to somebody who wrote. No email goes to a guess, which every address is
 that was saved without its source. An address that a person typed into Homou is no guess. A text
 that waits in the queue is taken back when its market, pipeline, wording, address, age or an
-open hold would no longer let it in.
+open hold would no longer let it in. A card cannot be taken back; the next section says what
+happens to it instead.
 
 ```rules
 Check canStageToHomou(marketStatus of string, suppressed of boolean,
@@ -208,6 +209,69 @@ Check lawUndeliveredStopStopsHomouStage(marketStatus of string, suppressed of bo
     claimsEnabled of boolean, claimsBlocked of boolean,
     syncEnabled of boolean, leaseOwned of boolean) when
   not(canStageToHomou(marketStatus, suppressed, claimsEnabled, claimsBlocked, syncEnabled, leaseOwned, false)).
+```
+
+### Messages on other sites wait as cards that only a person sends
+
+Homou sends nothing on LinkedIn, X, Instagram, Facebook, Threads, Bluesky, TikTok, Reddit, Telegram,
+WhatsApp or Discord. A draft for one of them passes every check an email passes and then waits there
+as a card, until a person copies the text, sends it on the site and says so. A hold that is only about
+the email address keeps nobody from getting a card. The first message to somebody on LinkedIn asks to
+connect, every other one is a message unless the draft says that it answers a story or comments on a
+post, and a comment names the address of that post. A card is shown at once, so a draft that is
+planned for later is staged on its day and no sooner. The card has the id of the draft, so a repeat
+finds the first card and never makes a second one while that one waits. It opens the page a person
+typed into Homou for the contact, else the one saved here, else the one the draft names, and a draft
+that names another page than the contact has is refused. A STOP that comes from that page stops the
+contact.
+
+What a person says about the card is what becomes of the draft. It counts once they can no longer
+take it back, which is about ten seconds, and "sent" never means more than that a person said so.
+AutoGTM changes the text of a card that waits when its draft is edited, after the same checks. It
+never says that a card was sent, skipped or answered, and it cannot take one back. After a hold, a
+skip, a STOP or a failed check it says that the card still waits and that a person presses Skip in
+Homou, and Homou itself no longer takes "I sent it" for somebody who said STOP. How many a day are
+usual is up to Homou alone. A Homou that has no cards yet is too old for them, and the draft stays as
+it was.
+
+```rules
+Check isCardSite(channel of string) when
+  channel is "linkedin"
+    or channel is "x"
+    or channel is "instagram"
+    or channel is "facebook"
+    or channel is "threads"
+    or channel is "bluesky"
+    or channel is "tiktok"
+    or channel is "reddit"
+    or channel is "telegram"
+    or channel is "whatsapp"
+    or channel is "discord".
+
+Check isMessageKind(kind of string) when
+  kind is "connect" or kind is "message" or kind is "story" or kind is "comment".
+
+Compute usualMessageKind(channel of string, firstMessage of boolean) returning string using
+  if (channel is "linkedin" and firstMessage) "connect" else "message".
+
+Check messageKindFits(channel of string, kind of string, namesPost of boolean) when
+  isCardSite(channel) and isMessageKind(kind) and namesPost is (kind is "comment").
+
+Compute draftAfterCard(answer of string, stillUndoable of boolean) returning string using
+  if (stillUndoable) "staged"
+  else if (answer is "sent") "sent"
+  else if (answer is "skipped") "skipped"
+  else if (answer is "expired") "expired"
+  else "staged".
+
+Check lawEmailAndTextAreNoCards(channel of string) when
+  (channel is "email" or channel is "sms") implies not(isCardSite(channel)).
+
+Check lawUsualKindFits(channel of string, firstMessage of boolean) when
+  isCardSite(channel) implies messageKindFits(channel, usualMessageKind(channel, firstMessage), false).
+
+Check lawOnlyAPersonsWordMeansSent(answer of string, stillUndoable of boolean) when
+  draftAfterCard(answer, stillUndoable) is "sent" implies (answer is "sent" and not(stillUndoable)).
 ```
 
 ## Story: Configure composable project modules

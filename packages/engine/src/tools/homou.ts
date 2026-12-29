@@ -1,7 +1,8 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
+import { isCardSite } from "../../gen/engine.ts";
 import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { emailAddressesIn, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
+import { emailAddressesIn, isExactlyOne, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
 import type { OutreachTarget } from "../core/recipients.ts";
 import type { ToolResponse } from "../core/types.ts";
 import { contactTargets, isStopped, readStops } from "../db/suppressions.ts";
@@ -10,16 +11,20 @@ import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { checkSendGates, checkStagingGates, HOMOU_SEND_TOOLS } from "./gates.ts";
 import type { OutgoingMessage } from "./gates.ts";
-import { saveStagedDraft } from "./outreach.ts";
+import { describeCard, NO_CARDS, saveStagedDraft } from "./outreach.ts";
+import { pressSkip } from "./review.ts";
 import { catchUpWithHomou } from "./stops.ts";
 
 const RECORDS = "projects|segments|pipelines|companies|contacts|opportunities|tasks|notes|tags|fields|values|lists|knowledge|blocklist";
+const CARD_FIELDS = ["contactId", "site", "kind", "text", "address"];
 const ADDRESS_FIELDS = ["to", "email", "phone", "handle", "cc", "bcc"];
 const ALLOWED_ROUTES: Readonly<Record<HttpMethod, RegExp>> = {
   GET: /^\//,
-  POST: new RegExp(`^/(?:(?:${RECORDS})|locks/(?:acquire|renew|release)|ai/approvals|ai/approvals/[^/]+/deny)$`),
+  POST: new RegExp(`^/(?:(?:${RECORDS})|locks/(?:acquire|renew|release)|ai/approvals|ai/approvals/[^/]+/deny|social)$`),
   PATCH: new RegExp(`^/(?:${RECORDS})/[^/]+$`),
 };
+
+const NO_CARD = { handle: null, messageKind: null, postUrl: null, touch: 1 };
 
 function isHttpMethod(method: string): method is HttpMethod {
   return Object.hasOwn(ALLOWED_ROUTES, method);
@@ -83,8 +88,37 @@ function readApproval(args: JsonObject, body: JsonObject): { message: OutgoingMe
       targets,
       subject: readNonEmptyString(input, "subject") ?? null,
       body: textsIn(input).join("\n"),
+      ...NO_CARD,
     },
     body: { ...body, [key]: input },
+  };
+}
+
+function readCardRequest(args: JsonObject, body: JsonObject): { message: OutgoingMessage; body: JsonObject } | { error: string } {
+  const unknown = Object.keys(body).filter((name) => !CARD_FIELDS.includes(name));
+  if (unknown.length > 0) return { error: `a card takes ${CARD_FIELDS.join(", ")}, not ${unknown.join(", ")}` };
+  const [contactId, site, kind, text, address] = CARD_FIELDS.map((name) => readNonEmptyString(body, name) ?? null);
+  const named = readNonEmptyString(args, "contact_id");
+  if (named && contactId && named !== contactId) return { error: `One request writes to one contact, but this names ${named} and ${contactId}` };
+  if (!site || !isCardSite(site)) return { error: `Homou has no cards for "${site ?? ""}"` };
+  if (!text) return { error: "a card needs a text" };
+  const isAboutPost = kind === "comment";
+  if (address && !isAboutPost && !isExactlyOne(readRecipient(address))) return { error: `address "${address}" is not exactly one profile` };
+  return {
+    message: {
+      channel: site,
+      segmentId: readNonEmptyString(args, "segment_id") ?? null,
+      contactId: contactId ?? named ?? null,
+      to: null,
+      targets: address ? [readRecipient(address)] : [],
+      subject: null,
+      body: text,
+      handle: isAboutPost ? null : (address ?? null),
+      messageKind: kind ?? null,
+      postUrl: isAboutPost ? (address ?? null) : null,
+      touch: 1,
+    },
+    body,
   };
 }
 
@@ -100,7 +134,7 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
     return errResponse(
       "homou_call",
       op,
-      `Zero Autonomous Sends guard: homou_call reads anything, but writes only plain CRM records, locks and new approvals. Stage a message with gtm_outreach draft.stage_homou; a person approves it in Homou /review. For the rest use Homou's own MCP or screen.`,
+      `Zero Autonomous Sends guard: homou_call reads anything, but writes only plain CRM records, locks, new approvals and new cards. Stage a message with gtm_outreach draft.stage_homou; a person approves it in Homou /review. Only a person says there that a card was sent, skipped or answered, and sets how many a day are usual. For the rest use Homou's own MCP or screen.`,
     );
   }
   const ws = resolveWorkspace(ctx.db, args);
@@ -130,8 +164,9 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
     body = { ...body, dnd: { ...readObject(contact.data, "dnd"), ...dnd } };
   }
   let message: OutgoingMessage | undefined;
-  if (method === "POST" && parsed.route === "/ai/approvals") {
-    const approval = readApproval(args, body);
+  const isCard = method === "POST" && parsed.route === "/social";
+  if (isCard || (method === "POST" && parsed.route === "/ai/approvals")) {
+    const approval = isCard ? readCardRequest(args, body) : readApproval(args, body);
     const problem =
       "error" in approval
         ? approval.error
@@ -150,11 +185,16 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
         lint,
       });
     }
+    if (isCard) {
+      const card = { contactId: message.contactId ?? "", site: message.channel, kind: gates.messageKind, text: message.body, page: gates.goesTo.page };
+      message = { ...message, messageKind: card.kind };
+      body = describeCard(card);
+    }
   }
 
   const res = await bridge.request({ method, path: parsed.target, ...(Object.keys(body).length > 0 ? { body } : {}) });
   if (!res.ok) {
-    return errResponse("homou_call", op, res.error ?? `Homou HTTP ${res.status}`, {
+    return errResponse("homou_call", op, isCard && res.status === 404 ? NO_CARDS : (res.error ?? `Homou HTTP ${res.status}`), {
       status: res.status,
       ...(res.data !== undefined ? { response: res.data } : {}),
     });
@@ -166,6 +206,7 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
       ? saveStagedDraft(ctx, ws, { ...message, body: text ?? message.body }, { id: approvalId, url: bridge.baseUrl })
       : undefined;
   if (approvalId && saved && "error" in saved) {
+    if (isCard) return errResponse("homou_call", op, `${saved.error}. ${pressSkip([`the card ${approvalId}`])}`);
     const denied = await bridge.denyApproval(approvalId);
     return errResponse("homou_call", op, `${denied.ok ? "Taken back from Homou" : `Still waiting in Homou as ${approvalId}, say no there`}: ${saved.error}`);
   }

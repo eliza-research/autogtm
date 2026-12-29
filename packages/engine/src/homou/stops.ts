@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { isExactlyOne, recordedDigests } from "../core/recipients.ts";
+import type { OutreachTarget } from "../core/recipients.ts";
 import { sha256Hex } from "../core/safety.ts";
 import type { SuppressionRow, WorkspaceRow } from "../core/types.ts";
 import { inTransaction, queryAll } from "../db/database.ts";
@@ -13,6 +14,7 @@ import {
   FROM_HOMOU,
   isStopped,
   markDoNotContact,
+  pageTargets,
   readStops,
   withoutOldCodes,
 } from "../db/suppressions.ts";
@@ -70,6 +72,10 @@ async function fillNeverEmailList({ bridge, readable }: ConnectedHomou, stops: r
   return true;
 }
 
+function everyTarget(contact: JsonObject): OutreachTarget[] {
+  return [...contactTargets(contact), ...pageTargets(contact)];
+}
+
 export function isSilenced(contact: JsonObject): boolean {
   return Object.values(readObject(contact, "dnd")).includes(true);
 }
@@ -115,7 +121,7 @@ export function learnStops(db: DatabaseSync, workspaceId: string, contacts: read
       stoppedIds.has(String(contact["id"])) &&
       contactTargets(contact).every((target) => target.kind === "phone" || !isExactlyOne(target) || stops.saved.has(recordedDigests(target)[0]));
     const isStoppedHere = (contact: JsonObject) =>
-      stoppedIds.has(String(contact["id"])) || isStopped(withoutOldCodes(stops), contactTargets(contact));
+      stoppedIds.has(String(contact["id"])) || isStopped(withoutOldCodes(stops), everyTarget(contact));
     const unknown = contacts.filter((contact) => (isSilenced(contact) || isStoppedHere(contact)) && !isKnown(contact));
     if (unknown.length === 0) return 0;
     for (const contact of unknown) {
@@ -138,8 +144,8 @@ async function silenceContacts(db: DatabaseSync, bridge: HomouBridge, contacts: 
     const id = readNonEmptyString(contact, "id");
     const dnd = readObject(contact, "dnd");
     const isStoppedHere = isSilenced(contact)
-      ? isStopped(saidHere, contactTargets(contact))
-      : stoppedIds.has(id ?? "") || isStopped(stops, contactTargets(contact));
+      ? isStopped(saidHere, everyTarget(contact))
+      : stoppedIds.has(id ?? "") || isStopped(stops, everyTarget(contact));
     if (!id || dnd["all"] === true || !isStoppedHere) continue;
     if (!(await bridge.updateContact(id, { dnd: { ...dnd, all: true } })).ok) return false;
   }

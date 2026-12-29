@@ -87,6 +87,8 @@ export const SYNCED_COLUMNS = {
     "touch_number",
     "cadence_mode",
     "channel",
+    "message_kind",
+    "post_url",
     "copy_variant",
     "subject",
     "body",

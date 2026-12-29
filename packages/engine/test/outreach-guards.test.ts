@@ -195,8 +195,8 @@ describe("Outreach guards", () => {
     const skipped = await stage({ email: "kim@acme.example", body: "hello" });
     await homou.run("gtm_outreach", { op: "draft.skip", id: skipped["id"] });
     expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: skipped["id"] })).toContain("skipped");
-    const social = await stage({ recipient_handle: "kim", channel: "linkedin", body: "hello" });
-    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: social["id"] })).toContain("by hand");
+    const elsewhere = await stage({ recipient_handle: "kim", channel: "github", body: "hello" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: elsewhere["id"] })).toContain("by hand");
     const expired = await stage({ email: "kim@acme.example", body: "hello", expires_at: 1_600_000_000_000 });
     expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: expired["id"] })).toContain("expired");
     const nobody = await stage({ email: "kim@acme.example", body: "hello" });

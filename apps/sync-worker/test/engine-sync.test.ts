@@ -467,6 +467,33 @@ describe("AutoGTM engines syncing through the real worker", () => {
     expect(drafts.filter((draft) => draft["homou_approval_id"] !== null).map((draft) => draft["id"])).toEqual([ann.id]);
   });
 
+  // spec/engine/index.md, "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends"
+  it.each(["the same Homou", "a Homou of their own"])("keeps one card for a draft that a teammate with %s holds and edits", async (where) => {
+    const homou = createFakeHomou();
+    homou.addContact({ id: "c-ann", firstName: "Ann" });
+    const alice = teammate("alice", homou);
+    const credentials = await shareProject(alice, "team-18", { homou_url: "http://homou.test" });
+    await run(alice, "gtm_sync", { op: "lease.acquire", contact_id: "c-ann", owner_id: "both" });
+    const draft = (await run(alice, "gtm_outreach", { op: "draft.stage", contact_id: "c-ann", channel: "x", recipient_handle: "@annray", body: "first text" }))["draft"] as Row;
+    const id = String(draft["id"]);
+    await run(alice, "gtm_outreach", { op: "draft.stage_homou", id, owner_id: "both" });
+    await sync(alice, "push");
+
+    const isShared = where === "the same Homou";
+    const bob = teammate("bob", isShared ? homou : createFakeHomou());
+    await joinProject(bob, credentials, { homou_url: "http://homou.test" });
+    expect(await run(bob, "gtm_outreach", { op: "draft.hold", id })).toMatchObject({ stillInHomou: true, note: expect.stringContaining("press Skip there") as string });
+    const edited = await run(bob, "gtm_outreach", { op: "draft.edit", id, body: "second text", owner_id: "both" });
+    expect(edited).toMatchObject(isShared ? { draft: { status: "staged" } } : { draft: { status: "pending_approval" }, cardUnchanged: expect.stringContaining("another Homou") as string });
+    await sync(bob, "push");
+    const pulled = await sync(alice, "pull");
+    if (!isShared) {
+      expect(pulled).toMatchObject({ stillInHomou: 1, warnings: [expect.stringContaining("Ann on x") as string] });
+      await run(alice, "gtm_outreach", { op: "draft.stage_homou", id, owner_id: "both" });
+    }
+    expect([...homou.cards.values()]).toMatchObject([{ id, text: "second text", status: "waiting" }]);
+  });
+
   it("holds a person whose reply may be a STOP for every teammate, until whoever got the reply has read it", async () => {
     const [alice, bob] = [teammate("alice"), teammate("bob")];
     const credentials = await shareProject(alice, "p1");

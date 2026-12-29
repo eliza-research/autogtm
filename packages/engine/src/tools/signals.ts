@@ -1,4 +1,5 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
+import { isCardSite } from "../../gen/engine.ts";
 import { isJsonObject, parseJsonObject, readNonEmptyString, readNumber, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { SegmentRow, SignalRow, ToolResponse, WorkspaceRow } from "../core/types.ts";
@@ -157,9 +158,15 @@ export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Prom
     if (!readNonEmptyString(args, "body") || (channel === "email" && !readNonEmptyString(args, "subject"))) {
       return errResponse("gtm_signals", op, "stage_draft requires body, and subject for an email");
     }
+    const evidence = parseJsonObject(signal.evidence_json);
+    const seen = readNonEmptyString(evidence, "handle");
+    const post = queryOne<{ platform: string }>(ctx.db, "SELECT platform FROM content_items WHERE id = ?", readNonEmptyString(evidence, "content_id") ?? "");
+    if (seen && post && isCardSite(channel) && isCardSite(post.platform) && channel !== post.platform && !readNonEmptyString(args, "recipient_handle")) {
+      return errResponse("gtm_signals", op, `${seen} is their name on ${post.platform}. Pass recipient_handle with their page on ${channel}`);
+    }
     const created = await createDraft(ctx, ws, {
       pipeline_slug: signal.pipeline_slug,
-      recipient_handle: readNonEmptyString(parseJsonObject(signal.evidence_json), "handle"),
+      recipient_handle: seen,
       ...args,
       homou_company_id: signal.homou_company_id,
       homou_contact_id: readNonEmptyString(args, "homou_contact_id") ?? readNonEmptyString(args, "contact_id") ?? signal.homou_contact_id,

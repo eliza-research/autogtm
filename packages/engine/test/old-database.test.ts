@@ -32,7 +32,7 @@ describe("A database from an older version", () => {
     const people = [
       { id: "rival-a", project: "a", name: "Rival One", email: "rival@corp.example", restriction: "do_not_contact" },
       { id: "rival-b", project: "b", name: "Rival One", email: "rival@corp.example" },
-      { id: "ann-b", project: "b", name: "Ann Ray", email: "ann@corp.example" },
+      { id: "ann-b", project: "b", name: "Ann Ray", email: "ann@corp.example", x_handle: "@annray" },
     ];
     for (const { id, project, ...person } of people) link.run(id, project, person.email, id, JSON.stringify({ readiness: "ready", restriction: "none", ...person }));
     const stop = old.prepare("INSERT INTO suppressions (digest, kind, reason, value_hint, created_by, created_at) VALUES (?, ?, 'stop', ?, 'operator', 1)");
@@ -40,7 +40,7 @@ describe("A database from an older version", () => {
     const draft = old.prepare("INSERT INTO outreach_drafts (id, workspace_id, homou_contact_id, homou_approval_id, recipient_handle, channel, body, copy_sha256, status, created_by, updated_at) VALUES (?, 'b', ?, ?, ?, ?, 'hello', 'x', ?, 'operator', 1)");
     draft.run("to-rival", "rival-b", null, null, "linkedin", "pending_approval");
     draft.run("to-bob", null, null, "@bobx", "x", "pending_approval");
-    draft.run("to-ann", "ann-b", null, null, "linkedin", "pending_approval");
+    draft.run("to-ann", "ann-b", null, "@annray", "linkedin", "pending_approval");
     draft.run("staged-to-rival", "rival-b", "approval-1", null, "email", "staged");
     old.close();
 
@@ -87,6 +87,13 @@ describe("A database from an older version", () => {
     expect(engine.db.prepare("SELECT reason FROM suppressions WHERE created_by = 'stop-thread' AND alias_of IS NULL ORDER BY reason").all()).toEqual([{ reason: "bounce_hard" }, { reason: "stop" }, { reason: "unsubscribe" }]);
     expect((await run("gtm_setup", { op: "today" })).data).toMatchObject({ warnings: [], counts: { hotReplies: 2 } });
     expect(homou.contacts.get("ann-b")).toMatchObject({ dnd: { all: true } });
+  });
+
+  // spec/engine/index.md, "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends"
+  it("does not take the name on X, which an older version put on every draft, for a page on LinkedIn", async () => {
+    expect((await run("gtm_outreach", { op: "draft.stage_homou", id: "to-ann" })).data).toMatchObject({ draft: { status: "staged", message_kind: "connect", recipient_handle: null } });
+    expect([...homou.cards.values()]).toMatchObject([{ id: "to-ann", site: "linkedin", kind: "connect", address: null }]);
+    expect((await run("gtm_outreach", { op: "draft.list", status: "paused_gate" })).data).toMatchObject({ drafts: expect.arrayContaining([expect.objectContaining({ id: "to-bob", recipient_handle: "@bobx" })]) as Row[] });
   });
 
   it("does not hold a draft again that a person put back in the queue after the update", async () => {

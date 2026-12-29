@@ -7,7 +7,7 @@ import { inTransaction, queryOne } from "./database.ts";
 import { SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./schema.ts";
 import { applyStops } from "./suppressions.ts";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const LOCK_WAIT_MS = 15_000;
 const SQLITE_BUSY = 5;
 const OWNER_ONLY = 0o600;
@@ -98,6 +98,10 @@ export function ensureSchemaMigrations(db: DatabaseSync): void {
   if (hasTable(db, "outreach_drafts") && !hasColumn(db, "outreach_drafts", "homou_approval_url")) {
     db.exec("ALTER TABLE outreach_drafts ADD COLUMN homou_approval_url TEXT;");
   }
+  if (hasTable(db, "outreach_drafts") && !hasColumn(db, "outreach_drafts", "message_kind")) {
+    db.exec("ALTER TABLE outreach_drafts ADD COLUMN message_kind TEXT;");
+    db.exec("ALTER TABLE outreach_drafts ADD COLUMN post_url TEXT;");
+  }
   if (hasTable(db, "suppressions") && !hasColumn(db, "suppressions", "delivered_to_json")) {
     db.exec("ALTER TABLE suppressions ADD COLUMN delivered_to_json TEXT NOT NULL DEFAULT '[]';");
     db.exec("ALTER TABLE suppressions ADD COLUMN alias_of TEXT;");
@@ -129,6 +133,15 @@ function switchOffUnusedSharing(db: DatabaseSync): void {
   `);
 }
 
+function forgetNamesFromX(db: DatabaseSync): void {
+  db.exec(`
+    UPDATE outreach_drafts SET recipient_handle = NULL
+    WHERE channel NOT IN ('email', 'sms', 'x') AND recipient_handle IN (
+      SELECT json_extract(metadata_json, '$.x_handle') FROM entity_links WHERE local_kind = 'contact' AND homou_id = outreach_drafts.homou_contact_id
+    );
+  `);
+}
+
 function readVersion(db: DatabaseSync): number {
   return queryOne<{ user_version: number }>(db, "PRAGMA user_version")?.user_version ?? 0;
 }
@@ -151,6 +164,7 @@ function upgradeDatabase(db: DatabaseSync): void {
     ensureSchemaMigrations(db);
     db.exec(SCHEMA_INDEXES_DDL);
     if (version === 0) switchOffUnusedSharing(db);
+    if (version < 4) forgetNamesFromX(db);
     applyStops(db);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
   });

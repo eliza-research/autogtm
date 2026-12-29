@@ -8,6 +8,7 @@ export const NO_SOURCE = "unknown";
 export const NAME_THE_SOURCE =
   "Save it with gtm_crm contact.upsert and email_status published (it stands on a public page or in a mail from them) or vendor_verified (a provider checked it)";
 const ADDRESS_HOLDS: readonly string[] = ["find_email", "verify_email"];
+const EMAIL_ONLY_HOLDS: readonly string[] = [...ADDRESS_HOLDS, "validate_catch_all"];
 
 export function isVerifiedEmail(emailStatus: string | undefined): boolean {
   return emailStatus === "published" || emailStatus === "vendor_verified";
@@ -59,8 +60,16 @@ export function openHolds(earlier: JsonObject, now: EmailFields): string[] | und
   return readStringArray(earlier, "holds").filter((hold) => !(ADDRESS_HOLDS.includes(hold) && (isNew || isNewlyVerified)));
 }
 
+function listHolds(known: JsonObject, inHomou: readonly string[]): string[] {
+  return [...new Set([...readStringArray(known, "holds"), ...inHomou])];
+}
+
+export function holdsAgainstCard(known: JsonObject, inHomou: readonly string[] = []): string[] {
+  return listHolds(known, inHomou).filter((hold) => !EMAIL_ONLY_HOLDS.includes(hold));
+}
+
 export function holdsAgainstEmail(known: JsonObject, inHomou: readonly string[] = []): string[] {
-  const holds = [...new Set([...readStringArray(known, "holds"), ...inHomou])];
+  const holds = listHolds(known, inHomou);
   const isTypedInHomou = !readNonEmptyString(known, "email");
   return isTypedInHomou ? holds.filter((hold) => !ADDRESS_HOLDS.includes(hold)) : holds;
 }

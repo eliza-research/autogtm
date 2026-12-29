@@ -50,6 +50,10 @@ export interface HomouBridge {
   stageApproval: (body: Body) => Promise<HomouApiResponse>;
   getApproval: (id: string) => Promise<HomouApiResponse>;
   denyApproval: (id: string) => Promise<HomouApiResponse>;
+  listSocial: (query: { contactId: string }) => Promise<HomouApiResponse>;
+  addSocial: (body: Body) => Promise<HomouApiResponse>;
+  getSocial: (id: string) => Promise<HomouApiResponse>;
+  updateSocial: (id: string, body: Body) => Promise<HomouApiResponse>;
   addBlocklist: (body: { values?: readonly string[]; digests?: readonly string[]; reason: string; sticky: true }) => Promise<HomouApiResponse>;
   createTask: (body: Body) => Promise<HomouApiResponse>;
   updateTask: (id: string, body: Body) => Promise<HomouApiResponse>;
@@ -147,6 +151,10 @@ export function createHomouBridge(config: { baseUrl: string; token?: string; fet
     stageApproval: (body) => request({ method: "POST", path: "/ai/approvals", body }),
     getApproval: (id) => request({ method: "GET", path: `/ai/approvals/${encodeURIComponent(id)}` }),
     denyApproval: (id) => request({ method: "POST", path: `/ai/approvals/${encodeURIComponent(id)}/deny` }),
+    listSocial: (query) => request({ method: "GET", path: "/social", query }),
+    addSocial: (body) => request({ method: "POST", path: "/social", body }),
+    getSocial: (id) => request({ method: "GET", path: `/social/${encodeURIComponent(id)}` }),
+    updateSocial: (id, body) => request({ method: "PATCH", path: `/social/${encodeURIComponent(id)}`, body }),
     addBlocklist: (body) => request({ method: "POST", path: "/blocklist", body }),
     createTask: (body) => request({ method: "POST", path: "/tasks", body }),
     updateTask: (id, body) => request({ method: "PATCH", path: `/tasks/${encodeURIComponent(id)}`, body }),

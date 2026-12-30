@@ -35,7 +35,6 @@ import { catchUpWithHomou } from "./stops.ts";
 import { holdOutdated, pressSkip, readAnswers } from "./review.ts";
 import { listThreads } from "./threads.ts";
 
-
 function applyPreset(modules: WorkspaceModulesConfig, presetKey: string): boolean {
   const preset = MODULE_PRESETS[presetKey];
   if (!preset) return false;
@@ -254,7 +253,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
 
   const pendingDrafts = inPipeline("outreach_drafts", `status = 'pending_approval' AND (expires_at IS NULL OR expires_at > ${Date.now()})`);
   const stagedDrafts = inPipeline("outreach_drafts", "status = 'staged'");
-  const blockedDrafts = inPipeline("outreach_drafts", "lint_status = 'blocked'");
+  const blockedDrafts = inPipeline("outreach_drafts", "lint_status = 'blocked' AND status <> 'sent'");
   const newSignals = inPipeline("signals", "status = 'new'");
   const linkedEntries = count("entity_links", "workspace_id = ? AND local_kind = 'entry'", ws.id);
   const hotReplies = threads.filter((thread) => thread["thread_status"] === "hot").length;

@@ -13,7 +13,6 @@ type NewSuppression = Pick<SuppressionRow, "digest" | "kind" | "reason" | "sourc
 
 export const FROM_HOMOU = "homou";
 const PAGE_FIELD = /^(?:linkedin|x|twitter|instagram|facebook|threads|bluesky|tiktok|reddit|telegram|whatsapp|discord)(?:_url|_handle|_profile)?$/;
-const NAMELESS_PAGE = /\/profile\.php/i;
 const STOP_LABELS: ReadonlyMap<string, SuppressionRow["reason"]> = new Map([
   ["stop", "stop"],
   ["closed_stop", "stop"],
@@ -167,7 +166,7 @@ export function contactTargets(contact: JsonObject): OutreachTarget[] {
 
 export function pageTargets(contact: JsonObject): OutreachTarget[] {
   return Object.entries(readObject(contact, "custom")).flatMap(([field, value]) =>
-    typeof value === "string" && PAGE_FIELD.test(field) && value.trim().length > 0 && !NAMELESS_PAGE.test(value) ? [readRecipient(value)] : [],
+    typeof value === "string" && PAGE_FIELD.test(field) && value.trim().length > 0 ? [readRecipient(value)] : [],
   );
 }
 
@@ -280,10 +279,10 @@ export function markDoNotContact(db: DatabaseSync, workspaceId: string, contactI
   }
 }
 
-function listCardsToStopped(db: DatabaseSync, stops: StopList): (OutreachDraftRow & { homou_contact_id: string })[] {
+function listCardsOfStopped(db: DatabaseSync, stops: StopList): (OutreachDraftRow & { homou_contact_id: string })[] {
   return queryAll<OutreachDraftRow & { homou_contact_id: string }>(
     db,
-    "SELECT * FROM outreach_drafts WHERE homou_contact_id IS NOT NULL AND (homou_approval_id IS NOT NULL OR status = 'staged')",
+    "SELECT * FROM outreach_drafts WHERE homou_contact_id IS NOT NULL AND (homou_approval_id IS NOT NULL OR status IN ('staged', 'sent'))",
   ).filter((draft) => isCardSite(draft.channel) && isStopped(stops, draftTargets({ ...draft, post_url: null })));
 }
 
@@ -331,7 +330,7 @@ export function applyStops(db: DatabaseSync, stoppedInHomou: readonly { contact:
       db.exec("UPDATE suppressions SET old_code = 2 WHERE old_code = 1");
     }
     const stops = withoutOldCodes(state.stops);
-    const cards = listCardsToStopped(db, stops);
+    const cards = listCardsOfStopped(db, stops);
     const hasCard = ({ link }: Person) => cards.some((card) => card.homou_contact_id === link?.homou_id);
     for (const { workspace_id, homou_contact_id } of cards) {
       if (!state.people.some(({ link }) => link?.homou_id === homou_contact_id)) markDoNotContact(db, workspace_id, homou_contact_id);

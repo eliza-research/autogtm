@@ -15,6 +15,7 @@ const PROFILE_LINK = /^(?:https?:\/\/)?((?:[\p{L}\p{N}-]+\.)+\p{L}{2,})\/([^?#]+
 const PROFILE_FOLDER = /^\/?(?:mwlite\/)?(?:in|pub|u|user|users|profile|people|channel|c|company|add)\//;
 const SOCIAL_SITE =
   /^(?:https?:\/\/)?(?:[\w-]+\.)?(?:x|twitter|linkedin|instagram|tiktok|reddit|facebook|threads|github|youtube|medium|bsky|t)\.(?:com|net|app|me)\/./;
+const NUMBERED_PROFILE = /\/(profile\.php)\?(?:[^#]*&)?(id=\d+)/;
 const HANDLE = /^(?:[^\s@,;<>]+@[^\s@,;<>]+|[^@,;<>]+)$/;
 const NUMBER_LINK = /^(?:https?:\/\/)?(?:wa\.me\/|t\.me\/\+|signal\.me\/#p\/|(?:[\w-]+\.)?whatsapp\.com\/send\/?\?(?:[^#]*&)?phone=)(?:\+|%2b)?(\d+)/;
 const NUMBER = /^[+\d\s()./-]+$/;
@@ -86,7 +87,8 @@ function handleName(plain: string): string | null {
   const [, host = "", link] = PROFILE_LINK.exec(text) ?? [];
   const path = (link === undefined ? text : plainText(decodeLink(link))).replace(PROFILE_FOLDER, "");
   const server = path.startsWith("@") && link !== undefined && !SOCIAL_SITE.test(text) ? `@${host}` : "";
-  const name = (link === undefined ? path : `${path.split("/")[0] ?? ""}${server}`)
+  const numbered = NUMBERED_PROFILE.exec(text)?.slice(1).join("?");
+  const name = (numbered ?? (link === undefined ? path : `${path.split("/")[0] ?? ""}${server}`))
     .replace(/^@/, "")
     .replaceAll(/\s+/g, " ")
     .replace(/[\s,;:!?.)]+$/, "");

@@ -217,18 +217,21 @@ Homou sends nothing on LinkedIn, X, Instagram, Facebook, Threads, Bluesky, TikTo
 WhatsApp or Discord. A draft for one of them passes every check an email passes and then waits there
 as a card, until a person copies the text, sends it on the site and says so. A hold that is only about
 the email address keeps nobody from getting a card. The first message to somebody on LinkedIn asks to
-connect, every other one is a message unless the draft says that it answers a story or comments on a
-post, and a comment names the address of that post. A card is shown at once, so a draft that is
+connect, also after a comment, every other one is a message unless the draft says that it answers a
+story or comments on a post, and a comment names the address of that post. A card is shown at once, so a draft that is
 planned for later is staged on its day and no sooner. The card has the id of the draft, so a repeat
 finds the first card and never makes a second one while that one waits. It opens the page a person
 typed into Homou for the contact, else the one saved here, else the one the draft names, and a draft
 that names another page than the contact has is refused. A STOP that comes from that page stops the
-contact.
+contact, also after the card was sent, and nobody else: two Facebook pages that only differ in their
+number are two people.
 
 What a person says about the card is what becomes of the draft. It counts once they can no longer
-take it back, which is about ten seconds, and "sent" never means more than that a person said so.
-AutoGTM changes the text of a card that waits when its draft is edited, after the same checks. It
-never says that a card was sent, skipped or answered, and it cannot take one back. After a hold, a
+take it back, which is about ten seconds, and until then nobody edits, holds or skips the draft.
+"sent" never means more than that a person said so, and the draft then has the text and the page that
+were on the card, because a person may have changed them there. AutoGTM changes the text of a card
+that waits when its draft is edited, after the same checks. It never says that a card was sent,
+skipped or answered, and it cannot take one back. After a hold, a
 skip, a STOP or a failed check it says that the card still waits and that a person presses Skip in
 Homou, and Homou itself no longer takes "I sent it" for somebody who said STOP. How many a day are
 usual is up to Homou alone. A Homou that has no cards yet is too old for them, and the draft stays as

@@ -63,7 +63,10 @@ describe("Messages on other sites", () => {
     homou.answerCard(first, "sent");
     await today();
     expect(await draft()).toMatchObject({ message_kind: "message" });
-    expect(await draft({ contact_id: await save("Ann Ray"), recipient_handle: "ann-ray" })).toMatchObject({ message_kind: "connect" });
+    const ann = { contact_id: await save("Ann Ray"), recipient_handle: "ann-ray" };
+    await stage({ ...ann, message_kind: "comment", post_url: "https://www.linkedin.com/feed/update/urn:li:activity:7" });
+    expect(homou.cards.get(await stage(ann))).toMatchObject({ kind: "connect" });
+    expect(await draft(ann)).toMatchObject({ message_kind: "message" });
     await homou.run("gtm_inbox", { op: "ingest", from_addr: "https://www.linkedin.com/in/bo-berg", channel: "linkedin", contact_id: await save("Bo Berg"), body_text: "Tell me more" });
     const answer = (await homou.run("gtm_inbox", { op: "reply.stage", thread_key: "linkedin:https://www.linkedin.com/in/bo-berg", body: "Sure" }))["draft"] as Row;
     await outreach("draft.stage_homou", { id: answer["id"] });
@@ -80,8 +83,10 @@ describe("Messages on other sites", () => {
     expect(homou.cards.get(await stage({ recipient_handle: "linkedin.com/in/Kim-Lee-1a2b" }))).toMatchObject({ address: "https://www.linkedin.com/in/kim-lee-1a2b/" });
     const other = await draft({ recipient_handle: "@kimlee" });
     expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: other["id"] })).toContain("the draft names @kimlee, but on linkedin this contact is https://www.linkedin.com/in/kim-lee-1a2b/");
-    Object.assign(homou.contacts.get(kim)?.["custom"] ?? {}, { linkedin_url: "https://www.linkedin.com/in/typed-by-a-person" });
-    expect(homou.cards.get(await stage())).toMatchObject({ address: null });
+    Object.assign(homou.contacts.get(kim)?.["custom"] ?? {}, { linkedin_url: "https://www.linkedin.com/in/typed-by-a-person", twitter: "@typed" });
+    for (const channel of ["linkedin", "x"]) expect(homou.cards.get(await stage({ channel }))).toMatchObject({ address: null });
+    const wrong = await draft({ channel: "x", recipient_handle: "@somebody" });
+    expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: wrong["id"] })).toContain("on x this contact is @typed");
   });
 
   it.each([
@@ -147,6 +152,41 @@ describe("Messages on other sites", () => {
     homou.setOnline(true);
     await today();
     expect(await readDraft(id)).toMatchObject({ status, homou_approval_id: status === "staged" ? id : null });
+  });
+
+  it("keeps the text and the page a person sent, not the ones the draft had", async () => {
+    await homou.run("gtm_markets", { op: "claim.upsert", code: "D1", polarity: "dont_say", text: "guaranteed returns" });
+    const id = await stage();
+    await outreach("draft.edit", { id, body: "guaranteed returns" });
+    Object.assign(homou.cards.get(id) ?? {}, { text: "hello, in their own words", address: "https://www.linkedin.com/in/kim-new/" });
+    expect(await today()).toMatchObject({ counts: { blockedDrafts: 1 } });
+    homou.answerCard(id, "sent");
+    expect(await today()).toMatchObject({ counts: { blockedDrafts: 0 } });
+    expect(await readDraft(id)).toMatchObject({ status: "sent", body: "hello, in their own words", recipient_handle: "https://www.linkedin.com/in/kim-new/" });
+    expect(homou.sent).toMatchObject([{ body: "hello, in their own words" }]);
+    const post = "https://x.com/somebody/status/1";
+    const comment = await stage({ channel: "x", message_kind: "comment", post_url: post });
+    homou.answerCard(comment, "sent");
+    await today();
+    expect(await readDraft(comment)).toMatchObject({ status: "sent", recipient_handle: "@kimlee", post_url: post });
+  });
+
+  it.each([
+    ["sent", "sent"],
+    ["skipped", "paused_gate"],
+  ] as const)("changes nothing about a draft while a person can still take back that it was %s", async (answer, after) => {
+    const id = await stage();
+    homou.answerCard(id, answer, 3);
+    for (const op of ["draft.edit", "draft.hold", "draft.skip"]) {
+      expect(await refusal("gtm_outreach", { op, id, body: "second text" })).toBe("A person answered the card for Kim Lee on linkedin in Homou a moment ago and can still take that back. Try again in a few seconds");
+    }
+    expect(await readDraft(id)).toMatchObject({ status: "staged", body: "hello", homou_approval_id: id });
+    const stop = await homou.run("gtm_inbox", { op: "stop.add", target: "kim@acme.example.test" });
+    expect(stop).toMatchObject({ draftsPaused: 1, draftsStillInHomou: 0 });
+    expect(stop).not.toHaveProperty("pressSkip");
+    Object.assign(homou.cards.get(id) ?? {}, { decidedAt: 1 });
+    expect(await today()).toMatchObject({ warnings: [] });
+    expect(await readDraft(id)).toMatchObject({ status: after, body: "hello", homou_approval_id: null });
   });
 
   it("changes the text on the card with the draft while it waits, and only after the same checks", async () => {
@@ -226,17 +266,28 @@ describe("Messages on other sites", () => {
     expect(await homou.run("gtm_inbox", { op: "stop.add", target: "zed@acme.example.test" })).not.toHaveProperty("pressSkip");
   });
 
+  const JO = "https://www.facebook.com/profile.php?id=1";
+  const AL = "https://www.facebook.com/profile.php?id=2";
   it.each([
-    ["the draft named", { recipient_handle: "@joro" }, {}],
-    ["a person typed into Homou", {}, { x_url: "https://x.com/joro" }],
-  ])("stops the whole person when the STOP comes from the page %s", async (_where, args, custom) => {
-    homou.addContact({ id: "c-jo", firstName: "Jo", custom: { facebook_url: "https://www.facebook.com/profile.php?id=1", ...custom } });
-    homou.addContact({ id: "c-al", firstName: "Al", custom: { facebook_url: "https://www.facebook.com/profile.php?id=2" } });
-    const [jo, al] = [await stage({ contact_id: "c-jo", channel: "x", ...args }), await stage({ contact_id: "c-al", channel: "x" })];
-    expect(await homou.run("gtm_inbox", { op: "ingest", from_addr: "@joro", channel: "x", body_text: "STOP" })).toMatchObject({ suppressed: true, draftsStillInHomou: 1 });
-    expect(homou.contacts.get("c-jo")).toMatchObject({ dnd: { all: true } });
-    expect([homou.answerCard(jo, "sent"), homou.answerCard(al, "sent")]).toEqual(["refused", "taken"]);
-    for (const channel of ["x", "facebook", "email"]) expect(await refusal("gtm_outreach", { op: "draft.stage", contact_id: "c-jo", channel, body: "hello" })).toContain("STOP");
+    ["the draft named", "x", "@joro", { recipient_handle: "@joro" }, {}],
+    ["a person typed into Homou", "x", "@joro", {}, { x_url: "https://x.com/joro" }],
+    ["with a number that the draft named", "facebook", JO, { recipient_handle: JO }, {}],
+    ["with a number that a person typed into Homou", "facebook", "https://m.facebook.com/profile.php?ref=1&id=1", {}, { facebook_url: JO }],
+  ])("stops the whole person and nobody else when the STOP comes from the page %s, before and after the card was sent", async (_where, channel, page, args, custom) => {
+    homou.addContact({ id: "c-al", firstName: "Al", custom: { facebook_url: AL } });
+    const al = await stage({ contact_id: "c-al", channel: "facebook", recipient_handle: AL });
+    for (const contact_id of ["c-jo", "c-jo-2"]) homou.addContact({ id: contact_id, firstName: "Jo", custom });
+    const [waiting, sent] = [await stage({ contact_id: "c-jo", channel, ...args }), await stage({ contact_id: "c-jo-2", channel, ...args })];
+    homou.answerCard(sent, "sent");
+    await today();
+    expect(await homou.run("gtm_inbox", { op: "ingest", from_addr: page, channel, body_text: "STOP" })).toMatchObject({ suppressed: true, draftsStillInHomou: 1 });
+    for (const contact_id of ["c-jo", "c-jo-2"]) {
+      expect(homou.contacts.get(contact_id)).toMatchObject({ dnd: { all: true } });
+      for (const other of ["x", "facebook", "email"]) expect(await refusal("gtm_outreach", { op: "draft.stage", contact_id, channel: other, body: "hello" })).toContain("STOP");
+    }
+    expect(homou.contacts.get("c-al")?.["dnd"]).not.toMatchObject({ all: true });
+    expect([homou.answerCard(waiting, "sent"), homou.answerCard(al, "sent")]).toEqual(["refused", "taken"]);
+    expect(await draft({ contact_id: "c-al", channel: "facebook" })).toMatchObject({ status: "pending_approval" });
   });
 
   it("makes a new card for a draft that was on hold until a person skipped the first one", async () => {

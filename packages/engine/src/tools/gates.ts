@@ -32,6 +32,7 @@ export interface OutgoingMessage extends Recipient {
 }
 
 const PROFILE_FIELDS: Readonly<Record<string, string>> = { linkedin: "linkedin_url", x: "x_handle" };
+const TYPED_PAGE_ENDINGS = ["_url", "", "_handle", "_profile"];
 const CLAIMS_BLOCKED = "copy blocked by Claims Truth Guard";
 
 export interface SendGates {
@@ -129,9 +130,16 @@ function isSamePage(one: string | null, other: string | null): boolean {
   return a === b;
 }
 
+function findTypedPage(channel: string, inHomou: JsonObject): string | null {
+  if (channel === "whatsapp") return readNonEmptyString(inHomou, "phone") ?? null;
+  const custom = readObject(inHomou, "custom");
+  const fields = (channel === "x" ? ["x", "twitter"] : [channel]).flatMap((site) => TYPED_PAGE_ENDINGS.map((ending) => `${site}${ending}`));
+  return fields.map((field) => readNonEmptyString(custom, field)).find((page) => page !== undefined) ?? null;
+}
+
 function findPage({ channel, handle, postUrl }: OutgoingMessage, known: JsonObject, inHomou: JsonObject): { page: string | null; problems: string[] } {
   if (!isCardSite(channel) || postUrl) return { page: postUrl, problems: [] };
-  const typed = (channel === "whatsapp" ? readNonEmptyString(inHomou, "phone") : readNonEmptyString(readObject(inHomou, "custom"), `${channel}_url`)) ?? null;
+  const typed = findTypedPage(channel, inHomou);
   const saved = findProfile(channel, known) ?? findProfile(channel, inHomou);
   const right = typed ?? saved;
   const isWrong = handle !== null && right !== null && !isSamePage(handle, saved) && !isSamePage(handle, right);
@@ -146,7 +154,12 @@ function chooseMessageKind(ctx: EngineContext, message: OutgoingMessage, contact
   if (!isCardSite(channel)) {
     return { messageKind: null, problems: messageKind || postUrl ? [`message_kind and post_url are for a message on another site, not for ${channel}`] : [] };
   }
-  const wasWritten = queryOne(ctx.db, "SELECT id FROM outreach_drafts WHERE channel = ? AND status = 'sent' AND homou_contact_id = ? LIMIT 1", channel, contactId);
+  const wasWritten = queryOne(
+    ctx.db,
+    "SELECT id FROM outreach_drafts WHERE channel = ? AND homou_contact_id = ? AND status IN ('staged', 'sent') AND message_kind IN ('connect', 'message') LIMIT 1",
+    channel,
+    contactId,
+  );
   const kind = messageKind ?? usualMessageKind(channel, !message.isAnswer && message.touch <= 1 && !wasWritten);
   const fits = messageKindFits(channel, kind, postUrl !== null);
   return { messageKind: kind, problems: fits ? [] : ["message_kind is connect, message, story or comment, and a comment, and nothing else, names its post in post_url"] };

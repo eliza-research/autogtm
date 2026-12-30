@@ -1,14 +1,14 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { guessTargetKind, hashSuppressionTarget, normalizeSuppressionTarget } from "../core/recipients.ts";
 import type { OutreachTarget } from "../core/recipients.ts";
-import type { SuppressionRow, WorkspaceRow } from "../core/types.ts";
+import type { OutreachDraftRow, SuppressionRow, WorkspaceRow } from "../core/types.ts";
 import { inTransaction, queryAll } from "../db/database.ts";
 import { applyStops, confirmStops, explainOldCodes, listTargetsOf, markDoNotContact, readStops, saveStop } from "../db/suppressions.ts";
 import { exchangeStops } from "../homou/stops.ts";
 import type { ConnectedHomou } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
 import { resolveHomouBridge } from "./context.ts";
-import { countHeld, describeLeft, withdrawOutdated } from "./review.ts";
+import { countHeld, describeLeft, stopPeopleOnCards, withdrawOutdated } from "./review.ts";
 import type { LeftInHomou } from "./review.ts";
 
 export function connectedHomous(ctx: EngineContext): ConnectedHomou[] {
@@ -23,9 +23,10 @@ export function connectedHomous(ctx: EngineContext): ConnectedHomou[] {
 export async function catchUpWithHomou(
   ctx: EngineContext,
   homous: readonly ConnectedHomou[],
-): Promise<LeftInHomou & { homouUpToDate: boolean; stoppedInHomou: number }> {
+): Promise<LeftInHomou & { homouUpToDate: boolean; stoppedInHomou: number; heldForCards: OutreachDraftRow[] }> {
+  const heldForCards = await stopPeopleOnCards(ctx, homous.map(({ bridge }) => bridge));
   const { complete, learned } = await exchangeStops(ctx.db, homous);
-  return { homouUpToDate: complete, stoppedInHomou: learned, ...(await withdrawOutdated(ctx)) };
+  return { homouUpToDate: complete, stoppedInHomou: learned, heldForCards, ...(await withdrawOutdated(ctx)) };
 }
 
 export async function enforceStops(
@@ -33,8 +34,8 @@ export async function enforceStops(
   homous = connectedHomous(ctx),
 ): Promise<LeftInHomou & { homouUpToDate: boolean; paused: number }> {
   const held = applyStops(ctx.db);
-  const { homouUpToDate, stillInHomou, cards } = await catchUpWithHomou(ctx, homous);
-  return { homouUpToDate, paused: countHeld(ctx, held), stillInHomou, cards };
+  const { homouUpToDate, heldForCards, stillInHomou, cards } = await catchUpWithHomou(ctx, homous);
+  return { homouUpToDate, paused: countHeld(ctx, [...held, ...heldForCards]), stillInHomou, cards };
 }
 
 export async function recordStop(

@@ -81,7 +81,7 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
     if (card) return [showCard(Object.assign(card, body, { updatedAt: Number(card["updatedAt"]) + 1 }))];
     if (isLeftAlone(body["contactId"])) return [{ error: "They asked to be left alone, so nothing goes to them", code: "dnd" }, 409];
     made += 1;
-    const added = { id: newId(made), address: null, reason: null, decidedAt: null, updatedAt: Date.now(), ...body, status: "waiting" };
+    const added = { id: newId(made), address: null, reason: null, decidedAt: null, notedAt: null, updatedAt: Date.now(), ...body, status: "waiting" };
     cards.set(added.id, added);
     return [showCard(added), 201];
   };
@@ -151,7 +151,8 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
     answerCard: (cardId, status, secondsAgo = 60) => {
       const card = cards.get(String(cardId));
       if (card?.["status"] !== "waiting" || (status === "sent" && isLeftAlone(card["contactId"]))) return "refused";
-      Object.assign(card, { status, decidedAt: status === "expired" ? null : Date.now() - secondsAgo * 1000 });
+      const decidedAt = status === "expired" ? null : Date.now() - secondsAgo * 1000;
+      Object.assign(card, { status, decidedAt, notedAt: status === "sent" && secondsAgo > 6 ? Date.now() : null });
       if (status === "sent") sent.push({ to: card["contactId"], on: card["site"], body: card["text"] });
       return "taken";
     },

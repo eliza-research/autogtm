@@ -16,6 +16,7 @@ const PROFILE_FOLDER = /^\/?(?:mwlite\/)?(?:in|pub|u|user|users|profile|people|c
 const SOCIAL_SITE =
   /^(?:https?:\/\/)?(?:[\w-]+\.)?(?:x|twitter|linkedin|instagram|tiktok|reddit|facebook|threads|github|youtube|medium|bsky|t)\.(?:com|net|app|me)\/./;
 const NUMBERED_PROFILE = /\/(profile\.php)\?(?:[^#]*&)?(id=\d+)/;
+export const PAGE_WITHOUT_ITS_NUMBER = sha256Hex("profile.php");
 const HANDLE = /^(?:[^\s@,;<>]+@[^\s@,;<>]+|[^@,;<>]+)$/;
 const NUMBER_LINK = /^(?:https?:\/\/)?(?:wa\.me\/|t\.me\/\+|signal\.me\/#p\/|(?:[\w-]+\.)?whatsapp\.com\/send\/?\?(?:[^#]*&)?phone=)(?:\+|%2b)?(\d+)/;
 const NUMBER = /^[+\d\s()./-]+$/;
@@ -137,6 +138,10 @@ export function recordedDigests({ value, kind }: OutreachTarget): [string, ...st
     phone: [`phone-ending:${clean.slice(-NUMBER_ENDING)}`],
   }[kind];
   return [sha256Hex(clean), ...others.map(sha256Hex)];
+}
+
+export function isNumberedPage({ value, kind }: OutreachTarget): boolean {
+  return kind === "handle" && (normalizeSuppressionTarget(value, kind) ?? "").startsWith("profile.php?id=");
 }
 
 export function parentDomains({ value, kind }: OutreachTarget): OutreachTarget[] {

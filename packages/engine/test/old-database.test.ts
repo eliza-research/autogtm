@@ -90,6 +90,32 @@ describe("A database from an older version", () => {
   });
 
   // spec/engine/index.md, "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends"
+  it("goes on holding the STOP of a Facebook page whose number an older version did not keep, and spreads it to nobody", async () => {
+    const page = (id: number) => `https://www.facebook.com/profile.php?id=${id}`;
+    const [code, alias] = ["profile.php", "@profile.php"].map((text) => createHash("sha256").update(text).digest("hex"));
+    const stop = engine.db.prepare("INSERT INTO suppressions (digest, kind, reason, value_hint, created_by, created_at, alias_of, old_code) VALUES (?, 'handle', 'stop', 'pro***', 'operator', 1, ?, 0)");
+    stop.run(code ?? "", null);
+    stop.run(alias ?? "", code ?? "");
+    engine.db.exec("ALTER TABLE outreach_drafts DROP COLUMN message_kind; ALTER TABLE outreach_drafts DROP COLUMN post_url; ALTER TABLE outreach_drafts DROP COLUMN card_address; PRAGMA user_version = 3");
+    engine.close();
+    engine = createEngine(openDatabase(join(dir, "gtm.sqlite")), { secretsPath: join(dir, "secrets.enc"), fetchImpl: homou.fetchImpl });
+    homou.addContact({ id: "c-gus", firstName: "Gus", custom: { facebook_url: page(3) } });
+
+    const write = async (recipient_handle: string, more: Row = {}) => run("gtm_outreach", { op: "draft.stage", contact_id: "ann-b", channel: "facebook", body: "hello", recipient_handle, ...more });
+    for (const id of [1, 2]) expect((await write(page(id))).error).toContain("STOP");
+    expect((await write("https://m.facebook.com/profile.php?ref=1&id=1")).error).toContain("STOP");
+    expect((await run("homou_call", { method: "POST", path: "/social", body: { contactId: "ann-b", site: "facebook", text: "hello", address: page(1) } })).error).toContain("STOP");
+    expect(await run("gtm_outreach", { op: "draft.stage", contact_id: "c-gus", channel: "facebook", body: "hello", stage_homou: true })).toMatchObject({ data: { homouStage: { staged: false, error: expect.stringContaining("STOP") as string } } });
+    expect((await write("https://www.facebook.com/ann.ray")).ok).toBe(true);
+    expect((await write("@annray", { channel: "x" })).ok).toBe(true);
+    expect((await run("gtm_setup", { op: "today" })).data).toMatchObject({ warnings: [] });
+    for (const id of ["ann-b", "c-gus"]) expect(homou.contacts.get(id)?.["dnd"]).toEqual({});
+    expect((await run("gtm_inbox", { op: "stop.add", target: page(4) })).ok).toBe(true);
+    expect((await write(page(1))).error).toContain("STOP");
+    expect(homou.cards.size).toBe(0);
+  });
+
+  // spec/engine/index.md, "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends"
   it("does not take the name on X, which an older version put on every draft, for a page on LinkedIn", async () => {
     expect((await run("gtm_outreach", { op: "draft.stage_homou", id: "to-ann" })).data).toMatchObject({ draft: { status: "staged", message_kind: "connect", recipient_handle: null } });
     expect([...homou.cards.values()]).toMatchObject([{ id: "to-ann", site: "linkedin", kind: "connect", address: null }]);

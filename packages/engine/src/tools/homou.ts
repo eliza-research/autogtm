@@ -4,15 +4,14 @@ import { isJsonObject, readNonEmptyString, readObject } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { emailAddressesIn, isExactlyOne, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
 import type { OutreachTarget } from "../core/recipients.ts";
-import type { ToolResponse } from "../core/types.ts";
+import type { ToolResponse, WorkspaceRow } from "../core/types.ts";
 import { contactTargets, isStopped, readStops } from "../db/suppressions.ts";
-import type { HttpMethod } from "../homou/bridge.ts";
+import type { HomouBridge, HttpMethod } from "../homou/bridge.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { checkSendGates, checkStagingGates, HOMOU_SEND_TOOLS } from "./gates.ts";
+import { checkSendGates, checkStagingGates, CLAIMS_BLOCKED, HOMOU_SEND_TOOLS } from "./gates.ts";
 import type { OutgoingMessage } from "./gates.ts";
-import { describeCard, NO_CARDS, saveStagedDraft } from "./outreach.ts";
-import { pressSkip } from "./review.ts";
+import { saveStagedDraft, stageCard } from "./outreach.ts";
 import { catchUpWithHomou } from "./stops.ts";
 
 const RECORDS = "projects|segments|pipelines|companies|contacts|opportunities|tasks|notes|tags|fields|values|lists|knowledge|blocklist";
@@ -24,6 +23,7 @@ const ALLOWED_ROUTES: Readonly<Record<HttpMethod, RegExp>> = {
   PATCH: new RegExp(`^/(?:${RECORDS})/[^/]+$`),
 };
 
+const NAME_THE_CONTACT = "name the one contact this is for with contactId";
 const NO_CARD = { handle: null, messageKind: null, postUrl: null, touch: 1 };
 
 function isHttpMethod(method: string): method is HttpMethod {
@@ -94,7 +94,7 @@ function readApproval(args: JsonObject, body: JsonObject): { message: OutgoingMe
   };
 }
 
-function readCardRequest(args: JsonObject, body: JsonObject): { message: OutgoingMessage; body: JsonObject } | { error: string } {
+function readCardRequest(args: JsonObject, body: JsonObject): OutgoingMessage | { error: string } {
   const unknown = Object.keys(body).filter((name) => !CARD_FIELDS.includes(name));
   if (unknown.length > 0) return { error: `a card takes ${CARD_FIELDS.join(", ")}, not ${unknown.join(", ")}` };
   const [contactId, site, kind, text, address] = CARD_FIELDS.map((name) => readNonEmptyString(body, name) ?? null);
@@ -105,21 +105,30 @@ function readCardRequest(args: JsonObject, body: JsonObject): { message: Outgoin
   const isAboutPost = kind === "comment";
   if (address && !isAboutPost && !isExactlyOne(readRecipient(address))) return { error: `address "${address}" is not exactly one profile` };
   return {
-    message: {
-      channel: site,
-      segmentId: readNonEmptyString(args, "segment_id") ?? null,
-      contactId: contactId ?? named ?? null,
-      to: null,
-      targets: address ? [readRecipient(address)] : [],
-      subject: null,
-      body: text,
-      handle: isAboutPost ? null : (address ?? null),
-      messageKind: kind ?? null,
-      postUrl: isAboutPost ? (address ?? null) : null,
-      touch: 1,
-    },
-    body,
+    channel: site,
+    segmentId: readNonEmptyString(args, "segment_id") ?? null,
+    contactId: contactId ?? named ?? null,
+    to: null,
+    targets: address ? [readRecipient(address)] : [],
+    subject: null,
+    body: text,
+    handle: isAboutPost ? null : (address ?? null),
+    messageKind: kind ?? null,
+    postUrl: isAboutPost ? (address ?? null) : null,
+    touch: 1,
   };
+}
+
+async function addCard(ctx: EngineContext, ws: WorkspaceRow, bridge: HomouBridge, op: string, args: JsonObject): Promise<ToolResponse> {
+  const message = readCardRequest(args, readObject(args, "body"));
+  if ("error" in message) return errResponse("homou_call", op, `Blocked before Homou approval staging: ${message.error}`);
+  const { draftReasons, claimsBlocked, lint } = checkSendGates(ctx, ws, message);
+  const problems = [...draftReasons, ...(claimsBlocked ? [CLAIMS_BLOCKED] : []), ...(message.contactId ? [] : [NAME_THE_CONTACT])];
+  if (problems.length > 0) return errResponse("homou_call", op, `Blocked before Homou approval staging: ${problems.join("; ")}`, { claimsBlocked, lint });
+  const staged = await stageCard(ctx, ws, message, args);
+  if ("error" in staged) return errResponse("homou_call", op, staged.error, staged.draftId ? { draft_id: staged.draftId } : undefined);
+  const card = await bridge.getSocial(staged.cardId);
+  return okResponse("homou_call", op, { status: card.status, result: card.ok ? card.data : { id: staged.cardId } });
 }
 
 export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -148,6 +157,8 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
     );
   }
 
+  if (method === "POST" && parsed.route === "/social") return addCard(ctx, ws, bridge, op, args);
+
   let body = readObject(args, "body");
   const contactId = /^\/contacts\/([^/]+)$/.exec(parsed.route)?.[1];
   const isSavingContact = method !== "GET" && (contactId !== undefined || parsed.route === "/contacts");
@@ -164,13 +175,12 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
     body = { ...body, dnd: { ...readObject(contact.data, "dnd"), ...dnd } };
   }
   let message: OutgoingMessage | undefined;
-  const isCard = method === "POST" && parsed.route === "/social";
-  if (isCard || (method === "POST" && parsed.route === "/ai/approvals")) {
-    const approval = isCard ? readCardRequest(args, body) : readApproval(args, body);
+  if (method === "POST" && parsed.route === "/ai/approvals") {
+    const approval = readApproval(args, body);
     const problem =
       "error" in approval
         ? approval.error
-        : checkSendGates(ctx, ws, approval.message).draftReasons.join("; ") || (approval.message.contactId ? "" : "name the one contact this is for with contactId");
+        : checkSendGates(ctx, ws, approval.message).draftReasons.join("; ") || (approval.message.contactId ? "" : NAME_THE_CONTACT);
     if ("error" in approval || problem) return errResponse("homou_call", op, `Blocked before Homou approval staging: ${problem}`);
     ({ body, message } = approval);
     await catchUpWithHomou(ctx, [{ workspaceId: ws.id, bridge }]);
@@ -185,16 +195,11 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
         lint,
       });
     }
-    if (isCard) {
-      const card = { contactId: message.contactId ?? "", site: message.channel, kind: gates.messageKind, text: message.body, page: gates.goesTo.page };
-      message = { ...message, messageKind: card.kind };
-      body = describeCard(card);
-    }
   }
 
   const res = await bridge.request({ method, path: parsed.target, ...(Object.keys(body).length > 0 ? { body } : {}) });
   if (!res.ok) {
-    return errResponse("homou_call", op, isCard && res.status === 404 ? NO_CARDS : (res.error ?? `Homou HTTP ${res.status}`), {
+    return errResponse("homou_call", op, res.error ?? `Homou HTTP ${res.status}`, {
       status: res.status,
       ...(res.data !== undefined ? { response: res.data } : {}),
     });
@@ -206,7 +211,6 @@ export async function runHomouCallTool(ctx: EngineContext, args: JsonObject): Pr
       ? saveStagedDraft(ctx, ws, { ...message, body: text ?? message.body }, { id: approvalId, url: bridge.baseUrl })
       : undefined;
   if (approvalId && saved && "error" in saved) {
-    if (isCard) return errResponse("homou_call", op, `${saved.error}. ${pressSkip([`the card ${approvalId}`])}`);
     const denied = await bridge.denyApproval(approvalId);
     return errResponse("homou_call", op, `${denied.ok ? "Taken back from Homou" : `Still waiting in Homou as ${approvalId}, say no there`}: ${saved.error}`);
   }

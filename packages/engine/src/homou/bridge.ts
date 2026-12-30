@@ -50,7 +50,7 @@ export interface HomouBridge {
   stageApproval: (body: Body) => Promise<HomouApiResponse>;
   getApproval: (id: string) => Promise<HomouApiResponse>;
   denyApproval: (id: string) => Promise<HomouApiResponse>;
-  listSocial: (query: { contactId: string }) => Promise<HomouApiResponse>;
+  listSocial: (query: { contactId?: string; limit?: number }) => Promise<HomouApiResponse>;
   addSocial: (body: Body) => Promise<HomouApiResponse>;
   getSocial: (id: string) => Promise<HomouApiResponse>;
   updateSocial: (id: string, body: Body) => Promise<HomouApiResponse>;

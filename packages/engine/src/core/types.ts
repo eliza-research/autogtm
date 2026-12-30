@@ -222,6 +222,7 @@ export interface OutreachDraftRow {
   channel: string;
   message_kind: string | null;
   post_url: string | null;
+  card_address: string | null;
   copy_variant: string | null;
   subject: string | null;
   body: string;

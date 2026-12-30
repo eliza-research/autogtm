@@ -219,17 +219,25 @@ as a card, until a person copies the text, sends it on the site and says so. A h
 the email address keeps nobody from getting a card. The first message to somebody on LinkedIn asks to
 connect, also after a comment, every other one is a message unless the draft says that it answers a
 story or comments on a post, and a comment names the address of that post. A card is shown at once, so a draft that is
-planned for later is staged on its day and no sooner. The card has the id of the draft, so a repeat
-finds the first card and never makes a second one while that one waits. It opens the page a person
+planned for later is staged on its day and no sooner. Whether it asks to connect is settled when it is
+staged, not when it is written, so of two that were written together only the first one asks. The card
+has the id of the draft, so a repeat, also one through `homou_call`, finds the first card and never
+makes a second one while that one waits. It opens the page a person
 typed into Homou for the contact, else the one saved here, else the one the draft names, and a draft
-that names another page than the contact has is refused. A STOP that comes from that page stops the
-contact, also after the card was sent, and nobody else: two Facebook pages that only differ in their
-number are two people.
+that names another page than the contact has is refused. The name somebody has on one site is not
+taken for their page on another. A page or a post that a person corrected on the card stays there,
+until the draft itself gets another one.
+
+A STOP that comes from that page, or from the one a person typed on the card, stops the contact, also
+after the card was sent and also when the STOP was there first. It stops nobody else: two Facebook
+pages that only differ in their number are two people. An older version kept no number with such a
+STOP, so that one goes on holding for every page of this kind.
 
 What a person says about the card is what becomes of the draft. It counts once they can no longer
-take it back, which is about ten seconds, and until then nobody edits, holds or skips the draft.
-"sent" never means more than that a person said so, and the draft then has the text and the page that
-were on the card, because a person may have changed them there. AutoGTM changes the text of a card
+take it back, and until then nobody edits, holds or skips the draft. For a card that was sent, Homou
+notes when that is; for one that was skipped it is about ten seconds.
+"sent" never means more than that a person said so, and the draft then has the text and the page or
+post that were on the card, because a person may have changed them there. AutoGTM changes the text of a card
 that waits when its draft is edited, after the same checks. It never says that a card was sent,
 skipped or answered, and it cannot take one back. After a hold, a
 skip, a STOP or a failed check it says that the card still waits and that a person presses Skip in

@@ -89,6 +89,7 @@ export const SYNCED_COLUMNS = {
     "channel",
     "message_kind",
     "post_url",
+    "card_address",
     "copy_variant",
     "subject",
     "body",

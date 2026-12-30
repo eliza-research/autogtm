@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isCardSite, recipientBlocked, suppressionPersists } from "../../gen/engine.ts";
 import { parseJsonObject, readNonEmptyString, readObject, readString, readStringArray } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { normalizeSuppressionTarget, oldDigests, parentDomains, readRecipient, recordedDigests } from "../core/recipients.ts";
+import { isNumberedPage, normalizeSuppressionTarget, oldDigests, PAGE_WITHOUT_ITS_NUMBER, parentDomains, readRecipient, recordedDigests } from "../core/recipients.ts";
 import type { OutreachTarget } from "../core/recipients.ts";
 import type { EntityLinkRow, OutreachDraftRow, SuppressionRow } from "../core/types.ts";
 import { inTransaction, queryAll, upsertEntityLink } from "./database.ts";
@@ -28,6 +28,7 @@ const STOP_LABELS: ReadonlyMap<string, SuppressionRow["reason"]> = new Map([
 export interface StopList {
   saved: Set<string>;
   oldCodes: Map<string, Pick<SuppressionRow, "value_hint" | "reason">>;
+  holdsForNumberedPages: boolean;
 }
 
 export interface Recipient {
@@ -88,14 +89,16 @@ export function readStops(db: DatabaseSync): StopList {
     db,
     "SELECT digest, value_hint, reason, old_code FROM suppressions",
   );
+  const saved = new Set(rows.map((row) => row.digest));
   return {
-    saved: new Set(rows.map((row) => row.digest)),
+    saved,
     oldCodes: new Map(rows.filter((row) => row.old_code !== 0).map((row) => [row.digest, row])),
+    holdsForNumberedPages: saved.has(PAGE_WITHOUT_ITS_NUMBER),
   };
 }
 
 export function withoutOldCodes(stops: StopList): StopList {
-  return { saved: stops.saved, oldCodes: new Map() };
+  return { saved: stops.saved, oldCodes: new Map(), holdsForNumberedPages: false };
 }
 
 function findOldCodes(stops: StopList, target: OutreachTarget): string[] {
@@ -110,7 +113,10 @@ function withDomains(targets: readonly OutreachTarget[]): OutreachTarget[] {
 
 export function isStopped(stops: StopList, targets: readonly OutreachTarget[]): boolean {
   return withDomains(targets).some(
-    (target) => recordedDigests(target).some((digest) => stops.saved.has(digest)) || findOldCodes(stops, target).length > 0,
+    (target) =>
+      recordedDigests(target).some((digest) => stops.saved.has(digest)) ||
+      findOldCodes(stops, target).length > 0 ||
+      (stops.holdsForNumberedPages && isNumberedPage(target)),
   );
 }
 
@@ -331,7 +337,7 @@ export function applyStops(db: DatabaseSync, stoppedInHomou: readonly { contact:
     }
     const stops = withoutOldCodes(state.stops);
     const cards = listCardsOfStopped(db, stops);
-    const hasCard = ({ link }: Person) => cards.some((card) => card.homou_contact_id === link?.homou_id);
+    const hasCard = (contactId: string | null | undefined) => cards.some((card) => card.homou_contact_id === contactId);
     for (const { workspace_id, homou_contact_id } of cards) {
       if (!state.people.some(({ link }) => link?.homou_id === homou_contact_id)) markDoNotContact(db, workspace_id, homou_contact_id);
     }
@@ -341,7 +347,7 @@ export function applyStops(db: DatabaseSync, stoppedInHomou: readonly { contact:
       const nameAtNumber = (person: Person) => (person.name ? listNumbers(person).map((number) => `${number} ${person.name ?? ""}`) : []);
       const stopped = new Set(people.filter((person) => person.isStopped).flatMap(nameAtNumber));
       const isSameAsStopped = (person: Person) =>
-        hasCard(person) || person.digests.some((digest) => stops.saved.has(digest)) || nameAtNumber(person).some((name) => stopped.has(name));
+        hasCard(person.link?.homou_id) || person.digests.some((digest) => stops.saved.has(digest)) || nameAtNumber(person).some((name) => stopped.has(name));
       for (const person of people.filter((other) => !other.isStopped && isSameAsStopped(other))) {
         person.isStopped = true;
         if (person.link) markDoNotContact(db, person.link.workspace_id, person.link.homou_id);
@@ -355,7 +361,10 @@ export function applyStops(db: DatabaseSync, stoppedInHomou: readonly { contact:
         }
       }
     }
-    const drafts = listOpenDrafts(db).filter((draft) => isRecipientBlocked({ ...state, stops }, draft));
+    const { holdsForNumberedPages } = state.stops;
+    const drafts = listOpenDrafts(db).filter(
+      (draft) => hasCard(draft.homou_contact_id) || isRecipientBlocked({ ...state, stops: { ...stops, holdsForNumberedPages } }, draft),
+    );
     holdDrafts(db, drafts);
     return drafts;
   });

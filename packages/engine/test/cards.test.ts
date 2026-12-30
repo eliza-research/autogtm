@@ -154,6 +154,20 @@ describe("Messages on other sites", () => {
     expect(await readDraft(id)).toMatchObject({ status, homou_approval_id: status === "staged" ? id : null });
   });
 
+  it("takes a card for sent only once Homou notes that nobody can take it back, however long that is", async () => {
+    const id = await stage();
+    homou.answerCard(id, "sent", 60);
+    Object.assign(homou.cards.get(id) ?? {}, { notedAt: null });
+    await today();
+    expect(await readDraft(id)).toMatchObject({ status: "staged", homou_approval_id: id });
+    Object.assign(homou.cards.get(id) ?? {}, { status: "waiting" });
+    await outreach("draft.edit", { id, body: "second text" });
+    expect(homou.cards.get(id)).toMatchObject({ status: "waiting", text: "second text" });
+    homou.answerCard(id, "sent");
+    await today();
+    expect(await readDraft(id)).toMatchObject({ status: "sent", homou_approval_id: null });
+  });
+
   it("keeps the text and the page a person sent, not the ones the draft had", async () => {
     await homou.run("gtm_markets", { op: "claim.upsert", code: "D1", polarity: "dont_say", text: "guaranteed returns" });
     const id = await stage();
@@ -171,6 +185,32 @@ describe("Messages on other sites", () => {
     expect(await readDraft(comment)).toMatchObject({ status: "sent", recipient_handle: "@kimlee", post_url: post });
   });
 
+  it("leaves the post and the page that a person corrected on the card, until the draft gets another one", async () => {
+    const post = (n: number) => `https://x.com/fay/status/${n}`;
+    const id = await stage({ channel: "x", message_kind: "comment", post_url: post(1) });
+    const correct = (card: string, address: string) => Object.assign(homou.cards.get(card) ?? {}, { address });
+    correct(id, post(2));
+    expect(await outreach("draft.edit", { id, body: "nicer" })).toMatchObject({ draft: { status: "staged" } });
+    expect(homou.cards.get(id)).toMatchObject({ text: "nicer", address: post(2) });
+    await outreach("draft.edit", { id, post_url: post(3) });
+    expect(homou.cards.get(id)).toMatchObject({ text: "nicer", address: post(3) });
+    correct(id, post(4));
+    homou.answerCard(id, "sent");
+    await today();
+    expect(await readDraft(id)).toMatchObject({ status: "sent", body: "nicer", post_url: post(4), recipient_handle: "@kimlee" });
+
+    homou.addContact({ id: "c-jo", firstName: "Jo" });
+    const message = await stage({ contact_id: "c-jo", channel: "telegram", recipient_handle: "@wrongjo" });
+    correct(message, "https://t.me/realjo");
+    await outreach("draft.edit", { id: message, body: "nicer" });
+    expect(homou.cards.get(message)).toMatchObject({ text: "nicer", address: "https://t.me/realjo" });
+    const ann = await stage({ contact_id: await save("Ann Ray") });
+    expect(homou.cards.get(ann)).toMatchObject({ address: null });
+    await save("Ann Ray", { linkedin_url: "https://www.linkedin.com/in/ann-ray" });
+    await outreach("draft.edit", { id: ann, body: "nicer" });
+    expect(homou.cards.get(ann)).toMatchObject({ text: "nicer", address: "https://www.linkedin.com/in/ann-ray" });
+  });
+
   it.each([
     ["sent", "sent"],
     ["skipped", "paused_gate"],
@@ -184,7 +224,7 @@ describe("Messages on other sites", () => {
     const stop = await homou.run("gtm_inbox", { op: "stop.add", target: "kim@acme.example.test" });
     expect(stop).toMatchObject({ draftsPaused: 1, draftsStillInHomou: 0 });
     expect(stop).not.toHaveProperty("pressSkip");
-    Object.assign(homou.cards.get(id) ?? {}, { decidedAt: 1 });
+    Object.assign(homou.cards.get(id) ?? {}, { decidedAt: 1, ...(answer === "sent" ? { notedAt: 2 } : {}) });
     expect(await today()).toMatchObject({ warnings: [] });
     expect(await readDraft(id)).toMatchObject({ status: after, body: "hello", homou_approval_id: null });
   });
@@ -244,6 +284,57 @@ describe("Messages on other sites", () => {
     expect(await refusal("gtm_signals", { ...answer, channel: "linkedin" })).toContain("@bobx is their name on x");
     expect(await homou.run("gtm_signals", { ...answer, channel: "linkedin", recipient_handle: "bob-berg" })).toMatchObject({ draft: { recipient_handle: "bob-berg" } });
     expect(await homou.run("gtm_signals", { ...answer, channel: "x" })).toMatchObject({ draft: { recipient_handle: "@bobx" } });
+    for (const [tool, args] of [
+      ["gtm_content", { op: "engager.promote", handle: "@cyx" }],
+      ["gtm_signals", { op: "record", summary: "Asked for prices", evidence: { handle: "@cyx" } }],
+    ] as const) {
+      const { id: signal_id } = (await homou.run(tool, args))["signal"] as Row;
+      const draftIt = { op: "stage_draft", signal_id, body: "hi" };
+      expect(await refusal("gtm_signals", { ...draftIt, channel: "linkedin", contact_id: kim })).toContain("Pass recipient_handle with their page on linkedin");
+      expect(await homou.run("gtm_signals", { ...draftIt, channel: "email", subject: "Hi", contact_id: kim })).toMatchObject({ draft: { channel: "email" } });
+      expect(await homou.run("gtm_signals", { ...draftIt, channel: "x" })).toMatchObject({ draft: { recipient_handle: "@cyx" } });
+    }
+    const { id: signal_id } = (await homou.run("gtm_signals", { op: "record", summary: "New CTO", evidence: { handle: "https://www.linkedin.com/in/dee-day" } }))["signal"] as Row;
+    expect(await homou.run("gtm_signals", { op: "stage_draft", signal_id, channel: "linkedin", body: "hi" })).toMatchObject({ draft: { recipient_handle: "https://www.linkedin.com/in/dee-day" } });
+  });
+
+  it("asks to connect with the one that is staged first, not with every draft that was written before", async () => {
+    const [one, two, three] = [await draft({ body: "one" }), await draft({ body: "two" }), await draft({ body: "three" })];
+    expect([one, two, three]).toMatchObject([{ message_kind: "connect" }, { message_kind: "connect" }, { message_kind: "connect" }]);
+    for (const row of [two, one]) await outreach("draft.stage_homou", { id: row["id"] });
+    expect([...homou.cards.values()]).toMatchObject([{ text: "two", kind: "connect" }, { text: "one", kind: "message" }]);
+    expect(await readDraft(three["id"])).toMatchObject({ message_kind: "message" });
+    expect(await outreach("draft.edit", { id: three["id"], message_kind: "connect" })).toMatchObject({ draft: { message_kind: "connect" } });
+    await outreach("draft.stage_homou", { id: three["id"] });
+    expect(homou.cards.get(String(three["id"]))).toMatchObject({ kind: "connect" });
+  });
+
+  it("changes the kind of a draft with draft.edit, or says that it cannot", async () => {
+    const [made, waiting] = [await draft(), await stage({ channel: "x" })];
+    const email = await draft({ channel: "email", subject: "Hi" });
+    const post_url = "https://www.linkedin.com/feed/update/urn:li:activity:7";
+    for (const [args, reason] of [
+      [{ id: made["id"], message_kind: "comment" }, "cannot become a comment"],
+      [{ id: made["id"], message_kind: "poke" }, "cannot become a poke"],
+      [{ id: email["id"], message_kind: "message" }, "cannot become a message"],
+      [{ id: waiting, message_kind: "story" }, "What waits in Homou keeps its message_kind"],
+    ] as const) {
+      expect(await refusal("gtm_outreach", { op: "draft.edit", body: "changed", ...args })).toMatch(new RegExp(`${reason}.*Nothing was changed`));
+      expect(await readDraft(args.id)).toMatchObject({ body: "hello" });
+    }
+    expect(await outreach("draft.edit", { id: waiting, message_kind: "message", body: "changed" })).toMatchObject({ draft: { status: "staged" } });
+    await outreach("draft.edit", { id: made["id"], message_kind: "comment", post_url });
+    await outreach("draft.stage_homou", { id: made["id"] });
+    expect(homou.cards.get(String(made["id"]))).toMatchObject({ kind: "comment", address: post_url, text: "hello" });
+  });
+
+  it.each([{ restriction: "do_not_contact" }, { holds: ["needs_ir_review"] }])("says which card still waits when the contact is saved with %j", async (change) => {
+    const id = await stage();
+    const saved = await homou.run("gtm_crm", { op: "contact.upsert", id: kim, name: "Kim Lee", ...change });
+    expect(saved).toMatchObject({ draftsStillInHomou: 1, pressSkip: expect.stringContaining("Kim Lee on linkedin") as string });
+    expect(await readDraft(id)).toMatchObject({ status: "paused_gate" });
+    homou.answerCard(id, "skipped");
+    expect(await homou.run("gtm_crm", { op: "contact.upsert", name: "Ann Ray" })).not.toHaveProperty("draftsStillInHomou");
   });
 
   it("notes that a person sent it after all, although the draft was on hold", async () => {
@@ -290,6 +381,64 @@ describe("Messages on other sites", () => {
     expect(await draft({ contact_id: "c-al", channel: "facebook" })).toMatchObject({ status: "pending_approval" });
   });
 
+  const NUMBER = { page: "https://wa.me/14155550123", from: "+1 415 555 0123", channel: "whatsapp", contact: {} };
+  const NAME = { page: "https://x.com/realjo", from: "@realjo", channel: "x", contact: { custom: { x_url: "https://x.com/wrongjo" } } };
+  type Typed = typeof NUMBER | typeof NAME;
+  const meetJo = async ({ page, channel, contact }: Typed) => {
+    homou.addContact({ id: "c-jo", firstName: "Jo", email: "jo@acme.example.test", ...contact });
+    const id = await stage({ contact_id: "c-jo", channel });
+    const email = await draft({ contact_id: "c-jo", channel: "email", subject: "Hi" });
+    await outreach("draft.stage_homou", { id: email["id"] });
+    return { id, email: String(email["id"]), typePage: () => Object.assign(homou.cards.get(id) ?? {}, { address: page }) };
+  };
+  const sayStop = async ({ from, channel }: Typed) => homou.run("gtm_inbox", { op: "ingest", from_addr: from, channel, body_text: "STOP" });
+  const expectJoStopped = async (email: string) => {
+    expect(homou.contacts.get("c-jo")).toMatchObject({ dnd: { all: true } });
+    expect(await readDraft(email)).toMatchObject({ status: "paused_gate", homou_approval_id: null });
+    expect([...homou.approvals.values()]).toMatchObject([{ status: "denied" }]);
+    expect(await refusal("gtm_outreach", { op: "draft.stage", contact_id: "c-jo", subject: "Hi", body: "hello", stage_homou: true })).toContain("STOP");
+    expect(homou.contacts.get(kim)?.["dnd"]).not.toMatchObject({ all: true });
+  };
+
+  it.each([NUMBER, NAME])("stops the contact at once when the STOP comes from $page, which a person typed on the card", async (typed) => {
+    const { email, typePage } = await meetJo(typed);
+    typePage();
+    expect(await sayStop(typed)).toMatchObject({ suppressed: true, draftsPaused: 2, draftsStillInHomou: 1, pressSkip: expect.stringContaining(`Jo on ${typed.channel}`) as string });
+    await expectJoStopped(email);
+  });
+
+  it.each([NUMBER, NAME])("stops the contact at once when the STOP comes from $page and nobody has looked at the sent card since", async (typed) => {
+    const { id, email, typePage } = await meetJo(typed);
+    typePage();
+    homou.answerCard(id, "sent");
+    expect(await sayStop(typed)).toMatchObject({ suppressed: true, draftsStillInHomou: 0 });
+    await expectJoStopped(email);
+    expect(await readDraft(id)).toMatchObject({ status: "sent", recipient_handle: typed.page });
+  });
+
+  it.each([
+    ["today", NUMBER, false],
+    ["today", NAME, false],
+    ["today", NUMBER, true],
+    ["staging", NUMBER, false],
+    ["a contact save", NUMBER, true],
+  ] as const)("learns with %s that the page a person typed on the card had said STOP before: %j, on hold: %s", async (when, typed, isHeld) => {
+    await sayStop(typed);
+    const { id, email, typePage } = await meetJo(typed);
+    if (isHeld) await outreach("draft.hold", { id });
+    typePage();
+    homou.answerCard(id, "sent");
+    if (when === "today") await today();
+    else if (when === "staging") expect(await refusal("gtm_outreach", { op: "draft.stage_homou", id: (await draft({ contact_id: "c-jo", channel: "telegram" }))["id"] })).toContain("STOP");
+    else {
+      await save("Ann Ray");
+      expect(await refusal("gtm_outreach", { op: "draft.stage", contact_id: "c-jo", body: "hello" })).toContain("STOP");
+      expect([...homou.approvals.values()]).toMatchObject([{ status: "denied" }]);
+      await today();
+    }
+    await expectJoStopped(email);
+  });
+
   it("makes a new card for a draft that was on hold until a person skipped the first one", async () => {
     const id = await stage();
     await outreach("draft.hold", { id });
@@ -320,6 +469,45 @@ describe("Messages on other sites", () => {
     expect(await readDraft(made["id"])).toMatchObject({ status: "staged" });
   });
 
+  it("makes one card when homou_call asks for the same one again, also when the answer of Homou got lost", async () => {
+    const card = { contactId: kim, site: "linkedin", text: "hello" };
+    const ask = { method: "POST", path: "/social", body: card };
+    const add = homou.cards.set.bind(homou.cards);
+    homou.cards.set = (key, value) => {
+      add(key, value);
+      throw new Error("connection lost");
+    };
+    expect(await refusal("homou_call", ask)).toContain("The card may wait in Homou all the same");
+    homou.cards.set = add;
+    const [id = ""] = homou.cards.keys();
+    expect(await today()).toMatchObject({ warnings: [PRESS_SKIP], counts: { pendingDrafts: 1 } });
+    for (const again of ["pending_approval", "staged"]) {
+      expect(await readDraft(id)).toMatchObject({ status: again });
+      expect(await homou.run("homou_call", ask)).toMatchObject({ result: { id, status: "waiting", kind: "connect", text: "hello" } });
+    }
+    expect(homou.cards.size).toBe(1);
+    expect((await outreach("draft.list", {}))["drafts"]).toMatchObject([{ id, status: "staged", homou_approval_id: id }]);
+    expect(await homou.run("homou_call", { ...ask, body: { ...card, text: "second" } })).toMatchObject({ result: { kind: "message", text: "second" } });
+    homou.answerCard(id, "sent");
+    await today();
+    await homou.run("homou_call", ask);
+    expect([...homou.cards.values()]).toMatchObject([{ id, status: "sent" }, { text: "second" }, { text: "hello", status: "waiting" }]);
+  });
+
+  it("names the card in a STOP when the answer of Homou to homou_call got lost", async () => {
+    const add = homou.cards.set.bind(homou.cards);
+    homou.cards.set = (key, value) => {
+      add(key, value);
+      throw new Error("connection lost");
+    };
+    const ask = { method: "POST", path: "/social", body: { contactId: kim, site: "x", kind: "message", text: "hello" } };
+    await refusal("homou_call", ask);
+    homou.cards.set = add;
+    expect(await homou.run("gtm_inbox", { op: "stop.add", target: "kim@acme.example.test" })).toMatchObject({ draftsPaused: 1, draftsStillInHomou: 1, pressSkip: expect.stringContaining("Kim Lee on x") as string });
+    expect(await refusal("homou_call", ask)).toContain("STOP");
+    expect(homou.cards.size).toBe(1);
+  });
+
   it("keeps a card for somebody who is away off the list until they are back", async () => {
     const id = await stage();
     const back = new Date(Date.now() + 9 * DAY).toISOString().slice(0, 10);
@@ -340,6 +528,7 @@ describe("Messages on other sites", () => {
     expect(error).toBe("This Homou is too old for messages on LinkedIn, X and other sites, so nothing was staged: update Homou first, the draft stays as it was");
     expect(await readDraft(made["id"])).toMatchObject({ status: before["status"], body: "hello", homou_approval_id: null });
     expect(await refusal("homou_call", { method: "POST", path: "/social", body: { contactId: kim, site: "x", kind: "message", text: "hello" } })).toBe(error);
+    expect((await outreach("draft.list", {}))["drafts"]).toHaveLength(1);
     const email = await draft({ channel: "email", subject: "Hi" });
     expect(await outreach("draft.stage_homou", { id: email["id"] })).toMatchObject({ draft: { status: "staged" } });
     homou.setCardsKnown(true);

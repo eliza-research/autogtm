@@ -2,10 +2,11 @@
 import { draftAfterCard, isCardSite } from "../../gen/engine.ts";
 import { isJsonObject, readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
+import { readRecipient } from "../core/recipients.ts";
 import { computeCopySha256 } from "../core/safety.ts";
 import type { OutreachDraftRow } from "../core/types.ts";
 import { inTransaction, queryAll, queryOne, requireWorkspace } from "../db/database.ts";
-import { holdDrafts } from "../db/suppressions.ts";
+import { applyStops, holdDrafts, isStopped, markDoNotContact, readStops, withoutOldCodes } from "../db/suppressions.ts";
 import { createHomouBridge } from "../homou/bridge.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { homouTokenRef, loadEncryptedSecret } from "../sync/secrets.ts";
@@ -14,10 +15,11 @@ import { listSome, resolveHomouBridge } from "./context.ts";
 import { whyOutdated } from "./gates.ts";
 
 const UNDO_MS = 10_000;
+const MOST_CARDS = 1000;
 
 export type ReviewState =
   | { text: "gone" }
-  | { text: "sent"; body?: string | undefined; page?: string | undefined }
+  | { text: "sent"; body?: string | undefined; page?: string | undefined; post?: string | undefined }
   | { text: "waiting"; canGoOn: boolean; problem: string; card?: string; url?: string; isAnswered?: true };
 
 export interface LeftInHomou {
@@ -34,11 +36,14 @@ export function describeLeft({ stillInHomou, cards }: LeftInHomou): { draftsStil
 }
 
 function readCard(data: JsonObject): string {
-  return draftAfterCard(readString(data, "status") ?? "", Date.now() - (readNumber(data, "decidedAt") ?? 0) < UNDO_MS);
+  const answer = readString(data, "status") ?? "";
+  const isFinal = answer === "sent" ? readNumber(data, "notedAt") !== undefined : Date.now() - (readNumber(data, "decidedAt") ?? 0) >= UNDO_MS;
+  return draftAfterCard(answer, !isFinal);
 }
 
 function describeSent(draft: OutreachDraftRow, card: JsonObject): ReviewState {
-  return { text: "sent", body: readNonEmptyString(card, "text"), page: draft.message_kind === "comment" ? undefined : readNonEmptyString(card, "address") };
+  const address = readNonEmptyString(card, "address");
+  return { text: "sent", body: readNonEmptyString(card, "text"), ...(draft.message_kind === "comment" ? { post: address } : { page: address }) };
 }
 
 function findReviewer(ctx: EngineContext, draft: OutreachDraftRow): HomouBridge | null {
@@ -90,12 +95,13 @@ export async function takeBack(ctx: EngineContext, draft: OutreachDraftRow): Pro
 export function saveDraftStatus(ctx: EngineContext, draft: OutreachDraftRow, status: OutreachDraftRow["status"] | null, review: ReviewState): void {
   const waiting = review.text === "waiting";
   const url = (waiting ? review.url : undefined) ?? draft.homou_approval_url;
-  const { body = null, page = null } = review.text === "sent" ? review : {};
+  const { body = null, page = null, post = null } = review.text === "sent" ? review : {};
   ctx.db
     .prepare(
       `UPDATE outreach_drafts
        SET status = COALESCE(?, status), body = COALESCE(?, body), copy_sha256 = COALESCE(?, copy_sha256),
-           recipient_handle = COALESCE(?, recipient_handle), homou_approval_id = ?, homou_approval_url = ?, updated_at = ?
+           recipient_handle = COALESCE(?, recipient_handle), post_url = COALESCE(?, post_url),
+           homou_approval_id = ?, homou_approval_url = ?, updated_at = ?
        WHERE id = ?`,
     )
     .run(
@@ -103,11 +109,34 @@ export function saveDraftStatus(ctx: EngineContext, draft: OutreachDraftRow, sta
       body,
       body === null ? null : computeCopySha256(draft.subject, body),
       page,
+      post,
       waiting ? draft.homou_approval_id : null,
       waiting ? url : null,
       Date.now(),
       draft.id,
     );
+  if (page !== null) applyStops(ctx.db);
+}
+
+export async function stopPeopleOnCards(ctx: EngineContext, bridges: readonly HomouBridge[]): Promise<OutreachDraftRow[]> {
+  const followed = queryAll<OutreachDraftRow & { homou_contact_id: string }>(
+    ctx.db,
+    `SELECT * FROM outreach_drafts
+     WHERE homou_approval_id IS NOT NULL AND message_kind <> 'comment' AND homou_contact_id IS NOT NULL AND homou_contact_id NOT IN (
+       SELECT homou_id FROM entity_links WHERE local_kind = 'contact' AND json_extract(metadata_json, '$.restriction') = 'do_not_contact'
+     )`,
+  );
+  if (followed.length === 0) return [];
+  const lists = await Promise.all(bridges.map(async (bridge) => bridge.listSocial({ limit: MOST_CARDS })));
+  const cards = lists.flatMap(({ ok, data }) => (ok && Array.isArray(data) ? data.filter(isJsonObject) : []));
+  const pages = new Map(cards.map((card) => [card["id"], readNonEmptyString(card, "address")]));
+  const stops = withoutOldCodes(readStops(ctx.db));
+  const stopped = followed.filter((draft) => {
+    const page = pages.get(draft.homou_approval_id);
+    return page !== undefined && isStopped(stops, [readRecipient(page)]);
+  });
+  for (const { workspace_id, homou_contact_id } of stopped) markDoNotContact(ctx.db, workspace_id, homou_contact_id);
+  return stopped.length > 0 ? applyStops(ctx.db) : [];
 }
 
 export async function readAnswers(ctx: EngineContext, workspaceId: string): Promise<string[]> {
@@ -152,6 +181,7 @@ export function holdOutdated(ctx: EngineContext): { draft: OutreachDraftRow; rea
 export async function withdrawOutdated(ctx: EngineContext): Promise<LeftInHomou> {
   holdOutdated(ctx);
   const left: LeftInHomou = { stillInHomou: 0, cards: [] };
+  let wasSent = false;
   const outdated = queryAll<OutreachDraftRow>(
     ctx.db,
     "SELECT * FROM outreach_drafts WHERE homou_approval_id IS NOT NULL AND (status <> 'staged' OR deleted_at IS NOT NULL)",
@@ -160,13 +190,14 @@ export async function withdrawOutdated(ctx: EngineContext): Promise<LeftInHomou>
     const review = await takeBack(ctx, draft);
     if (review.text !== "waiting") {
       saveDraftStatus(ctx, draft, null, review);
+      wasSent ||= review.text === "sent";
       continue;
     }
     if (review.isAnswered) continue;
     left.stillInHomou += 1;
     if (review.card) left.cards.push(review.card);
   }
-  return left;
+  return wasSent ? withdrawOutdated(ctx) : left;
 }
 
 export function countHeld(ctx: EngineContext, drafts: readonly OutreachDraftRow[]): number {

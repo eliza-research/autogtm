@@ -1,5 +1,5 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
-import { approvalValid, canDispatch, isCardSite, outreachDefaultSafe } from "../../gen/engine.ts";
+import { approvalValid, canDispatch, isCardSite, messageKindFits, outreachDefaultSafe } from "../../gen/engine.ts";
 import { isJsonObject, readBoolean, readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { isExactlyOne, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
@@ -12,7 +12,7 @@ import { HOMOU_TOO_OLD } from "../homou/launcher.ts";
 import { learnStops } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
 import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { checkSendGates, checkStagingGates, draftMessage, HOMOU_SEND_TOOLS, isExpired } from "./gates.ts";
+import { checkSendGates, checkStagingGates, draftMessage, HOMOU_SEND_TOOLS, isExpired, withMessageKind } from "./gates.ts";
 import type { OutgoingMessage } from "./gates.ts";
 import { saveDraftStatus, takeBack } from "./review.ts";
 import type { ReviewState } from "./review.ts";
@@ -20,13 +20,17 @@ import { catchUpWithHomou } from "./stops.ts";
 import { findCompanyOf, isAnswerKey, listThreads } from "./threads.ts";
 
 const DRAFT_LIFE_MS = 7 * 86_400_000;
-export const NO_CARDS = "This Homou is too old for messages on LinkedIn, X and other sites, so nothing was staged: update Homou first, the draft stays as it was";
+const NO_CARDS = "This Homou is too old for messages on LinkedIn, X and other sites, so nothing was staged: update Homou first, the draft stays as it was";
 const DRAFT_OPS: ReadonlySet<string> = new Set(["draft.edit", "draft.hold", "draft.skip", "draft.stage_homou", "dispatch.check"]);
 
 function getDraft(ctx: EngineContext, id: string): OutreachDraftRow {
   const draft = queryOne<OutreachDraftRow>(ctx.db, "SELECT * FROM outreach_drafts WHERE id = ?", id);
   if (!draft) throw new Error(`Draft ${id} not found`);
   return draft;
+}
+
+function showDraft(ctx: EngineContext, id: string): OutreachDraftRow {
+  return withMessageKind(ctx, getDraft(ctx, id));
 }
 
 export function expiryFor(scheduledFor: number | null): number {
@@ -53,18 +57,16 @@ async function takeBackForChange(ctx: EngineContext, draft: OutreachDraftRow): P
   return review.text === "waiting" && !review.canGoOn ? { error: review.problem } : review;
 }
 
-export function describeCard(message: { contactId: string; site: string; kind: string | null; text: string; page: string | null }): JsonObject {
-  const { page, ...card } = message;
-  return { ...card, ...(page ? { address: page } : {}) };
-}
-
 async function putCard(
   bridge: HomouBridge,
   draft: OutreachDraftRow,
   known: { cardId: string | null; contactId: string; kind: string | null; page: string | null },
 ): Promise<{ cardId: string | null; res: HomouApiResponse }> {
   const { contactId, kind, page } = known;
-  const change = async (cardId: string) => ({ cardId, res: await bridge.updateSocial(cardId, { text: draft.body, ...(page ? { address: page } : {}) }) });
+  const change = async (cardId: string) => ({
+    cardId,
+    res: await bridge.updateSocial(cardId, { text: draft.body, ...(page && page !== draft.card_address ? { address: page } : {}) }),
+  });
   if (known.cardId) return change(known.cardId);
   const listed = await bridge.listSocial({ contactId });
   if (!listed.ok) return { cardId: null, res: listed };
@@ -72,7 +74,7 @@ async function putCard(
   const open = earlier.find((card) => card["status"] === "waiting" || card["status"] === "sent");
   if (open) return change(String(open["id"]));
   const cardId = earlier.length > 0 ? `${draft.id}-${earlier.length + 1}` : draft.id;
-  return { cardId, res: await bridge.addSocial({ id: cardId, ...describeCard({ contactId, site: draft.channel, kind, text: draft.body, page }) }) };
+  return { cardId, res: await bridge.addSocial({ id: cardId, contactId, site: draft.channel, kind, text: draft.body, ...(page ? { address: page } : {}) }) };
 }
 
 function describeFailure(res: HomouApiResponse, card: { cardId: string | null } | undefined): { error: string; cardId: string | null } {
@@ -155,8 +157,8 @@ async function stageToHomou(
     const isUnchanged = now.status === "staged" && now.homou_approval_id === cardId && now.copy_sha256 === draft.copy_sha256;
     if (!isUnchanged || draftReasons.length > 0) return draftReasons.join("; ") || "somebody changed the draft meanwhile";
     ctx.db
-      .prepare("UPDATE outreach_drafts SET homou_approval_id = ?, homou_approval_url = ?, updated_at = ? WHERE id = ?")
-      .run(approvalId, bridge.baseUrl, Date.now(), draft.id);
+      .prepare("UPDATE outreach_drafts SET homou_approval_id = ?, homou_approval_url = ?, card_address = ?, updated_at = ? WHERE id = ?")
+      .run(approvalId, bridge.baseUrl, isCard ? gates.goesTo.page : null, Date.now(), draft.id);
     return null;
   });
   if (problem === null) return { staged: true, homouApprovalId: approvalId };
@@ -220,7 +222,7 @@ function saveDraft(
   args: JsonObject,
 ): { draft: OutreachDraftRow; lint: ClaimsLintResult } | { error: string } {
   const { channel, segmentId, subject, body } = message;
-  const { recipient, segment, lint, draftReasons, messageKind } = checkSendGates(ctx, ws, message);
+  const { recipient, segment, lint, draftReasons } = checkSendGates(ctx, ws, message);
   if (draftReasons.length > 0) return { error: `Cannot draft: ${draftReasons.join("; ")}` };
 
   const nowMs = Date.now();
@@ -249,7 +251,7 @@ function saveDraft(
       message.touch,
       readNonEmptyString(args, "cadence_mode") ?? "single_touch",
       channel,
-      messageKind,
+      message.messageKind,
       message.postUrl,
       readNonEmptyString(args, "copy_variant") ?? "A",
       subject,
@@ -264,7 +266,7 @@ function saveDraft(
       ctx.actorId,
       nowMs,
     );
-  return { draft: getDraft(ctx, id), lint };
+  return { draft: showDraft(ctx, id), lint };
 }
 
 function notesOnColdDraft(ctx: EngineContext, draft: OutreachDraftRow): string[] {
@@ -299,21 +301,54 @@ export function saveStagedDraft(
   });
 }
 
+export async function stageCard(ctx: EngineContext, ws: WorkspaceRow, message: OutgoingMessage, args: JsonObject): Promise<{ cardId: string } | { error: string; draftId?: string }> {
+  const { channel, contactId, body, messageKind, handle, postUrl } = message;
+  const waiting = queryOne<OutreachDraftRow>(
+    ctx.db,
+    `SELECT * FROM outreach_drafts
+     WHERE workspace_id = ? AND channel = ? AND homou_contact_id = ? AND body = ? AND message_kind = COALESCE(?, message_kind)
+       AND recipient_handle IS COALESCE(?, recipient_handle) AND post_url IS ? AND homou_approval_id IS NOT NULL AND deleted_at IS NULL`,
+    ws.id,
+    channel,
+    contactId,
+    body,
+    messageKind,
+    handle,
+    postUrl,
+  );
+  if (waiting?.status === "staged" && waiting.homou_approval_id) return { cardId: waiting.homou_approval_id };
+  const saved = waiting ? { draft: waiting } : inTransaction(ctx.db, () => saveDraft(ctx, ws, message, {}));
+  if ("error" in saved) return saved;
+  const { id } = saved.draft;
+  const staged = await stageToHomou(ctx, ws, getDraft(ctx, id), args);
+  if (staged.staged) return { cardId: staged.homouApprovalId };
+  if (getDraft(ctx, id).homou_approval_id) return { error: staged.error, draftId: id };
+  ctx.db.prepare("UPDATE outreach_drafts SET deleted_at = ?, updated_at = ? WHERE id = ?").run(Date.now(), Date.now(), id);
+  return { error: staged.error };
+}
+
 async function editDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDraftRow, args: JsonObject): Promise<ToolResponse> {
   const newPost = readNonEmptyString(args, "post_url");
-  if (newPost && draft.message_kind !== "comment") return errResponse("gtm_outreach", "draft.edit", "Only a comment has a post_url. Nothing was changed");
+  const newKind = readNonEmptyString(args, "message_kind");
+  const messageKind = newKind ?? draft.message_kind;
+  if (newPost && messageKind !== "comment") return errResponse("gtm_outreach", "draft.edit", "Only a comment has a post_url. Nothing was changed");
+  if (newKind && newKind !== draft.message_kind) {
+    const fits = messageKindFits(draft.channel, newKind, (newPost ?? draft.post_url) !== null);
+    const problem = draft.homou_approval_id ? "What waits in Homou keeps its message_kind" : `This draft for ${draft.channel} cannot become a ${newKind}`;
+    if (draft.homou_approval_id || !fits) return errResponse("gtm_outreach", "draft.edit", `${problem}. Draft it again with the right one, and skip this one with draft.skip. Nothing was changed`);
+  }
   const review = await takeBackForChange(ctx, draft);
   if ("error" in review) return errResponse("gtm_outreach", "draft.edit", review.error);
   const subject = readString(args, "subject") ?? draft.subject;
   const body = readNonEmptyString(args, "body") ?? draft.body;
   const postUrl = newPost ?? draft.post_url;
   const { lint, draftReasons } = inTransaction(ctx.db, () => {
-    const gates = checkSendGates(ctx, ws, draftMessage({ ...draft, subject, body, post_url: postUrl }));
+    const gates = checkSendGates(ctx, ws, draftMessage({ ...draft, subject, body, message_kind: messageKind, post_url: postUrl }));
     saveDraftStatus(ctx, draft, gates.lint.status === "blocked" || gates.draftReasons.length > 0 ? "paused_gate" : "pending_approval", review);
     ctx.db
       .prepare(
         `UPDATE outreach_drafts
-         SET subject = ?, body = ?, post_url = ?, claim_citations_json = ?, lint_status = ?, lint_findings_json = ?,
+         SET subject = ?, body = ?, message_kind = ?, post_url = ?, claim_citations_json = ?, lint_status = ?, lint_findings_json = ?,
              copy_sha256 = ?, approval_token_sig = NULL, approved_by = NULL, approved_at = NULL, updated_at = ?,
              expires_at = MAX(expires_at, ?)
          WHERE id = ?`,
@@ -321,6 +356,7 @@ async function editDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDr
       .run(
         subject,
         body,
+        messageKind,
         postUrl,
         JSON.stringify(gates.lint.citations),
         gates.lint.status,
@@ -336,7 +372,7 @@ async function editDraft(ctx: EngineContext, ws: WorkspaceRow, draft: OutreachDr
   const waits = review.text === "waiting" && isCardSite(draft.channel);
   const onCard = waits && saved.status === "pending_approval" ? await stageToHomou(ctx, ws, saved, args) : undefined;
   return okResponse("gtm_outreach", "draft.edit", {
-    draft: getDraft(ctx, draft.id),
+    draft: showDraft(ctx, draft.id),
     lint,
     ...(draftReasons.length > 0 ? { onHold: `The text is saved, but the draft stays on hold: ${draftReasons.join("; ")}` } : {}),
     ...(onCard?.staged ? {} : describeReview(review)),
@@ -373,7 +409,7 @@ async function closeDraft(ctx: EngineContext, draft: OutreachDraftRow, op: "draf
   const review = await takeBackForChange(ctx, draft);
   if ("error" in review) return errResponse("gtm_outreach", op, review.error);
   saveDraftStatus(ctx, draft, op === "draft.hold" ? "paused_gate" : "skipped", review);
-  return okResponse("gtm_outreach", op, { draft: getDraft(ctx, draft.id), ...describeReview(review) });
+  return okResponse("gtm_outreach", op, { draft: showDraft(ctx, draft.id), ...describeReview(review) });
 }
 
 export async function runOutreachTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
@@ -389,9 +425,9 @@ export async function runOutreachTool(ctx: EngineContext, args: JsonObject): Pro
     if ("error" in created) return errResponse("gtm_outreach", op, created.error);
     const notes = notesOnColdDraft(ctx, created.draft);
     const homouStage =
-      readBoolean(args, "stage_homou") === true ? await stageToHomou(ctx, ws, created.draft, args) : undefined;
+      readBoolean(args, "stage_homou") === true ? await stageToHomou(ctx, ws, getDraft(ctx, created.draft.id), args) : undefined;
     return okResponse("gtm_outreach", op, {
-      draft: getDraft(ctx, created.draft.id),
+      draft: showDraft(ctx, created.draft.id),
       lint: created.lint,
       defaultSafe: outreachDefaultSafe(safety.armed, safety.autoSend),
       ...(notes.length > 0 ? { notes } : {}),
@@ -417,7 +453,7 @@ export async function runOutreachTool(ctx: EngineContext, args: JsonObject): Pro
       `SELECT * FROM outreach_drafts WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC LIMIT 100`,
       ...params,
     );
-    return okResponse("gtm_outreach", op, { drafts, safety });
+    return okResponse("gtm_outreach", op, { drafts: drafts.map((draft) => withMessageKind(ctx, draft)), safety });
   }
 
   if (op === "draft.approve") {

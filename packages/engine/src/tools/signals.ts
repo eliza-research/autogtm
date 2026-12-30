@@ -161,8 +161,9 @@ export async function runSignalsTool(ctx: EngineContext, args: JsonObject): Prom
     const evidence = parseJsonObject(signal.evidence_json);
     const seen = readNonEmptyString(evidence, "handle");
     const post = queryOne<{ platform: string }>(ctx.db, "SELECT platform FROM content_items WHERE id = ?", readNonEmptyString(evidence, "content_id") ?? "");
-    if (seen && post && isCardSite(channel) && isCardSite(post.platform) && channel !== post.platform && !readNonEmptyString(args, "recipient_handle")) {
-      return errResponse("gtm_signals", op, `${seen} is their name on ${post.platform}. Pass recipient_handle with their page on ${channel}`);
+    const isTheirPage = !isCardSite(channel) || channel === (post?.platform ?? "x") || seen?.includes(`${channel}.com/`);
+    if (seen && !isTheirPage && !readNonEmptyString(args, "recipient_handle")) {
+      return errResponse("gtm_signals", op, `${seen} is their name on ${post?.platform ?? "X or a site that nobody noted"}. Pass recipient_handle with their page on ${channel}`);
     }
     const created = await createDraft(ctx, ws, {
       pipeline_slug: signal.pipeline_slug,

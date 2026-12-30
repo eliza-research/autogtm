@@ -33,7 +33,7 @@ export interface OutgoingMessage extends Recipient {
 
 const PROFILE_FIELDS: Readonly<Record<string, string>> = { linkedin: "linkedin_url", x: "x_handle" };
 const TYPED_PAGE_ENDINGS = ["_url", "", "_handle", "_profile"];
-const CLAIMS_BLOCKED = "copy blocked by Claims Truth Guard";
+export const CLAIMS_BLOCKED = "copy blocked by Claims Truth Guard";
 
 export interface SendGates {
   recipient: { contact: JsonObject; contactId: string | null; companyId: string | null; email: string | null; handle: string | null };
@@ -67,6 +67,10 @@ export function draftMessage(draft: OutreachDraftRow): OutgoingMessage {
     pipelineSlug: draft.pipeline_slug,
     isAnswer: isAnswerKey(draft.sequence_key),
   };
+}
+
+export function withMessageKind(ctx: EngineContext, draft: OutreachDraftRow): OutreachDraftRow {
+  return { ...draft, message_kind: chooseMessageKind(ctx, draftMessage(draft), draft.homou_contact_id).messageKind };
 }
 
 export function isExpired(draft: OutreachDraftRow): boolean {

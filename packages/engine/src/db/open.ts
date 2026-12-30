@@ -101,6 +101,7 @@ export function ensureSchemaMigrations(db: DatabaseSync): void {
   if (hasTable(db, "outreach_drafts") && !hasColumn(db, "outreach_drafts", "message_kind")) {
     db.exec("ALTER TABLE outreach_drafts ADD COLUMN message_kind TEXT;");
     db.exec("ALTER TABLE outreach_drafts ADD COLUMN post_url TEXT;");
+    db.exec("ALTER TABLE outreach_drafts ADD COLUMN card_address TEXT;");
   }
   if (hasTable(db, "suppressions") && !hasColumn(db, "suppressions", "delivered_to_json")) {
     db.exec("ALTER TABLE suppressions ADD COLUMN delivered_to_json TEXT NOT NULL DEFAULT '[]';");

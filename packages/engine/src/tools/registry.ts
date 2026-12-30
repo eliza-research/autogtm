@@ -58,7 +58,7 @@ const DRAFT_INPUTS: InputSchema = {
   message_kind: {
     type: "string",
     enum: ["connect", "message", "story", "comment"],
-    description: "Only for a message on another site. Left out it is a message, and connect for the first one to somebody on LinkedIn.",
+    description: "Only for a message on another site. Left out it is a message, and connect for the first one to somebody on LinkedIn, settled when it is staged.",
   },
   post_url: { type: "string", description: "The address of the post a comment goes under" },
   touch_number: NUMBER,
@@ -341,7 +341,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "homou_call",
     noun: "homou",
-    description: "Read any Homou /api/* endpoint (everything in that Homou, unless the path has a projectId), and write plain CRM records, locks, new approvals and new cards for other sites (POST /api/ai/approvals and POST /api/social with contactId, site, kind, text and address are checked with canStageToHomou). It cannot send a message, approve one, change a card or say what became of it. Use native `homou` MCP for full CRM/projects/segments access (`homou_projects_segments`).",
+    description: "Read any Homou /api/* endpoint (everything in that Homou, unless the path has a projectId), and write plain CRM records, locks, new approvals and new cards for other sites (POST /api/ai/approvals and POST /api/social with contactId, site, kind, text and address are checked with canStageToHomou; the same card asked for again is the one that waits). It cannot send a message, approve one, change a card or say what became of it. Use native `homou` MCP for full CRM/projects/segments access (`homou_projects_segments`).",
     inputSchema: {
       type: "object",
       properties: {

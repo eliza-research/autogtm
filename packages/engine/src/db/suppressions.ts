@@ -1,9 +1,9 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import type { DatabaseSync } from "node:sqlite";
-import { recipientBlocked, suppressionPersists } from "../../gen/engine.ts";
+import { isCardSite, recipientBlocked, suppressionPersists } from "../../gen/engine.ts";
 import { parseJsonObject, readNonEmptyString, readObject, readString, readStringArray } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
-import { normalizeSuppressionTarget, oldDigests, parentDomains, readRecipient, recordedDigests } from "../core/recipients.ts";
+import { isNumberedPage, normalizeSuppressionTarget, oldDigests, PAGE_WITHOUT_ITS_NUMBER, parentDomains, readRecipient, recordedDigests } from "../core/recipients.ts";
 import type { OutreachTarget } from "../core/recipients.ts";
 import type { EntityLinkRow, OutreachDraftRow, SuppressionRow } from "../core/types.ts";
 import { inTransaction, queryAll, upsertEntityLink } from "./database.ts";
@@ -12,6 +12,7 @@ type NewSuppression = Pick<SuppressionRow, "digest" | "kind" | "reason" | "sourc
   Partial<Pick<SuppressionRow, "value_hint" | "created_at" | "alias_of" | "old_code">>;
 
 export const FROM_HOMOU = "homou";
+const PAGE_FIELD = /^(?:linkedin|x|twitter|instagram|facebook|threads|bluesky|tiktok|reddit|telegram|whatsapp|discord)(?:_url|_handle|_profile)?$/;
 const STOP_LABELS: ReadonlyMap<string, SuppressionRow["reason"]> = new Map([
   ["stop", "stop"],
   ["closed_stop", "stop"],
@@ -27,6 +28,7 @@ const STOP_LABELS: ReadonlyMap<string, SuppressionRow["reason"]> = new Map([
 export interface StopList {
   saved: Set<string>;
   oldCodes: Map<string, Pick<SuppressionRow, "value_hint" | "reason">>;
+  holdsForNumberedPages: boolean;
 }
 
 export interface Recipient {
@@ -87,14 +89,16 @@ export function readStops(db: DatabaseSync): StopList {
     db,
     "SELECT digest, value_hint, reason, old_code FROM suppressions",
   );
+  const saved = new Set(rows.map((row) => row.digest));
   return {
-    saved: new Set(rows.map((row) => row.digest)),
+    saved,
     oldCodes: new Map(rows.filter((row) => row.old_code !== 0).map((row) => [row.digest, row])),
+    holdsForNumberedPages: saved.has(PAGE_WITHOUT_ITS_NUMBER),
   };
 }
 
 export function withoutOldCodes(stops: StopList): StopList {
-  return { saved: stops.saved, oldCodes: new Map() };
+  return { saved: stops.saved, oldCodes: new Map(), holdsForNumberedPages: false };
 }
 
 function findOldCodes(stops: StopList, target: OutreachTarget): string[] {
@@ -109,7 +113,10 @@ function withDomains(targets: readonly OutreachTarget[]): OutreachTarget[] {
 
 export function isStopped(stops: StopList, targets: readonly OutreachTarget[]): boolean {
   return withDomains(targets).some(
-    (target) => recordedDigests(target).some((digest) => stops.saved.has(digest)) || findOldCodes(stops, target).length > 0,
+    (target) =>
+      recordedDigests(target).some((digest) => stops.saved.has(digest)) ||
+      findOldCodes(stops, target).length > 0 ||
+      (stops.holdsForNumberedPages && isNumberedPage(target)),
   );
 }
 
@@ -163,10 +170,16 @@ export function contactTargets(contact: JsonObject): OutreachTarget[] {
   ];
 }
 
+export function pageTargets(contact: JsonObject): OutreachTarget[] {
+  return Object.entries(readObject(contact, "custom")).flatMap(([field, value]) =>
+    typeof value === "string" && PAGE_FIELD.test(field) && value.trim().length > 0 ? [readRecipient(value)] : [],
+  );
+}
+
 export function draftTargets(draft: OutreachDraftRow): OutreachTarget[] {
   return [
     ...(draft.recipient_email ? [{ value: draft.recipient_email, kind: "email" as const }] : []),
-    ...(draft.recipient_handle ? [readRecipient(draft.recipient_handle)] : []),
+    ...[draft.recipient_handle, draft.post_url].flatMap((target) => (target ? [readRecipient(target)] : [])),
   ];
 }
 
@@ -272,6 +285,13 @@ export function markDoNotContact(db: DatabaseSync, workspaceId: string, contactI
   }
 }
 
+function listCardsOfStopped(db: DatabaseSync, stops: StopList): (OutreachDraftRow & { homou_contact_id: string })[] {
+  return queryAll<OutreachDraftRow & { homou_contact_id: string }>(
+    db,
+    "SELECT * FROM outreach_drafts WHERE homou_contact_id IS NOT NULL AND (homou_approval_id IS NOT NULL OR status IN ('staged', 'sent'))",
+  ).filter((draft) => isCardSite(draft.channel) && isStopped(stops, draftTargets({ ...draft, post_url: null })));
+}
+
 function saveStopsFromThreads(db: DatabaseSync): OutreachTarget[] {
   const stops = readStops(db);
   const threads = queryAll<Pick<EntityLinkRow, "workspace_id" | "metadata_json" | "updated_at">>(
@@ -316,13 +336,18 @@ export function applyStops(db: DatabaseSync, stoppedInHomou: readonly { contact:
       db.exec("UPDATE suppressions SET old_code = 2 WHERE old_code = 1");
     }
     const stops = withoutOldCodes(state.stops);
+    const cards = listCardsOfStopped(db, stops);
+    const hasCard = (contactId: string | null | undefined) => cards.some((card) => card.homou_contact_id === contactId);
+    for (const { workspace_id, homou_contact_id } of cards) {
+      if (!state.people.some(({ link }) => link?.homou_id === homou_contact_id)) markDoNotContact(db, workspace_id, homou_contact_id);
+    }
     const people = [...stoppedInHomou.map(({ contact, created_by }) => ({ ...describePerson(contact), isStopped: true, created_by })), ...state.people];
     for (let isDone = false; !isDone; ) {
       isDone = true;
       const nameAtNumber = (person: Person) => (person.name ? listNumbers(person).map((number) => `${number} ${person.name ?? ""}`) : []);
       const stopped = new Set(people.filter((person) => person.isStopped).flatMap(nameAtNumber));
       const isSameAsStopped = (person: Person) =>
-        person.digests.some((digest) => stops.saved.has(digest)) || nameAtNumber(person).some((name) => stopped.has(name));
+        hasCard(person.link?.homou_id) || person.digests.some((digest) => stops.saved.has(digest)) || nameAtNumber(person).some((name) => stopped.has(name));
       for (const person of people.filter((other) => !other.isStopped && isSameAsStopped(other))) {
         person.isStopped = true;
         if (person.link) markDoNotContact(db, person.link.workspace_id, person.link.homou_id);
@@ -336,7 +361,10 @@ export function applyStops(db: DatabaseSync, stoppedInHomou: readonly { contact:
         }
       }
     }
-    const drafts = listOpenDrafts(db).filter((draft) => isRecipientBlocked({ ...state, stops }, draft));
+    const { holdsForNumberedPages } = state.stops;
+    const drafts = listOpenDrafts(db).filter(
+      (draft) => hasCard(draft.homou_contact_id) || isRecipientBlocked({ ...state, stops: { ...stops, holdsForNumberedPages } }, draft),
+    );
     holdDrafts(db, drafts);
     return drafts;
   });

@@ -50,14 +50,14 @@ Read the account's dossier (`04-gtm-enrichment`), the deal stage, and the matchi
 - **`price`:** State transparent pricing bands or ROI framing straight from verified `say` / `standing_answer` claims — never invent discounts.
 - **`trust` / security:** Cite verified architecture/security Standing Answers verbatim; flag any uncertified request for founder/legal review (`requires_review`) instead of guessing.
 
-A staged reply is checked against the Claims and waits as `pending_approval`; stage it to Homou with `06-gtm-outreach`, where a person says yes. **It never sends itself.** The text goes out as you write it: no claim codes like `S1`, and a link instead of "attached", because a draft carries no files.
+A staged reply is checked against the Claims and waits as `pending_approval`; stage it to Homou with `06-gtm-outreach`, where a person says yes. **It never sends itself.** An answer to somebody who wrote on LinkedIn, X or another site becomes a card that a person sends there by hand. What people wrote on a site is saved in Homou by a person as well; `ingest` keeps it here. The text goes out as you write it: no claim codes like `S1`, and a link instead of "attached", because a draft carries no files.
 
 ### 4. What a `STOP` Does
 Any `gtm inbox stop.add` or `StopSignal`:
 - Writes an irreversible SHA-256 code into `suppressions`, for every project on this computer.
 - Puts addresses and domains on the never-email list of every connected Homou (`sticky: true`, which Homou refuses to delete), and switches on do not disturb for the person there, also when only a phone number or a handle is known. A Homou that was closed gets the missing ones on connect, on bootstrap, at `today` and before every staging.
 - Marks the person `do_not_contact` in every project, and stops every other address saved for them. A number that somebody else here also has is left out, unless the STOP came from it. No tool call lifts that.
-- Holds open drafts to that person in every project and takes them back from Homou's review.
+- Holds open drafts to that person in every project and takes them back from Homou's review. A card for another site cannot be taken back: `pressSkip` in the answer names the ones that still wait. Tell the person to press **Skip** in Homou. Homou takes no **I sent it** for somebody it knows is stopped. A STOP from the page or number a person typed on a card stops that contact too.
 - Goes to the teammates of every project you share with your next `gtm sync push` (`09-gtm-sync`), like a hold on a reply that may be an opt-out.
 
 It works the other way too: do not disturb of any kind in Homou (texts, emails, calls or all) counts as a STOP here. AutoGTM reads it on connect, on bootstrap, at `today`, before every staging and when it drafts to that contact, and leaves the setting in Homou as it is until the person says STOP here.

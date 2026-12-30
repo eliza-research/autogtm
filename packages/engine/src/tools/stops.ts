@@ -1,14 +1,15 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { guessTargetKind, hashSuppressionTarget, normalizeSuppressionTarget } from "../core/recipients.ts";
 import type { OutreachTarget } from "../core/recipients.ts";
-import type { SuppressionRow, WorkspaceRow } from "../core/types.ts";
+import type { OutreachDraftRow, SuppressionRow, WorkspaceRow } from "../core/types.ts";
 import { inTransaction, queryAll } from "../db/database.ts";
 import { applyStops, confirmStops, explainOldCodes, listTargetsOf, markDoNotContact, readStops, saveStop } from "../db/suppressions.ts";
 import { exchangeStops } from "../homou/stops.ts";
 import type { ConnectedHomou } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
 import { resolveHomouBridge } from "./context.ts";
-import { countHeld, withdrawOutdated } from "./review.ts";
+import { countHeld, describeLeft, stopPeopleOnCards, withdrawOutdated } from "./review.ts";
+import type { LeftInHomou } from "./review.ts";
 
 export function connectedHomous(ctx: EngineContext): ConnectedHomou[] {
   const homous = new Map<string, ConnectedHomou>();
@@ -22,25 +23,26 @@ export function connectedHomous(ctx: EngineContext): ConnectedHomou[] {
 export async function catchUpWithHomou(
   ctx: EngineContext,
   homous: readonly ConnectedHomou[],
-): Promise<{ homouUpToDate: boolean; stoppedInHomou: number; stillInHomou: number }> {
+): Promise<LeftInHomou & { homouUpToDate: boolean; stoppedInHomou: number; heldForCards: OutreachDraftRow[] }> {
+  const heldForCards = await stopPeopleOnCards(ctx, homous.map(({ bridge }) => bridge));
   const { complete, learned } = await exchangeStops(ctx.db, homous);
-  return { homouUpToDate: complete, stoppedInHomou: learned, stillInHomou: await withdrawOutdated(ctx) };
+  return { homouUpToDate: complete, stoppedInHomou: learned, heldForCards, ...(await withdrawOutdated(ctx)) };
 }
 
 export async function enforceStops(
   ctx: EngineContext,
   homous = connectedHomous(ctx),
-): Promise<{ homouUpToDate: boolean; paused: number; stillInHomou: number }> {
+): Promise<LeftInHomou & { homouUpToDate: boolean; paused: number }> {
   const held = applyStops(ctx.db);
-  const { homouUpToDate, stillInHomou } = await catchUpWithHomou(ctx, homous);
-  return { homouUpToDate, paused: countHeld(ctx, held), stillInHomou };
+  const { homouUpToDate, heldForCards, stillInHomou, cards } = await catchUpWithHomou(ctx, homous);
+  return { homouUpToDate, paused: countHeld(ctx, [...held, ...heldForCards]), stillInHomou, cards };
 }
 
 export async function recordStop(
   ctx: EngineContext,
   ws: WorkspaceRow,
   stop: OutreachTarget & { reason: SuppressionRow["reason"]; contactId?: string | null },
-): Promise<{ digest: string; homouBlocklistMirrored: boolean; draftsPaused: number; draftsStillInHomou: number } | { error: string }> {
+): Promise<(ReturnType<typeof describeLeft> & { digest: string; homouBlocklistMirrored: boolean; draftsPaused: number }) | { error: string }> {
   const { reason, contactId } = stop;
   const kind = stop.kind === "handle" ? (guessTargetKind(stop.value) ?? "handle") : stop.kind;
   const value = normalizeSuppressionTarget(stop.value, kind);
@@ -65,6 +67,6 @@ export async function recordStop(
     digest,
     homouBlocklistMirrored: enforced.homouUpToDate,
     draftsPaused: enforced.paused,
-    draftsStillInHomou: enforced.stillInHomou,
+    ...describeLeft(enforced),
   };
 }

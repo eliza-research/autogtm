@@ -9,7 +9,7 @@ description: Draft, lint, pace, and stage multichannel outreach using Reply Meth
 **Native Homou Companion:** `homou_approvals`, `homou_automations`, `homou_mailboxes`, `homou_locks_blocklist`  
 **Module Tier:** Core (Claims are checked when `claims` is ON; Claim Leases are needed when `sync` is ON)
 
-> **Who does what:** AutoGTM drafts, checks and stages. Homou sends, and only what a person approved there under **For review** (`/review`). AutoGTM approves nothing and sends nothing.
+> **Who does what:** AutoGTM drafts, checks and stages. Homou sends, and only what a person approved there under **For review** (`/review`). AutoGTM approves nothing and sends nothing. On LinkedIn, X and the other sites Homou sends nothing either: it shows a card, and a person sends the text there and says so (step 5).
 
 ## When to Use
 - Turning `ready` contacts (`04-gtm-enrichment`) and `hot`/`warm` trigger signals (`05-gtm-signals`) into drafts for Email, SMS, LinkedIn, X, Telegram, or Reddit.
@@ -62,13 +62,24 @@ Target **`<= 75` words** (hard ceiling **`<= 100` words** without the STOP foote
 ### 4. Draft, Then Stage to Homou (`canStageToHomou`)
 - **`draft.stage`** saves a draft for exactly one contact, address, number or handle; `Kim Lee` or two numbers are refused. It refuses a person in `suppressions`, one whose last reply may be an opt-out nobody has read yet, a segment that is not `active`, and a paused pipeline. Read `notes` in the answer: without a `segment_id` nobody checked the segments that are off, and somebody at that company may still wait for an answer. It does **not** check word count, calendar links or the STOP footer; check those yourself.
 - **Claims:** A `dont_say` hit locks the draft (`lint_status: "blocked"`, `status: "paused_gate"`), and it never enters Homou. A claim that needs review holds it back as well.
-- **`draft.stage_homou`** puts a clean email or sms draft into Homou under **For review**. The draft needs a `contact_id` that Homou knows; other channels are sent by hand. It refuses drafts that are held, skipped or expired (`draft.edit` gives another week), and an email to a guess, to somebody without an address in Homou or to a contact with open holds (the answer to their reply still goes out). An address a person typed into Homou may be written to. A draft with `scheduled_for` (in ms) goes to Homou with that time. Before staging it hands Homou every `STOP` it does not have yet and reads the contact there: when either fails, or the contact is stopped or has another address, nothing is staged. When somebody opts out while Homou takes the text, it is taken back at once.
+- **`draft.stage_homou`** puts a clean email or sms draft into Homou under **For review**. The draft needs a `contact_id` that Homou knows. A draft for another site becomes a card (step 5); any other channel, such as GitHub, is sent by hand. It refuses drafts that are held, skipped or expired (`draft.edit` gives another week), and an email to a guess, to somebody without an address in Homou or to a contact with open holds (the answer to their reply still goes out). An address a person typed into Homou may be written to. A draft with `scheduled_for` (in ms) goes to Homou with that time. Before staging it hands Homou every `STOP` it does not have yet and reads the contact there: when either fails, or the contact is stopped or has another address, nothing is staged. When somebody opts out while Homou takes the text, it is taken back at once.
 - **Taken back by itself:** A text that waits in Homou is put on hold when its segment is switched off, its pipeline paused, its wording forbidden, its address turns out to be a guess, or it has expired. That happens at the next `today`, staging, reply, `STOP` or contact save; `today` names the reason.
-- **Editing, holding or skipping** a staged draft takes it back from Homou first, and fails if Homou cannot be reached. An edited draft stays on hold (`onHold` says why) when the person is stopped or a reply may be an opt-out. When a teammate's computer staged it, the answer carries `stillInHomou: true`: their copy takes the text back at its next `gtm sync pull`.
+- **Editing, holding or skipping** a staged draft takes it back from Homou first, and fails if Homou cannot be reached. An edited draft stays on hold (`onHold` says why) when the person is stopped or a reply may be an opt-out. When a teammate's computer staged it, the answer carries `stillInHomou: true`: their copy takes the text back at its next `gtm sync pull`. A card is different: see step 5.
 
-### 5. Zero Autonomous Sends (`armed: false`, `autoSend: false`, `always_ask`)
+### 5. Messages on Other Sites Are Cards a Person Sends
+For `channel` `linkedin`, `x`, `instagram`, `facebook`, `threads`, `bluesky`, `tiktok`, `reddit`, `telegram`, `whatsapp` or `discord`, `draft.stage_homou` puts a card into Homou under **For review**. A person copies the text, sends it on the site and presses **I sent it**, or **Skip**. Say it that way: the text waits for them, nothing was sent.
+- **`message_kind`**: `connect`, `message`, `story` or `comment`. Left out it is a message, and `connect` for the first one to somebody on LinkedIn (200 characters at most there, and few free notes a month). Which of the two is settled when the draft is staged, so of two drafts written together only the first one staged asks to connect. A `comment` needs `post_url`, the address of the post. `draft.edit` changes the kind until the draft is staged. Homou says when a site has no such kind.
+- **The page** is the one saved on the contact (`linkedin_url`, `x_handle`, or what a person typed into Homou), else the draft's `recipient_handle`. A draft that names another page is refused. Without any, the person is asked for it on the card. A page or post that a person corrected on the card stays there when you edit the text.
+- **The checks are the same** as for an email: STOP on every channel, segment, pipeline, Claims, lease, expiry, and open holds other than those about the email address. A card shows up at once, so a draft with `scheduled_for` is staged on that day, not before.
+- **What became of it** comes with the next `today`: `sent`, `skipped` or `expired`. `sent` only means that a person said so, and the draft then has the text and the page or post that were on the card, which they may have changed. It counts once they can no longer take it back, usually about ten seconds later; until then `draft.edit`, `draft.hold` and `draft.skip` ask you to try again.
+- **`draft.edit`** changes the text on the card while it waits. When a check stops the new text, `cardUnchanged` says that the card still has the earlier one.
+- **No program can take a card away or press its buttons.** After `draft.hold`, `draft.skip`, a STOP, a hold saved on the contact or a check that no longer passes, the answer names the card that still waits (`note`, `pressSkip`, or a warning in `today`). Tell the person to press **Skip** in Homou, and never say that it was taken back. Once Homou has a STOP, it takes no **I sent it** for that person.
+- **How many a day** are usual for each site is Homou's to say, on the card. Set no limit of your own.
+- A Homou without cards answers that it is too old. The draft stays as it was; update Homou, then stage it again.
+
+### 6. Zero Autonomous Sends (`armed: false`, `autoSend: false`, `always_ask`)
 - The only yes is the one a **person** gives in Homou under **For review**. Never call `homou_approvals` `approve` yourself; an approval an older version saved no longer counts.
-- `homou_call` refuses `POST /api/messages`, and tokens from `gtm homou bootstrap` always ask first (`403 approval_required`). That answer means wait; never look for a way around it.
+- `homou_call` refuses `POST /api/messages` and everything about a card but a new one (`POST /api/social`, with the same checks; the same request again finds the card that waits), and tokens from `gtm homou bootstrap` always ask first (`403 approval_required`). That answer means wait; never look for a way around it.
 
 ## Commands
 
@@ -92,11 +103,17 @@ pnpm gtm outreach draft.edit --workspace-id <slug> --id <draft_id> --body "..."
 # 3. Put a clean draft into Homou's For review
 pnpm gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id> --owner-id alice
 
-# 4. Take a draft out of the queue
+# 4. A message on another site: the same two steps, then a person sends it by hand
+pnpm gtm outreach draft.stage --workspace-id <slug> --contact-id <contact_id> \
+  --channel linkedin --message-kind connect \
+  --body "Dana, saw Acme is hiring for GPU infra. We help teams skip the cluster wait. Open to connecting?"
+pnpm gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id>
+
+# 5. Take a draft out of the queue (a card also needs a person who presses Skip in Homou)
 pnpm gtm outreach draft.hold --workspace-id <slug> --id <draft_id>
 pnpm gtm outreach draft.skip --workspace-id <slug> --id <draft_id>
 
-# 5. See what still stands in the way of sending (armed, a person's yes, STOP, market, Claims, Lease)
+# 6. See what still stands in the way of sending (armed, a person's yes, STOP, market, Claims, Lease)
 pnpm gtm outreach dispatch.check --workspace-id <slug> --id <draft_id> --owner-id alice
 ```
 

@@ -30,16 +30,10 @@ import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL,
 import { forgetDelivery } from "../homou/stops.ts";
 import { homouTokenRef, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
 import type { EngineContext } from "./context.ts";
-import { describeCover, errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
+import { describeCover, errResponse, listSome, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { catchUpWithHomou } from "./stops.ts";
-import { holdOutdated, readAnswers } from "./review.ts";
+import { holdOutdated, pressSkip, readAnswers } from "./review.ts";
 import { listThreads } from "./threads.ts";
-
-const SHOWN_HINTS = 10;
-
-function listSome(items: readonly string[]): string {
-  return [...items.slice(0, SHOWN_HINTS), ...(items.length > SHOWN_HINTS ? [`${items.length - SHOWN_HINTS} more`] : [])].join(", ");
-}
 
 function applyPreset(modules: WorkspaceModulesConfig, presetKey: string): boolean {
   const preset = MODULE_PRESETS[presetKey];
@@ -248,7 +242,8 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     ...(outdated.length > 0
       ? [`Texts put on hold, because something changed after they were staged: ${outdated.length} (${listSome([...new Set(outdated.flatMap(({ reasons }) => reasons))])})`]
       : []),
-    ...(caughtUp && caughtUp.stillInHomou > 0 ? [`${caughtUp.stillInHomou} outdated texts still wait in a Homou review queue`] : []),
+    ...(caughtUp && caughtUp.stillInHomou > caughtUp.cards.length ? [`${caughtUp.stillInHomou - caughtUp.cards.length} outdated texts still wait in a Homou review queue`] : []),
+    ...(caughtUp && caughtUp.cards.length > 0 ? [pressSkip(caughtUp.cards)] : []),
     ...(oldStops.length > 0
       ? [
           `STOPs from an older version that are known as codes only: ${oldStops.length} (${listSome(oldStops)}). They hold in the usual spellings. Add each again with gtm_inbox stop.add, then every spelling counts and this line goes away`,
@@ -258,7 +253,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
 
   const pendingDrafts = inPipeline("outreach_drafts", `status = 'pending_approval' AND (expires_at IS NULL OR expires_at > ${Date.now()})`);
   const stagedDrafts = inPipeline("outreach_drafts", "status = 'staged'");
-  const blockedDrafts = inPipeline("outreach_drafts", "lint_status = 'blocked'");
+  const blockedDrafts = inPipeline("outreach_drafts", "lint_status = 'blocked' AND status <> 'sent'");
   const newSignals = inPipeline("signals", "status = 'new'");
   const linkedEntries = count("entity_links", "workspace_id = ? AND local_kind = 'entry'", ws.id);
   const hotReplies = threads.filter((thread) => thread["thread_status"] === "hot").length;

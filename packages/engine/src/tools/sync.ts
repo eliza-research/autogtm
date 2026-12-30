@@ -14,6 +14,7 @@ import { ensureSyncSecret, loadSyncSecret, saveSyncSecret } from "../sync/secret
 import { runSyncWatch } from "../sync/watch.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, getActiveLease, okResponse, resolveHomouBridge, resolveWorkspace, SHARING_IS_OFF } from "./context.ts";
+import { pressSkip } from "./review.ts";
 import { enforceStops } from "./stops.ts";
 
 const PAGE_SIZE = 200;
@@ -313,7 +314,7 @@ async function pullChanges(ctx: EngineContext, ws: WorkspaceRow, secretKey: stri
     ops: received,
     ...totals,
     stillInHomou: homou.stillInHomou,
-    warnings: describePull(totals, readable),
+    warnings: [...describePull(totals, readable), ...(homou.cards.length > 0 ? [pressSkip(homou.cards)] : [])],
     sync_url: normalizeSyncUrl(ws.sync_url),
   });
 }

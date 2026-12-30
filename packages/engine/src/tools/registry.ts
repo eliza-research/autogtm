@@ -55,6 +55,12 @@ const DRAFT_INPUTS: InputSchema = {
     "subject",
     "body",
   ),
+  message_kind: {
+    type: "string",
+    enum: ["connect", "message", "story", "comment"],
+    description: "Only for a message on another site. Left out it is a message, and connect for the first one to somebody on LinkedIn, settled when it is staged.",
+  },
+  post_url: { type: "string", description: "The address of the post a comment goes under" },
   touch_number: NUMBER,
   scheduled_for: NUMBER,
   expires_at: NUMBER,
@@ -230,7 +236,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_outreach",
     noun: "outreach",
-    description: "Stage, edit and lint drafts against the Claims Register, stage email and sms drafts into Homou /api/ai/approvals for a person to approve there under For review (guarded by canStageToHomou), and dispatch-check drafts. It has no approval of its own.",
+    description: "Stage, edit and lint drafts against the Claims Register, stage email and sms drafts into Homou /api/ai/approvals for a person to approve there under For review (guarded by canStageToHomou), and dispatch-check drafts. A draft for linkedin, x, instagram, facebook, threads, bluesky, tiktok, reddit, telegram, whatsapp or discord becomes a card there instead: a person sends it on the site and says so, and 'sent' never means more than that. No program can take a card back; when one still waits, tell the person to press Skip in Homou. It has no approval of its own.",
     inputSchema: {
       type: "object",
       properties: {
@@ -259,7 +265,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_inbox",
     noun: "inbox",
-    description: "Ingest and triage multichannel replies, enforce LiveReply vs OOO wave guard, stage claims-safe replies, and record irreversible STOP suppressions mirrored to Homou blocklist.",
+    description: "Ingest and triage multichannel replies, enforce LiveReply vs OOO wave guard, stage claims-safe replies, and record irreversible STOP suppressions mirrored to Homou blocklist. pressSkip in an answer names cards that a person still has to skip in Homou.",
     inputSchema: {
       type: "object",
       properties: {
@@ -335,7 +341,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "homou_call",
     noun: "homou",
-    description: "Read any Homou /api/* endpoint (everything in that Homou, unless the path has a projectId), and write plain CRM records, locks and new approvals (POST /api/ai/approvals is checked with canStageToHomou). It cannot send a message or approve one. Use native `homou` MCP for full CRM/projects/segments access (`homou_projects_segments`).",
+    description: "Read any Homou /api/* endpoint (everything in that Homou, unless the path has a projectId), and write plain CRM records, locks, new approvals and new cards for other sites (POST /api/ai/approvals and POST /api/social with contactId, site, kind, text and address are checked with canStageToHomou; the same card asked for again is the one that waits). It cannot send a message, approve one, change a card or say what became of it. Use native `homou` MCP for full CRM/projects/segments access (`homou_projects_segments`).",
     inputSchema: {
       type: "object",
       properties: {

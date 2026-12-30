@@ -220,6 +220,9 @@ export interface OutreachDraftRow {
   touch_number: number;
   cadence_mode: "single_touch" | "kiss_3touch" | "warm_plus_email";
   channel: string;
+  message_kind: string | null;
+  post_url: string | null;
+  card_address: string | null;
   copy_variant: string | null;
   subject: string | null;
   body: string;

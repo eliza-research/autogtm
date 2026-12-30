@@ -24,7 +24,7 @@ import { contactFromHomou, extractHomouList, homouStageId, splitName } from "../
 import { isSilenced, learnStops } from "../homou/stops.ts";
 import type { EngineContext } from "./context.ts";
 import { describeCover, errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
-import { withdrawOutdated } from "./review.ts";
+import { describeLeft, withdrawOutdated } from "./review.ts";
 import { catchUpWithHomou, connectedHomous } from "./stops.ts";
 
 export const IMPORT_FIELDS: readonly string[] = [
@@ -598,9 +598,8 @@ export async function runCrmTool(ctx: EngineContext, args: JsonObject): Promise<
     const countStops = () => queryAll(ctx.db, "SELECT digest FROM suppressions").length;
     const before = countStops();
     const saved = op === "import.json" ? await importItems(ctx, ws, bridge, args) : await handleContactOps(ctx, ws, bridge, op, args);
-    if (countStops() > before) await catchUpWithHomou(ctx, connectedHomous(ctx));
-    else await withdrawOutdated(ctx);
-    return saved;
+    const left = countStops() > before ? await catchUpWithHomou(ctx, connectedHomous(ctx)) : await withdrawOutdated(ctx);
+    return saved.ok && left.stillInHomou > 0 ? { ...saved, data: { ...saved.data, ...describeLeft(left) } } : saved;
   }
   if (op === "entry.upsert" || op === "entry.set_stage") {
     return handleEntryOps(ctx, ws, bridge, op, args);

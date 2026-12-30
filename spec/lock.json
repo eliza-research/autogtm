@@ -36,9 +36,13 @@
         "64dd6895e84e"
       ],
       "Story: Enforce outreach safety / Homou approval staging requires clean claims, active market, non-suppression, and lease": [
-        "9d53528e122d",
+        "60b758c07c9e",
         "8d4a2ecea1e5",
         "6b3b1bb96dca"
+      ],
+      "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends": [
+        "bcb2eb05f1c7",
+        "70a255fe1270"
       ],
       "## Story: Configure composable project modules": [
         "a60f30c220bf"

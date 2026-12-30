@@ -90,6 +90,9 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "",
     "Ops:",
     "  draft.stage | draft.stage_homou | draft.edit | draft.hold | draft.skip | draft.list | dispatch.check",
+    "",
+    "Messages on LinkedIn, X and other sites wait in Homou as cards that a person sends by hand",
+    "  (--channel linkedin|x|..., [--message-kind connect|message|story|comment], --post-url for a comment)",
   ],
   inbox: [
     "gtm inbox — Multichannel reply triage, LiveReply vs OOO wave guard & sticky global STOP fences mirrored to Homou",

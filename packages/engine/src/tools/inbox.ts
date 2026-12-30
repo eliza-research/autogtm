@@ -13,7 +13,7 @@ import { describeCover, errResponse, okResponse, resolveHomouBridge, resolveWork
 import { readOptOut } from "./opt-out.ts";
 import type { Mail } from "./opt-out.ts";
 import { createDraft, expiryFor } from "./outreach.ts";
-import { countHeld, withdrawOutdated } from "./review.ts";
+import { countHeld, describeLeft, withdrawOutdated } from "./review.ts";
 import { recordStop } from "./stops.ts";
 import { answerKey, findCompanyOf, listThreads } from "./threads.ts";
 
@@ -164,8 +164,8 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
       (draft) => (outcome === "PauseWave" && isAnswered(draft)) || (mayBeStop && isRecipientBlocked(state, draft)),
     );
     holdDrafts(ctx.db, drafts);
-    const draftsStillInHomou = await withdrawOutdated(ctx);
-    paused = { draftsPaused: countHeld(ctx, drafts), draftsStillInHomou };
+    const left = describeLeft(await withdrawOutdated(ctx));
+    paused = { draftsPaused: countHeld(ctx, drafts), ...left };
   }
 
   if (outcome !== "DeferUntilResume") return okResponse("gtm_inbox", op, { ...reply, ...paused });
@@ -180,8 +180,8 @@ async function handleIngest(ctx: EngineContext, ws: WorkspaceRow, args: JsonObje
      WHERE id = ?`,
   );
   for (const draft of waiting) defer.run(resumeMs, expiryFor(resumeMs), nowMs, draft.id);
-  const draftsStillInHomou = await withdrawOutdated(ctx);
-  return okResponse("gtm_inbox", op, { ...reply, ...paused, draftsDeferred: waiting.length, draftsStillInHomou });
+  const left = describeLeft(await withdrawOutdated(ctx));
+  return okResponse("gtm_inbox", op, { ...reply, ...paused, draftsDeferred: waiting.length, ...left });
 }
 
 export async function runInboxTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {

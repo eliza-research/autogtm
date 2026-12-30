@@ -116,6 +116,28 @@ describe("Several programs on one database", () => {
     expect(homou.sent).toMatchObject(sent);
   });
 
+  // spec/engine/index.md, "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends"
+  it.each([
+    ["STOP", "STOP suppression"],
+    [null, null],
+  ])("says that a card waits in Homou when %j arrives while it is being made, and never that it was taken back", async (body_text, reason) => {
+    const homou = createFakeHomou((made) => `h-${made}`);
+    homou.addContact({ id: "c-kim", firstName: "Kim", email: "kim@acme.example.test" });
+    const { slow, reached, go } = slowly(homou.fetchImpl, (method, path) => method === "POST" && path === "/api/social");
+    const [first, second] = [start(slow), start(homou.fetchImpl)];
+    await first("gtm_setup", { op: "init", name: "P", slug: "p", homou_url: HOMOU_URL });
+    const staging = first("gtm_outreach", { op: "draft.stage", contact_id: "c-kim", channel: "x", recipient_handle: "@kimlee", body: "hello", stage_homou: true });
+    await reached;
+    if (body_text) await second("gtm_inbox", { op: "ingest", from_addr: "@kimlee", channel: "x", body_text });
+    go();
+    const { homouStage, draft } = (await staging) as { homouStage: Row; draft: Row };
+    expect(homouStage).toMatchObject({ staged: reason === null });
+    if (reason) expect(homouStage["error"]).toMatch(new RegExp(`^Not to be sent, because .*${reason}.*a person has to press Skip there`));
+    expect(draft).toMatchObject({ status: reason ? "paused_gate" : "staged", homou_approval_id: draft["id"] });
+    expect(homou.cards.get(String(draft["id"]))).toMatchObject({ status: "waiting" });
+    expect(homou.answerCard(draft["id"], "sent")).toBe(reason ? "refused" : "taken");
+  });
+
   it("loses no detail, no pipeline and no STOP when four commands run at the same moment", async () => {
     const run = offline();
     await run("gtm_setup", { op: "init", name: "P", slug: "p" });

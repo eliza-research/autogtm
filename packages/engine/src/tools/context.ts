@@ -56,6 +56,12 @@ export function resolveHomouBridge(ctx: EngineContext, ws: WorkspaceRow): HomouB
   });
 }
 
+const SHOWN = 10;
+
+export function listSome(items: readonly string[]): string {
+  return [...items.slice(0, SHOWN), ...(items.length > SHOWN ? [`${items.length - SHOWN} more`] : [])].join(", ");
+}
+
 export function describeCover(homouProjectId?: string | null): string {
   return homouProjectId
     ? "Only what belongs to this project in Homou. What has no project there is left out"

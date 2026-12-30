@@ -21,11 +21,14 @@ export interface FakeHomou {
   projects: Row[];
   contacts: Map<string, Row>;
   approvals: Map<string, Row>;
+  cards: Map<string, Row>;
   neverEmail: Row[];
   sent: Row[];
   fetchImpl: typeof fetch;
   addContact: (contact: Row) => Row;
   sayYes: (approvalId: unknown) => void;
+  answerCard: (cardId: unknown, status: "sent" | "skipped" | "expired", secondsAgo?: number) => "taken" | "refused";
+  setCardsKnown: (known: boolean) => void;
   setOnline: (online: boolean) => void;
 }
 
@@ -43,10 +46,12 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
   const contacts = new Map<string, Row>();
   const records = new Map<string, Row>();
   const approvals = new Map<string, Row>();
+  const cards = new Map<string, Row>();
   const neverEmail: Row[] = [];
   const sent: Row[] = [];
   const digest = (value: string) => createHash("sha256").update(value).digest("hex");
   let online = true;
+  let areCardsKnown = true;
   let made = 0;
 
   const addContact: FakeHomou["addContact"] = (contact) => {
@@ -57,8 +62,34 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
     return row;
   };
 
-  const answer = (method: string, path: string, body: Row, projectId: string | null): [unknown, number?] => {
+  const isLeftAlone = (contactId: unknown) => ((contacts.get(String(contactId))?.["dnd"] ?? {}) as Row)["all"] === true;
+  const showCard = (card: Row) => ({ ...card, contactName: contacts.get(String(card["contactId"]))?.["name"] });
+
+  const answerSocial = (method: string, id: string, action: string, body: Row, contactId: string | null): [unknown, number?] => {
+    if (!areCardsKnown) return [{ error: "Not found", code: "not_found" }, 404];
+    if (action || id === "answers") return [{ error: "Only a person says what became of it", code: "person_only" }, 403];
+    if (method === "GET" && !id) return [[...cards.values()].filter((card) => !contactId || card["contactId"] === contactId).map(showCard)];
+    const card = cards.get(id || String(body["id"]));
+    const { site, kind } = card ?? body;
+    const address = body["address"];
+    const isOnSite = typeof address !== "string" || !address.includes("/") || new URL(address).hostname.includes(`${String(site)}.`);
+    const known = method === "POST" ? contacts.has(String(body["contactId"])) : card !== undefined;
+    if (!known) return [{ error: method === "POST" ? "Contact not found" : "Message not found", code: "not_found" }, 404];
+    if (card && method !== "PATCH") return [showCard(card)];
+    if (card && card["status"] !== "waiting") return [{ error: "This was answered already.", code: "decided" }, 409];
+    if (!isOnSite || (kind === "comment" && !String(address ?? card?.["address"]).startsWith("https://"))) return [{ error: `That is not a page on ${String(site)}`, code: "address" }, 400];
+    if (card) return [showCard(Object.assign(card, body, { updatedAt: Number(card["updatedAt"]) + 1 }))];
+    if (isLeftAlone(body["contactId"])) return [{ error: "They asked to be left alone, so nothing goes to them", code: "dnd" }, 409];
+    made += 1;
+    const added = { id: newId(made), address: null, reason: null, decidedAt: null, notedAt: null, updatedAt: Date.now(), ...body, status: "waiting" };
+    cards.set(added.id, added);
+    return [showCard(added), 201];
+  };
+
+  const answer = (method: string, path: string, body: Row, query: URLSearchParams): [unknown, number?] => {
+    const projectId = query.get("projectId");
     const [, table = "", id = "", action = ""] = /^\/([^/]+)(?:\/([^/]+))?(?:\/(.+))?$/.exec(path) ?? [];
+    if (table === "social") return answerSocial(method, id, action, body, query.get("contactId"));
     if (path === "/pipelines" && method === "GET") return [[PIPELINE]];
     if (path === "/projects") {
       if (method === "POST") projects.push({ id: `project-${projects.length + 1}`, ...body });
@@ -113,9 +144,21 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
     projects,
     contacts,
     approvals,
+    cards,
     neverEmail,
     sent,
     addContact,
+    answerCard: (cardId, status, secondsAgo = 60) => {
+      const card = cards.get(String(cardId));
+      if (card?.["status"] !== "waiting" || (status === "sent" && isLeftAlone(card["contactId"]))) return "refused";
+      const decidedAt = status === "expired" ? null : Date.now() - secondsAgo * 1000;
+      Object.assign(card, { status, decidedAt, notedAt: status === "sent" && secondsAgo > 6 ? Date.now() : null });
+      if (status === "sent") sent.push({ to: card["contactId"], on: card["site"], body: card["text"] });
+      return "taken";
+    },
+    setCardsKnown: (known) => {
+      areCardsKnown = known;
+    },
     sayYes: (approvalId) => {
       const approval = approvals.get(String(approvalId));
       if (approval?.["status"] !== "pending") return;
@@ -139,7 +182,7 @@ export function createFakeHomou(newId: (made: number) => string = () => randomUU
       const method = init?.method ?? "GET";
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Row) : {};
       calls.push({ method, url: url.toString(), path, authorized: new Headers(init?.headers).has("authorization"), body });
-      const [value, status = 200] = answer(method, path, body, url.searchParams.get("projectId"));
+      const [value, status = 200] = answer(method, path, body, url.searchParams);
       return Promise.resolve(new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } }));
     },
   };

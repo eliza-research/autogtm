@@ -51,7 +51,7 @@ For conferences, speaking CfPs, accelerator cohorts, hackathons, and grants:
 ### 4. Turn the Best Signals into CRM Records + Drafts
 - Drop any signal tied to a suppressed domain, email, or handle.
 - Link `hot`/`warm` signals to their company and contact (`03-gtm-sourcing` / `04-gtm-enrichment`), then draft outreach with the trigger in it (`gtm signals stage_draft`) or use it as a content hook (`08-gtm-content`).
-- `stage_draft` refuses a suppressed person, and a signal that names nobody to write to: link a contact, or pass `--email` or `--recipient-handle`. The draft waits; it goes out only after a person's yes (`06-gtm-outreach`).
+- `stage_draft` refuses a suppressed person, and a signal that names nobody to write to: link a contact, or pass `--email` or `--recipient-handle`. The name somebody has on one site is not taken for their page on another: pass `--recipient-handle` with the right one. The draft waits; it goes out only after a person's yes (`06-gtm-outreach`).
 
 ## Commands
 

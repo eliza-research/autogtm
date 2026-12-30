@@ -32,7 +32,7 @@ describe("A database from an older version", () => {
     const people = [
       { id: "rival-a", project: "a", name: "Rival One", email: "rival@corp.example", restriction: "do_not_contact" },
       { id: "rival-b", project: "b", name: "Rival One", email: "rival@corp.example" },
-      { id: "ann-b", project: "b", name: "Ann Ray", email: "ann@corp.example" },
+      { id: "ann-b", project: "b", name: "Ann Ray", email: "ann@corp.example", x_handle: "@annray" },
     ];
     for (const { id, project, ...person } of people) link.run(id, project, person.email, id, JSON.stringify({ readiness: "ready", restriction: "none", ...person }));
     const stop = old.prepare("INSERT INTO suppressions (digest, kind, reason, value_hint, created_by, created_at) VALUES (?, ?, 'stop', ?, 'operator', 1)");
@@ -40,7 +40,7 @@ describe("A database from an older version", () => {
     const draft = old.prepare("INSERT INTO outreach_drafts (id, workspace_id, homou_contact_id, homou_approval_id, recipient_handle, channel, body, copy_sha256, status, created_by, updated_at) VALUES (?, 'b', ?, ?, ?, ?, 'hello', 'x', ?, 'operator', 1)");
     draft.run("to-rival", "rival-b", null, null, "linkedin", "pending_approval");
     draft.run("to-bob", null, null, "@bobx", "x", "pending_approval");
-    draft.run("to-ann", "ann-b", null, null, "linkedin", "pending_approval");
+    draft.run("to-ann", "ann-b", null, "@annray", "linkedin", "pending_approval");
     draft.run("staged-to-rival", "rival-b", "approval-1", null, "email", "staged");
     old.close();
 
@@ -87,6 +87,39 @@ describe("A database from an older version", () => {
     expect(engine.db.prepare("SELECT reason FROM suppressions WHERE created_by = 'stop-thread' AND alias_of IS NULL ORDER BY reason").all()).toEqual([{ reason: "bounce_hard" }, { reason: "stop" }, { reason: "unsubscribe" }]);
     expect((await run("gtm_setup", { op: "today" })).data).toMatchObject({ warnings: [], counts: { hotReplies: 2 } });
     expect(homou.contacts.get("ann-b")).toMatchObject({ dnd: { all: true } });
+  });
+
+  // spec/engine/index.md, "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends"
+  it("goes on holding the STOP of a Facebook page whose number an older version did not keep, and spreads it to nobody", async () => {
+    const page = (id: number) => `https://www.facebook.com/profile.php?id=${id}`;
+    const [code, alias] = ["profile.php", "@profile.php"].map((text) => createHash("sha256").update(text).digest("hex"));
+    const stop = engine.db.prepare("INSERT INTO suppressions (digest, kind, reason, value_hint, created_by, created_at, alias_of, old_code) VALUES (?, 'handle', 'stop', 'pro***', 'operator', 1, ?, 0)");
+    stop.run(code ?? "", null);
+    stop.run(alias ?? "", code ?? "");
+    engine.db.exec("ALTER TABLE outreach_drafts DROP COLUMN message_kind; ALTER TABLE outreach_drafts DROP COLUMN post_url; ALTER TABLE outreach_drafts DROP COLUMN card_address; PRAGMA user_version = 3");
+    engine.close();
+    engine = createEngine(openDatabase(join(dir, "gtm.sqlite")), { secretsPath: join(dir, "secrets.enc"), fetchImpl: homou.fetchImpl });
+    homou.addContact({ id: "c-gus", firstName: "Gus", custom: { facebook_url: page(3) } });
+
+    const write = async (recipient_handle: string, more: Row = {}) => run("gtm_outreach", { op: "draft.stage", contact_id: "ann-b", channel: "facebook", body: "hello", recipient_handle, ...more });
+    for (const id of [1, 2]) expect((await write(page(id))).error).toContain("STOP");
+    expect((await write("https://m.facebook.com/profile.php?ref=1&id=1")).error).toContain("STOP");
+    expect((await run("homou_call", { method: "POST", path: "/social", body: { contactId: "ann-b", site: "facebook", text: "hello", address: page(1) } })).error).toContain("STOP");
+    expect(await run("gtm_outreach", { op: "draft.stage", contact_id: "c-gus", channel: "facebook", body: "hello", stage_homou: true })).toMatchObject({ data: { homouStage: { staged: false, error: expect.stringContaining("STOP") as string } } });
+    expect((await write("https://www.facebook.com/ann.ray")).ok).toBe(true);
+    expect((await write("@annray", { channel: "x" })).ok).toBe(true);
+    expect((await run("gtm_setup", { op: "today" })).data).toMatchObject({ warnings: [] });
+    for (const id of ["ann-b", "c-gus"]) expect(homou.contacts.get(id)?.["dnd"]).toEqual({});
+    expect((await run("gtm_inbox", { op: "stop.add", target: page(4) })).ok).toBe(true);
+    expect((await write(page(1))).error).toContain("STOP");
+    expect(homou.cards.size).toBe(0);
+  });
+
+  // spec/engine/index.md, "Story: Enforce outreach safety / Messages on other sites wait as cards that only a person sends"
+  it("does not take the name on X, which an older version put on every draft, for a page on LinkedIn", async () => {
+    expect((await run("gtm_outreach", { op: "draft.stage_homou", id: "to-ann" })).data).toMatchObject({ draft: { status: "staged", message_kind: "connect", recipient_handle: null } });
+    expect([...homou.cards.values()]).toMatchObject([{ id: "to-ann", site: "linkedin", kind: "connect", address: null }]);
+    expect((await run("gtm_outreach", { op: "draft.list", status: "paused_gate" })).data).toMatchObject({ drafts: expect.arrayContaining([expect.objectContaining({ id: "to-bob", recipient_handle: "@bobx" })]) as Row[] });
   });
 
   it("does not hold a draft again that a person put back in the queue after the update", async () => {

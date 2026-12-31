@@ -34,7 +34,7 @@ gtm setup today
 | `repo connect` | `autogtm.workspace` in the `.git/config` of that repository; links to the ten skills in `~/.agents/skills` (Codex, Cursor, Gemini) and, when you have that agent, in the skills folder of `~/.claude`, `~/.gemini/antigravity` and `~/.codeium/windsurf`; the MCP server `autogtm` in Claude Code, for that folder only (`claude mcp add --scope local`); and what it made, in `~/.autogtm/connections.json` |
 
 `repo connect` answers with everything it made, and prints the MCP settings for Homou, treg and the other agents, which you add
-yourself. In a connected repository `gtm` commands are for its project, unless you name another with `--workspace-id`. Tool calls
+yourself. In a connected repository `gtm` commands are for its project, unless you name another with `--workspace-id`. Its git worktrees share the connection. Tool calls
 over MCP name it themselves. The skills are linked into your own account, not into the repository, because a repository's
 `.claude/skills` is often a link into a folder that git tracks. So your agents see them in every repository. After an update,
 `gtm repo connect` adds the skills that are new.

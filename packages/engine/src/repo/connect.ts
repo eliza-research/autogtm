@@ -169,14 +169,15 @@ function addServer(servers: Record<string, string[]>, root: string, server: McpS
     report.left_alone.push("Claude Code: no claude command was found. Add the server by hand from the settings below");
     return;
   }
-  const saved = servers[root];
-  if (saved && JSON.stringify(saved) !== JSON.stringify(line)) run(claude, CLAUDE_REMOVE, root);
+  const from = servers[root] ? root : Object.keys(servers)[0];
+  if (from && JSON.stringify(servers[from]) !== JSON.stringify(line) && run(claude, CLAUDE_REMOVE, root).ok) delete servers[from];
   const { ok, text } = run(claude, line, root);
   if (ok) {
     servers[root] = line;
     report.created.push(what);
-  } else if (/already exists/i.test(text)) report.already_there.push(what);
-  else report.left_alone.push(`Claude Code did not take the server: ${text}`);
+  } else if (!/already exists/i.test(text)) report.left_alone.push(`Claude Code did not take the server: ${text}`);
+  else if (Object.keys(servers).length > 0) report.already_there.push(what);
+  else report.left_alone.push(`Claude Code already has a server ${SERVER} for ${root} that this did not make. To use this one, run claude ${CLAUDE_REMOVE.join(" ")} there, then connect again`);
 }
 
 async function connect(engine: AutoGtmEngine, repo: Repository, args: JsonObject): Promise<ToolResponse> {
@@ -217,11 +218,15 @@ async function connect(engine: AutoGtmEngine, repo: Repository, args: JsonObject
   };
 }
 
-function removeServers(servers: Record<string, string[]>, report: Report): void {
+function findMainFolder(gitDir: string): string {
+  return /^worktree (.+)$/m.exec(run("git", ["worktree", "list", "--porcelain"], gitDir).text)?.[1] ?? gitDir;
+}
+
+function removeServers(gitDir: string, servers: Record<string, string[]>, report: Report): void {
   const claude = findBinaryOnPath("claude", process.env);
   for (const root of Object.keys(servers)) {
     const what = `MCP server ${SERVER} in Claude Code, for ${root}`;
-    const { ok, text } = claude && existsSync(root) ? run(claude, CLAUDE_REMOVE, root) : { ok: false, text: claude ? "that folder is gone" : "no claude command was found" };
+    const { ok, text } = claude ? run(claude, CLAUDE_REMOVE, existsSync(root) ? root : findMainFolder(gitDir)) : { ok: false, text: "no claude command was found" };
     if (ok) report.removed.push(what);
     else report.left_alone.push(`${what}: ${text}. If it is still there, run claude ${CLAUDE_REMOVE.join(" ")} in that folder`);
   }
@@ -254,7 +259,7 @@ function disconnect(gitDirs: readonly string[], connections: Connections): ToolR
       const { ok, text } = run("git", ["config", "--local", "--unset", SETTING], gitDir);
       (ok ? report.removed : report.left_alone).push(`${SETTING} = ${slug} in ${join(gitDir, "config")}${ok ? "" : `: ${text}`}`);
     }
-    removeServers(connections.repos[gitDir] ?? {}, report);
+    removeServers(gitDir, connections.repos[gitDir] ?? {}, report);
     delete connections.repos[gitDir];
   }
   removeLinks(connections, report);
@@ -286,7 +291,7 @@ export async function runRepoOp(engine: AutoGtmEngine, op: string, args: JsonObj
   return okResponse("gtm_setup", "repo.status", {
     repository: repo.root,
     connected_to: slug || null,
-    claude_code: Object.hasOwn(connections.repos[repo.gitDir] ?? {}, repo.root),
+    claude_code: Object.keys(connections.repos[repo.gitDir] ?? {}).length > 0,
     skills: skillFolders().map((folder) => ({
       folder,
       missing: listSkills().filter((name) => realPath(join(folder, name)) !== realPath(join(SKILLS_DIR, name))),

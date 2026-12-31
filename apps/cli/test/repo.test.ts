@@ -206,6 +206,42 @@ describe("a product repository", { timeout: 60_000 }, () => {
     expect(git(second, "status", "--porcelain")).toBe("");
   });
 
+  test("shares one connection between its worktrees, and undoes it after the worktree is gone", () => {
+    const { home, git, gtm, createProduct } = createComputer("fay");
+    const product = createProduct("product");
+    const worktree = path.join(home, "work tree");
+    git(product, "worktree", "add", "--quiet", "-b", "side", worktree);
+    gtm(home, "setup", "init", "--name", "One");
+    gtm(home, "setup", "init", "--name", "Two");
+
+    expect(gtm(worktree, "repo", "connect", "--workspace-id", "one").project?.slug).toBe("one");
+    expect(git(worktree, "status", "--porcelain", "--ignored")).toBe("");
+    expect(gtm(product, "markets", "claim.upsert", "--code", "S1", "--text", "Fast").project?.slug).toBe("one");
+    expect(gtm(product, "repo", "status").data).toMatchObject({ connected_to: "one", claude_code: true });
+    expect(gtm(product, "repo", "connect").data).toMatchObject({ created: [], left_alone: [] });
+
+    gtm(worktree, "repo", "connect");
+    git(product, "worktree", "remove", worktree);
+    fs.copyFileSync(path.join(home, "data/gtm.sqlite"), path.join(home, "other.sqlite"));
+    expect(gtm(product, "repo", "connect", "--db", path.join(home, "other.sqlite")).data?.created).toEqual([expect.stringContaining("MCP server autogtm")]);
+    expect(fs.readFileSync(path.join(home, "claude-server"), "utf8")).toContain("other.sqlite");
+    expect(gtm(product, "repo", "disconnect").data?.left_alone).toEqual([]);
+    expect(fs.readFileSync(path.join(home, "claude-calls"), "utf8")).toContain(`${product} | mcp remove --scope local autogtm\n`);
+    expect(fs.existsSync(path.join(home, "claude-server"))).toBe(false);
+  });
+
+  test("says when Claude Code already has another server of that name, and leaves it", () => {
+    const { home, gtm, createProduct } = createComputer("gus");
+    const product = createProduct("product");
+    const server = path.join(home, "claude-server");
+    fs.writeFileSync(server, "an older AutoGTM\n");
+    gtm(home, "setup", "init", "--name", "One");
+    expect(gtm(product, "repo", "connect").data?.left_alone).toEqual([expect.stringContaining("that this did not make")]);
+    expect(gtm(product, "repo", "status").data?.claude_code).toBe(false);
+    gtm(product, "repo", "disconnect");
+    expect(fs.readFileSync(server, "utf8")).toBe("an older AutoGTM\n");
+  });
+
   test("gets no skill links when the skills folder of the account is inside it", () => {
     const { home, git, gtm } = createComputer("dee", false);
     fs.writeFileSync(path.join(home, ".gitignore"), "/data/\n/.autogtm/\n/gitconfig\n");
@@ -269,7 +305,10 @@ cp "$SOURCE/packages/engine/gen/"*.ts packages/engine/gen/
     const ping = spawnSync(launcher, ["mcp"], { cwd: product, env, input: '{"jsonrpc":"2.0","id":1,"method":"ping"}\n', encoding: "utf8" });
     expect(JSON.parse(ping.stdout)).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
 
-    expect(install().status).toBe(0);
+    const early = path.join(home, "early", "gtm");
+    writeProgram(early, "#!/bin/sh\necho mine\n");
+    expect(install({ PATH: `${bin}:${env.PATH}` }).stdout).not.toContain("on your path");
+    expect(install({ PATH: `${path.dirname(early)}:${bin}:${env.PATH}` }).stdout).toContain(`gtm is another program on your path now: ${early}`);
     expect(fs.readFileSync(launcher, "utf8")).toBe(written);
     expect(git(autogtm, "status", "--porcelain")).toBe("");
     fs.writeFileSync(path.join(source, "NEWS"), "release 2\n");
@@ -291,9 +330,16 @@ cp "$SOURCE/packages/engine/gen/"*.ts packages/engine/gen/
     expect(fs.existsSync(path.join(home, ".agents"))).toBe(false);
     expect(fs.existsSync(path.join(home, "claude-server"))).toBe(false);
     git(autogtm, "reset", "--quiet", "--hard", "origin/main");
+    git(autogtm, "checkout", "--quiet", "--detach");
+    git(autogtm, "commit", "--quiet", "--allow-empty", "-m", "on no branch");
+    expect(install({}, "uninstall").stdout).toContain(`Left ${autogtm}`);
+    git(autogtm, "checkout", "--quiet", "main");
+    fs.writeFileSync(path.join(autogtm, ".env.local"), "KEY=value\n");
+    expect(install({}, "uninstall").stdout).toContain(`Left ${autogtm}`);
+    fs.rmSync(path.join(autogtm, ".env.local"));
     expect(install({}, "uninstall").stdout).toContain(`Removed ${autogtm}`);
     expect(fs.existsSync(autogtm)).toBe(false);
     expect(fs.existsSync(env.AUTOGTM_DB)).toBe(true);
-    expect(fs.readFileSync(path.join(home, "pnpm-calls"), "utf8").split("\n")).toHaveLength(4);
+    expect(fs.readFileSync(path.join(home, "pnpm-calls"), "utf8").split("\n")).toHaveLength(5);
   });
 });

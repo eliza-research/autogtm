@@ -34,7 +34,13 @@ is_ours() {
   [ -f "$1" ] && grep -qF "$MARK" "$1"
 }
 
+has_own_work() {
+  [ -n "$(git -C "$home" status --porcelain)$(git -C "$home" stash list)$(git -C "$home" log HEAD --branches --not --remotes --oneline)" ] ||
+    git -C "$home" status --porcelain --ignored | grep -qE '(\.env[^/]*|\.sqlite[^/]*|\.eml|\.operator-key|\.autogtm/|\.shared/|\.alchemy/)"?$'
+}
+
 install() {
+  other=$(command -v gtm || true)
   command -v git >/dev/null || fail "AutoGTM needs git. Nothing was changed"
   node=$(find_node) || fail "AutoGTM needs Node.js 26 or newer, and none was found on the path or in nvm. Install one (nvm install 26), or name it with AUTOGTM_NODE=/path/to/node. Nothing was changed"
   node_dir=$(dirname "$node")
@@ -70,7 +76,7 @@ LAUNCHER
 
   printf '%s\n' "" "AutoGTM $(git -C "$home" rev-parse --short HEAD) is in $home" "The command gtm is $launcher, with Node.js $("$node" --version)"
   case ":$PATH:" in
-    *":$bin:"*) ;;
+    *":$bin:"*) [ -z "$other" ] || is_ours "$other" || printf '%s\n' "But gtm is another program on your path now: $other. Put this one first: export PATH=\"$bin:\$PATH\"" ;;
     *) printf '%s\n' "$bin is not on your path yet. Add it: export PATH=\"$bin:\$PATH\"" ;;
   esac
   # shellcheck disable=SC2016
@@ -85,7 +91,7 @@ uninstall() {
   fi
   if [ ! -e "$home/.git" ] || [ ! -f "$home/apps/cli/src/main.ts" ]; then
     printf '%s\n' "There is no AutoGTM in $home"
-  elif [ -n "$(git -C "$home" status --porcelain)$(git -C "$home" stash list)$(git -C "$home" log --branches --not --remotes --oneline)" ]; then
+  elif has_own_work; then
     printf '%s\n' "Left $home: it has work that is saved nowhere else"
   else
     rm -rf "$home"

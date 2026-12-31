@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { plainText } from "../core/recipients.ts";
+import { mayBeFromMinor } from "./minor.ts";
 
 export interface Mail {
   subject: string | null;
@@ -83,7 +84,7 @@ function readWish(subject: string, words: string): "stop" | "unsure" | "no" {
   const texts = [subject, words, flat(words), words.split("\n")[0] ?? ""];
   const plain = texts.map((text) => flat(text.replaceAll(/[^\p{L}\s]/gu, " ")));
   if (plain.some((text) => ONLY_A_STOP.test(text)) || texts.some((text) => REQUESTS.some((request) => request.test(text)))) return "stop";
-  return plain.some((text) => ONLY_AN_END.test(text)) || texts.some((text) => POSSIBLE_STOP.test(text)) ? "unsure" : "no";
+  return plain.some((text) => ONLY_AN_END.test(text)) || texts.some((text) => POSSIBLE_STOP.test(text) || mayBeFromMinor(text)) ? "unsure" : "no";
 }
 
 export function readOptOut(reply: Mail, sentToThem: readonly Mail[]): { optOut: "stop" | "unsure" | "no"; words: string } {

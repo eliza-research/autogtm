@@ -5,6 +5,7 @@ import { engineWithHomou } from "./fake-homou.ts";
 import type { EngineWithHomou } from "./fake-homou.ts";
 
 type Row = Record<string, unknown>;
+const YEAR = new Date().getUTCFullYear();
 
 describe("Outreach guards", () => {
   let homou: EngineWithHomou;
@@ -135,6 +136,82 @@ describe("Outreach guards", () => {
     [{ subject: "AW: Re: unsubscribe", body_text: "" }],
   ])("records the STOP in %j", async (reply) => {
     expect(await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", ...reply })).toMatchObject({ suppressed: true });
+  });
+
+  it.each([
+    "it's a 15 year old asking",
+    "my 15 year old son, you are texting his phone",
+    "My 15-year-old brother, I’m his twin",
+    "I’m 16, is that ok?",
+    "I told him \"I'm 16\"",
+    "Yes, almost 17 lol",
+    "I'll soon be turning 17",
+    "me and my sister are turning 16",
+    "17F, is this open to me?",
+    "I'm in 10th grade.",
+    "I'm a high school junior and my dad is a coach.",
+    "The owner of this company is 15 years old",
+    "Is there a spot for a 16 year old rapper?",
+    "I'm a 16 year old app developer",
+    "He is only 12 years old, please ask his mother",
+    `I was born in ${YEAR - 15}`,
+    `My son was born in ${YEAR - 15}. This is his phone.`,
+    "Tengo 17 años",
+    "This is Ella's mother. You should not be messaging her.",
+    "sorry my mom has my phone after 8, what did u want",
+    "This number belongs to my kid. Who gave it to you?",
+    "Das ist die Nummer meines Sohnes. Er ist 13.",
+    "im in yr 10 so no",
+    `class of ${YEAR + 2} here, still got two yrs of high school left`,
+    "legally i cant open a business account till next yr when im 18",
+    "just turned 16 last week!! can i still get the job",
+    "Out of office until 2099-01-05. I'm 15",
+  ])("asks a person to read %j, which may come from a minor", async (body_text) => {
+    const reply = await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", body_text });
+    expect(reply).toMatchObject({ suppressed: false, checkStop: expect.stringContaining("under 18") as string, message: { check_stop: true } });
+    expect(await refusal("gtm_outreach", { op: "draft.stage", email: "ann@acme.example", body: "hi" })).toContain("under 18");
+  });
+
+  it.each([
+    "Our company is 12 years old",
+    "I have a 12-year-old business",
+    "I drive a 10-year-old car",
+    "Our system is 10 years old, we want to replace it",
+    "My 17-year-old son will be there",
+    "My daughter is 6 going on 16, so I'd love to hear about the family plan",
+    "I am 18 years old",
+    "I'm 17 minutes away",
+    "I'm 5 years in at Acme",
+    "Almost 10 people signed up",
+    "We are turning 15 leads into customers",
+    "I am a high school teacher",
+    "Our company was born in 2015",
+    `I'm a coach for kids born in ${YEAR - 15}`,
+    "J'ai 10 ans d'expérience",
+    "I teach 8th grade science and would love a demo for our department",
+    "We run after school programs for kids aged 6 to 12",
+    "I have a 9 year old and a newborn, so keep it short",
+    "My daughter just turned 13 so this week is chaos. Try me Monday?",
+    "My father still signs the checks, so he needs to be on the call",
+    "We signed a contract through 2028, check back then",
+    "Seat count is under 18 today, but we plan to hire",
+  ])("does not take %j for a minor", async (body_text) => {
+    const reply = await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", body_text });
+    expect(reply).toMatchObject({ waveOutcome: "PauseWave", message: { triage_bucket: "positive", check_stop: false } });
+  });
+
+  it("takes back what waits for a person who may be a minor, until somebody has read the reply", async () => {
+    homou.addContact({ id: "c-ann", email: "ann@acme.example" });
+    const draft = await stage({ contact_id: "c-ann", email: "ann@acme.example", body: "hi" });
+    const waiting = (await homou.run("gtm_outreach", { op: "draft.stage_homou", id: draft["id"] }))["homouApprovalId"];
+    await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", contact_id: "c-ann", subject: "I'm 15", body_text: "Who is this?" });
+    homou.sayYes(waiting);
+    expect(homou.sent).toEqual([]);
+    expect(await homou.run("gtm_setup", { op: "today" })).toMatchObject({ nextAction: expect.stringContaining("under 18") as string });
+    await homou.run("gtm_inbox", { op: "reply.read", thread_key: "email:ann@acme.example" });
+    await stage({ contact_id: "c-ann", email: "ann@acme.example", body: "hi" });
+
+    expect(await homou.run("gtm_inbox", { op: "ingest", from_addr: "ann@acme.example", body_text: "I'm 15, stop texting me" })).toMatchObject({ suppressed: true });
   });
 
   it("holds a person whose out-of-office reply may be an opt-out, and only moves the date for the others", async () => {

@@ -183,7 +183,7 @@ export function checkSendGates(ctx: EngineContext, ws: WorkspaceRow, message: Ou
   const draftReasons = [...problems, ...kind.problems];
   if (suppressed) draftReasons.push("recipient is under sticky global STOP suppression");
   else if (possibleStopUnread) {
-    draftReasons.push("a reply from this person may be a STOP; read it, then record it with gtm_inbox stop.add or clear it with gtm_inbox reply.read");
+    draftReasons.push("a reply from this person may be a STOP or come from somebody under 18; read it, then record it with gtm_inbox stop.add or clear it with gtm_inbox reply.read");
   }
 
   return {

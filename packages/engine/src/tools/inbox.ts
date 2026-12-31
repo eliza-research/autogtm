@@ -25,7 +25,7 @@ const NOT_A_REPLY =
 const NO_RETURN_DATE =
   "No return date in the future was read, so nothing was moved. Ingest the reply again with ooo_resume_on as YYYY-MM-DD.";
 const CHECK_STOP =
-  "This may be an opt-out. Nothing can be drafted to this person until the reply is read: record it with stop.add, or clear it with reply.read.";
+  "This may be an opt-out, or come from somebody under 18. Nothing can be drafted to this person until the reply is read: record it with stop.add, or clear it with reply.read.";
 
 function detectReply(explicit: string | undefined, reply: Mail, sentToThem: readonly Mail[]): { kind: ReplyKind; mayBeStop: boolean } {
   const { optOut, words } = readOptOut(reply, sentToThem);

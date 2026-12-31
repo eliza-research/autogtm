@@ -13,6 +13,7 @@ import { runHomouCallTool } from "./homou.ts";
 import { runInboxTool } from "./inbox.ts";
 import { runMarketsTool } from "./markets.ts";
 import { runOutreachTool } from "./outreach.ts";
+import { runSeoTool } from "./seo.ts";
 import { runSetupTool } from "./setup.ts";
 import { runSignalsTool } from "./signals.ts";
 import { runSyncTool } from "./sync.ts";
@@ -201,7 +202,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_enrich",
     noun: "enrich",
-    description: "Record what you found for a contact or company, free tiers first (Cache -> RepoCsv -> PublicDnsMx -> AgentResearch -> ByokApi), with cost previews, a project budget, typed hold codes, and Homou contact writeback. It looks nothing up itself.",
+    description: "Record what you found for a contact or company, free tiers first (Cache -> RepoCsv -> PublicDnsMx -> AgentResearch -> ByokApi), with cost previews, a project budget, typed hold codes, and Homou contact writeback. It looks nothing up itself. A paid lookup goes through treg (the provider unless you name another; no key of your own) or an API key you bring. Every other paid lookup, such as keyword or backlink data, is recorded here too, with no contact, so one budget covers them all.",
     inputSchema: {
       type: "object",
       properties: {
@@ -350,6 +351,54 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     withoutProject: ["join", "status"],
   },
   {
+    name: "gtm_seo",
+    noun: "seo",
+    description:
+      "Organic search, when the seo module is on: the website and its Search Console and Analytics properties, keywords ranked by intent, volume and difficulty, competitors, blog posts and landing pages checked against the Claims Register and the basics a search result needs, what Google has indexed, and what was measured. It looks nothing up and publishes nothing: you look up (treg has keyword, ranking, backlink, Search Console and Analytics data) and record it here with its source; a person puts a page on the website and asks Google for indexing. Record what a paid lookup cost with gtm_enrich.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        op: {
+          type: "string",
+          enum: [
+            "site.set",
+            "site.get",
+            "keyword.upsert",
+            "keyword.list",
+            "competitor.upsert",
+            "competitor.list",
+            "page.upsert",
+            "page.list",
+            "index.record",
+            "metrics.record",
+            "report",
+          ],
+        },
+        ...PROJECT,
+        ...texts("site_url", "search_console_property", "analytics_property", "repo_path", "content_dir", "sitemap_url"),
+        ...texts("id", "keyword", "cluster", "segment_id", "content_id", "provider", "source_url", "ranking_url"),
+        ...texts("domain", "name", "positioning", "strengths", "weaknesses"),
+        ...texts("title", "body_md", "body", "page_path", "target_keyword", "meta_title", "meta_description", "url", "pipeline_slug"),
+        ...texts("source", "period_start", "period_end"),
+        intent: { type: "string", enum: ["informational", "commercial", "transactional", "navigational"] },
+        kind: { type: "string", description: "Page: blog_post, landing_page, comparison, docs. Competitor: direct, indirect, search." },
+        status: { type: "string", description: "Keyword: candidate, targeted, ranking, dropped. Page: idea, draft, pending_approval, scheduled, published, archived." },
+        index_state: { type: "string", enum: ["unknown", "not_indexed", "indexed", "excluded"] },
+        volume: NUMBER,
+        difficulty: NUMBER,
+        cpc_cents: NUMBER,
+        position: NUMBER,
+        limit: NUMBER,
+        in_sitemap: FLAG,
+        serp: OBJECT,
+        metrics: OBJECT,
+      },
+      required: ["op"],
+      additionalProperties: false,
+    },
+    withoutProject: ["site.get", "keyword.list", "competitor.list", "page.list", "report"],
+  },
+  {
     name: "homou_call",
     noun: "homou",
     description: "Read any Homou /api/* endpoint (everything in that Homou, unless the path has a projectId), and write plain CRM records, locks, new approvals and new cards for other sites (POST /api/ai/approvals and POST /api/social with contactId, site, kind, text and address are checked with canStageToHomou; the same card asked for again is the one that waits). It cannot send a message, approve one, change a card or say what became of it. Use native `homou` MCP for full CRM/projects/segments access (`homou_projects_segments`).",
@@ -383,6 +432,7 @@ const RUN_TOOL: Readonly<Record<ToolName, (ctx: EngineContext, args: JsonObject)
   gtm_inbox: runInboxTool,
   gtm_content: runContentTool,
   gtm_sync: runSyncTool,
+  gtm_seo: runSeoTool,
   homou_call: runHomouCallTool,
 };
 

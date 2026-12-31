@@ -34,6 +34,7 @@ import type { EngineContext } from "./context.ts";
 import { describeCover, errResponse, listSome, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { catchUpWithHomou } from "./stops.ts";
 import { holdOutdated, pressSkip, readAnswers } from "./review.ts";
+import { summarizeSearch } from "./seo.ts";
 import { listThreads } from "./threads.ts";
 
 function applyPreset(modules: WorkspaceModulesConfig, presetKey: string): boolean {
@@ -268,10 +269,12 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     [pendingDrafts, "Stage pending drafts with gtm_outreach draft.stage_homou, then a person says yes in Homou's For review"],
     [newSignals, "Promote fresh high-intent signals via gtm_signals"],
   ];
+  const search = modules.enabled.seo ? summarizeSearch(ctx, ws) : null;
+  const searchPlay = search && search.pagesAwaitingYes + search.pagesToIndex > 0 ? search.nextAction : null;
   const board = summarizeBoard(ctx, ws.id);
   const prospecting = "Source or enrich target accounts via gtm_crm / gtm_enrich";
   const groundwork = `Do the next groundwork card on the board first: ${board.next ?? ""}. ${board.todo + board.doing} are open, see gtm_setup board.show. ${prospecting} after that`;
-  const nextAction = plays.find(([waiting]) => waiting > 0)?.[1] ?? (board.next ? groundwork : prospecting);
+  const nextAction = plays.find(([waiting]) => waiting > 0)?.[1] ?? searchPlay ?? (board.next ? groundwork : prospecting);
 
   return okResponse("gtm_setup", op, {
     workspace: {
@@ -308,6 +311,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
       linkedEntries,
       newSignals,
       suppressions,
+      ...(search ? { pagesAwaitingYes: search.pagesAwaitingYes, pagesToIndex: search.pagesToIndex } : {}),
     },
   });
 }

@@ -15,6 +15,7 @@ export const OPTIONAL_MODULES = [
   "scoreboard",
   "multi_pipeline",
   "sync",
+  "seo",
 ] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
 export type ModuleName = CoreModule | OptionalModule;
@@ -56,7 +57,7 @@ export const MODULE_PRESETS: Readonly<Record<string, ModulePresetDefinition>> = 
   product: {
     key: "product",
     name: "Product Launch",
-    enabled: ["signals", "claims", "scoreboard", "multi_pipeline"],
+    enabled: ["signals", "claims", "scoreboard", "multi_pipeline", "seo"],
     labels: { org: "Account", contact: "Contact", entry: "Opportunity" },
     pipelines: [
       { slug: "sales", name: "Sales", status: "active", goal: "Convert qualified prospects into design partners and paid customers", stages: ["research", "qualified", "outreach", "replied", "meeting", "won", "lost"] },
@@ -66,7 +67,7 @@ export const MODULE_PRESETS: Readonly<Record<string, ModulePresetDefinition>> = 
   agency: {
     key: "agency",
     name: "Service / Agency",
-    enabled: ["signals", "content", "scoreboard"],
+    enabled: ["signals", "content", "scoreboard", "seo"],
     labels: { org: "Prospect", contact: "Buyer", entry: "Proposal" },
     pipelines: [
       { slug: "retainers", name: "Retainers", status: "active", goal: "Book discovery calls and close monthly retainers", stages: ["sourced", "audit_sent", "discovery", "proposal", "won", "lost"] },
@@ -84,7 +85,7 @@ export const MODULE_PRESETS: Readonly<Record<string, ModulePresetDefinition>> = 
   creator: {
     key: "creator",
     name: "Creator / Content",
-    enabled: ["signals", "content", "scoreboard"],
+    enabled: ["signals", "content", "scoreboard", "seo"],
     labels: { org: "Brand & Community", contact: "Collaborator", entry: "Collab" },
     pipelines: [
       { slug: "collabs", name: "Collaborations", status: "active", goal: "Grow distribution via creator collaborations and sponsorships", stages: ["idea", "outreach", "active", "published", "parked"] },
@@ -286,9 +287,65 @@ export interface ContentItemRow {
   published_at: number | null;
   external_post_url: string | null;
   metrics_json: string;
+  page_path: string | null;
+  target_keyword: string | null;
+  meta_title: string | null;
+  meta_description: string | null;
   created_by: string;
   updated_at: number;
   deleted_at: number | null;
+}
+
+export interface KeywordRow {
+  id: string;
+  workspace_id: string;
+  segment_id: string | null;
+  keyword: string;
+  intent: string;
+  cluster: string | null;
+  volume: number | null;
+  difficulty: number | null;
+  cpc_cents: number | null;
+  rank_position: number | null;
+  ranking_url: string | null;
+  serp_json: string;
+  status: "candidate" | "targeted" | "ranking" | "dropped";
+  content_id: string | null;
+  provider: string | null;
+  source_url: string | null;
+  checked_at: number | null;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export interface CompetitorRow {
+  id: string;
+  workspace_id: string;
+  domain: string;
+  name: string | null;
+  kind: "direct" | "indirect" | "search";
+  positioning: string | null;
+  strengths: string | null;
+  weaknesses: string | null;
+  metrics_json: string;
+  provider: string | null;
+  source_url: string | null;
+  checked_at: number | null;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export interface SiteMetricRow {
+  id: string;
+  workspace_id: string;
+  content_id: string | null;
+  page_url: string;
+  source: string;
+  period_start: string;
+  period_end: string;
+  metrics_json: string;
+  provider: string | null;
+  updated_at: number;
 }
 
 export type SuppressionKind = "email" | "domain" | "handle" | "phone";
@@ -409,6 +466,7 @@ export type ToolName =
   | "gtm_inbox"
   | "gtm_content"
   | "gtm_sync"
+  | "gtm_seo"
   | "homou_call";
 
 

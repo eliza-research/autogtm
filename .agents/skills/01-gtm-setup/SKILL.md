@@ -1,6 +1,6 @@
 ---
 name: 01-gtm-setup
-description: Initialize or resume an AutoGTM v2 project. Scan the local repo/docs, run the 5-question setup interview, choose Composable Feature Modules (and optional presets), connect Homou with one command (`gtm homou bootstrap`), check the daily Today status, keep the Kanban board of groundwork every new project starts with (website sign-off, SEO, AI search, keywords, positioning, competitors, demand, customer, statistics, thesis), and print the MCP settings for Homou and AutoGTM via `gtm setup connect`.
+description: Initialize or resume an AutoGTM v2 project. Scan the local repo/docs, run the 5-question setup interview, choose Composable Feature Modules (and optional presets), connect Homou with one command (`gtm homou bootstrap`), check the daily Today status, keep the Kanban board of groundwork every new project starts with (website sign-off, SEO, AI search, keywords, positioning, competitors, demand, customer, statistics, thesis), and print the MCP settings for Homou, AutoGTM and treg (live data) via `gtm setup connect`.
 ---
 
 # Step 01 — GTM Setup, Homou Bootstrap & Module Configuration (`01-gtm-setup`)
@@ -20,7 +20,7 @@ description: Initialize or resume an AutoGTM v2 project. Scan the local repo/doc
 ## Inputs & Prerequisites
 - Current workspace path (optional product repo, `README.md`, pricing/docs, pitch deck, resume, or landing page URL).
 - `pnpm gtm --help`, and optionally a local Homou checkout (`HOMOU_DIR`, sibling `../homou`, or `homou` on `PATH`).
-- No paid API key is needed.
+- No paid API key is needed. With treg connected, paid lookups need no key of your own either.
 
 ## Step-by-Step Workflow
 
@@ -51,13 +51,14 @@ Every motion runs the same pipeline. Switch on only what this project needs:
 - `events` — conferences, CfPs, grants, T-21d deadlines & eligibility verdicts (`03`, `05`)
 - `scoreboard` — Go/No-Go metrics, 14-day bets & expiring lessons (`02`, `06`)
 - `multi_pipeline` — one canonical org on several named pipelines (`01`, `03`, `06`, `07`)
+- `seo` — organic search: keywords, competitors, blog posts and landing pages, indexing, Search Console and Analytics (`10-gtm-seo`)
 - `sync` — team sharing between computers + Contact Claim Leases (`09-gtm-sync`). Off in every project and preset. Two people work together best by signing in to one hosted Homou, so switch it on only when the owner asks for it
 
 Starter presets (optional modules, labels, and starter pipelines):
-- `product` → `signals, claims, scoreboard, multi_pipeline` (`Account / Contact / Opportunity`)
-- `agency` → `signals, content, scoreboard` (`Prospect / Buyer / Proposal`)
+- `product` → `signals, claims, scoreboard, multi_pipeline, seo` (`Account / Contact / Opportunity`)
+- `agency` → `signals, content, scoreboard, seo` (`Prospect / Buyer / Proposal`)
 - `job_search` → `signals, events` (`Employer / Hiring Manager / Application`)
-- `creator` → `signals, content, scoreboard` (`Brand & Community / Collaborator / Collab`)
+- `creator` → `signals, content, scoreboard, seo` (`Brand & Community / Collaborator / Collab`)
 - `fundraise` → `signals, claims, events, multi_pipeline` (`Fund & Partner / Decision Maker / Track`)
 
 ### 5. Connect Homou (`gtm homou bootstrap`)
@@ -67,8 +68,8 @@ One Homou (`http://127.0.0.1:4747`) can hold **several projects**, each with its
 3. Connect the project: `gtm homou bootstrap`. The address (`--homou-url`) is needed once per project and is never guessed, because several Homous can run on one computer. Nothing leaves this computer. It makes or finds the Homou project, copies Pipelines and Segments into it, saves an encrypted `hm_live_*` token that always asks first (`outboundMode: "always_ask"`) in `~/.autogtm/secrets.enc`, hands over every recorded `STOP`, and prints the MCP settings.
 4. **Old `~/.autogtm/v2.sqlite`?** Copy it once with `gtm migrate-homou` (`--workspace <slug>` for one project). It does not carry next steps, deal notes, phone numbers, messages or enrichment runs, and a second run doubles notes and tasks. A project that is already connected to another Homou stays with that one, and nothing of it is uploaded to the one you name.
 
-### 6. Connect the Agent to Both MCP Servers
-`gtm setup connect --client all --workspace-id <slug>` prints the settings for **both** servers side by side: `homou-<slug>` for the CRM, projects, segments and mailboxes, `autogtm` (9 `gtm_*` tools + `homou_call`) for strategy, Claims, enrichment, signals, content and the safety checks. The Homou connection carries the project's name, so that of a second project never replaces the first. A project without a Homou gets only the `autogtm` entry and a `note`: connect it first. An older entry called `homou` can go once the new one works.
+### 6. Connect the Agent to the MCP Servers
+`gtm setup connect --client all --workspace-id <slug>` prints the settings for **both** servers side by side: `homou-<slug>` for the CRM, projects, segments and mailboxes, `autogtm` (10 `gtm_*` tools + `homou_call`) for strategy, Claims, enrichment, signals, content, organic search and the safety checks. It also prints `treg` (`https://treg.to/mcp/`), which is optional: the live data AutoGTM records but never looks up itself, such as work emails, keywords, rankings, backlinks, Search Console and Analytics. A person signs in to it once, and what it costs is paid from the project budget (`04-gtm-enrichment`). The Homou connection carries the project's name, so that of a second project never replaces the first. A project without a Homou gets only the `autogtm` entry and a `note`: connect it first. An older entry called `homou` can go once the new one works.
 
 ### 7. The Board: Groundwork Before Outreach
 Creating a project puts 14 cards on its board (`todo | doing | done | skipped`). `gtm setup today` names the next open one when nothing more urgent waits. Each card says when it is done and which skill does the work:
@@ -78,14 +79,14 @@ Creating a project puts 14 cards on its board (`todo | doing | done | skipped`).
 | `customer` | Who buys, who uses, the job, at least 3 disqualifiers, saved as a Segment | `02` |
 | `interviews` | 5 to 12 talks per Segment; the last 2 brought no new theme | `02` |
 | `positioning` | One page: alternatives, what only this product has, its worth, best fit, category | `02` |
-| `competitors` | At least 5 alternatives, doing nothing among them, with price and top 3 complaints | `02` |
-| `keywords` | 30 to 50 terms by intent with volume and difficulty, 5 chosen, switching ones as `repeat_queries` | `02` |
+| `competitors` | At least 5 alternatives, doing nothing among them, with price and top 3 complaints | `10`, `02` |
+| `keywords` | 30 to 50 terms by intent with volume and difficulty, 5 chosen, switching ones as `repeat_queries` | `10`, `02` |
 | `demand-signals` | At least 20 dated, linked signals in buyers' own words, and a `demand_score` | `02`, `05` |
 | `stats` | At least 5 numbers, each with its year and a link to the page that states it | `02` |
 | `thesis` ✍ | Segment, channel, expected number, stop number, bottom-up market size | `02` |
 | `claims` | Every public claim has a source or is `dont_say` | `02` |
-| `website-search` | Search Console, sitemap, robots.txt, titles, schema.org, Core Web Vitals on mobile | `02` |
-| `website-ai-search` | AI search crawlers allowed (also at the CDN), 10 answer pages, 5 outside mentions, an `aeo_score` | `02` |
+| `website-search` | Search Console, sitemap, robots.txt, titles, schema.org, Core Web Vitals on mobile | `10` |
+| `website-ai-search` | AI search crawlers allowed (also at the CDN), 10 answer pages, 5 outside mentions, an `aeo_score` | `02`, `10` |
 | `website-signoff` ✍ | Who it is for, one main button, named proof, visible price, privacy and terms, analytics | `01` |
 | `sending-domain` | SPF, DKIM, DMARC pass, one-click unsubscribe, a healthy mailbox in Homou | `06` |
 | `first-segment` ✍ | One scored Segment is set to `active` | `02` |

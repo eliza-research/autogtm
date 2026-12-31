@@ -52,7 +52,7 @@ export const GROUNDWORK: readonly Groundwork[] = [
     area: "Market",
     title: "Compare the alternatives",
     detail: "A table of at least 5 alternatives, doing nothing among them, each with its price and the 3 most common complaints from reviews.",
-    skill: "02-gtm-markets",
+    skill: "10-gtm-seo",
   },
   {
     key: "keywords",
@@ -60,7 +60,7 @@ export const GROUNDWORK: readonly Groundwork[] = [
     title: "Research the keywords",
     detail:
       "30 to 50 search terms sorted into problem, switching, category and brand, each with volume and difficulty, and 5 chosen to go after. The switching ones are saved as repeat_queries on the segment.",
-    skill: "02-gtm-markets",
+    skill: "10-gtm-seo",
   },
   {
     key: "demand-signals",
@@ -99,7 +99,7 @@ export const GROUNDWORK: readonly Groundwork[] = [
     title: "Make the website readable for search engines",
     detail:
       "Search Console is verified, the sitemap is submitted, robots.txt blocks nothing by mistake, every page has its own title and description, schema.org markup passes the Rich Results Test, and Core Web Vitals are good on mobile.",
-    skill: "02-gtm-markets",
+    skill: "10-gtm-seo",
   },
   {
     key: "website-ai-search",

@@ -7,7 +7,7 @@ import { inTransaction, queryOne } from "./database.ts";
 import { SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./schema.ts";
 import { applyStops } from "./suppressions.ts";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const LOCK_WAIT_MS = 15_000;
 const SQLITE_BUSY = 5;
 const OWNER_ONLY = 0o600;
@@ -112,6 +112,12 @@ export function ensureSchemaMigrations(db: DatabaseSync): void {
   }
   if (hasTable(db, "content_items") && !hasColumn(db, "content_items", "pipeline_slug")) {
     db.exec("ALTER TABLE content_items ADD COLUMN pipeline_slug TEXT NOT NULL DEFAULT 'default';");
+  }
+  if (hasTable(db, "content_items") && !hasColumn(db, "content_items", "page_path")) {
+    db.exec("ALTER TABLE content_items ADD COLUMN page_path TEXT;");
+    db.exec("ALTER TABLE content_items ADD COLUMN target_keyword TEXT;");
+    db.exec("ALTER TABLE content_items ADD COLUMN meta_title TEXT;");
+    db.exec("ALTER TABLE content_items ADD COLUMN meta_description TEXT;");
   }
 }
 

@@ -398,6 +398,43 @@ describe("AutoGTM engines syncing through the real worker", () => {
     });
   });
 
+  // spec/engine/index.md, "Story: Grow organic search"
+  it("shares keywords, competitors, pages and what was measured, and brings together a keyword both looked up", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-seo");
+    await run(alice, "gtm_setup", { op: "modules.enable", workspace_id: "team-seo", module: "seo" });
+    await sync(alice, "push");
+    const bob = teammate("bob");
+    await joinProject(bob, credentials);
+
+    const url = "https://labs.example/blog/gpu-quote";
+    await run(alice, "gtm_seo", { op: "site.set", site_url: "https://labs.example" });
+    await run(alice, "gtm_seo", { op: "keyword.upsert", keyword: "gpu cluster quote", intent: "transactional", volume: 90 });
+    await run(alice, "gtm_seo", { op: "competitor.upsert", domain: "rival.example", positioning: "Cheapest shared GPUs" });
+    await run(alice, "gtm_seo", { op: "page.upsert", title: "GPU cluster quote in 48 hours", page_path: "/blog/gpu-quote", target_keyword: "gpu cluster quote", body_md: "Text.", status: "published", url });
+    await run(alice, "gtm_seo", { op: "index.record", url, index_state: "indexed", in_sitemap: true });
+    await run(alice, "gtm_seo", { op: "metrics.record", source: "search_console", period_start: "2026-12-01", period_end: "2026-12-28", metrics: { clicks: 95 } });
+    await run(bob, "gtm_seo", { op: "keyword.upsert", keyword: "gpu cluster quote", difficulty: 35 });
+    await settle(alice, bob);
+
+    const view = async (engine: AutoGtmEngine) => {
+      const report = await run(engine, "gtm_seo", { op: "report" });
+      const [keyword] = (await run(engine, "gtm_seo", { op: "keyword.list" }))["keywords"] as Row[];
+      const pages = ((await run(engine, "gtm_seo", { op: "page.list" }))["pages"] as Row[]).map((page) => [page["url"], page["status"], page["nextIndexStep"]]);
+      return { site: report["site"], measured: report["measured"], competitors: report["competitors"], pages, keyword: [keyword?.["id"], keyword?.["volume"], keyword?.["difficulty"], keyword?.["content_id"] !== null] };
+    };
+    const [mine, theirs] = [await view(alice), await view(bob)];
+    expect(mine).toEqual(theirs);
+    expect(mine).toMatchObject({
+      site: { site_url: "https://labs.example" },
+      measured: [{ source: "search_console", metrics: { clicks: 95 } }],
+      competitors: [{ domain: "rival.example" }],
+      pages: [[url, "published", "done"]],
+      keyword: [expect.any(String), 90, 35, true],
+    });
+    expect(bob.db.prepare("SELECT COUNT(*) AS c FROM keywords").get()).toEqual({ c: 1 });
+  });
+
   it("keeps a working key when joining with a wrong one", async () => {
     const alice = teammate("alice");
     const credentials = await shareProject(alice, "team-13");

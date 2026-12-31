@@ -64,14 +64,16 @@ Write **5 bullets** (<= 180 words, zero fluff, every fact citing a URL) and pin 
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Record a free result ($0): Cache | RepoCsv | PublicDnsMx | AgentResearch
-pnpm gtm enrich run --workspace-id <slug> \
+gtm enrich run --workspace-id <slug> \
   --tier PublicDnsMx \
   --contact-id <contact_id> \
   --provenance-url "https://acme.example/team" \
   --fields '{"email":"dana@acme.example","email_status":"published","catch_all":false}'
-pnpm gtm enrich run --workspace-id <slug> \
+gtm enrich run --workspace-id <slug> \
   --tier AgentResearch \
   --org-id <org_id> \
   --contact-id <contact_id> \
@@ -79,7 +81,7 @@ pnpm gtm enrich run --workspace-id <slug> \
   --fields '{"title":"VP Infrastructure","line_level":"atl"}'
 
 # 2. Mandatory cost preview BEFORE any paid Tier 4 (ByokApi) call
-pnpm gtm enrich preview --workspace-id <slug> \
+gtm enrich preview --workspace-id <slug> \
   --tier ByokApi \
   --provider treg \
   --count 25 \
@@ -87,7 +89,7 @@ pnpm gtm enrich preview --workspace-id <slug> \
   --budget-cap-cents 500
 
 # 3. Record a Tier 4 result, ONLY after a person said yes to the previewed cost
-pnpm gtm enrich run --workspace-id <slug> \
+gtm enrich run --workspace-id <slug> \
   --tier ByokApi \
   --provider treg \
   --contact-id <contact_id> \
@@ -97,7 +99,7 @@ pnpm gtm enrich run --workspace-id <slug> \
   --fields '{"email":"dana@acme.example","email_status":"vendor_verified","catch_all":false}'
 
 # 4. Earlier runs, their sources, and what was spent (keyword and ranking lookups from 10-gtm-seo are in the same list)
-pnpm gtm enrich list --workspace-id <slug>
+gtm enrich list --workspace-id <slug>
 ```
 
 As a tool call every flag is an input with `_` for `-`: `gtm_enrich` `{"op": "preview", "workspace_id": "<slug>", "tier": "ByokApi", "provider": "treg", "count": 25, "free_exhausted": true}`.

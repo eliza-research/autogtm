@@ -12,6 +12,45 @@ AutoGTM v2 is a **thin, local-first, agent-native, multiplayer Go-To-Market Oper
 
 ## Quick Start
 
+You need **git**, **Node.js 26+** and **pnpm 10+**. AutoGTM is put on your computer once, and then connected to the repository
+of each product. That repository gets no file of AutoGTM, and its `git status` stays as it is.
+
+```sh
+# 1. Once per computer. Run the same line again to update:
+curl -fsSL https://raw.githubusercontent.com/eliza-research/autogtm/main/install.sh | sh
+
+# 2. Once per product: make its project
+gtm setup init --name "My Product" --preset product
+
+# 3. In the repository of that product: connect it
+gtm repo connect --workspace-id my-product
+gtm setup today
+```
+
+| Step | What it puts on your computer |
+| :--- | :--- |
+| Install | AutoGTM in `~/.local/share/autogtm` and the command `~/.local/bin/gtm`. `AUTOGTM_HOME`, `AUTOGTM_BIN` and `AUTOGTM_NODE` choose another folder or Node.js; give them again when you update or uninstall |
+| `setup init` | Your project in `~/.autogtm/gtm.sqlite` |
+| `repo connect` | `autogtm.workspace` in the `.git/config` of that repository; links to the ten skills in `~/.agents/skills` (Codex, Cursor, Gemini) and, when you have that agent, in the skills folder of `~/.claude`, `~/.gemini/antigravity` and `~/.codeium/windsurf`; the MCP server `autogtm` in Claude Code, for that folder only (`claude mcp add --scope local`); and what it made, in `~/.autogtm/connections.json` |
+
+`repo connect` answers with everything it made, and prints the MCP settings for Homou, treg and the other agents, which you add
+yourself. In a connected repository `gtm` commands are for its project, unless you name another with `--workspace-id`. Tool calls
+over MCP name it themselves. The skills are linked into your own account, not into the repository, because a repository's
+`.claude/skills` is often a link into a folder that git tracks. So your agents see them in every repository. After an update,
+`gtm repo connect` adds the skills that are new.
+
+```sh
+gtm repo status                                  # which project, and whether every skill is in place
+gtm repo disconnect                              # removes what connect made. Projects stay
+sh ~/.local/share/autogtm/install.sh uninstall   # disconnects every repository, then removes AutoGTM. ~/.autogtm stays
+```
+
+For the CRM and the review queue you also need Homou: see the next section, and put its folder next to AutoGTM's
+(`~/.local/share/homou`) or name it in `HOMOU_DIR`. Then `gtm homou start` and
+`gtm homou bootstrap --homou-url http://127.0.0.1:4747` in the connected repository do the rest.
+
+### From a clone, to work on AutoGTM itself
+
 You need **Node.js 26+**, **pnpm 10+** and **Homou**, the CRM AutoGTM works next to.
 
 **Which Homou.** AutoGTM needs projects, markets and a review queue that other programs can add to. The Homou you can
@@ -161,6 +200,7 @@ apps/
   cli/                  `gtm` CLI entrypoint & Alchemy v2 deploy command
   sync-worker/          Cloudflare Worker + ProjectSyncDO v2.1 multiplayer sync service
 alchemy.run.ts          Alchemy v2 Cloudflare SyncWorker deployment config
+install.sh              Puts AutoGTM and the `gtm` command on a computer, updates and removes them
 .agents/skills/         10 modular AutoGTM v2 skills + Vibestack engineering skills
 ```
 

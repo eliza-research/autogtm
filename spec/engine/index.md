@@ -369,6 +369,84 @@ Check lawSharingIsOffUntilSwitchedOn(projectId of string, secretKeyPresent of bo
   not(sharingAllowed(false, projectId, secretKeyPresent)).
 ```
 
+## Story: Use AutoGTM from a product repository
+
+> As a founder, I want to put AutoGTM on my computer once and connect it to the repository of
+> each product with one command, so that I and my agents can use the `gtm` command, the MCP
+> server and the ten skills there, without that repository getting a single file of AutoGTM.
+
+One line puts AutoGTM in one folder on the computer and a `gtm` command on the path. The command
+works in every folder and uses the Node.js it was installed with, whatever that folder uses.
+Running the line again updates it. It never overwrites a program called `gtm` that it did not
+write, and never throws away changes in its folder.
+
+### Connecting changes nothing that git shows
+
+Connecting a repository writes the project's name into the settings git keeps for that copy only,
+adds the MCP server to Claude Code for that folder only, and puts links to the ten skills into the
+skills folders of the person's own account. A repository's own skills folder is often a link into a
+folder that git tracks, so nothing is written there. The skills therefore show up in every
+repository of that person. What `git status` says is the same before and after, and the answer
+names everything that was made. Another file or link that already has the name of a skill stays as
+it is, and the answer says so. Connecting again only adds what is missing and moves its own links
+when AutoGTM itself moved.
+
+```rules
+Compute skillLinkStep(isTaken of boolean, pointsHere of boolean, madeHere of boolean) returning string using
+  if (not(isTaken)) "create"
+  else if (pointsHere) "keep"
+  else if (madeHere) "replace"
+  else "leave".
+
+Check lawForeignSkillIsLeftAlone(isTaken of boolean, pointsHere of boolean) when
+  isTaken implies (skillLinkStep(isTaken, pointsHere, false) is "keep" or skillLinkStep(isTaken, pointsHere, false) is "leave").
+
+Check lawConnectingAgainChangesNothing(madeHere of boolean) when
+  skillLinkStep(true, true, madeHere) is "keep".
+```
+
+### A command in a connected repository is for its project
+
+Connecting is a person saying once which project a repository belongs to. From then on a `gtm`
+command that is run there and names no project is for that one, and the answer names it. A
+project that the command names always wins, also when the name is wrong or blank. Outside a
+connected repository nothing changes: with more than one project every change has to name its
+own, and AutoGTM never guesses. The MCP server does not know where its caller works, so a tool
+call names its project itself, as before. A clone does not carry the connection, so no
+repository from somebody else can choose the project.
+
+```rules
+Compute projectForCommand(namesProject of boolean, named of string, connected of string) returning string using
+  if (namesProject) named else connected.
+
+Check lawNamedProjectWins(named of string, connected of string) when
+  projectForCommand(true, named, connected) is named.
+
+Check lawNoConnectionNamesNoProject(named of string) when
+  projectForCommand(false, named, "") is "".
+```
+
+### Disconnecting removes only what connecting made
+
+Disconnecting takes away the project's name, the MCP server and the links that connecting made,
+and names them. The links are for every repository, so they stay while another one is connected.
+A link that somebody pointed elsewhere since then stays, and so does everything that was there
+before. Projects, drafts and STOPs are never touched.
+
+```rules
+Check canRemoveLink(madeHere of boolean, isUnchanged of boolean, othersConnected of boolean) when
+  madeHere and isUnchanged and not(othersConnected).
+
+Check lawOnlyOwnLinksAreRemoved(isUnchanged of boolean, othersConnected of boolean) when
+  not(canRemoveLink(false, isUnchanged, othersConnected)).
+
+Check lawChangedLinkStays(madeHere of boolean, othersConnected of boolean) when
+  not(canRemoveLink(madeHere, false, othersConnected)).
+
+Check lawSharedLinksStayWhileNeeded(madeHere of boolean, isUnchanged of boolean) when
+  not(canRemoveLink(madeHere, isUnchanged, true)).
+```
+
 ## Story: Keep a board of go-to-market work
 
 > As a founder, I want every new project to start with a board of the groundwork that comes

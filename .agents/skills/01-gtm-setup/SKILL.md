@@ -19,10 +19,13 @@ description: Initialize or resume an AutoGTM v2 project. Scan the local repo/doc
 
 ## Inputs & Prerequisites
 - Current workspace path (optional product repo, `README.md`, pricing/docs, pitch deck, resume, or landing page URL).
-- `pnpm gtm --help`, and optionally a local Homou checkout (`HOMOU_DIR`, sibling `../homou`, or `homou` on `PATH`).
+- `gtm --help`, and optionally a local Homou checkout (`HOMOU_DIR`, sibling `../homou`, or `homou` on `PATH`).
 - No paid API key is needed. With treg connected, paid lookups need no key of your own either.
 
 ## Step-by-Step Workflow
+
+### 0. Which Project Does This Repository Belong To?
+Run `gtm repo status` in the product's repository. When it is connected, commands run there are for that project and every answer names it. A tool call over MCP still needs `workspace_id`: use the project from `connected_to`. When it is not, and the user wants this product here, make the project (step 2), then run `gtm repo connect --workspace-id <slug>`. It changes no file that git tracks, and its answer lists everything it made.
 
 ### 1. Existing Project: Daily Standup (`Surface → Prioritize → Suggest → Wait`)
 Never re-interview a project that already exists in `~/.autogtm/gtm.sqlite`:
@@ -112,26 +115,28 @@ These are starting points for the `stats` card, not claims about the user's prod
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 0. The board
-pnpm gtm setup board.show --workspace-id my-product
-pnpm gtm setup board.move --workspace-id my-product --card keywords --to doing
-pnpm gtm setup board.move --workspace-id my-product --card keywords --to done \
+gtm setup board.show --workspace-id my-product
+gtm setup board.move --workspace-id my-product --card keywords --to doing
+gtm setup board.move --workspace-id my-product --card keywords --to done \
   --result "42 terms in research/keywords.csv, 5 chosen"
-pnpm gtm setup board.move --workspace-id my-product --card interviews --to skipped --reason "No customers yet"
-pnpm gtm setup board.move --workspace-id my-product --card website-signoff --to done \
+gtm setup board.move --workspace-id my-product --card interviews --to skipped --reason "No customers yet"
+gtm setup board.move --workspace-id my-product --card website-signoff --to done \
   --result "Homepage and pricing checked on 2026-12-30" --signed-off-by "Ada"
-pnpm gtm setup board.add --workspace-id my-product --title "Book the launch date" --area Launch
-pnpm gtm setup board.seed --workspace-id my-product
-pnpm gtm setup board.open --workspace-id my-product
+gtm setup board.add --workspace-id my-product --title "Book the launch date" --area Launch
+gtm setup board.seed --workspace-id my-product
+gtm setup board.open --workspace-id my-product
 
 # 1. Existing projects and daily standup
-pnpm gtm setup list
-pnpm gtm setup today --workspace-id <slug>
-pnpm gtm setup today --workspace-id <slug> --pipeline-slug gpu-sales
+gtm setup list
+gtm setup today --workspace-id <slug>
+gtm setup today --workspace-id <slug> --pipeline-slug gpu-sales
 
 # 2. New project (always starts with armed=false, autoSend=false)
-pnpm gtm setup init \
+gtm setup init \
   --slug alpha-compute \
   --name "Alpha Compute" \
   --domain alpha-compute.example \
@@ -140,29 +145,34 @@ pnpm gtm setup init \
   --brief '{"offer":"Bare-metal GPU clusters in 48 hours","proof":["https://alpha-compute.example/benchmarks"],"disqualifiers":["resellers"],"approver":"Alice"}'
 
 # 3. Homou: start, check, connect
-pnpm gtm homou start --port 4747 --data-dir ~/.homou/default
-pnpm gtm homou status --homou-url http://127.0.0.1:4747
-pnpm gtm homou bootstrap --workspace-id alpha-compute --homou-url http://127.0.0.1:4747
+gtm homou start --port 4747 --data-dir ~/.homou/default
+gtm homou status --homou-url http://127.0.0.1:4747
+gtm homou bootstrap --workspace-id alpha-compute --homou-url http://127.0.0.1:4747
 
 # 4. Modules and pipelines
-pnpm gtm setup modules.enable --workspace-id alpha-compute --module content
-pnpm gtm setup modules.disable --workspace-id alpha-compute --module events
+gtm setup modules.enable --workspace-id alpha-compute --module content
+gtm setup modules.disable --workspace-id alpha-compute --module events
 # (a preset replaces the project's pipelines with its own starter ones)
-pnpm gtm setup preset.apply --workspace-id alpha-compute --preset product
-pnpm gtm setup pipeline.upsert \
+gtm setup preset.apply --workspace-id alpha-compute --preset product
+gtm setup pipeline.upsert \
   --workspace-id alpha-compute \
   --slug capital \
   --name "Equipment Finance & Capital" \
   --goal "Close sovereign compute capital partners" \
   --status active \
   --stages '["target","intro","pitched","diligence","committed","passed"]'
-pnpm gtm setup pipeline.set_status --workspace-id alpha-compute --slug capital --status paused
-pnpm gtm setup pipeline.list --workspace-id alpha-compute
+gtm setup pipeline.set_status --workspace-id alpha-compute --slug capital --status paused
+gtm setup pipeline.list --workspace-id alpha-compute
 
-# 5. MCP settings, and the one-time copy of an old v2.sqlite
-pnpm gtm setup connect --client all --workspace-id <slug>
-pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
-pnpm gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747
+# 5. Connect the repository of the product (run it there), look, and undo
+gtm repo connect --workspace-id <slug>
+gtm repo status
+gtm repo disconnect
+
+# 6. MCP settings, and the one-time copy of an old v2.sqlite
+gtm setup connect --client all --workspace-id <slug>
+gtm migrate-homou --source ~/.autogtm/v2.sqlite --dry-run
+gtm migrate-homou --source ~/.autogtm/v2.sqlite --homou-url http://127.0.0.1:4747
 ```
 
 As a tool call every flag is an input with `_` for `-`: `gtm_setup` `{"op": "today", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales"}`. `gtm homou status | bootstrap` are the ops `homou.status` and `homou.bootstrap`; `homou.connect` (`homou_url`, `homou_token`) attaches a Homou without a bootstrap.

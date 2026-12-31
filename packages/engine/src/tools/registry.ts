@@ -1,4 +1,5 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
+import { projectForCommand } from "../../gen/engine.ts";
 import { readNonEmptyString, whyUnreadable } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import type { ToolDefinition, ToolName, ToolResponse } from "../core/types.ts";
@@ -444,6 +445,8 @@ const NAMED_OTHERWISE: ReadonlyMap<string, readonly string[]> = new Map([
 const NOT_GIVEN: ReadonlySet<unknown> = new Set([undefined, null, ""]);
 const NAMES_NO_PROJECT: ReadonlySet<string> = new Set(["init", "list", ...NAMED_OTHERWISE.keys()]);
 
+const FOR_NO_PROJECT: ReadonlySet<string> = new Set(["gtm_setup init", "gtm_setup list", "gtm_sync join"]);
+
 function isNamedBy(args: JsonObject, names: readonly string[]): boolean {
   return names.some((name) => readNonEmptyString(args, name));
 }
@@ -468,6 +471,14 @@ function describeRefusal(ctx: EngineContext, toolName: ToolName, args: JsonObjec
   if (tool.withoutProject.includes(action ?? "") || isNamedBy(args, naming)) return null;
   const slugs = queryAll<{ slug: string }>(ctx.db, "SELECT slug FROM workspaces WHERE deleted_at IS NULL ORDER BY slug").map((ws) => ws.slug);
   return slugs.length > 1 ? `Say which project this is for: workspace_id is one of ${slugs.join(", ")}. Nothing was done` : null;
+}
+
+export function fillInProject(toolName: ToolName, args: JsonObject, findConnected: () => string): JsonObject {
+  const op = readNonEmptyString(args, "op") ?? "";
+  if (FOR_NO_PROJECT.has(`${toolName} ${op}`) || isNamedBy(args, NAMED_OTHERWISE.get(op) ?? [])) return args;
+  const given = Object.keys(PROJECT).find((name) => args[name] !== undefined);
+  const project = projectForCommand(given !== undefined, String(args[given ?? ""]), given ? "" : findConnected());
+  return given || !project ? args : { ...args, workspace_id: project };
 }
 
 function nameProject(ctx: EngineContext, args: JsonObject, response: ToolResponse): ToolResponse {

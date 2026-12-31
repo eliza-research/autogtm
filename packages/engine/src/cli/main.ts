@@ -11,7 +11,8 @@ import { createEngine } from "../engine.ts";
 import type { AutoGtmEngine } from "../engine.ts";
 import { startHomouServer } from "../homou/launcher.ts";
 import { startMcpServer } from "../mcp/server.ts";
-import { TOOL_DEFINITIONS } from "../tools/registry.ts";
+import { connectedProject, runRepoOp } from "../repo/connect.ts";
+import { fillInProject, TOOL_DEFINITIONS } from "../tools/registry.ts";
 
 export interface CliIo {
   stdout?: (chunk: string) => void;
@@ -31,6 +32,16 @@ const NOUN_TO_TOOL: Readonly<Record<string, ToolName>> = Object.fromEntries(
 );
 
 const NOUN_HELP: Readonly<Record<string, string[]>> = {
+  repo: [
+    "gtm repo — Use AutoGTM from the repository of a product. No file that git tracks changes, and git status stays the same",
+    "",
+    "Ops (run them inside that repository):",
+    "  connect               Connect it to a project (--workspace-id <slug>, once there are several projects; [--client all|claude|codex|cursor|antigravity|windsurf|chatgpt])",
+    "                        Commands run there are for that project unless they name another. Links the ten skills into the skills folders of your account,",
+    "                        adds the MCP server to Claude Code for this folder only, and prints the settings for everything else",
+    "  status                Which project it is connected to, and whether every skill is in place",
+    "  disconnect            Remove what connect made. The skill links stay while another repository is connected ([--all] for every repository)",
+  ],
   setup: [
     "gtm setup — Project init, Homou connect, Today standup, tracks/pipelines, modules, presets, MCP wiring",
     "",
@@ -190,6 +201,9 @@ export function formatCliHelp(): string {
     "The board (short for setup board.*): a Kanban of the groundwork a new project starts with",
     "  board      [show] | move <card> --to todo|doing|done|skipped | add --title ... | seed | open   (--json prints the cards)",
     "",
+    "In the repository of a product:",
+    "  repo       connect --workspace-id <slug> | status | disconnect [--all]",
+    "",
     "Runtime Commands:",
     "  mcp                       Start AutoGTM stdio JSON-RPC 2.0 MCP server (11 tools: 10 gtm_* + homou_call)",
     "  connect                   Print Homou + AutoGTM + treg MCP configs (Claude Code / Codex / Cursor / Antigravity / ChatGPT)",
@@ -305,19 +319,24 @@ async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunRes
     return { exitCode: 0, output: out };
   }
 
-  const engine = createEngine(openDatabase(parsed.dbPath ?? defaultDbPath()), {
+  const opened = createEngine(openDatabase(parsed.dbPath ?? defaultDbPath()), {
     ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
     ...(io.secretsPath ? { secretsPath: io.secretsPath } : {}),
   });
   try {
     if (command === "mcp") {
-      await startMcpServer(engine);
+      await startMcpServer(opened);
       return { exitCode: 0, output: "" };
     }
 
+    const engine: AutoGtmEngine = {
+      ...opened,
+      execute: (tool, args) => opened.execute(tool, fillInProject(tool, args, () => connectedProject(opened.db, process.cwd()))),
+    };
+
     if (command === "board") return await runBoardCommand(engine, parsed, io);
 
-    const toolName = command === "connect" ? "gtm_setup" : NOUN_TO_TOOL[command];
+    const toolName = command === "connect" || command === "repo" ? "gtm_setup" : NOUN_TO_TOOL[command];
     if (!toolName) {
       const msg = `Unknown command "${command}". Run "gtm --help" for available commands.\n`;
       writeErr(msg);
@@ -328,6 +347,8 @@ async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunRes
     const response =
       command === "homou"
         ? await runHomouCommand(engine, op.toLowerCase(), parsed, io)
+        : command === "repo"
+          ? await runRepoOp(opened, op, { ...flags, ...(parsed.dbPath ? { db: parsed.dbPath } : {}) }, process.cwd())
         : await engine.execute(toolName, {
             ...(command === "sync" && op === "join" ? { project_id: projectId, secret_key: secretKey } : {}),
             ...flags,
@@ -338,6 +359,6 @@ async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunRes
     else writeErr(out);
     return { exitCode: response.ok ? 0 : 1, output: out };
   } finally {
-    engine.close();
+    opened.close();
   }
 }

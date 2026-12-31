@@ -60,6 +60,21 @@
         "a1bbcd40dbef",
         "6c45d2cbf3b7"
       ],
+      "## Story: Use AutoGTM from a product repository": [
+        "3785f31797e9"
+      ],
+      "Story: Use AutoGTM from a product repository / Connecting changes nothing that git shows": [
+        "90dddeefa4ae",
+        "b0f594930df4"
+      ],
+      "Story: Use AutoGTM from a product repository / A command in a connected repository is for its project": [
+        "56e7e681ecbc",
+        "68609ab827d9"
+      ],
+      "Story: Use AutoGTM from a product repository / Disconnecting removes only what connecting made": [
+        "74baa819924b",
+        "3acbf55b16ac"
+      ],
       "## Story: Keep a board of go-to-market work": [
         "9bc22ec5aca8"
       ],

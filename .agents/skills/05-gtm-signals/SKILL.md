@@ -56,9 +56,11 @@ For conferences, speaking CfPs, accelerator cohorts, hackathons, and grants:
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Record a switching-pain or hiring signal
-pnpm gtm signals record --workspace-id <slug> \
+gtm signals record --workspace-id <slug> \
   --pipeline-slug gpu-sales \
   --org-id <org_id> \
   --segment-id <segment_id> \
@@ -74,11 +76,11 @@ pnpm gtm signals record --workspace-id <slug> \
   --summary "Hiring 3 GPU cluster engineers citing AWS H200 queue bottlenecks"
 
 # 2. List signals by pipeline, status, or kind
-pnpm gtm signals list --workspace-id <slug> --pipeline-slug gpu-sales --status new
-pnpm gtm signals list --workspace-id <slug> --kind event_deadline
+gtm signals list --workspace-id <slug> --pipeline-slug gpu-sales --status new
+gtm signals list --workspace-id <slug> --kind event_deadline
 
 # 3. Track an event / CfP / grant deadline
-pnpm gtm signals event.upsert --workspace-id <slug> \
+gtm signals event.upsert --workspace-id <slug> \
   --pipeline-slug events \
   --org-id <org_id> \
   --title "OCP Summit Bare-Metal Attestation Talk" \
@@ -87,10 +89,10 @@ pnpm gtm signals event.upsert --workspace-id <slug> \
   --next-step "Submit 300-word abstract before T-21d cutoff"
 
 # 4. Turn a hot trigger into a draft that waits for a yes, or dismiss noise
-pnpm gtm signals stage_draft --workspace-id <slug> --signal-id <signal_id> --contact-id <contact_id> --channel email \
+gtm signals stage_draft --workspace-id <slug> --signal-id <signal_id> --contact-id <contact_id> --channel email \
   --subject "h200 cluster queue" \
   --body $'Dana, saw Acme is hiring 3 GPU infra engineers. Worth a 2-min capacity sheet?\n\nReply STOP to opt out.'
-pnpm gtm signals dismiss --workspace-id <slug> --id <signal_id>
+gtm signals dismiss --workspace-id <slug> --id <signal_id>
 ```
 
 As a tool call every flag is an input with `_` for `-`: `gtm_signals` `{"op": "list", "workspace_id": "<slug>", "pipeline_slug": "gpu-sales", "status": "new"}`.

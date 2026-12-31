@@ -62,7 +62,9 @@ Every project stores its enabled modules in SQLite (`~/.autogtm/gtm.sqlite` → 
 
 **Name the project:** Once there is more than one project, every change and every read of people, companies or a Homou needs `workspace_id`. When it worked, the answer has a `project` with the project and its Homou. Every tool lists its inputs and refuses the ones it does not know and a number it cannot read (times are in ms); nothing is done then.
 
-**CLI Discovery:** Run `pnpm gtm --help` for all 10 GTM domain nouns, `homou call`, and runtime commands (`mcp`, `connect`, `migrate-homou`, `deploy`), or `pnpm gtm <noun> --help` for exact ops and flags.
+**In the repository of a product:** `gtm repo connect --workspace-id <slug>` connects it to its project without changing a file that git tracks, `gtm repo status` says which project that is, and `gtm repo disconnect` undoes it. Commands run there without `--workspace-id` are for that project. A tool call over MCP still names its project itself.
+
+**CLI Discovery:** With the installed command write `gtm` where this file says `pnpm gtm`. Run `pnpm gtm --help` for all 10 GTM domain nouns, `homou call`, and runtime commands (`mcp`, `connect`, `migrate-homou`, `deploy`), or `pnpm gtm <noun> --help` for exact ops and flags.
 
 ---
 

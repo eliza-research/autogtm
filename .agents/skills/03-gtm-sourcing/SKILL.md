@@ -57,33 +57,35 @@ Select 1–3 high-leverage people per account and tag `line_level`:
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Bulk JSON import (dedupes by domain/email; the address says where it comes from)
-pnpm gtm crm import.json --workspace-id <slug> \
+gtm crm import.json --workspace-id <slug> \
   --items '[{"org_name":"Acme AI","domain":"acme.example","contact_name":"Dana Rivera","email":"dana@acme.example","email_status":"published","pipeline_slug":"gpu-sales","stage":"qualified"}]'
 
 # 2. One company, one person without an address yet, one deal
-pnpm gtm crm org.upsert --workspace-id <slug> \
+gtm crm org.upsert --workspace-id <slug> \
   --domain acme.example --name "Acme AI" --location "San Francisco" --segment-id <segment_slug_or_homou_id>
-pnpm gtm crm contact.upsert --workspace-id <slug> --org-id <org_id> --segment-id <segment_slug_or_homou_id> \
+gtm crm contact.upsert --workspace-id <slug> --org-id <org_id> --segment-id <segment_slug_or_homou_id> \
   --name "Dana Rivera" --title "VP Infrastructure" --role buyer --line-level atl \
   --linkedin-url "https://www.linkedin.com/in/dana-rivera-example" --readiness needs_email --holds '["find_email"]'
-pnpm gtm crm entry.upsert --workspace-id <slug> --org-id <org_id> --contact-id <contact_id> \
+gtm crm entry.upsert --workspace-id <slug> --org-id <org_id> --contact-id <contact_id> \
   --pipeline-slug gpu-sales --segment-id <segment_slug_or_homou_id> \
   --title "Acme AI — Bare-Metal Cluster" --stage research --priority P1 --score 84 --value-cents 24000000
 
 # 3. Move a deal
-pnpm gtm crm entry.set_stage --workspace-id <slug> --org-id <org_id> --pipeline-slug gpu-sales --stage meeting
+gtm crm entry.set_stage --workspace-id <slug> --org-id <org_id> --pipeline-slug gpu-sales --stage meeting
 
 # 4. Workbook query, lists & search
-pnpm gtm crm workbook.query --workspace-id <slug> \
+gtm crm workbook.query --workspace-id <slug> \
   --pipeline-slug gpu-sales --readiness ready --stage qualified --q "Acme" --page 1 --limit 50
-pnpm gtm crm org.list --workspace-id <slug> --segment-id <segment_slug_or_homou_id> --limit 50
-pnpm gtm crm contact.list --workspace-id <slug> --readiness needs_email
-pnpm gtm crm search --workspace-id <slug> --query "bare metal" --limit 25
+gtm crm org.list --workspace-id <slug> --segment-id <segment_slug_or_homou_id> --limit 50
+gtm crm contact.list --workspace-id <slug> --readiness needs_email
+gtm crm search --workspace-id <slug> --query "bare metal" --limit 25
 
 # 5. Fence a competitor or excluded domain for every project (goes to Homou's never-email list)
-pnpm gtm inbox stop.add --workspace-id <slug> --kind domain --target competitor.example --reason competitor_conflict
+gtm inbox stop.add --workspace-id <slug> --kind domain --target competitor.example --reason competitor_conflict
 ```
 
 As a tool call every flag is an input with `_` for `-`: `gtm_crm` `{"op": "contact.upsert", "workspace_id": "<slug>", "name": "...", "email": "...", "email_status": "published"}`. `org.get` and `contact.get` take an `id`.

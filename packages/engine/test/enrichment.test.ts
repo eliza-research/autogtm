@@ -98,8 +98,23 @@ describe("Story: Run free-first enrichment within budget", () => {
       });
       expect(blockedOverCap.ok).toBe(false);
 
+      const tregPreview = await engine.execute("gtm_enrich", { op: "preview", tier: "ByokApi", count: 4, free_exhausted: true });
+      expect(tregPreview.data).toMatchObject({ provider: "treg", estimatedCents: 12, permitted: true });
+      const rowsPreview = await engine.execute("gtm_enrich", { op: "preview", tier: "ByokApi", estimated_cents: 40, free_exhausted: true });
+      expect(rowsPreview.data).toMatchObject({ provider: "treg", estimatedCents: 40 });
+      const keywordLookup = await engine.execute("gtm_enrich", {
+        op: "run",
+        tier: "ByokApi",
+        free_exhausted: true,
+        previewed: true,
+        estimated_cents: 5,
+        fields: { purpose: "keyword volume", keywords: 3 },
+        provenance_url: "https://treg.to/",
+      });
+      expect(keywordLookup.data).toMatchObject({ run: { provider: "treg", cost_cents: 5, homou_contact_id: null, holds_json: "[]" }, spentCents: 17, contact: null });
+
       const runsList = await engine.execute("gtm_enrich", { op: "list" });
-      expect((runsList.data?.["runs"] as unknown[]).length).toBeGreaterThanOrEqual(5);
+      expect((runsList.data?.["runs"] as unknown[]).length).toBeGreaterThanOrEqual(6);
     } finally {
       engine.close();
     }

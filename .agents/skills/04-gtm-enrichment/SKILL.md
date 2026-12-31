@@ -1,6 +1,6 @@
 ---
 name: 04-gtm-enrichment
-description: Execute AutoGTM v2's complete $0-first waterfall enrichment (`0_cache → 1_repo_csv → 2_public_dns_mx → 3_agent_research → 4_byok_api`). Count only published or vendor-verified addresses, never a guess or one without a status, apply catch-all rules, require mandatory `$` cost previews + budget caps before any paid BYOK call, and pin concise account dossiers as Homou notes.
+description: Execute AutoGTM v2's complete $0-first waterfall enrichment (`0_cache → 1_repo_csv → 2_public_dns_mx → 3_agent_research → 4_byok_api`). Count only published or vendor-verified addresses, never a guess or one without a status, apply catch-all rules, require mandatory `$` cost previews + budget caps before any paid call (through treg, or an API key you bring), and pin concise account dossiers as Homou notes.
 ---
 
 # Step 04 — Free-First Waterfall Enrichment & Account Dossiers (`04-gtm-enrichment`)
@@ -18,7 +18,9 @@ description: Execute AutoGTM v2's complete $0-first waterfall enrichment (`0_cac
 
 ## Inputs & Prerequisites
 - Sourced companies and contacts in `gtm_crm` / Homou.
-- **No API key for Tiers 0–3 (`$0`).** Optional BYOK keys (`APOLLO_API_KEY`, `HUNTER_API_KEY`, `PDL_API_KEY`, `PROSPEO_API_KEY`, `EXA_API_KEY`, `FIRECRAWL_API_KEY`) stay in `~/.autogtm/secrets.enc` / OS Keychain / `.env.local`, for Tier 4 only.
+- **No API key for Tiers 0–3 (`$0`).**
+- **Tier 4 through treg (preferred when it is connected):** One sign-in reaches work-email finders, verifiers and people and company enrichment, Apollo among them, with no key of your own. Call its routed tools (`treg.people.email.find`, `treg.people.email.verify`, `treg.people.enrich`; `catalog_search` the job first, ids change), read the price it quotes, and record the result with `--provider treg`. Only an address it marks verified is `vendor_verified`.
+- **Tier 4 with your own keys:** Optional BYOK keys (`APOLLO_API_KEY`, `HUNTER_API_KEY`, `PDL_API_KEY`, `PROSPEO_API_KEY`, `EXA_API_KEY`, `FIRECRAWL_API_KEY`) stay in `~/.autogtm/secrets.enc` / OS Keychain / `.env.local`, for Tier 4 only.
 
 ## Step-by-Step Workflow
 
@@ -31,7 +33,7 @@ Never skip ahead to paid APIs. Stop as soon as the required channel field is ver
 | **1** | `RepoCsv` (`1_repo_csv`) | `$0` | Already-imported local CSV/JSON target bundles or partner exports. |
 | **2** | `PublicDnsMx` (`2_public_dns_mx`) | `$0` | Public `/about`, `/team`, `/security`, GitHub commits/profiles, docs, DNS MX/SPF records, and catch-all probing. |
 | **3** | `AgentResearch` (`3_agent_research`) | `$0` | Your own research: structured columns (`gpu_stack`, `cloud`, `hiring_count`) and the 5-bullet dossier with exact source URLs. Keep raw HTML/PDFs in `~/.autogtm/blobs/<sha256>` (never in Git or SQLite). |
-| **4** | `ByokApi` (`4_byok_api`) | Paid | ONLY for contacts still without a verified address after Tiers 0–3 (`free_exhausted: true`), after `preview` and within the budget. |
+| **4** | `ByokApi` (`4_byok_api`) | Paid | treg, or your own provider key. ONLY for contacts still without a verified address after Tiers 0–3 (`free_exhausted: true`), after `preview` and within the budget. |
 
 ### 2. Only Published Addresses Count
 Say `email_status` every time you record an address. **An address without a status does not count as published**, and the person stays on `needs_email`:
@@ -44,7 +46,7 @@ Say `email_status` every time you record an address. **An address without a stat
 ### 3. `$` Cost Preview & Budget Cap Before Any Tier 4 Call
 Formally verified in `spec/engine/index.md` (`canRunPaidEnrich`):
 1. Free tiers must be exhausted (`free_exhausted: true`).
-2. Run `gtm enrich preview` and show the target count, the provider and the estimated cost.
+2. Run `gtm enrich preview` and show the target count, the provider and the estimated cost. For treg, pass the price it quotes as `--estimated-cents` (rounded up); without it the preview counts 3 cents a call.
 3. Wait for a person's yes whenever that cost is above 0.
 4. Spent + estimated must stay within the cap; otherwise the run is refused (`budget_capped`). The cap is saved per project (`gtm setup budget.set --budget-cap-cents <n>`, only on human instruction); `--budget-cap-cents` on a run can only lower it.
 
@@ -79,7 +81,7 @@ pnpm gtm enrich run --workspace-id <slug> \
 # 2. Mandatory cost preview BEFORE any paid Tier 4 (ByokApi) call
 pnpm gtm enrich preview --workspace-id <slug> \
   --tier ByokApi \
-  --provider hunter \
+  --provider treg \
   --count 25 \
   --free-exhausted true \
   --budget-cap-cents 500
@@ -87,18 +89,18 @@ pnpm gtm enrich preview --workspace-id <slug> \
 # 3. Record a Tier 4 result, ONLY after a person said yes to the previewed cost
 pnpm gtm enrich run --workspace-id <slug> \
   --tier ByokApi \
-  --provider hunter \
+  --provider treg \
   --contact-id <contact_id> \
   --free-exhausted true \
   --previewed true \
   --budget-cap-cents 500 \
   --fields '{"email":"dana@acme.example","email_status":"vendor_verified","catch_all":false}'
 
-# 4. Earlier runs, their sources, and what was spent
+# 4. Earlier runs, their sources, and what was spent (keyword and ranking lookups from 10-gtm-seo are in the same list)
 pnpm gtm enrich list --workspace-id <slug>
 ```
 
-As a tool call every flag is an input with `_` for `-`: `gtm_enrich` `{"op": "preview", "workspace_id": "<slug>", "tier": "ByokApi", "provider": "hunter", "count": 25, "free_exhausted": true}`.
+As a tool call every flag is an input with `_` for `-`: `gtm_enrich` `{"op": "preview", "workspace_id": "<slug>", "tier": "ByokApi", "provider": "treg", "count": 25, "free_exhausted": true}`.
 
 ## Next Skill Handoff
 - **`signals` or `events` module enabled:** [`05-gtm-signals`](../05-gtm-signals/SKILL.md) to attach live intent triggers and T-21d deadlines before drafting outreach.

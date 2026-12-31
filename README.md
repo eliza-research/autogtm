@@ -1,12 +1,12 @@
 # AutoGTM v2
 
-> **Thin Agentic GTM OS + Homou CRM Substrate. 9 Modular Skills. Zero Autonomous Sends.**
+> **Thin Agentic GTM OS + Homou CRM Substrate. 10 Modular Skills. Zero Autonomous Sends.**
 
 AutoGTM v2 is a **thin, local-first, agent-native, multiplayer Go-To-Market Operating System** built to pair seamlessly with **[Homou](https://github.com/tyleruenaka/homou)** as the canonical CRM, Inbox, Cold-Email Automations, Deliverability, and Desktop/Web UI engine.
 
 - **Canonical GTM Hierarchy (`Project → Pipeline → Segment → Automation`):** **Projects** organize businesses/products, **Pipelines** track sales/capital/events motions, **Segments** define PMF wedges / ICP slices (`active | testing | paused | ignored`), and **Automations** run outreach (never "Campaigns" for PMF wedges).
 - **Homou (Canonical CRM & UI Substrate):** Runs locally (`http://127.0.0.1:4747`) with multi-project support (`/api/projects`), first-class Segments (`/segments` UI + `/api/segments`), Electron + React 19 UI, multi-mailbox Gmail OAuth + SPF/DKIM/DMARC deliverability, cold-email Automations, unified Email/SMS/Call inbox, `/review` human approval queue, and native MCP (`homou mcp` stdio + `POST /api/mcp` HTTP, incl. `homou_projects_segments` + `homou_request`).
-- **AutoGTM v2 (Thin Agentic GTM Brain & Sync Plane):** Stores GTM strategy, compliance, enrichment provenance, signals, content calendars, global `STOP` suppressions, and Homou entity links in a lean 9-table local SQLite sidecar (`~/.autogtm/gtm.sqlite` + `_sync` + `fts_gtm`), exposes 10 MCP tools (`9 gtm_*` + `homou_call`) + `HomouBridge` + one-command `gtm homou start | status | bootstrap`. Two people work together by signing in to one hosted Homou; AutoGTM's own team sharing between computers (`https://autogtm.xyz` or self-hosted via `pnpm gtm deploy`) stays off until somebody switches it on.
+- **AutoGTM v2 (Thin Agentic GTM Brain & Sync Plane):** Stores GTM strategy, compliance, enrichment provenance, signals, content calendars, organic search (keywords, competitors, website pages, what Google indexed and what was measured), global `STOP` suppressions, and Homou entity links in a lean 12-table local SQLite sidecar (`~/.autogtm/gtm.sqlite` + `_sync` + `fts_gtm`), exposes 11 MCP tools (`10 gtm_*` + `homou_call`) + `HomouBridge` + one-command `gtm homou start | status | bootstrap`. Two people work together by signing in to one hosted Homou; AutoGTM's own team sharing between computers (`https://autogtm.xyz` or self-hosted via `pnpm gtm deploy`) stays off until somebody switches it on.
 
 ---
 
@@ -37,7 +37,7 @@ pnpm gtm homou start --port 4747 --data-dir ~/.homou/default
 pnpm gtm homou status --homou-url http://127.0.0.1:4747
 pnpm gtm homou bootstrap --workspace-id alpha-compute --homou-url http://127.0.0.1:4747
 
-# Print the MCP settings for Homou and AutoGTM, ready to paste into your AI agent:
+# Print the MCP settings for Homou, AutoGTM and treg (optional, live data), ready to paste into your AI agent:
 pnpm gtm setup connect --client all --workspace-id alpha-compute
 
 # Daily standup and stdio MCP server:
@@ -92,12 +92,13 @@ only gets a `workers.dev` address, and with `--dry-run` nothing changes.
 | Layer | Owned By | Storage / Transport |
 | :--- | :--- | :--- |
 | **CRM, Projects, Pipelines, Segments, Inbox, Cold-Email Automations, Deliverability, Calendars, Desktop/Web UI** | **Homou** | `~/.homou/default/crm.db` (multi-project) · `homou mcp` (incl. `homou_projects_segments`) · HTTP `:4747` (`X-CRM: 1` or `Bearer hm_live_*`) |
-| **Segments Validation, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (9 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (9 `gtm_*` + `homou_call`) · `HomouBridge` |
+| **Segments Validation, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Organic Search, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (12 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (10 `gtm_*` + `homou_call`) · `HomouBridge` |
+| **Live Data: work emails, enrichment, keywords, rankings, backlinks, Search Console, Google Analytics (optional)** | **[treg](https://treg.to)** | Remote MCP `https://treg.to/mcp/`. The agent looks up there and records the result and its cost in AutoGTM, which looks nothing up itself |
 | **Team Sharing Between Computers (off by default) & Atomic Claim Leases** | **AutoGTM SyncWorker (`apps/sync-worker`)** | Cloudflare Worker + per-project `ProjectSyncDO` SQLite DO (`autogtm.xyz` default / Alchemy v2 self-host) |
 
 ---
 
-## 9 Modular Skills & Tools
+## 10 Modular Skills & Tools
 
 Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills/) with its AutoGTM tool and native Homou MCP companion:
 
@@ -112,6 +113,7 @@ Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills
 | **07** | [`07-gtm-inbox`](.agents/skills/07-gtm-inbox/SKILL.md) | `gtm_inbox` | `homou_inbox`, `homou_locks_blocklist` | Reply triage, LiveReply vs OOO guard, sticky global `STOP` → Homou `blocklist` |
 | **08** | [`08-gtm-content`](.agents/skills/08-gtm-content/SKILL.md) | `gtm_content` | `homou_contacts`, `homou_knowledge_files` | Editorial calendar, Main Post + First Reply, Standing Answers, engagers → signals |
 | **09** | [`09-gtm-sync`](.agents/skills/09-gtm-sync/SKILL.md) | `gtm_sync` | `homou_locks_blocklist`, `homou_admin` | Team sharing between computers, off by default (`autogtm.xyz`), WS watch, remote Claim Leases |
+| **10** | [`10-gtm-seo`](.agents/skills/10-gtm-seo/SKILL.md) | `gtm_seo` | `treg` MCP for live search data | Organic search, off by default: keywords, competitors, blog posts and landing pages, indexing, Search Console and Analytics |
 
 See [`AGENTS.md`](AGENTS.md) for the full agent operating manual.
 
@@ -125,7 +127,7 @@ feeds them is covered by the tests in `packages/engine/test` and `apps/sync-work
 1. **Zero Autonomous Sends (`armed = false`, `autoSend = false`):** AutoGTM sends nothing and approves nothing itself. It stages email and SMS drafts in Homou, where a person says yes under **For review**. Messages for LinkedIn, X, Instagram, Facebook, Threads, Bluesky, TikTok, Reddit, Telegram, WhatsApp and Discord wait there as cards: a person sends them on the site and says so, and only that makes a draft `sent`. Everything else, posts included, is published by hand. Editing, holding or skipping a staged draft takes it back from Homou first. If a teammate's computer staged it, that computer takes it back at its next `gtm sync pull`, and the answer says that it still waits. The text on a card changes with its draft, but nobody can take a card back from here: the answer says which one still waits and that a person has to press **Skip** in Homou, which itself refuses "I sent it" for somebody it knows is stopped.
 2. **Homou Staging Guard (`canStageToHomou`):** Staging into Homou `/api/ai/approvals` requires an `active` market on a pipeline that is not paused, a recipient who is not stopped (checked against the contact in Homou too), for email an address that is no guess and a contact without open holds (the answer to somebody who wrote still goes out), clean Claims Truth Guard (when `claims` is enabled), an active Contact Claim Lease (when `sync` is enabled), and a Homou that has every STOP. A text that waits there is taken back at the next `today`, staging, reply, STOP or contact save when its market, pipeline, wording or address no longer passes, when the person is put on hold, and when the draft has expired. `homou_call` stages only an email, a text or a card to one named contact, and keeps it as a draft like any other.
 3. **Sticky Global `STOP` Fence:** `STOP`, unsubscribe, hard bounce, `do_not_contact`, `competitor_conflict`, or `gdpr_forget` writes an irreversible SHA-256 digest into `suppressions` and holds for every project on this computer, every channel and every usual spelling. It covers every address saved for that person; a number that somebody else here also has is left out, unless the STOP came from it. It goes on the never-email list of every connected Homou and switches on do not disturb for that person there. Only the Homou of the project where it was recorded gets the address itself, every other one gets its code, which blocks the same. Do not disturb of any kind in Homou counts as a STOP here too: AutoGTM reads it on connect, on bootstrap, at `today`, before every staging and when it drafts to that contact. It leaves that setting in Homou as it is until the person says STOP here. A Homou that was closed gets its STOPs at the same moments. Teammates get them with your next `gtm sync push`. A reply that may be an opt-out blocks the person until somebody has read it, also an out-of-office reply. STOPs from an older version count in the usual spellings; `today` lists the ones to add again. A draft that is not for exactly one contact, address, number or handle is refused.
-4. **Free-First, Budget-Capped Enrichment:** Zero-cost tiers always precede paid BYOK adapters; AutoGTM does no lookups itself: it records what the agent or a provider found, and refuses to record a paid run beyond the project budget (`gtm setup budget.set`); only an address that is published, or that a paid lookup confirmed, makes a person `ready`: one without a status does not count as published, and a guess (`inferred_only`) never enters Homou's primary `contacts.email`.
+4. **Free-First, Budget-Capped Enrichment:** Zero-cost tiers always precede a paid lookup (through treg, or an API key you bring), and keyword, ranking and backlink lookups are paid from the same budget; AutoGTM does no lookups itself: it records what the agent or a provider found, and refuses to record a paid run beyond the project budget (`gtm setup budget.set`); only an address that is published, or that a paid lookup confirmed, makes a person `ready`: one without a status does not count as published, and a guess (`inferred_only`) never enters Homou's primary `contacts.email`.
 5. **Team Sharing & Claim Leases:** Off until switched on per project. Shared projects encrypt every record before upload (unless shared with `--e2e false`), keep secrets encrypted in `~/.autogtm/secrets.enc`, keep the newest edit of every field, listen for changes with `gtm sync watch`, and default `lease.acquire` to `remote: true` for both `contact:<id>` and `duty:dispatch`.
 6. **Clear Requests:** Every tool lists its inputs and refuses the ones it does not know and a number or time it cannot read. Once there is more than one project, every change and every read of people or of a Homou has to name its project. When it worked, the answer names the project and its Homou. Printed settings leave Homou out until the project has one.
 
@@ -136,12 +138,12 @@ feeds them is covered by the tests in `packages/engine/test` and `apps/sync-work
 ```text
 spec/                   Formal specs (index.md, engine/index.md)
 packages/
-  engine/               Thin 9-table SQLite GTM sidecar, HomouBridge, Sync client, Migrator, MCP & CLI
+  engine/               Thin 12-table SQLite GTM sidecar, HomouBridge, Sync client, Migrator, MCP & CLI
 apps/
   cli/                  `gtm` CLI entrypoint & Alchemy v2 deploy command
   sync-worker/          Cloudflare Worker + ProjectSyncDO v2.1 multiplayer sync service
 alchemy.run.ts          Alchemy v2 Cloudflare SyncWorker deployment config
-.agents/skills/         9 modular AutoGTM v2 skills + Vibestack engineering skills
+.agents/skills/         10 modular AutoGTM v2 skills + Vibestack engineering skills
 ```
 
 ---

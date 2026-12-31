@@ -16,11 +16,15 @@ const NATURAL_KEYS: Readonly<Partial<Record<SyncedTable, readonly string[]>>> = 
   claims: ["code"],
   signals: ["source_adapter", "external_id"],
   entity_links: ["local_kind", "local_key"],
+  keywords: ["keyword"],
+  competitors: ["domain"],
+  site_metrics: ["source", "page_url", "period_start", "period_end"],
 };
 const REFERENCES: Readonly<Partial<Record<SyncedTable, Readonly<Record<string, "segments" | "signals">>>>> = {
   signals: { segment_id: "segments" },
   outreach_drafts: { segment_id: "segments", signal_id: "signals" },
   content_items: { segment_id: "segments" },
+  keywords: { segment_id: "segments" },
 };
 const HOMOU_IDS: ReadonlySet<string> = new Set([
   "homou_company_id",
@@ -41,6 +45,9 @@ function requiredValues(table: SyncedTable, rowId: string): Record<string, SQLIn
     enrichment_runs: { waterfall_tier: "2_public_dns_mx", provider: "sync", status: "hit", actor_id: "sync", created_at: nowMs },
     outreach_drafts: { channel: "email", body: "", copy_sha256: "", created_by: "sync" },
     content_items: { account_handle: "@synced", platform: "x", format: "post", body_md: "", created_by: "sync" },
+    keywords: { keyword: rowId },
+    competitors: { domain: rowId },
+    site_metrics: { source: "sync", period_start: rowId, period_end: rowId },
     entity_links: { local_kind: "record", local_key: rowId, homou_table: "companies", homou_id: rowId },
   }[table];
 }

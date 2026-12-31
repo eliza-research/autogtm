@@ -84,6 +84,10 @@ export interface HomouStartReport {
   error?: string;
 }
 
+const TREG_MCP_URL = "https://treg.to/mcp/";
+const TREG_NOTE =
+  "treg is optional and runs elsewhere: it has the live data AutoGTM records (emails, keywords, rankings, backlinks, Search Console, Analytics). Sign in when the client asks. Where a client names the address of such a server otherwise than url, add https://treg.to/mcp/ in its MCP settings by hand.";
+
 export function buildDualMcpConnectTargets(
   requestedClient: string,
   dbPath: string | undefined,
@@ -105,6 +109,7 @@ export function buildDualMcpConnectTargets(
       args: [join(REPO_ROOT, "apps", "cli", "src", "main.ts"), "mcp"],
       env: dbPath ? { AUTOGTM_DB: resolve(dbPath) } : {},
     },
+    treg: { type: "http", url: TREG_MCP_URL },
   };
   const pathByClient: Record<string, string> = {
     claude: "~/.claude.json",
@@ -121,6 +126,7 @@ export function buildDualMcpConnectTargets(
         configPath: "~/.codex/config.toml",
         snippet: Object.entries(mcpServers)
           .map(([name, server]) => {
+            if ("url" in server) return [`[mcp_servers.${name}]`, `url = ${JSON.stringify(server.url)}`].join("\n");
             const env = Object.entries(server.env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
             return [
               `[mcp_servers.${name}]`,
@@ -137,11 +143,11 @@ export function buildDualMcpConnectTargets(
       return {
         client,
         transport: "streamable_http",
-        endpoints: homouUrl ? { [homouName]: `${homouUrl}/api/mcp` } : {},
+        endpoints: { ...(homouUrl ? { [homouName]: `${homouUrl}/api/mcp` } : {}), treg: TREG_MCP_URL },
         note: "ChatGPT needs an address it can reach over HTTP. Homou has one (Bearer hm_live_*). AutoGTM runs over stdio only.",
       };
     }
-    return { client, configPath: pathByClient[client] ?? "~/.mcp.json", mcpServers };
+    return { client, configPath: pathByClient[client] ?? "~/.mcp.json", mcpServers, note: TREG_NOTE };
   });
 }
 

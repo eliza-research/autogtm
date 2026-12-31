@@ -52,7 +52,7 @@ Validate real buyer pain **off X/Twitter** (Reddit, Hacker News, GitHub Issues, 
 For any web-facing product (`aeo_score`), 25 points each:
 1. **Crawler Access:** `robots.txt` lets in `GPTBot`, `ClaudeBot`, `PerplexityBot`, `OAI-SearchBot`, and key docs/pricing pages return `200 OK` server-rendered HTML (not behind a login or JS-only shell).
 2. **Structured Machine Context:** `/llms.txt`, OpenGraph/JSON-LD (`SoftwareApplication`, `Product`, `FAQPage`), and plain-text pricing/spec tables.
-3. **Citation & Comparison Surface:** Factual comparison/benchmark pages that answer the exact `repeat_queries` buyers ask LLMs.
+3. **Citation & Comparison Surface:** Factual comparison/benchmark pages that answer the exact `repeat_queries` buyers ask LLMs. With the `seo` module ON, write and track those pages in [`10-gtm-seo`](../10-gtm-seo/SKILL.md).
 4. **Live Answer-Engine Recall:** Ask category buying questions across answer engines, record whether your brand is cited accurately, and log hallucinations as `content` hooks (`08-gtm-content`) or `dont_say` clarifications.
 
 ### 4. Lock the Claims Register (*If `claims` Module Is Enabled*)
@@ -114,4 +114,5 @@ pnpm gtm markets scoreboard.set --workspace-id <slug> \
 As a tool call every flag is an input with `_` for `-`: `gtm_markets` `{"op": "segment.set_status", "workspace_id": "<slug>", "id": "<seg_id>", "status": "ignored", "reason": "Out of ICP"}`.
 
 ## Next Skill Handoff
+- **`seo` module enabled:** [`10-gtm-seo`](../10-gtm-seo/SKILL.md) turns each Segment's `repeat_queries` into scored keywords, competitor analysis and pages for the website. Search volume for those queries is evidence for *Trigger Frequency* above.
 - [`03-gtm-sourcing`](../03-gtm-sourcing/SKILL.md) once at least one Segment is `active` with roles, pain, CTA and disqualifiers.

@@ -27,6 +27,7 @@ Give every signal its `--source-adapter` and `--external-id`: the same pair is s
 - **Hiring & Job Descriptions (`hiring`, `job_post`):** New postings mentioning your exact tech stack, incumbent migration, or rapid team scaling (`3+` roles in one quarter).
 - **Funding, Launches & Leadership Changes (`funding`, `exec_hire`, `product_launch`):** Fresh Seed–Series C rounds (new budget window: 14–90 days post-announcement), new VP/CTO hire (first 90 days = tool stack evaluation).
 - **Content & Competitor Engagement (`content_engager`, `competitor_engage`, `pixel_repeat`):** High-fit commenters/likers from `08-gtm-content` or repeat high-intent docs/pricing page visits.
+- **Organic Search (`search_query`, `ranking_change`; when the `seo` module is ON):** A query whose impressions climb, a competitor that takes a ranking you held, or a page that starts to convert, from `gtm seo report` ([`10-gtm-seo`](../10-gtm-seo/SKILL.md)). Usually a `hook` for a post or a reason to improve a page.
 
 ### 2. Score Signals (0–100), Assign Tier & Lane, Set an Expiry
 - **Relevance (0–40):** Exact match to an `active` Segment's ICP and pain.

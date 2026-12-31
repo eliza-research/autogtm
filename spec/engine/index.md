@@ -296,7 +296,7 @@ Check lawOnlyAPersonsWordMeansSent(answer of string, stillUndoable of boolean) w
 
 The core modules (`markets`, `crm`, `outreach_inbox`) are always active and cannot be
 disabled. Optional modules (`signals`, `content`, `claims`, `events`, `scoreboard`,
-`multi_pipeline`, `sync`) toggle per project without vertical mode forks. Unknown module
+`multi_pipeline`, `sync`, `seo`) toggle per project without vertical mode forks. Unknown module
 names are never active.
 
 ```rules
@@ -310,7 +310,8 @@ Check isOptionalModule(name of string) when
     or name is "events"
     or name is "scoreboard"
     or name is "multi_pipeline"
-    or name is "sync".
+    or name is "sync"
+    or name is "seo".
 
 Check isKnownModule(name of string) when
   isCoreModule(name) or isOptionalModule(name).
@@ -372,13 +373,18 @@ Check lawSharingIsOffUntilSwitchedOn(projectId of string, secretKeyPresent of bo
 
 > As an operator, I want enrichment to exhaust zero-cost tiers before calling any paid BYOK
 > API, and to require a cost preview within the project's budget cap before spending credits.
+> The same holds for every other lookup that costs money, such as keyword, ranking and
+> backlink data.
 
 ### Free tiers precede paid BYOK adapters within budget
 
 Zero-cost tiers (`Cache`, `RepoCsv`, `PublicDnsMx`, `AgentResearch`) always rank ahead of
 paid `ByokApi` lookups. A paid BYOK call is permitted only after free tiers are exhausted,
 a cost preview has been shown, and `spentCents + estimatedCents` remains within
-`budgetCapCents`.
+`budgetCapCents`. A paid lookup is one through treg, which needs no key of your own, or through
+an API key you bring. AutoGTM looks nothing up itself: the agent does, and records what it found
+and what it cost. Search data for the `seo` module is paid from the same budget and recorded the
+same way, with no contact.
 
 ```rules
 Choice EnrichTier is one of Cache or RepoCsv or PublicDnsMx or AgentResearch or ByokApi.
@@ -415,4 +421,150 @@ Check lawPaidRespectsBudgetCap(freeExhausted of boolean, previewed of boolean, e
     spentCents of integer, budgetCapCents of integer) when
   canRunPaidEnrich(freeExhausted, previewed, estimatedCents, spentCents, budgetCapCents)
     implies (spentCents plus estimatedCents) is at most budgetCapCents.
+```
+
+## Story: Grow organic search
+
+> As a founder, I want to know which searches my buyers type, who ranks for them and why, and
+> to put blog posts and landing pages on my website that answer them, so that people find the
+> product on Google and in AI search without my writing to them, and I can see whether they do.
+
+### Keywords are ranked by intent, volume and difficulty, and unknown numbers stay unknown
+
+A keyword has an intent: `informational`, `commercial`, `transactional` or `navigational`. Its
+score is the sum of three parts. Intent gives 40 for transactional, 30 for commercial, 20 for
+informational and 10 for anything else. Monthly volume gives 0 below 10 searches, 10 from 10,
+20 from 100, 30 from 1000 and 40 from 10000. Difficulty, from 0 to 100, gives 100 minus the
+difficulty. A keyword whose volume or difficulty nobody looked up has no score: it is listed
+after the scored ones and is never counted as 0.
+
+```rules
+Check isSearchIntent(intent of string) when
+  intent is "informational"
+    or intent is "commercial"
+    or intent is "transactional"
+    or intent is "navigational".
+
+Compute intentPoints(intent of string) returning integer using
+  if (intent is "transactional") 40
+  else if (intent is "commercial") 30
+  else if (intent is "informational") 20
+  else 10.
+
+Compute volumePoints(volume of integer) returning integer using
+  if (volume is at least 10000) 40
+  else if (volume is at least 1000) 30
+  else if (volume is at least 100) 20
+  else if (volume is at least 10) 10
+  else 0.
+
+Check difficultyKnown(difficulty of integer) when
+  difficulty is at least 0 and difficulty is at most 100.
+
+Compute keywordScore(intent of string, volume of integer, difficulty of integer) returning integer using
+  intentPoints(intent) plus volumePoints(volume) plus (100 minus difficulty).
+
+Check lawEasierKeywordNeverScoresLower(intent of string, volume of integer, easier of integer, harder of integer) when
+  easier is at most harder
+    implies keywordScore(intent, volume, easier) is at least keywordScore(intent, volume, harder).
+
+Check lawMoreSearchesNeverScoreLower(intent of string, fewer of integer, more of integer, difficulty of integer) when
+  fewer is at most more
+    implies keywordScore(intent, more, difficulty) is at least keywordScore(intent, fewer, difficulty).
+
+Check lawBuyingIntentScoresHighest(intent of string, volume of integer, difficulty of integer) when
+  keywordScore("transactional", volume, difficulty) is at least keywordScore(intent, volume, difficulty).
+```
+
+### A page waits for a yes only when its claims and its search basics are in order
+
+A page for the website is a blog post, a landing page, a comparison page or a docs page. It
+is checked against the Claims Register like every other text, and against the basics a search
+result needs: a title of 15 to 60 characters, a description of 50 to 160 characters, a target
+keyword that the title contains, a path on the website, and at most one top heading in the
+text, because the title is the first. A page with a blocked claim stays a draft. A page whose
+basics are not in order can be an idea, a draft or archived, and can be recorded as published
+when a person already published it, but it cannot wait for a yes or be scheduled. AutoGTM
+publishes nothing and approves nothing: a person puts the page on the website and says so.
+
+```rules
+Check isPageKind(kind of string) when
+  kind is "blog_post" or kind is "landing_page" or kind is "comparison" or kind is "docs".
+
+Check isPageStatus(status of string) when
+  status is "idea"
+    or status is "draft"
+    or status is "pending_approval"
+    or status is "scheduled"
+    or status is "published"
+    or status is "archived".
+
+Check titleFits(characters of integer) when
+  characters is at least 15 and characters is at most 60.
+
+Check descriptionFits(characters of integer) when
+  characters is at least 50 and characters is at most 160.
+
+Check searchBasicsInOrder(titleLength of integer, descriptionLength of integer, hasKeyword of boolean,
+    keywordInTitle of boolean, hasPath of boolean, topHeadings of integer) when
+  titleFits(titleLength)
+    and descriptionFits(descriptionLength)
+    and hasKeyword
+    and keywordInTitle
+    and hasPath
+    and topHeadings is at most 1.
+
+Compute pageStatusAfterSave(asked of string, claimsClean of boolean, basicsInOrder of boolean) returning string using
+  if (asked is "idea" or asked is "draft" or asked is "archived") asked
+  else if (not(claimsClean)) "draft"
+  else if (asked is "published") "published"
+  else if (basicsInOrder) asked
+  else "draft".
+
+Check lawNoPageIsApprovedHere(status of string) when
+  status is "approved" implies not(isPageStatus(status)).
+
+Check lawBlockedClaimKeepsPageADraft(basicsInOrder of boolean) when
+  pageStatusAfterSave("pending_approval", false, basicsInOrder) is "draft"
+    and pageStatusAfterSave("scheduled", false, basicsInOrder) is "draft"
+    and pageStatusAfterSave("published", false, basicsInOrder) is "draft".
+
+Check lawPoorBasicsNeverWaitForYes(claimsClean of boolean) when
+  pageStatusAfterSave("pending_approval", claimsClean, false) is "draft"
+    and pageStatusAfterSave("scheduled", claimsClean, false) is "draft".
+
+Check lawCleanPageKeepsWhatWasAsked(asked of string) when
+  isPageStatus(asked) implies pageStatusAfterSave(asked, true, true) is asked.
+```
+
+### A published page is followed until Google has it
+
+What Google knows about a page is `unknown`, `not_indexed`, `indexed` or `excluded`. From that,
+AutoGTM says the one next step. A page that is not published is published first. An indexed
+page needs nothing. An excluded page is fixed, because Google chose to leave it out. Any other
+page that is not in the sitemap is added to it. A page in the sitemap that nobody inspected is
+inspected, and one that Google has not indexed gets a request for indexing, which a person
+makes in Search Console. AutoGTM submits nothing to Google.
+
+```rules
+Check isIndexState(indexState of string) when
+  indexState is "unknown" or indexState is "not_indexed" or indexState is "indexed" or indexState is "excluded".
+
+Compute nextIndexStep(published of boolean, inSitemap of boolean, indexState of string) returning string using
+  if (not(published)) "publish_first"
+  else if (indexState is "indexed") "done"
+  else if (indexState is "excluded") "fix_page"
+  else if (not(inSitemap)) "add_to_sitemap"
+  else if (indexState is "not_indexed") "request_indexing"
+  else "inspect".
+
+Check lawUnpublishedPageIsPublishedFirst(inSitemap of boolean, indexState of string) when
+  nextIndexStep(false, inSitemap, indexState) is "publish_first".
+
+Check lawIndexedPageNeedsNothing(inSitemap of boolean) when
+  nextIndexStep(true, inSitemap, "indexed") is "done".
+
+Check lawIndexingIsAskedOnlyFromTheSitemap(published of boolean, inSitemap of boolean, indexState of string) when
+  nextIndexStep(published, inSitemap, indexState) is "request_indexing"
+    implies (published and inSitemap and indexState is "not_indexed").
 ```

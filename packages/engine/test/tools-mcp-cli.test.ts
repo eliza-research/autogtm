@@ -28,7 +28,7 @@ import {
 } from "../src/index.ts";
 
 describe("Story: Configure composable project modules", () => {
-  it("creates exact 9 focused GTM sidecar tables + _sync + fts_gtm and exposes 10 lean MCP tools + dual homou/autogtm connect", async () => {
+  it("creates exact 10 focused GTM sidecar tables + _sync + fts_gtm and exposes 10 lean MCP tools + dual homou/autogtm connect", async () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db);
     try {
@@ -36,7 +36,7 @@ describe("Story: Configure composable project modules", () => {
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'fts_gtm_%'")
         .all() as Array<{ name: string }>;
       const names = tables.map((t) => t.name);
-      expect(SIDECAR_TABLES).toHaveLength(10);
+      expect(SIDECAR_TABLES).toHaveLength(11);
       for (const expected of SIDECAR_TABLES) {
         expect(names).toContain(expected);
       }

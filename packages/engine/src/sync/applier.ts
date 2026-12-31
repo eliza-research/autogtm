@@ -15,6 +15,7 @@ const NATURAL_KEYS: Readonly<Partial<Record<SyncedTable, readonly string[]>>> = 
   segments: ["slug"],
   claims: ["code"],
   signals: ["source_adapter", "external_id"],
+  board_cards: ["key"],
   entity_links: ["local_kind", "local_key"],
 };
 const REFERENCES: Readonly<Partial<Record<SyncedTable, Readonly<Record<string, "segments" | "signals">>>>> = {
@@ -41,6 +42,7 @@ function requiredValues(table: SyncedTable, rowId: string): Record<string, SQLIn
     enrichment_runs: { waterfall_tier: "2_public_dns_mx", provider: "sync", status: "hit", actor_id: "sync", created_at: nowMs },
     outreach_drafts: { channel: "email", body: "", copy_sha256: "", created_by: "sync" },
     content_items: { account_handle: "@synced", platform: "x", format: "post", body_md: "", created_by: "sync" },
+    board_cards: { key: rowId, title: rowId, created_by: "sync" },
     entity_links: { local_kind: "record", local_key: rowId, homou_table: "companies", homou_id: rowId },
   }[table];
 }

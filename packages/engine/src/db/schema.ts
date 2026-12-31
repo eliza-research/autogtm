@@ -173,6 +173,25 @@ CREATE TABLE IF NOT EXISTS content_items (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_content_cal ON content_items(workspace_id, status, scheduled_for) WHERE deleted_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS board_cards (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  key TEXT NOT NULL,
+  area TEXT NOT NULL DEFAULT 'Other',
+  title TEXT NOT NULL,
+  detail TEXT,
+  skill TEXT,
+  needs_sign_off INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'todo' CHECK(status IN ('todo', 'doing', 'done', 'skipped')),
+  result TEXT,
+  signed_off_by TEXT,
+  position INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  UNIQUE(workspace_id, key)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS suppressions (
   digest TEXT PRIMARY KEY,
   scope TEXT NOT NULL DEFAULT 'global',
@@ -247,6 +266,7 @@ export const SIDECAR_TABLES = [
   "enrichment_runs",
   "outreach_drafts",
   "content_items",
+  "board_cards",
   "suppressions",
   "entity_links",
   "_sync",

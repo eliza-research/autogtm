@@ -134,6 +134,7 @@ export const SYNCED_COLUMNS = {
     "updated_at",
     "deleted_at",
   ],
+  board_cards: ["key", "area", "title", "detail", "skill", "needs_sign_off", "status", "result", "signed_off_by", "position", "created_by", "updated_at", "deleted_at"],
   entity_links: ["local_kind", "local_key", "homou_table", "homou_id", "metadata_json", "updated_at"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 

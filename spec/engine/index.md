@@ -368,6 +368,67 @@ Check lawSharingIsOffUntilSwitchedOn(projectId of string, secretKeyPresent of bo
   not(sharingAllowed(false, projectId, secretKeyPresent)).
 ```
 
+## Story: Keep a board of go-to-market work
+
+> As a founder, I want every new project to start with a board of the groundwork that comes
+> before outreach, so that I and my agent both see what is open, what was found and what I
+> have signed off, in the terminal and on a page.
+
+### A new project starts with the groundwork on its board
+
+Creating a project puts one card on its board for each piece of groundwork: who the customer
+is, interviews, positioning, competitors, keywords, demand signals, statistics with their
+sources, a thesis, the claims register, a website that search engines and AI search can read
+and cite, the sign-off of that website, the sending domain and the first active segment. A
+card says when it is done and which skill does the work. Cards are added once, so creating
+the same project again, or asking for the groundwork on an older project, never makes a second
+copy and never touches a card somebody moved. A card is in one of four columns. The board is
+the same from the command line, from the MCP tool and on the page, which is a file written on
+this computer. A shared project shares its board: a teammate gets every card once, and a card
+that nobody moved on one computer never undoes a move made on another.
+
+```rules
+Check isBoardColumn(column of string) when
+  column is "todo" or column is "doing" or column is "done" or column is "skipped".
+
+Check lawNoOtherColumn(column of string) when
+  (column is "blocked" or column is "") implies not(isBoardColumn(column)).
+```
+
+### A card is done with a result, skipped with a reason, and signed off by a person
+
+A card moves to done only with a result: what was found or decided, with its source where
+there is one. A card that does not apply is skipped with the reason. Some cards are a person's
+decision, such as the sign-off of the website and of the thesis. Such a card is done only with
+the name of the person who said yes. AutoGTM cannot see who is typing, so that name is a record
+and no proof: an agent asks the person and never signs for them. The board keeps nobody from
+outreach; the checks of the outreach story do that.
+
+```rules
+Check canFinishCard(hasResult of boolean, needsSignOff of boolean, namesWhoSignedOff of boolean) when
+  hasResult and (not(needsSignOff) or namesWhoSignedOff).
+
+Check canMoveCard(column of string, hasResult of boolean, hasReason of boolean,
+    needsSignOff of boolean, namesWhoSignedOff of boolean) when
+  isBoardColumn(column)
+    and (column is not "done" or canFinishCard(hasResult, needsSignOff, namesWhoSignedOff))
+    and (column is not "skipped" or hasReason).
+
+Check lawDoneNeedsAResult(hasReason of boolean, needsSignOff of boolean, namesWhoSignedOff of boolean) when
+  not(canMoveCard("done", false, hasReason, needsSignOff, namesWhoSignedOff)).
+
+Check lawSignOffNeedsAName(hasResult of boolean, hasReason of boolean) when
+  not(canMoveCard("done", hasResult, hasReason, true, false)).
+
+Check lawSkipNeedsAReason(hasResult of boolean, needsSignOff of boolean, namesWhoSignedOff of boolean) when
+  not(canMoveCard("skipped", hasResult, false, needsSignOff, namesWhoSignedOff)).
+
+Check lawBackToOpenIsAlwaysAllowed(hasResult of boolean, hasReason of boolean,
+    needsSignOff of boolean, namesWhoSignedOff of boolean) when
+  canMoveCard("todo", hasResult, hasReason, needsSignOff, namesWhoSignedOff)
+    and canMoveCard("doing", hasResult, hasReason, needsSignOff, namesWhoSignedOff).
+```
+
 ## Story: Run free-first enrichment within budget
 
 > As an operator, I want enrichment to exhaust zero-cost tiers before calling any paid BYOK

@@ -1,4 +1,5 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readBoolean, readNonEmptyString, readNumber } from "../core/json.ts";
@@ -17,6 +18,7 @@ export interface CliIo {
   stderr?: (chunk: string) => void;
   fetchImpl?: typeof fetch;
   secretsPath?: string;
+  openPage?: (url: string) => void;
 }
 
 export interface CliRunResult {
@@ -46,6 +48,12 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  pipeline.upsert       Create or update a campaign track (--workspace-id, --slug, --name, --status active|paused, --goal, --stages)",
     "  pipeline.set_status   Pause or reactivate a track (--workspace-id, --slug, --status active|paused)",
     "  pipeline.list         List tracks in a project (--workspace-id, [--status active|paused])",
+    "  board.show            The board: a Kanban of the groundwork a new project starts with, drawn as text (--workspace-id). Short: gtm board",
+    "  board.move            Move a card (--card <key> --to todo|doing|done|skipped; done needs --result, skipped needs --reason,",
+    "                        and a card that a person signs off needs --signed-off-by <name>). Short: gtm board move <key> --to done",
+    "  board.add             Add a card (--title, [--card <key>], [--area], [--detail], [--skill], [--needs-sign-off])",
+    "  board.seed            Put the groundwork cards on the board of an older project. Never makes a second copy",
+    "  board.open            Write the board as a page and open it in the browser ([--out <file>]). Short: gtm board open",
     "  connect               Print MCP configs for Claude Code, Codex, Cursor, Antigravity, ChatGPT (--client all|claude|codex|cursor|antigravity|chatgpt, --workspace-id once there are several projects)",
   ],
   markets: [
@@ -161,6 +169,9 @@ export function formatCliHelp(): string {
     "Homou Lifecycle & Guarded Bridge (native CRM/projects/segments MCP runs via `homou mcp`):",
     "  homou      status | bootstrap | start | call",
     "",
+    "The board (short for setup board.*): a Kanban of the groundwork a new project starts with",
+    "  board      [show] | move <card> --to todo|doing|done|skipped | add --title ... | seed | open   (--json prints the cards)",
+    "",
     "Runtime Commands:",
     "  mcp                       Start AutoGTM stdio JSON-RPC 2.0 MCP server (10 tools: 9 gtm_* + homou_call)",
     "  connect                   Print dual Homou + AutoGTM MCP configs (Claude Code / Codex / Cursor / Antigravity / ChatGPT)",
@@ -219,6 +230,23 @@ async function runHomouCommand(engine: AutoGtmEngine, subOp: string, parsed: Ret
   return { ok: false, tool: "homou_call", op: subOp, error: `Unknown homou command "${subOp}"; expected status, bootstrap, start, or call` };
 }
 
+function openInBrowser(url: string): void {
+  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  spawn(opener, [url], { stdio: "ignore", detached: true }).unref();
+}
+
+async function runBoardCommand(engine: AutoGtmEngine, parsed: ReturnType<typeof parseArgv>, io: CliIo): Promise<CliRunResult> {
+  const { json, ...flags } = parsed.flags;
+  const [, op = "show", card] = parsed.positionals;
+  const response = await engine.execute("gtm_setup", { ...(card ? { card } : {}), ...flags, op: `board.${op.replace(/^board\./, "")}` });
+  const url = readNonEmptyString(response.data ?? {}, "url");
+  if (response.ok && url) (io.openPage ?? openInBrowser)(url);
+  const text = readNonEmptyString(response.data ?? {}, "text");
+  const out = response.ok && text && json !== true ? `${url ? `${url}\n\n` : ""}${text}` : `${JSON.stringify(response, null, 2)}\n`;
+  (response.ok ? (io.stdout ?? ((chunk: string) => { process.stdout.write(chunk); })) : (io.stderr ?? ((chunk: string) => { process.stderr.write(chunk); })))(out);
+  return { exitCode: response.ok ? 0 : 1, output: out };
+}
+
 export async function runCli(argv: readonly string[], io: CliIo = {}): Promise<CliRunResult> {
   try {
     return await runCommand(argv, io);
@@ -268,6 +296,8 @@ async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunRes
       await startMcpServer(engine);
       return { exitCode: 0, output: "" };
     }
+
+    if (command === "board") return await runBoardCommand(engine, parsed, io);
 
     const toolName = command === "connect" ? "gtm_setup" : NOUN_TO_TOOL[command];
     if (!toolName) {

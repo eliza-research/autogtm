@@ -6,7 +6,7 @@ AutoGTM v2 is a **thin, local-first, agent-native, multiplayer Go-To-Market Oper
 
 - **Canonical GTM Hierarchy (`Project → Pipeline → Segment → Automation`):** **Projects** organize businesses/products, **Pipelines** track sales/capital/events motions, **Segments** define PMF wedges / ICP slices (`active | testing | paused | ignored`), and **Automations** run outreach (never "Campaigns" for PMF wedges).
 - **Homou (Canonical CRM & UI Substrate):** Runs locally (`http://127.0.0.1:4747`) with multi-project support (`/api/projects`), first-class Segments (`/segments` UI + `/api/segments`), Electron + React 19 UI, multi-mailbox Gmail OAuth + SPF/DKIM/DMARC deliverability, cold-email Automations, unified Email/SMS/Call inbox, `/review` human approval queue, and native MCP (`homou mcp` stdio + `POST /api/mcp` HTTP, incl. `homou_projects_segments` + `homou_request`).
-- **AutoGTM v2 (Thin Agentic GTM Brain & Sync Plane):** Stores GTM strategy, compliance, enrichment provenance, signals, content calendars, global `STOP` suppressions, and Homou entity links in a lean 9-table local SQLite sidecar (`~/.autogtm/gtm.sqlite` + `_sync` + `fts_gtm`), exposes 10 MCP tools (`9 gtm_*` + `homou_call`) + `HomouBridge` + one-command `gtm homou start | status | bootstrap`. Two people work together by signing in to one hosted Homou; AutoGTM's own team sharing between computers (`https://autogtm.xyz` or self-hosted via `pnpm gtm deploy`) stays off until somebody switches it on.
+- **AutoGTM v2 (Thin Agentic GTM Brain & Sync Plane):** Stores GTM strategy, compliance, enrichment provenance, signals, content calendars, global `STOP` suppressions, and Homou entity links in a lean 10-table local SQLite sidecar (`~/.autogtm/gtm.sqlite` + `_sync` + `fts_gtm`), exposes 10 MCP tools (`9 gtm_*` + `homou_call`) + `HomouBridge` + one-command `gtm homou start | status | bootstrap`. Two people work together by signing in to one hosted Homou; AutoGTM's own team sharing between computers (`https://autogtm.xyz` or self-hosted via `pnpm gtm deploy`) stays off until somebody switches it on.
 
 ---
 
@@ -92,7 +92,7 @@ only gets a `workers.dev` address, and with `--dry-run` nothing changes.
 | Layer | Owned By | Storage / Transport |
 | :--- | :--- | :--- |
 | **CRM, Projects, Pipelines, Segments, Inbox, Cold-Email Automations, Deliverability, Calendars, Desktop/Web UI** | **Homou** | `~/.homou/default/crm.db` (multi-project) · `homou mcp` (incl. `homou_projects_segments`) · HTTP `:4747` (`X-CRM: 1` or `Bearer hm_live_*`) |
-| **Segments Validation, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (9 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (9 `gtm_*` + `homou_call`) · `HomouBridge` |
+| **Segments Validation, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (10 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (9 `gtm_*` + `homou_call`) · `HomouBridge` |
 | **Team Sharing Between Computers (off by default) & Atomic Claim Leases** | **AutoGTM SyncWorker (`apps/sync-worker`)** | Cloudflare Worker + per-project `ProjectSyncDO` SQLite DO (`autogtm.xyz` default / Alchemy v2 self-host) |
 
 ---
@@ -115,6 +115,24 @@ Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills
 
 See [`AGENTS.md`](AGENTS.md) for the full agent operating manual.
 
+### The board
+
+Every new project starts with a Kanban board of the groundwork that comes before outreach: who the customer is, interviews,
+positioning, competitors, keywords, demand signals, statistics with sources, the thesis, the Claims Register, a website that
+search engines and AI search can read and cite, and the sign-offs a person gives.
+
+```sh
+pnpm gtm setup board.show --workspace-id my-product
+pnpm gtm setup board.move --workspace-id my-product --card keywords --to done --result "42 terms in keywords.csv, 5 chosen"
+pnpm gtm setup board.move --workspace-id my-product --card website-signoff --to done --result "Homepage checked" --signed-off-by "Ada"
+pnpm gtm setup board.open --workspace-id my-product
+```
+
+`pnpm gtm board`, `pnpm gtm board move <card> --to done` and `pnpm gtm board open` are short for the same. `board.show` draws
+the board in the terminal, `board.open` writes it as a page next to the database (`~/.autogtm/boards/<project>.html`) and
+opens it, and an agent reads and moves the same cards with `gtm_setup` over MCP. A card is done only with a result, skipped
+only with a reason, and a sign-off only with the name of the person who said yes.
+
 ---
 
 ## Safety Rules
@@ -136,7 +154,7 @@ feeds them is covered by the tests in `packages/engine/test` and `apps/sync-work
 ```text
 spec/                   Formal specs (index.md, engine/index.md)
 packages/
-  engine/               Thin 9-table SQLite GTM sidecar, HomouBridge, Sync client, Migrator, MCP & CLI
+  engine/               Thin 10-table SQLite GTM sidecar, HomouBridge, Sync client, Migrator, MCP & CLI
 apps/
   cli/                  `gtm` CLI entrypoint & Alchemy v2 deploy command
   sync-worker/          Cloudflare Worker + ProjectSyncDO v2.1 multiplayer sync service

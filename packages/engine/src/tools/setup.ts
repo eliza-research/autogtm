@@ -238,7 +238,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
       ? [`New contacts with do not disturb in Homou: ${caughtUp.stoppedInHomou}. They are stopped here too, on every channel, and drafts to them are on hold`]
       : []),
     ...(unread.length > 0
-      ? [`Replies that may be a STOP and wait to be read: ${unread.length} (${listSome(unread)}). Nothing can be drafted to these people until then`]
+      ? [`Replies that may come from somebody under 18 or may be a STOP and wait to be read: ${unread.length} (${listSome(unread)}). Nothing can be drafted to these people until then`]
       : []),
     ...(failed.length > 0 ? [`Texts that got a yes but that Homou could not send: ${failed.length} (${listSome(failed)})`] : []),
     ...(outdated.length > 0
@@ -263,7 +263,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
 
   const summaryLine = `${pendingDrafts + stagedDrafts} drafts await OK · ${hotReplies} hot replies · ${linkedEntries} tracked deals · ${newSignals} new signals`;
   const plays: readonly [number, string][] = [
-    [unread.length, `Read the replies that may be a STOP first (${unread.length}), then gtm_inbox stop.add or reply.read`],
+    [unread.length, `Read the replies that may come from somebody under 18 or may be a STOP first (${unread.length}), then gtm_inbox stop.add or reply.read`],
     [hotReplies, "Triage hot inbox replies first via gtm_inbox / homou_inbox"],
     [stagedDrafts, `A person has to answer the texts that wait in Homou under For review: ${stagedDrafts}`],
     [pendingDrafts, "Stage pending drafts with gtm_outreach draft.stage_homou, then a person says yes in Homou's For review"],

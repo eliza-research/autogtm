@@ -50,8 +50,8 @@ Check lawEditedDraftCannotDispatch(signed of boolean, expired of boolean) when
 
 Any `STOP` reply, unsubscribe, hard bounce, or GDPR forget event activates a permanent global
 suppression digest. Once suppressed, a recipient can never be cleared back to contactable and
-can never pass dispatch. A reply that may be an opt-out blocks its sender until somebody has
-read it.
+can never pass dispatch. A reply that may be an opt-out, or may come from somebody under 18,
+blocks its sender until somebody has read it.
 
 ```rules
 Check suppressionActive(recordedStop of boolean, unsubscribed of boolean, hardBounce of boolean, gdprForget of boolean) when

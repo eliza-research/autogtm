@@ -120,8 +120,9 @@ See [`AGENTS.md`](AGENTS.md) for the full agent operating manual.
 ### The board
 
 Every new project starts with a Kanban board of the groundwork that comes before outreach: who the customer is, interviews,
-positioning, competitors, keywords, demand signals, statistics with sources, the thesis, the Claims Register, a website that
-search engines and AI search can read and cite, and the sign-offs a person gives.
+positioning, offer and price, competitors, keywords, demand signals, statistics and testimonials, the thesis, goals and budget,
+the Claims Register, a website that search engines and AI search can read and cite, inbound lead capture, profiles and
+listings, an email list, a launch plan, the email footer, a sales kit, what happens after a yes, and the sign-offs a person gives.
 
 ```sh
 pnpm gtm setup board.show --workspace-id my-product

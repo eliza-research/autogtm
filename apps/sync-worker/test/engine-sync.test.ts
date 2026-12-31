@@ -164,7 +164,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
     for (let i = 0; i < 450; i += 1) {
       await alice.execute("gtm_markets", { op: "claim.upsert", code: `C${i}`, text: `claim ${i}` });
     }
-    expect(await sync(alice, "push")).toMatchObject({ pushed: 465 });
+    expect(await sync(alice, "push")).toMatchObject({ pushed: 479 });
     const bob = teammate("bob");
     await joinProject(bob, credentials);
     expect(await claims(bob)).toHaveLength(450);
@@ -180,7 +180,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
     const bob = teammate("bob");
     await joinProject(bob, credentials);
     const cards = (engine: AutoGtmEngine) => engine.db.prepare("SELECT key, status, result FROM board_cards WHERE deleted_at IS NULL ORDER BY key").all();
-    expect(cards(bob)).toHaveLength(14);
+    expect(cards(bob)).toHaveLength(28);
     expect(cards(bob)).toEqual(cards(alice));
     expect(cards(bob)).toContainEqual({ key: "keywords", status: "done", result: "42 terms, 5 chosen" });
 
@@ -194,7 +194,7 @@ describe("AutoGTM engines syncing through the real worker", () => {
     const alice = teammate("alice");
     const credentials = await shareProject(alice, "team-18");
     for (let i = 0; i < 6; i += 1) await run(alice, "gtm_content", { op: "upsert", id: `post-${i}`, body_md: `${i}${"x".repeat(3_000_000)}` });
-    expect(await sync(alice, "push")).toMatchObject({ pushed: 21, accepted: 21 });
+    expect(await sync(alice, "push")).toMatchObject({ pushed: 35, accepted: 35 });
     const bob = teammate("bob");
     await joinProject(bob, credentials);
     const posts = bob.db.prepare("SELECT substr(body_md, 1, 1) AS nr, length(body_md) AS size FROM content_items ORDER BY nr").all();

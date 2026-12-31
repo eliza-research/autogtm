@@ -161,6 +161,19 @@ function changeSettings(ctx: EngineContext, ws: WorkspaceRow, op: string, args: 
     return okResponse("gtm_setup", op, { workspace_id: ws.id, safety });
   }
 
+  if (op === "footer.set") {
+    const postalAddress = readNonEmptyString(args, "postal_address");
+    if (!postalAddress) return errResponse("gtm_setup", op, "footer.set requires postal_address, the sender's postal address as it stands at the end of an email");
+    ctx.db
+      .prepare("UPDATE workspaces SET brief_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify({ ...parseJsonObject(ws.brief_json), postal_address: postalAddress }), Date.now(), ws.id);
+    return okResponse("gtm_setup", op, {
+      workspace_id: ws.id,
+      postal_address: postalAddress,
+      note: "From now on a cold email is drafted and staged only with this address and a line that says how to opt out. One that waits without them is taken back at the next today",
+    });
+  }
+
   if (op === "modules.enable" || op === "modules.disable") {
     const modName = readNonEmptyString(args, "module") ?? "";
     if (isCoreModule(modName)) {
@@ -520,7 +533,7 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     });
   }
 
-  if (op === "budget.set" || /^(?:modules|preset|pipeline)\./.test(op)) {
+  if (op === "budget.set" || op === "footer.set" || /^(?:modules|preset|pipeline)\./.test(op)) {
     return inTransaction(ctx.db, () => changeSettings(ctx, requireWorkspace(ctx.db, ws.id), op, args));
   }
 

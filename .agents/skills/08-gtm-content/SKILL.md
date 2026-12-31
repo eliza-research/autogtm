@@ -35,6 +35,7 @@ Rebalance weekly from what you measured: clicks, qualified replies, and engagers
 
 ### 2. Link-Free Main Post + First Reply
 - **X / LinkedIn / Bluesky:** Keep external URLs **out of `body_md` (Main Post)**. It carries the complete insight on its own; the demo URL, repo, benchmark, or signup CTA goes into **`first_reply_md`**.
+- **Links to the own website** carry `utm_source`, `utm_medium` and `utm_campaign`. When a post has one without them, the answer to `upsert` lists it under `unlabelledLinks` with a `suggested` address (the platform as source, `social` as medium, the pipeline as campaign). Use that address in the First Reply.
 - **Reddit / Hacker News:** Zero promotional tone; lead with primary technical details, reproducible data, and transparent disclosure.
 - **Short Video / Newsletter:** Hook (first 3 seconds / subject line) → concrete proof → single clear takeaway.
 - Readers see the text exactly as you save it: no claim codes like `S1` in it. AutoGTM recognizes a claim by its wording and lists it under `lint.citations`.

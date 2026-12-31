@@ -285,6 +285,57 @@ Check lawOnlyAPersonsWordMeansSent(answer of string, stillUndoable of boolean) w
   draftAfterCard(answer, stillUndoable) is "sent" implies (answer is "sent" and not(stillUndoable)).
 ```
 
+### A cold email carries the sender's postal address and a way out
+
+A commercial email names a postal address of its sender and says how to opt out; the law of the
+United States asks for both. Once a project has its postal address saved, a cold email is drafted
+and staged only when its text has that address and a line that says how to opt out, and one that
+already waits is taken back like any other text that no longer passes. An answer to somebody who
+wrote needs neither. Until the address is saved, AutoGTM cannot check it and says so with the
+draft. It adds nothing to a text itself: a person reads the email exactly as it was saved.
+
+```rules
+Check footerComplete(coldEmail of boolean, addressSaved of boolean, namesAddress of boolean, saysHowToOptOut of boolean) when
+  not(coldEmail) or not(addressSaved) or (namesAddress and saysHowToOptOut).
+
+Check lawColdEmailNeedsTheAddress(saysHowToOptOut of boolean) when
+  not(footerComplete(true, true, false, saysHowToOptOut)).
+
+Check lawColdEmailNeedsAWayOut(namesAddress of boolean) when
+  not(footerComplete(true, true, namesAddress, false)).
+
+Check lawAnAnswerNeedsNoFooter(addressSaved of boolean, namesAddress of boolean, saysHowToOptOut of boolean) when
+  footerComplete(false, addressSaved, namesAddress, saysHowToOptOut).
+```
+
+## Story: Tell where a visitor came from
+
+> As a founder, I want every link to my website in a message or a post to say where it was
+> placed, so that my analytics can tell an email from a post and one pipeline from another.
+
+### A link to the own website names its source, medium and campaign
+
+A link to the project's own website, which is its domain or the website saved for organic search,
+carries `utm_source`, `utm_medium` and `utm_campaign`. For a draft or a post with such a link that
+lacks one of them, the answer lists the link, what is missing and the address with the labels
+filled in: the channel or platform as source, `email`, `sms` or `social` as medium, the pipeline as
+campaign. AutoGTM changes no text and refuses none for this, and it leaves links to other
+websites alone. A project without a website saved has no links to check.
+
+```rules
+Check linkLabelled(ownSite of boolean, hasSource of boolean, hasMedium of boolean, hasCampaign of boolean) when
+  not(ownSite) or (hasSource and hasMedium and hasCampaign).
+
+Compute linkMedium(channel of string) returning string using
+  if (channel is "email") "email" else if (channel is "sms") "sms" else "social".
+
+Check lawOtherWebsitesNeedNoLabels(hasSource of boolean, hasMedium of boolean, hasCampaign of boolean) when
+  linkLabelled(false, hasSource, hasMedium, hasCampaign).
+
+Check lawOwnLinkNeedsAllThree(hasSource of boolean, hasMedium of boolean, hasCampaign of boolean) when
+  linkLabelled(true, hasSource, hasMedium, hasCampaign) implies (hasSource and hasMedium and hasCampaign).
+```
+
 ## Story: Configure composable project modules
 
 > As a founder or team lead, I want one universal pipeline whose core modules stay always on
@@ -378,9 +429,13 @@ Check lawSharingIsOffUntilSwitchedOn(projectId of string, secretKeyPresent of bo
 ### A new project starts with the groundwork on its board
 
 Creating a project puts one card on its board for each piece of groundwork: who the customer
-is, interviews, positioning, competitors, keywords, demand signals, statistics with their
-sources, a thesis, the claims register, a website that search engines and AI search can read
-and cite, the sign-off of that website, the sending domain and the first active segment. A
+is, interviews, positioning, the offer and its price, the messaging kit, competitors, keywords,
+demand signals, statistics with their sources, testimonials and reviews, a thesis, goals and
+budget, the claims register, a website that search engines and AI search can read and cite, a
+way to catch inbound interest, links that say where a visitor came from, the sign-off of that
+website, profiles and listings, a posting routine, an email list, the first links from other
+websites, a launch plan, the sending domain, the postal address for the email footer, the first
+active segment, a sales kit and what happens after a customer says yes. A
 card says when it is done and which skill does the work. Cards are added once, so creating
 the same project again, or asking for the groundwork on an older project, never makes a second
 copy and never touches a card somebody moved. A card is in one of four columns. The board is
@@ -400,7 +455,7 @@ Check lawNoOtherColumn(column of string) when
 
 A card moves to done only with a result: what was found or decided, with its source where
 there is one. A card that does not apply is skipped with the reason. Some cards are a person's
-decision, such as the sign-off of the website and of the thesis. Such a card is done only with
+decision, such as the sign-off of the website, the thesis, the price and the launch. Such a card is done only with
 the name of the person who said yes. AutoGTM cannot see who is typing, so that name is a record
 and no proof: an agent asks the person and never signs for them. The board keeps nobody from
 outreach; the checks of the outreach story do that.

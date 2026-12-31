@@ -1,4 +1,5 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
+import { findUnlabelledLinks } from "../core/copy.ts";
 import { readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { readRecipient } from "../core/recipients.ts";
@@ -106,7 +107,12 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     }
 
     const item = queryOne<ContentItemRow>(ctx.db, "SELECT * FROM content_items WHERE id = ?", id);
-    return okResponse("gtm_content", op, { item, lint });
+    const unlabelledLinks = findUnlabelledLinks(ws, `${bodyMd}\n${firstReplyMd ?? ""}`, {
+      source: platform,
+      channel: platform === "newsletter" ? "email" : platform,
+      campaign: pipelineSlug,
+    });
+    return okResponse("gtm_content", op, { item, lint, ...(unlabelledLinks.length > 0 ? { unlabelledLinks } : {}) });
   }
 
   if (op === "list") {

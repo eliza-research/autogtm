@@ -27,15 +27,15 @@ describe("Story: Keep a board of go-to-market work", () => {
     const { db, engine, board, cards } = start();
     try {
       const created = await engine.execute("gtm_setup", { op: "init", name: "Demo Co" });
-      expect(created.data?.["board"]).toMatchObject({ todo: 14, doing: 0, done: 0, skipped: 0, next: "Say who the customer is (customer)" });
+      expect(created.data?.["board"]).toMatchObject({ todo: 28, doing: 0, done: 0, skipped: 0, next: "Say who the customer is (customer)" });
       const keys = (await cards("todo")).map((card) => card.key);
-      expect(keys).toEqual(expect.arrayContaining(["customer", "positioning", "competitors", "keywords", "demand-signals", "stats", "thesis", "website-search", "website-ai-search", "website-signoff"]));
-      expect((await cards("todo")).filter((card) => card.needs_sign_off === 1).map((card) => card.key)).toEqual(["thesis", "website-signoff", "first-segment"]);
+      expect(keys).toEqual(expect.arrayContaining(["customer", "positioning", "competitors", "keywords", "demand-signals", "stats", "thesis", "website-search", "website-ai-search", "website-signoff", "offer-price", "messaging-kit", "social-proof", "goals-budget", "lead-capture", "link-labels", "profiles", "posting-routine", "email-list", "first-links", "launch-plan", "email-footer", "sales-kit", "after-yes"]));
+      expect((await cards("todo")).filter((card) => card.needs_sign_off === 1).map((card) => card.key)).toEqual(["offer-price", "thesis", "goals-budget", "website-signoff", "launch-plan", "first-segment"]);
 
       await board("move", { card: "customer", to: "doing" });
       await engine.execute("gtm_setup", { op: "init", name: "Demo Co" });
       expect((await board("seed")).data?.["added"]).toEqual([]);
-      expect(await cards("todo")).toHaveLength(13);
+      expect(await cards("todo")).toHaveLength(27);
       expect((await cards("doing")).map((card) => card.key)).toEqual(["customer"]);
 
       db.prepare("DELETE FROM board_cards WHERE key IN ('keywords', 'thesis')").run();
@@ -45,10 +45,10 @@ describe("Story: Keep a board of go-to-market work", () => {
 
       db.prepare("INSERT INTO workspaces (id, slug, name, created_at, updated_at) VALUES ('old', 'older', 'Older', 1, 1)").run();
       expect((await board("show", { workspace_id: "older" })).data?.["text"]).toContain("No cards yet. gtm board seed");
-      expect((await board("seed", { workspace_id: "older" })).data?.["added"]).toHaveLength(14);
+      expect((await board("seed", { workspace_id: "older" })).data?.["added"]).toHaveLength(28);
 
       const today = await engine.execute("gtm_setup", { op: "today", workspace_id: "demo-co" });
-      expect(today.data?.["board"]).toMatchObject({ todo: 13, doing: 1 });
+      expect(today.data?.["board"]).toMatchObject({ todo: 27, doing: 1 });
       expect(today.data?.["nextAction"]).toContain("Say who the customer is (customer)");
     } finally {
       engine.close();
@@ -113,7 +113,7 @@ describe("Story: Keep a board of go-to-market work", () => {
       await runCli(["board", "move", "customer", "--to", "done", "--result", "Segment smb-ops <saved>", "--db", db], io);
 
       const shown = await runCli(["board", "--db", db], io);
-      expect(shown.output).toContain("To do (13)");
+      expect(shown.output).toContain("To do (27)");
       expect(shown.output).toContain("Done (1)");
       expect(shown.output).toContain("✓ Say who the customer is");
       expect(shown.output).toContain("✍ Sign off the website");
@@ -140,7 +140,7 @@ describe("Story: Keep a board of go-to-market work", () => {
         const answer = JSON.parse(content.text) as { ok: boolean; data: { text: string; columns: Record<string, Card[]> } };
         expect(answer.ok).toBe(true);
         expect(answer.data.columns["done"]?.map((card) => card.key)).toEqual(["customer"]);
-        expect(answer.data.text).toContain("To do (13)");
+        expect(answer.data.text).toContain("To do (27)");
       } finally {
         engine.close();
       }

@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
-import { canStageToHomou, claimsLintPassed, isCardSite, leaseOwnedBy, messageKindFits, usualMessageKind } from "../../gen/engine.ts";
+import { canStageToHomou, claimsLintPassed, footerComplete, isCardSite, leaseOwnedBy, messageKindFits, usualMessageKind } from "../../gen/engine.ts";
+import { readFooter, readPostalAddress } from "../core/copy.ts";
 import { holdsAgainstCard, holdsAgainstEmail, isGuessedEmail, NAME_THE_SOURCE, readHomouEmail } from "../core/email-status.ts";
 import { isJsonObject, parseJsonObject, readNonEmptyString, readObject, slugify } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
@@ -101,6 +102,12 @@ function checkText(ctx: EngineContext, ws: WorkspaceRow, message: OutgoingMessag
   const pipelineSlug = slugify(message.pipelineSlug ?? segment?.pipeline_slug ?? "default");
   if (!message.isAnswer && pipelines.some((pipeline) => pipeline.slug === pipelineSlug && pipeline.status === "paused")) {
     problems.push(`pipeline "${pipelineSlug}" is paused`);
+  }
+  const postalAddress = readPostalAddress(ws);
+  const footer = readFooter(message.body, postalAddress);
+  if (!footerComplete(message.channel === "email" && !message.isAnswer, postalAddress !== null, footer.namesAddress, footer.saysHowToOptOut)) {
+    const lacks = [...(footer.namesAddress ? [] : [`the postal address (${postalAddress ?? ""})`]), ...(footer.saysHowToOptOut ? [] : ['a line that says how to opt out, such as "Reply STOP to opt out."'])];
+    problems.push(`a cold email ends with the sender's postal address and a way out; this one lacks ${lacks.join(" and ")}`);
   }
   return { segment, marketStatus, lint, claimsEnabled, claimsBlocked, problems };
 }

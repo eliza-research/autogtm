@@ -1,5 +1,6 @@
 // spec/engine/index.md, "Story: Enforce outreach safety"
 import { approvalValid, canDispatch, isCardSite, messageKindFits, outreachDefaultSafe } from "../../gen/engine.ts";
+import { findUnlabelledLinks, readPostalAddress } from "../core/copy.ts";
 import { isJsonObject, readBoolean, readNonEmptyString, readNumber, readString } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { isExactlyOne, normalizeSuppressionTarget, readRecipient } from "../core/recipients.ts";
@@ -424,6 +425,9 @@ export async function runOutreachTool(ctx: EngineContext, args: JsonObject): Pro
     const created = await createDraft(ctx, ws, args);
     if ("error" in created) return errResponse("gtm_outreach", op, created.error);
     const notes = notesOnColdDraft(ctx, created.draft);
+    const { channel, pipeline_slug: campaign, subject, body } = created.draft;
+    const footerUnchecked = channel === "email" && !isAnswerKey(created.draft.sequence_key) && readPostalAddress(ws) === null;
+    const unlabelledLinks = findUnlabelledLinks(ws, `${subject ?? ""}\n${body}`, { source: channel, channel, campaign });
     const homouStage =
       readBoolean(args, "stage_homou") === true ? await stageToHomou(ctx, ws, getDraft(ctx, created.draft.id), args) : undefined;
     return okResponse("gtm_outreach", op, {
@@ -431,6 +435,8 @@ export async function runOutreachTool(ctx: EngineContext, args: JsonObject): Pro
       lint: created.lint,
       defaultSafe: outreachDefaultSafe(safety.armed, safety.autoSend),
       ...(notes.length > 0 ? { notes } : {}),
+      ...(footerUnchecked ? { footer: "Nobody checked this email for the sender's postal address, because none is saved. Save it with gtm_setup footer.set (postal_address)" } : {}),
+      ...(unlabelledLinks.length > 0 ? { unlabelledLinks } : {}),
       ...(homouStage ? { homouStage } : {}),
     });
   }

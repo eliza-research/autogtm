@@ -33,12 +33,13 @@ Follow this exact step order. Load **only** the `SKILL.md` for the step you are 
 
 ### The Board: Groundwork Before Outreach
 
-Every new project starts with a **Kanban board** of the groundwork that comes before outreach (`todo | doing | done | skipped`): who the customer is, interviews, positioning, competitors, keywords, demand signals, statistics with sources, the thesis, the Claims Register, a website that search engines and AI search can read and cite, the sign-off of that website, the sending domain and the first active Segment. It is part of `gtm_setup` and of [`01-gtm-setup`](.agents/skills/01-gtm-setup/SKILL.md):
+Every new project starts with a **Kanban board** of the groundwork that comes before outreach (`todo | doing | done | skipped`), 28 cards: the customer and interviews; positioning, offer and price, messaging kit, competitors, keywords and demand signals; statistics, testimonials and reviews, the thesis, goals and budget, and the Claims Register; a website that search engines and AI search can read and cite, inbound lead capture, labelled links and the website sign-off; profiles and listings, a posting routine, an email list, first links and a launch plan; the sending domain, the email footer and the first active Segment; a sales kit and what happens after a yes. It is part of `gtm_setup` and of [`01-gtm-setup`](.agents/skills/01-gtm-setup/SKILL.md):
 
 - **Read it:** `gtm_setup` (`op: "board.show"`) returns the cards by column, a `summary` and a `text` drawing. In a terminal: `pnpm gtm board`. As a page: `pnpm gtm board open`.
 - **Work it:** take the next open card, load the skill it names, do the work, then `board.move` it with `to: "done"` and a `result` (what was found or decided, with its source). A card that does not apply moves to `skipped` with a `reason`. Add your own with `board.add`; `board.seed` puts the groundwork on an older project.
-- **Sign-offs are a person's:** the website, the thesis and the first Segment are done only with `signed_off_by`, the name of the person who said yes. Ask them, and never fill it in yourself.
+- **Sign-offs are a person's:** the website, the thesis, the price, the goals, the launch and the first Segment are done only with `signed_off_by`, the name of the person who said yes. Ask them, and never fill it in yourself.
 - The board keeps nobody from outreach. The guardrails in section 4 do that.
+- **Two checks come with it.** Once the sender's postal address is saved (`gtm_setup` `footer.set`), a cold email is drafted and staged only with that address and a line that says how to opt out. And a link to the project's own website that lacks `utm_source`, `utm_medium` or `utm_campaign` is listed under `unlabelledLinks` with a suggested address, in drafts (`06`) and posts (`08`); nothing is refused for that.
 
 ---
 

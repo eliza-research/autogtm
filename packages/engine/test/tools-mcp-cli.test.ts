@@ -377,26 +377,40 @@ describe("Story: Configure composable project modules", () => {
     const pushedContacts: Record<string, unknown>[] = [];
     const pushedOpps: Record<string, unknown>[] = [];
     const pushedBlocklist: unknown[] = [];
+    const pushedNotes: unknown[] = [];
+    const pushedTasks: unknown[] = [];
+    let records = 0;
+    let areProjectsKnown = true;
 
     const fakeFetch: typeof fetch = (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
       if (url.endsWith("/api/companies") && init?.method === "POST") {
-        pushedCompanies.push(body);
-        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? "c_new" }), { status: 200, headers: { "content-type": "application/json" } }));
+        const made = { ...body, id: `homou-company-${(records += 1)}` };
+        pushedCompanies.push(made);
+        return Promise.resolve(new Response(JSON.stringify(made), { status: 200, headers: { "content-type": "application/json" } }));
       }
       if (url.endsWith("/api/contacts") && init?.method === "POST") {
-        pushedContacts.push(body);
-        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? "p_new" }), { status: 200, headers: { "content-type": "application/json" } }));
+        const made = { ...body, id: `homou-contact-${(records += 1)}` };
+        pushedContacts.push(made);
+        return Promise.resolve(new Response(JSON.stringify(made), { status: 200, headers: { "content-type": "application/json" } }));
       }
       if (url.endsWith("/api/opportunities") && init?.method === "POST") {
-        pushedOpps.push(body);
-        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? "o_new" }), { status: 200, headers: { "content-type": "application/json" } }));
+        const made = { ...body, id: `homou-deal-${(records += 1)}` };
+        pushedOpps.push(made);
+        return Promise.resolve(new Response(JSON.stringify(made), { status: 200, headers: { "content-type": "application/json" } }));
       }
       if (url.endsWith("/api/blocklist") && init?.method === "POST") {
         pushedBlocklist.push(body);
         return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
       }
+      if (!areProjectsKnown && url.includes("/api/projects")) return Promise.resolve(new Response(JSON.stringify({ error: "Not found" }), { status: 404, headers: { "content-type": "application/json" } }));
+      const [, asked] = /\/api\/(?:companies|contacts|opportunities)\/([^/?]+)$/.exec(url) ?? [];
+      if (asked && (init?.method ?? "GET") === "GET" && ![...pushedCompanies, ...pushedContacts, ...pushedOpps].some((record) => record["id"] === asked)) {
+        return Promise.resolve(new Response(JSON.stringify({ error: "Not found" }), { status: 404, headers: { "content-type": "application/json" } }));
+      }
+      if (init?.method === "POST" && url.endsWith("/api/notes")) pushedNotes.push(body);
+      if (init?.method === "POST" && url.endsWith("/api/tasks")) pushedTasks.push(body);
       return Promise.resolve(new Response(JSON.stringify({ ok: true, id: "ok_1" }), { status: 200, headers: { "content-type": "application/json" } }));
     };
 
@@ -432,6 +446,12 @@ describe("Story: Configure composable project modules", () => {
 
       expect(deterministicUuidV5("company:ws_1:org_1")).toBe(deterministicUuidV5("company:ws_1:org_1"));
 
+      areProjectsKnown = false;
+      const refused = await migrateToHomou({ sourceDbPath: srcPath, targetDbPath: dstPath, homouUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
+      expect(refused.workspaces).toMatchObject([{ pushedToHomou: false, homouError: expect.any(String) as string }]);
+      expect([pushedCompanies, pushedContacts, pushedOpps]).toEqual([[], [], []]);
+      areProjectsKnown = true;
+
       const report = await migrateToHomou({
         sourceDbPath: srcPath,
         targetDbPath: dstPath,
@@ -460,6 +480,22 @@ describe("Story: Configure composable project modules", () => {
       });
 
       const moved = createEngine(openDatabase(dstPath), { fetchImpl: fakeFetch });
+      const [helix, maya] = [pushedCompanies[0]?.["id"], pushedContacts.find((c) => c["firstName"] === "Maya")?.["id"]];
+      const readIds = () =>
+        moved.db
+          .prepare("SELECT local_key, homou_id, json_extract(metadata_json, '$.org_id') AS org_id, json_extract(metadata_json, '$.name') AS name FROM entity_links WHERE local_kind IN ('org', 'contact', 'entry') ORDER BY local_key")
+          .all();
+      expect(readIds()).toEqual([
+        { local_key: "cnt_1", homou_id: maya, org_id: helix, name: "Maya Verified" },
+        { local_key: "cnt_2", homou_id: pushedContacts.find((c) => c["firstName"] === "Inferred")?.["id"], org_id: helix, name: "Inferred Person" },
+        { local_key: "ent_2", homou_id: pushedOpps.find((o) => o["name"] === "Helix Active Deal")?.["id"], org_id: helix, name: null },
+        { local_key: "ent_3", homou_id: pushedOpps.find((o) => o["name"] === "GTC CfP")?.["id"], org_id: helix, name: null },
+        { local_key: "org_1", homou_id: helix, org_id: null, name: "Helix AI" },
+      ]);
+      expect(pushedOpps).toMatchObject([{ companyId: helix }, { companyId: helix }]);
+      for (const table of ["signals", "outreach_drafts"]) {
+        expect(moved.db.prepare(`SELECT homou_company_id, homou_contact_id FROM ${table} WHERE id IN ('sig_1', 'drf_1')`).all()).toEqual([{ homou_company_id: helix, homou_contact_id: maya }]);
+      }
       const draft = { op: "draft.stage", contact_id: pushedContacts.find((c) => c["firstName"] === "Maya")?.["id"], body: "hello" };
       expect((await moved.execute("gtm_outreach", draft)).ok).toBe(true);
       moved.db
@@ -483,12 +519,18 @@ describe("Story: Configure composable project modules", () => {
         await migrateToHomou({ sourceDbPath: srcPath, targetDbPath: dstPath, homouUrl: "http://127.0.0.1:4747", fetchImpl: fakeFetch });
         return createEngine(openDatabase(dstPath), { fetchImpl: fakeFetch, secretsPath: join(dir, "secrets.enc") });
       };
-      const kimId = deterministicUuidV5("contact:ws_1:cnt_3");
+      const readContactId = (engine: ReturnType<typeof createEngine>, key: string) =>
+        String(engine.db.prepare("SELECT homou_id FROM entity_links WHERE local_kind = 'contact' AND local_key = ?").get(key)?.["homou_id"]);
       const readKim = (engine: ReturnType<typeof createEngine>) =>
         engine.db
           .prepare("SELECT status, json_extract(metadata_json, '$.restriction') AS restriction FROM outreach_drafts, entity_links WHERE outreach_drafts.id = 'drf_2' AND homou_id = ?")
-          .get(kimId);
+          .get(readContactId(engine, "cnt_3"));
+      const countPushed = () => [pushedCompanies, pushedContacts, pushedOpps, pushedNotes, pushedTasks].map((list) => list.length);
+      expect(countPushed()).toEqual([1, 2, 2, 1, 1]);
       const second = await moveAgain();
+      expect(countPushed()).toEqual([1, 7, 2, 1, 1]);
+      const kimId = readContactId(second, "cnt_3");
+      expect(kimId).toBe(pushedContacts.find((c) => c["firstName"] === "Kim")?.["id"]);
       expect(readKim(second)).toEqual({ status: "pending_approval", restriction: "none" });
       expect(pushedContacts.find((c) => c["firstName"] === "Kim")).toMatchObject({ email: "kim@acme.example", custom: { gtm_readiness: "ready" } });
       const una = pushedContacts.find((c) => c["firstName"] === "Una");
@@ -501,16 +543,33 @@ describe("Story: Configure composable project modules", () => {
       expect((await second.execute("gtm_crm", { op: "contact.list", workspace_id: "alpha-compute", readiness: "needs_email" })).data?.["contacts"]).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: "Hal Fox", email_status: null, holds: ["needs_ir_review"] })]),
       );
-      const toRival = { op: "draft.stage", workspace_id: "two", contact_id: deterministicUuidV5("contact:ws_2:cnt_5"), body: "hello" };
+      const toRival = { op: "draft.stage", workspace_id: "two", contact_id: readContactId(second, "cnt_5"), body: "hello" };
       expect((await second.execute("gtm_outreach", toRival)).error).toContain("STOP");
       const stop = { op: "ingest", workspace_id: "alpha-compute", from_addr: "kim.private@mail.example", contact_id: kimId, body_text: "STOP" };
       expect((await second.execute("gtm_inbox", stop)).ok).toBe(true);
       second.close();
+      const newest = new DatabaseSync(srcPath);
+      newest.exec(`
+        INSERT INTO contacts VALUES ('cnt_8', 'ws_1', 'org_1', 'Lou Fox', NULL, 'buyer', NULL, NULL, 'unknown', NULL, 0, '[]', NULL, NULL, '{}', NULL, 'needs_email', '[]', 'none', '{}', 1, NULL);
+        INSERT INTO outreach_drafts VALUES ('drf_3', 'ws_1', 'gpu-sales', NULL, 'org_1', 'cnt_3', NULL, NULL, 1, 'single_touch', 'linkedin', 'A', NULL, 'to kim again', '[]', 'pass', '[]', 'abc', 'pending_approval', NULL, NULL, NULL, NULL, NULL, NULL, 'op', 1, NULL);
+      `);
+      newest.close();
       const third = await moveAgain();
+      expect(countPushed()).toEqual([1, 8, 2, 1, 1]);
+      expect(pushedContacts.at(-1)).toMatchObject({ firstName: "Lou", companyId: helix });
+      expect(third.db.prepare("SELECT json_extract(metadata_json, '$.org_id') AS org_id FROM entity_links WHERE local_key = 'cnt_8'").get()).toEqual({ org_id: helix });
+      expect(third.db.prepare("SELECT status, homou_company_id, homou_contact_id FROM outreach_drafts WHERE id = 'drf_3'").get()).toEqual({ status: "paused_gate", homou_company_id: helix, homou_contact_id: kimId });
       expect(readKim(third)).toEqual({ status: "paused_gate", restriction: "do_not_contact" });
       expect((await third.execute("gtm_outreach", { op: "draft.stage", workspace_id: "two", email: "kim@acme.example", body: "hello" })).error).toContain("STOP");
       expect((await third.execute("gtm_outreach", { op: "draft.stage", workspace_id: "two", email: "ann@acme.example", body: "hello" })).ok).toBe(true);
       third.close();
+
+      for (const list of [pushedCompanies, pushedContacts, pushedOpps, pushedNotes, pushedTasks]) list.length = 0;
+      const elsewhere = await moveAgain();
+      expect(countPushed()).toEqual([1, 8, 2, 1, 1]);
+      expect(pushedOpps).toMatchObject([{ companyId: pushedCompanies[0]?.["id"] }, { companyId: pushedCompanies[0]?.["id"] }]);
+      expect(readKim(elsewhere)).toEqual({ status: "paused_gate", restriction: "do_not_contact" });
+      elsewhere.close();
 
       const cliRes = await runCli(["migrate-homou", "--source", srcPath, "--target", dstPath, "--dry-run"], {
         stdout: () => {},
@@ -543,6 +602,7 @@ describe("Story: Configure composable project modules", () => {
     const blocklistCalls: Array<Record<string, unknown>> = [];
     const seenUrls: string[] = [];
 
+    let made = 0;
     const fakeFetch: typeof fetch = (input, init) => {
       const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       seenUrls.push(`${init?.method ?? "GET"} ${urlStr}`);
@@ -629,15 +689,15 @@ describe("Story: Configure composable project modules", () => {
       }
       if (url.pathname === "/api/companies" && method === "POST") {
         companiesCreated.push(body);
-        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? `co_${companiesCreated.length}` }), { status: 200, headers: { "content-type": "application/json" } }));
+        return Promise.resolve(new Response(JSON.stringify({ id: `co_${(made += 1)}` }), { status: 200, headers: { "content-type": "application/json" } }));
       }
       if (url.pathname === "/api/contacts" && method === "POST") {
         contactsCreated.push(body);
-        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? `ct_${contactsCreated.length}` }), { status: 200, headers: { "content-type": "application/json" } }));
+        return Promise.resolve(new Response(JSON.stringify({ id: `ct_${(made += 1)}` }), { status: 200, headers: { "content-type": "application/json" } }));
       }
       if (url.pathname === "/api/opportunities" && method === "POST") {
         oppsCreated.push(body);
-        return Promise.resolve(new Response(JSON.stringify({ id: body["id"] ?? `op_${oppsCreated.length}` }), { status: 200, headers: { "content-type": "application/json" } }));
+        return Promise.resolve(new Response(JSON.stringify({ id: `op_${(made += 1)}` }), { status: 200, headers: { "content-type": "application/json" } }));
       }
       if (url.pathname === "/api/blocklist" && method === "POST") {
         blocklistCalls.push(body);
@@ -867,12 +927,18 @@ describe("Story: Configure composable project modules", () => {
       moved.db.exec("UPDATE workspaces SET homou_url = 'http://private.test' WHERE slug = 'grace'");
       moved.close();
       for (const list of [companiesCreated, contactsCreated, oppsCreated, blocklistCalls]) list.length = 0;
+      const later = new DatabaseSync(srcPath);
+      for (const [id, ws, name] of [["ct_a2", "ws_a", "Lea Care"], ["ct_b2", "ws_b", "Lou Sec"]] as const) {
+        later.prepare("INSERT INTO contacts SELECT ?, ?, NULL, ?, title, role, line_level, NULL, email_status, NULL, catch_all, phones_json, NULL, NULL, profiles_json, timezone, readiness, holds_json, restriction, custom_json, updated_at, deleted_at FROM contacts WHERE id = 'ct_b1'").run(id, ws, name);
+      }
+      later.close();
       const again = await migrateToHomou({ sourceDbPath: srcPath, targetDbPath: dbPath, homouUrl: "http://127.0.0.1:4747/", fetchImpl: fakeFetch });
       expect(again.workspaces).toMatchObject([
         { slug: "grace", homouUrl: "http://private.test", pushedToHomou: false, homouContactsPushed: 0 },
         { slug: "slop-cash", homouUrl: "http://127.0.0.1:4747", pushedToHomou: true, homouContactsPushed: 1 },
       ]);
-      expect(contactsCreated).toMatchObject([{ firstName: "Pat" }]);
+      expect(contactsCreated).toMatchObject([{ firstName: "Lou" }]);
+      expect([companiesCreated, oppsCreated]).toEqual([[], []]);
       expect(JSON.stringify([companiesCreated, contactsCreated, oppsCreated])).not.toContain("oak.care");
       expect(blocklistCalls).toHaveLength(1);
       const kept = createEngine(openDatabase(dbPath));

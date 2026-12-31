@@ -55,7 +55,8 @@ Staging a draft for review does not.
 
 **Coming from an old `~/.autogtm/v2.sqlite`?** Copy it once into `~/.autogtm/gtm.sqlite` and Homou. Not carried over:
 next steps, deal notes, messages and enrichment runs, and phone numbers do not get into Homou. A second run adds what is
-missing, keeps what is already there, and doubles notes and tasks in Homou. A project that is already connected to another
+missing, keeps what is already there, and doubles Standing Answers and smart lists in Homou. A copy made before 2027 does
+not know what it put into Homou: do not run it a second time, or companies and deals are there twice. A project that is already connected to another
 Homou stays connected to that one, and nothing of it is uploaded to the one you name.
 
 ```bash

@@ -71,7 +71,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_setup",
     noun: "setup",
-    description: "Initialize or inspect AutoGTM v2 projects, bootstrap or inspect Homou servers, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, and dual Homou+AutoGTM MCP wiring.",
+    description: "Initialize or inspect AutoGTM v2 projects, bootstrap or inspect Homou servers, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, dual Homou+AutoGTM MCP wiring, and the board: a Kanban of the groundwork every new project starts with (customer, positioning, competitors, keywords, demand, statistics, thesis, claims, website for search and AI search, sign-offs). board.show returns the cards and a text drawing, board.move moves one, board.open writes the page.",
     inputSchema: {
       type: "object",
       properties: {
@@ -91,6 +91,11 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "pipeline.upsert",
             "pipeline.set_status",
             "pipeline.list",
+            "board.show",
+            "board.seed",
+            "board.add",
+            "board.move",
+            "board.open",
             "connect",
             "list",
           ],
@@ -98,6 +103,12 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         ...PROJECT,
         ...texts("name", "slug", "id", "project_name", "domain", "preset", "module", "goal", "pipeline_slug", "client", "db"),
         ...texts("homou_url", "url", "homou_token", "token", "token_name", "homou_dir"),
+        card: { type: "string", description: "A card on the board, by its key such as website-signoff, or by id" },
+        to: { type: "string", enum: ["todo", "doing", "done", "skipped"], description: "The column a card moves to. done needs result, skipped needs reason" },
+        ...texts("title", "detail", "area", "skill", "result", "reason"),
+        signed_off_by: { type: "string", description: "The name of the person who said yes to a card that a person signs off. Ask them and never fill it in yourself" },
+        needs_sign_off: FLAG,
+        out: { type: "string", description: "Where board.open writes the page. Left out, it goes next to the database under boards/" },
         status: { type: "string", enum: ["active", "paused"] },
         stages: LIST,
         budget_cap_cents: NUMBER,

@@ -29,6 +29,7 @@ import { createHomouBridge } from "../homou/bridge.ts";
 import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, describeHomouSync, findHomouProject, getHomouStatus } from "../homou/launcher.ts";
 import { forgetDelivery } from "../homou/stops.ts";
 import { homouTokenRef, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
+import { addGroundwork, runBoardOp, summarizeBoard } from "./board.ts";
 import type { EngineContext } from "./context.ts";
 import { describeCover, errResponse, listSome, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { catchUpWithHomou } from "./stops.ts";
@@ -270,7 +271,10 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
   ];
   const search = modules.enabled.seo ? summarizeSearch(ctx, ws) : null;
   const searchPlay = search && search.pagesAwaitingYes + search.pagesToIndex > 0 ? search.nextAction : null;
-  const nextAction = plays.find(([waiting]) => waiting > 0)?.[1] ?? searchPlay ?? "Source or enrich target accounts via gtm_crm / gtm_enrich";
+  const board = summarizeBoard(ctx, ws.id);
+  const prospecting = "Source or enrich target accounts via gtm_crm / gtm_enrich";
+  const groundwork = `Do the next groundwork card on the board first: ${board.next ?? ""}. ${board.todo + board.doing} are open, see gtm_setup board.show. ${prospecting} after that`;
+  const nextAction = plays.find(([waiting]) => waiting > 0)?.[1] ?? searchPlay ?? (board.next ? groundwork : prospecting);
 
   return okResponse("gtm_setup", op, {
     workspace: {
@@ -297,6 +301,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
     warnings,
     summaryLine,
     nextAction,
+    board,
     counts: {
       pendingDrafts,
       stagedDrafts,
@@ -330,14 +335,18 @@ function ensureWorkspaceForBootstrap(ctx: EngineContext, args: JsonObject): Work
   const name = readNonEmptyString(args, "project_name") ?? readNonEmptyString(args, "name") ?? rawRef;
   const modules = defaultModulesConfig();
   applyPreset(modules, readNonEmptyString(args, "preset") ?? "product");
-  return createWorkspace(ctx.db, {
-    id: createUlid(),
-    slug,
-    name,
-    homou_url: chooseHomouUrl(args),
-    modules,
-    sync_mode: "local",
-    sync_url: DEFAULT_SYNC_URL,
+  return inTransaction(ctx.db, () => {
+    const created = createWorkspace(ctx.db, {
+      id: createUlid(),
+      slug,
+      name,
+      homou_url: chooseHomouUrl(args),
+      modules,
+      sync_mode: "local",
+      sync_url: DEFAULT_SYNC_URL,
+    });
+    addGroundwork(ctx, created.id);
+    return created;
   });
 }
 
@@ -408,11 +417,13 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
         sync_url: DEFAULT_SYNC_URL,
       });
       if (homouToken) saveEncryptedSecret(tokenRef, homouToken, ctx.secretsPath);
+      addGroundwork(ctx, created.id);
       return created;
     });
     return okResponse("gtm_setup", op, {
       created: true,
       workspace,
+      board: summarizeBoard(ctx, workspace.id),
       modules,
       safety: parseSafetyConfig(workspace.safety_json),
       coreModules: [...CORE_MODULES],
@@ -516,6 +527,8 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
   if (op === "status" || op === "today") {
     return handleTodayStatus(ctx, ws, op, args);
   }
+
+  if (op.startsWith("board.")) return inTransaction(ctx.db, () => runBoardOp(ctx, ws, op, args));
 
   return errResponse("gtm_setup", op, `Unsupported gtm_setup op "${op}"`);
 }

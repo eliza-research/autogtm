@@ -164,18 +164,37 @@ describe("AutoGTM engines syncing through the real worker", () => {
     for (let i = 0; i < 450; i += 1) {
       await alice.execute("gtm_markets", { op: "claim.upsert", code: `C${i}`, text: `claim ${i}` });
     }
-    expect(await sync(alice, "push")).toMatchObject({ pushed: 451 });
+    expect(await sync(alice, "push")).toMatchObject({ pushed: 465 });
     const bob = teammate("bob");
     await joinProject(bob, credentials);
     expect(await claims(bob)).toHaveLength(450);
     expect(await sync(bob, "pull")).toMatchObject({ ops: [], opsApplied: 0 });
   });
 
+  // spec/engine/index.md, "Story: Keep a board of go-to-market work"
+  it("gives a teammate the same board, with every card once and where it was moved to", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-board");
+    await run(alice, "gtm_setup", { op: "board.move", card: "keywords", to: "done", result: "42 terms, 5 chosen" });
+    await sync(alice, "push");
+    const bob = teammate("bob");
+    await joinProject(bob, credentials);
+    const cards = (engine: AutoGtmEngine) => engine.db.prepare("SELECT key, status, result FROM board_cards WHERE deleted_at IS NULL ORDER BY key").all();
+    expect(cards(bob)).toHaveLength(14);
+    expect(cards(bob)).toEqual(cards(alice));
+    expect(cards(bob)).toContainEqual({ key: "keywords", status: "done", result: "42 terms, 5 chosen" });
+
+    await run(bob, "gtm_setup", { op: "board.move", card: "website-signoff", to: "done", result: "Homepage checked", signed_off_by: "Bob" });
+    await sync(bob, "push");
+    await sync(alice, "pull");
+    expect(alice.db.prepare("SELECT status, signed_off_by FROM board_cards WHERE key = 'website-signoff'").all()).toEqual([{ status: "done", signed_off_by: "Bob" }]);
+  });
+
   it("sends long texts in several parts, so that none is too large for the server", async () => {
     const alice = teammate("alice");
     const credentials = await shareProject(alice, "team-18");
     for (let i = 0; i < 6; i += 1) await run(alice, "gtm_content", { op: "upsert", id: `post-${i}`, body_md: `${i}${"x".repeat(3_000_000)}` });
-    expect(await sync(alice, "push")).toMatchObject({ pushed: 7, accepted: 7 });
+    expect(await sync(alice, "push")).toMatchObject({ pushed: 21, accepted: 21 });
     const bob = teammate("bob");
     await joinProject(bob, credentials);
     const posts = bob.db.prepare("SELECT substr(body_md, 1, 1) AS nr, length(body_md) AS size FROM content_items ORDER BY nr").all();

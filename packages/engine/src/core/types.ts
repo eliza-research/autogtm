@@ -243,6 +243,26 @@ export interface OutreachDraftRow {
   deleted_at: number | null;
 }
 
+export type BoardColumn = "todo" | "doing" | "done" | "skipped";
+
+export interface BoardCardRow {
+  id: string;
+  workspace_id: string;
+  key: string;
+  area: string;
+  title: string;
+  detail: string | null;
+  skill: string | null;
+  needs_sign_off: number;
+  status: BoardColumn;
+  result: string | null;
+  signed_off_by: string | null;
+  position: number;
+  created_by: string;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
 export interface ContentItemRow {
   id: string;
   workspace_id: string;

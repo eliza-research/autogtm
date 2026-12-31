@@ -66,6 +66,9 @@ These rules are checked automatically in `06`, `07`, `08` and before anything is
 - One explicit **14-day bet** per `test_first` market: hypothesis, **sample floor** (e.g., `>= 50` qualified touches or `>= 10` live conversations before judging), **Pass criteria** (e.g., `>= 4%` positive reply rate or `>= 3` qualified calls), and **Kill/Pivot criteria**.
 - Record what you learned as expiring `lesson` claims (`L1`, `--expires-at` in 30–90 days, in ms), so that old lessons do not become dogma.
 
+### 6. Move the Cards on the Board
+Most groundwork cards of a new project are done in this skill (`customer`, `interviews`, `positioning`, `competitors`, `keywords`, `demand-signals`, `stats`, `thesis`, `claims`, `website-search`, `website-ai-search`, `first-segment`). After each piece of work, move its card with `gtm setup board.move` and a `--result` that says what was found and where it is. `thesis` and `first-segment` are a person's decision: ask, and pass their name as `--signed-off-by`. See `01-gtm-setup`, section 7.
+
 ## Commands
 
 ```sh

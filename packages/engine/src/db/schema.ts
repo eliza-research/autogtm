@@ -167,11 +167,70 @@ CREATE TABLE IF NOT EXISTS content_items (
   published_at INTEGER,
   external_post_url TEXT,
   metrics_json TEXT NOT NULL DEFAULT '{}',
+  page_path TEXT,
+  target_keyword TEXT,
+  meta_title TEXT,
+  meta_description TEXT,
   created_by TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   deleted_at INTEGER
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_content_cal ON content_items(workspace_id, status, scheduled_for) WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS keywords (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  segment_id TEXT REFERENCES segments(id),
+  keyword TEXT NOT NULL,
+  intent TEXT NOT NULL DEFAULT 'informational',
+  cluster TEXT,
+  volume INTEGER,
+  difficulty INTEGER,
+  cpc_cents INTEGER,
+  rank_position INTEGER,
+  ranking_url TEXT,
+  serp_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'candidate',
+  content_id TEXT,
+  provider TEXT,
+  source_url TEXT,
+  checked_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  UNIQUE(workspace_id, keyword)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS competitors (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  domain TEXT NOT NULL,
+  name TEXT,
+  kind TEXT NOT NULL DEFAULT 'direct',
+  positioning TEXT,
+  strengths TEXT,
+  weaknesses TEXT,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  provider TEXT,
+  source_url TEXT,
+  checked_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  UNIQUE(workspace_id, domain)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS site_metrics (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  content_id TEXT,
+  page_url TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  provider TEXT,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(workspace_id, source, page_url, period_start, period_end)
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS suppressions (
   digest TEXT PRIMARY KEY,
@@ -247,6 +306,9 @@ export const SIDECAR_TABLES = [
   "enrichment_runs",
   "outreach_drafts",
   "content_items",
+  "keywords",
+  "competitors",
+  "site_metrics",
   "suppressions",
   "entity_links",
   "_sync",

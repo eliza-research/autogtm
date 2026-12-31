@@ -6,7 +6,7 @@ import { TOOL_DEFINITIONS } from "../src/index.ts";
 
 const SKILLS = join(import.meta.dirname, "../../../.agents/skills");
 const guides = readdirSync(SKILLS)
-  .filter((name) => /^0\d-/.test(name))
+  .filter((name) => /^\d\d-/.test(name))
   .map((name) => readFileSync(join(SKILLS, name, "SKILL.md"), "utf8"));
 const findAll = (pattern: RegExp) => guides.flatMap((guide) => [...guide.matchAll(pattern)].map((match) => match.slice(1)));
 
@@ -19,7 +19,7 @@ describe("what the skills tell an agent to do", () => {
       const isKnown = inputs?.["op"]?.enum?.includes(String(op)) && Object.keys(given).every((key) => Object.hasOwn(inputs, key));
       return isKnown ? [] : [call];
     });
-    expect(new Set(calls.map(([name]) => name)).size).toBe(9);
+    expect(new Set(calls.map(([name]) => name)).size).toBe(10);
     expect(wrong).toEqual([]);
   });
 

@@ -37,7 +37,7 @@ describe("Story: Configure composable project modules", () => {
     try {
       await engine.execute("gtm_setup", { op: "init", name: "Modular GTM", slug: "modular-gtm" });
       expect(CORE_MODULES).toEqual(["markets", "crm", "outreach_inbox"]);
-      expect(OPTIONAL_MODULES.length).toBe(7);
+      expect(OPTIONAL_MODULES.length).toBe(8);
 
       const disableCore = await engine.execute("gtm_setup", { op: "modules.disable", module: "crm" });
       expect(disableCore.ok).toBe(false);

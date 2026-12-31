@@ -190,7 +190,7 @@ describe("Projects in several Homous", () => {
     const connect = async (args: Row) => run("gtm_setup", { op: "connect", client: "claude", workspace_id: "alpha", ...args });
     const printed = await connect({});
     expect(printed).toMatchObject({ homou_url: null, note: expect.stringContaining("homou.connect") as string });
-    expect(Object.keys((printed["targets"] as { mcpServers: Row }[])[0]?.mcpServers ?? {})).toEqual(["autogtm"]);
+    expect(Object.keys((printed["targets"] as { mcpServers: Row }[])[0]?.mcpServers ?? {})).toEqual(["autogtm", "treg"]);
     expect(JSON.stringify([printed, await connect({ client: "codex" }), await connect({ client: "chatgpt" })])).not.toContain("4747");
     expect((await engine.execute("gtm_setup", { op: "homou.status", workspace_id: "alpha" })).error).toContain("Say which Homou this project belongs to");
 

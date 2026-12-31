@@ -11,6 +11,7 @@ import { errResponse, okResponse, resolveHomouBridge, resolveWorkspace } from ".
 import { changedOnly, clearGuess, contactReadiness, contactToHomou, noteOnEmail } from "./crm.ts";
 
 const PROVIDER_COST_CENTS: Readonly<Record<string, number>> = {
+  treg: 3,
   apollo: 15,
   hunter: 12,
   exa: 8,
@@ -126,13 +127,13 @@ export async function runEnrichTool(ctx: EngineContext, args: JsonObject): Promi
     return errResponse("gtm_enrich", op, `Unknown tier "${readNonEmptyString(args, "tier") ?? ""}"; expected ${TIERS.join(", ")}`);
   }
   const free = isFreeTier(tier);
-  const provider = (readNonEmptyString(args, "provider") ?? (free ? TIER_KEYS[tier].slice(2) : "hunter")).toLowerCase();
+  const provider = (readNonEmptyString(args, "provider") ?? (free ? TIER_KEYS[tier].slice(2) : "treg")).toLowerCase();
   const unitCost = free ? 0 : (PROVIDER_COST_CENTS[provider] ?? 15);
   const freeExhausted = readBoolean(args, "free_exhausted") ?? false;
 
   if (op === "preview") {
     const count = Math.max(1, Math.trunc(readNumber(args, "count") ?? 1));
-    const estimatedCents = unitCost * count;
+    const estimatedCents = free ? 0 : Math.max(unitCost * count, Math.ceil(readNumber(args, "estimated_cents") ?? 0));
     return okResponse("gtm_enrich", op, {
       tier,
       tierRank: tierRank(tier),

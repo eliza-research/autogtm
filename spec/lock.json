@@ -48,8 +48,8 @@
         "a60f30c220bf"
       ],
       "Story: Configure composable project modules / Core modules stay active while optional modules toggle per project": [
-        "e39c4cdb326c",
-        "334a832e2ec5"
+        "9c8616e85d9b",
+        "e6d55b98dee6"
       ],
       "Story: Configure composable project modules / Sync defaults to autogtm.xyz and allows a custom URL override": [
         "72fe649f939d",
@@ -61,11 +61,26 @@
         "6c45d2cbf3b7"
       ],
       "## Story: Run free-first enrichment within budget": [
-        "01b7e1e19d01"
+        "529cb1272862"
       ],
       "Story: Run free-first enrichment within budget / Free tiers precede paid BYOK adapters within budget": [
-        "9825439d3b56",
+        "b09e505fd698",
         "4b5e3ff971d1"
+      ],
+      "## Story: Grow organic search": [
+        "a2257898cbae"
+      ],
+      "Story: Grow organic search / Keywords are ranked by intent, volume and difficulty, and unknown numbers stay unknown": [
+        "8f0b7e4eebca",
+        "11001d31137d"
+      ],
+      "Story: Grow organic search / A page waits for a yes only when its claims and its search basics are in order": [
+        "f224675c0b0f",
+        "1cdc18a4ede0"
+      ],
+      "Story: Grow organic search / A published page is followed until Google has it": [
+        "fbf957df0c52",
+        "08cb5f78c9bc"
       ]
     },
     "spec/index.md": {

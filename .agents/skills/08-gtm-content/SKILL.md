@@ -14,6 +14,8 @@ description: Run AutoGTM v2's multi-platform Content Studio when the `content` m
 - Turning live `hook` signals (`05-gtm-signals`), AEO gaps (`02-gtm-markets`), and real inbox objections (`07-gtm-inbox`) into public proof.
 - Keeping verified Standing Answers (`FAQ*`), and bringing high-fit commenters back into the CRM.
 
+> **A blog post or landing page for the website is not a post.** It is found by search, so it is written, checked and followed until Google has it in [`10-gtm-seo`](../10-gtm-seo/SKILL.md) (`gtm seo page.upsert`, `seo` module). Announce it here once it is live: the insight in the Main Post, its address in the First Reply.
+
 ## Inputs & Prerequisites
 - The Claims Register (if `claims` is ON) and an explicit `account_handle` per brand (strict brand firewall — never cross-post a sister brand's claims!).
 - Pictures, clips and decks stay as files (`~/.autogtm/blobs/<sha256>`), never in SQLite or Git. `gtm content` has no field for them: name the file when you show the draft.

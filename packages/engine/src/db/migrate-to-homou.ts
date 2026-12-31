@@ -5,13 +5,13 @@ import { DatabaseSync } from "node:sqlite";
 import { isVerifiedEmail } from "../core/email-status.ts";
 import type { EmailFields } from "../core/email-status.ts";
 import { isJsonObject, parseJsonObject, readNonEmptyString, readStringArray } from "../core/json.ts";
-import type { MarketStatus, MigrateToHomouOptions, MigrateToHomouReport, PipelineDefinition, SuppressionRow, WorkspaceMigrationCounts } from "../core/types.ts";
+import type { HomouApiResponse, MarketStatus, MigrateToHomouOptions, MigrateToHomouReport, PipelineDefinition, SuppressionRow, WorkspaceMigrationCounts } from "../core/types.ts";
 import { createHomouBridge, normalizeHomouBaseUrl } from "../homou/bridge.ts";
 import type { HomouBridge } from "../homou/bridge.ts";
 import { ensureHomouProject } from "../homou/launcher.ts";
 import { homouStageId, mirrorPipelines, mirrorSegments, splitName } from "../homou/mirror.ts";
 import { exchangeStops } from "../homou/stops.ts";
-import { findEntityLink, indexFtsGtm, inTransaction, parseWorkspaceModules, queryAll, requireWorkspace, upsertEntityLink } from "./database.ts";
+import { findEntityLink, indexFtsGtm, inTransaction, parseWorkspaceModules, queryAll, replaceHomouId, requireWorkspace, upsertEntityLink } from "./database.ts";
 import { defaultDbPath, openDatabase } from "./open.ts";
 import { applyStops, insertSuppression, markDoNotContact } from "./suppressions.ts";
 
@@ -253,6 +253,10 @@ export function deterministicUuidV5(seed: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
+function placeholderId(localKind: "org" | "contact" | "entry", workspaceId: string, oldId: string): string {
+  return deterministicUuidV5(`${{ org: "company", contact: "contact", entry: "opportunity" }[localKind]}:${workspaceId}:${oldId}`);
+}
+
 export function isActiveOpenDeal(entry: { stage_type: string; stage: string }): boolean {
   return entry.stage_type === "open" && !NON_PROMOTED_STAGES.has(entry.stage);
 }
@@ -265,7 +269,7 @@ export function shouldPromoteEntryToHomou(entry: {
   return isActiveOpenDeal(entry) || entry.deadline_at !== null;
 }
 
-function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): WorkspaceSourceBundle {
+function loadWorkspaceBundle(srcDb: DatabaseSync, dstDb: DatabaseSync | null, ws: SourceWorkspaceRow): WorkspaceSourceBundle {
   const segments = queryAll<SourceSegmentRow>(srcDb, "SELECT * FROM segments WHERE workspace_id = ? AND deleted_at IS NULL", ws.id);
   const claims = queryAll<SourceClaimRow>(srcDb, "SELECT * FROM claims WHERE workspace_id = ? AND deleted_at IS NULL", ws.id);
   const orgs = queryAll<SourceOrgRow>(srcDb, "SELECT * FROM orgs WHERE workspace_id = ? AND deleted_at IS NULL", ws.id);
@@ -275,13 +279,15 @@ function loadWorkspaceBundle(srcDb: DatabaseSync, ws: SourceWorkspaceRow): Works
   const drafts = queryAll<SourceDraftRow>(srcDb, "SELECT * FROM outreach_drafts WHERE workspace_id = ? AND deleted_at IS NULL", ws.id);
   const contentItems = queryAll<SourceContentRow>(srcDb, "SELECT * FROM content_items WHERE workspace_id = ? AND deleted_at IS NULL", ws.id);
 
+  const findHomouId = (localKind: "org" | "contact", oldId: string) =>
+    (dstDb ? findEntityLink(dstDb, ws.id, localKind, oldId)?.homou_id : undefined) ?? placeholderId(localKind, ws.id, oldId);
   const orgUuidByOldId = new Map<string, string>();
   for (const org of orgs) {
-    orgUuidByOldId.set(org.id, deterministicUuidV5(`company:${ws.id}:${org.id}`));
+    orgUuidByOldId.set(org.id, findHomouId("org", org.id));
   }
   const contactUuidByOldId = new Map<string, string>();
   for (const contact of contacts) {
-    contactUuidByOldId.set(contact.id, deterministicUuidV5(`contact:${ws.id}:${contact.id}`));
+    contactUuidByOldId.set(contact.id, findHomouId("contact", contact.id));
   }
 
   const entriesByOrg = new Map<string, SourceEntryRow[]>();
@@ -486,7 +492,7 @@ function writeWorkspaceToSidecar(
         localKind: "org",
         localKey: org.id,
         homouTable: "companies",
-        homouId: orgUuidByOldId.get(org.id) ?? deterministicUuidV5(`company:${ws.id}:${org.id}`),
+        homouId: orgUuidByOldId.get(org.id) ?? placeholderId("org", ws.id, org.id),
         metadata: { name: org.name, canonical_domain: org.canonical_domain, website: org.website, location: org.location, kind: org.kind },
         nowMs: org.updated_at,
       });
@@ -498,7 +504,7 @@ function writeWorkspaceToSidecar(
         localKind: "contact",
         localKey: contact.id,
         homouTable: "contacts",
-        homouId: contactUuidByOldId.get(contact.id) ?? deterministicUuidV5(`contact:${ws.id}:${contact.id}`),
+        homouId: contactUuidByOldId.get(contact.id) ?? placeholderId("contact", ws.id, contact.id),
         metadata: {
           name: contact.name,
           org_id: contact.org_id ? (orgUuidByOldId.get(contact.org_id) ?? null) : null,
@@ -521,7 +527,7 @@ function writeWorkspaceToSidecar(
         localKind: "entry",
         localKey: entry.id,
         homouTable: "opportunities",
-        homouId: deterministicUuidV5(`opportunity:${ws.id}:${entry.id}`),
+        homouId: placeholderId("entry", ws.id, entry.id),
         metadata: {
           title: entry.title,
           pipeline_slug: entry.pipeline_slug,
@@ -537,6 +543,28 @@ function writeWorkspaceToSidecar(
   });
 }
 
+async function pushOnce(
+  dstDb: DatabaseSync,
+  workspaceId: string,
+  localKind: "org" | "contact" | "entry",
+  localKey: string,
+  get: (id: string) => Promise<HomouApiResponse>,
+  create: () => Promise<HomouApiResponse>,
+): Promise<{ homouId?: string; isNew: boolean }> {
+  const link = findEntityLink(dstDb, workspaceId, localKind, localKey);
+  if (!link) return { isNew: false };
+  const isLinked = link.homou_id !== placeholderId(localKind, workspaceId, localKey);
+  if (isLinked && (await get(link.homou_id)).status !== 404) return { homouId: link.homou_id, isNew: false };
+  const created = await create();
+  if (!created.ok) return { isNew: false };
+  const homouId = (isJsonObject(created.data) ? readNonEmptyString(created.data, "id") : undefined) ?? link.homou_id;
+  inTransaction(dstDb, () => {
+    replaceHomouId(dstDb, workspaceId, link.homou_id, homouId);
+    upsertEntityLink(dstDb, { workspaceId, localKind, localKey, homouTable: link.homou_table, homouId });
+  });
+  return { homouId, isNew: true };
+}
+
 async function pushWorkspaceToHomou(
   bundle: WorkspaceSourceBundle,
   bridge: HomouBridge,
@@ -544,6 +572,7 @@ async function pushWorkspaceToHomou(
   pushCustomFields: boolean,
 ): Promise<{
   pushedToHomou: boolean;
+  homouError?: string;
   homouProjectId: string | null;
   homouProjectsPushed: number;
   homouPipelinesPushed: number;
@@ -586,12 +615,11 @@ async function pushWorkspaceToHomou(
   }
 
   const projectResult = await ensureHomouProject(bridge, bundle.ws);
-  const projectId = "error" in projectResult ? undefined : projectResult.projectId;
-  if (projectId) {
-    counts.homouProjectId = projectId;
-    counts.homouProjectsPushed = 1;
-    dstDb.prepare("UPDATE workspaces SET homou_project_id = ?, updated_at = ? WHERE id = ?").run(projectId, Date.now(), bundle.ws.id);
-  }
+  if ("error" in projectResult) return { ...counts, pushedToHomou: false, homouError: projectResult.error };
+  const { projectId } = projectResult;
+  counts.homouProjectId = projectId;
+  counts.homouProjectsPushed = 1;
+  dstDb.prepare("UPDATE workspaces SET homou_project_id = ?, updated_at = ? WHERE id = ?").run(projectId, Date.now(), bundle.ws.id);
 
   const pipelines = await mirrorPipelines(bridge, dstDb, bundle.ws.id, projectId, bundle.pipelines);
   const homouSegmentIdByOldId = await mirrorSegments(bridge, dstDb, bundle.ws.id, projectId, bundle.segments);
@@ -607,8 +635,7 @@ async function pushWorkspaceToHomou(
     if (segmentId) {
       resolvedSegmentIdByOldOrg.set(org.id, segmentId);
     }
-    const created = await bridge.createCompany({
-      id: bundle.orgUuidByOldId.get(org.id),
+    const { homouId, isNew } = await pushOnce(dstDb, bundle.ws.id, "org", org.id, bridge.getCompany, () => bridge.createCompany({
       name: org.name,
       ...(projectId ? { projectId } : {}),
       ...(segmentId ? { segmentId } : {}),
@@ -630,15 +657,12 @@ async function pushWorkspaceToHomou(
           deadlineAt: e.deadline_at,
         })),
       },
-    });
-    if (created.ok) {
+    }));
+    if (homouId) resolvedCompanyIdByOld.set(org.id, homouId);
+    if (isNew) {
       counts.homouCompaniesPushed += 1;
-      const remoteId = isJsonObject(created.data)
-        ? (readNonEmptyString(created.data, "id") ?? bundle.orgUuidByOldId.get(org.id) ?? org.id)
-        : (bundle.orgUuidByOldId.get(org.id) ?? org.id);
-      resolvedCompanyIdByOld.set(org.id, remoteId);
       if (org.dossier_md && org.dossier_md.trim().length > 0) {
-        if ((await bridge.createNote({ companyId: remoteId, body: org.dossier_md, pinned: true })).ok) {
+        if ((await bridge.createNote({ companyId: homouId, body: org.dossier_md, pinned: true })).ok) {
           counts.homouNotesPushed += 1;
         }
       }
@@ -651,8 +675,7 @@ async function pushWorkspaceToHomou(
     const { email, inferred_email, email_status, readiness } = placeOldEmail(contact);
     const companyId = contact.org_id ? resolvedCompanyIdByOld.get(contact.org_id) : undefined;
     const segmentId = contact.org_id ? resolvedSegmentIdByOldOrg.get(contact.org_id) : undefined;
-    const created = await bridge.createContact({
-      id: bundle.contactUuidByOldId.get(contact.id),
+    const { homouId, isNew } = await pushOnce(dstDb, bundle.ws.id, "contact", contact.id, bridge.getContact, () => bridge.createContact({
       firstName,
       lastName,
       ...(projectId ? { projectId } : {}),
@@ -670,14 +693,9 @@ async function pushWorkspaceToHomou(
         gtm_holds: readStringArray({ ...contact }, "holds_json"),
         gtm_restriction: contact.restriction,
       },
-    });
-    if (created.ok) {
-      counts.homouContactsPushed += 1;
-      const remoteId = isJsonObject(created.data)
-        ? (readNonEmptyString(created.data, "id") ?? bundle.contactUuidByOldId.get(contact.id) ?? contact.id)
-        : (bundle.contactUuidByOldId.get(contact.id) ?? contact.id);
-      resolvedContactIdByOld.set(contact.id, remoteId);
-    }
+    }));
+    if (homouId) resolvedContactIdByOld.set(contact.id, homouId);
+    if (isNew) counts.homouContactsPushed += 1;
   }
 
   for (const entry of bundle.promotedEntries) {
@@ -691,8 +709,7 @@ async function pushWorkspaceToHomou(
       : entry.org_id
         ? resolvedSegmentIdByOldOrg.get(entry.org_id)
         : undefined;
-    const oppRes = await bridge.createOpportunity({
-      id: deterministicUuidV5(`opportunity:${bundle.ws.id}:${entry.id}`),
+    const { isNew } = await pushOnce(dstDb, bundle.ws.id, "entry", entry.id, bridge.getOpportunity, () => bridge.createOpportunity({
       name: entry.title,
       ...(projectId ? { projectId } : {}),
       ...(pipelineId ? { pipelineId } : {}),
@@ -702,9 +719,9 @@ async function pushWorkspaceToHomou(
       ...(contactId ? { contactId } : {}),
       status: entry.stage_type === "won" ? "won" : entry.stage_type === "lost" ? "lost" : "open",
       valueCents: Math.max(0, Math.trunc(entry.value_cents)),
-    });
-    if (oppRes.ok) counts.homouDealsPushed += 1;
-    if (entry.deadline_at !== null) {
+    }));
+    if (isNew) counts.homouDealsPushed += 1;
+    if (entry.deadline_at !== null && isNew) {
       if ((await bridge.createTask({ title: `[${entry.pipeline_slug}] ${entry.title}`, dueAt: entry.deadline_at, ...(companyId ? { companyId } : {}) })).ok) {
         counts.homouTasksPushed += 1;
       }
@@ -768,7 +785,7 @@ export async function migrateToHomou(options: MigrateToHomouOptions): Promise<Mi
     const homouReachable = sharedBridge ? (await sharedBridge.ping()).ok : false;
 
     for (const ws of workspaces) {
-      const bundle = loadWorkspaceBundle(srcDb, ws);
+      const bundle = loadWorkspaceBundle(srcDb, dstDb, ws);
 
       if (dstDb) {
         totalEntityLinks += writeWorkspaceToSidecar(dstDb, bundle, homouUrl);

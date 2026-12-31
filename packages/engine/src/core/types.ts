@@ -519,6 +519,7 @@ export interface WorkspaceMigrationCounts {
   deadlineEntries: number;
   promotedDealsDeduplicated: number;
   pushedToHomou: boolean;
+  homouError?: string;
   homouProjectId: string | null;
   homouProjectsPushed: number;
   homouPipelinesPushed: number;

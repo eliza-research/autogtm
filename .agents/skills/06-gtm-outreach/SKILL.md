@@ -92,7 +92,7 @@ No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm
 
 ```sh
 # 0. Save the sender's postal address once (only on the owner's word)
-pnpm gtm setup footer.set --workspace-id alpha-compute --postal-address "Alpha Compute Inc., 12 Main St, Springfield, IL 62701"
+gtm setup footer.set --workspace-id alpha-compute --postal-address "Alpha Compute Inc., 12 Main St, Springfield, IL 62701"
 
 # 1. Save a draft on this computer (pending_approval, or paused_gate when a claim blocks it)
 gtm outreach draft.stage --workspace-id <slug> \

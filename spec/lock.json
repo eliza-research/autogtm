@@ -44,6 +44,17 @@
         "bcb2eb05f1c7",
         "70a255fe1270"
       ],
+      "Story: Enforce outreach safety / A cold email carries the sender's postal address and a way out": [
+        "3df7ae881eb5",
+        "1a5aa6e304c7"
+      ],
+      "## Story: Tell where a visitor came from": [
+        "1e113bf012a1"
+      ],
+      "Story: Tell where a visitor came from / A link to the own website names its source, medium and campaign": [
+        "aa4e7efe4ed2",
+        "e29f46e212d3"
+      ],
       "## Story: Configure composable project modules": [
         "a60f30c220bf"
       ],
@@ -79,11 +90,11 @@
         "9bc22ec5aca8"
       ],
       "Story: Keep a board of go-to-market work / A new project starts with the groundwork on its board": [
-        "0d3c3ce0ee8b",
+        "61f5240752f7",
         "d21d5ff21176"
       ],
       "Story: Keep a board of go-to-market work / A card is done with a result, skipped with a reason, and signed off by a person": [
-        "b2b17f32ea78",
+        "8a6b7f600c72",
         "7255516634a3",
         "7261255be6a7"
       ],

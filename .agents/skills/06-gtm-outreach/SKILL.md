@@ -33,19 +33,19 @@ Before you stage a wave:
 These are upper limits. Where the owner of a project set stricter ones, for example one person per company a week, those win.
 
 ### 2. Draft Concise Mobile-First Copy (2 Templates)
-Target **`<= 75` words** (hard ceiling **`<= 100` words** without the STOP footer). Set `copy_variant` (`A` / `B`) to compare two texts.
+Target **`<= 75` words** (hard ceiling **`<= 100` words** without the footer). Set `copy_variant` (`A` / `B`) to compare two texts.
 
 **Template A — `reply_method_4step` (Preferred whenever a verified `signal_id` exists):**
 1. **Subject (`1–4` lowercase words):** Buyer's internal vocabulary (e.g., `h200 cluster queue` — NEVER `"A x B"`, `"Quick question!"`, or fake `Re:`).
 2. **Trigger → Problem (1–2 sentences):** Cite the exact verified signal factually and name the operational friction (zero cheesy flattery like *"hope this finds you well"* or *"impressed by your journey"*).
 3. **Peer Proof (1 sentence):** One metric from a verified `say` claim, with zero unverified superlatives.
 4. **Low-Friction Interest CTA (1 line):** Ask for interest or offer a 2-minute artifact (*"Worth a 2-min capacity sheet?"*) — **NEVER drop a calendar booking link (`calendly` / `cal.com`) on Touch #1!**
-5. **Opt-Out Footer:** `Reply STOP to opt out.`
+5. **Footer:** `Reply STOP to opt out.` and the sender's postal address (see below).
 
 **Template B — `segment_3line` (Default for clean ICP cohorts without a 1:1 trigger):**
 1. **Line 1 (Context):** Greeting + sharp segment-specific bottleneck.
 2. **Line 2 (Proof):** One concrete verified claim showing how peers solved it.
-3. **Line 3 (CTA):** Single low-friction question + mandatory `Reply STOP to opt out.`
+3. **Line 3 (CTA):** Single low-friction question + the mandatory footer: `Reply STOP to opt out.` and the sender's postal address.
 
 **Value-First Play:** Lead with a real PR fix, broken funnel teardown, benchmark diff, or security finding directly in Touch #1 — zero pitch until they reply.
 
@@ -81,11 +81,19 @@ For `channel` `linkedin`, `x`, `instagram`, `facebook`, `threads`, `bluesky`, `t
 - The only yes is the one a **person** gives in Homou under **For review**. Never call `homou_approvals` `approve` yourself; an approval an older version saved no longer counts.
 - `homou_call` refuses `POST /api/messages` and everything about a card but a new one (`POST /api/social`, with the same checks; the same request again finds the card that waits), and tokens from `gtm homou bootstrap` always ask first (`403 approval_required`). That answer means wait; never look for a way around it.
 
+### 7. The Footer and the Links
+- **Postal address.** A commercial email names a postal address of its sender and says how to opt out; US law (CAN-SPAM) asks for both. Ask the owner for the address and save it once: `gtm setup footer.set --postal-address "..."`. From then on `draft.stage` refuses a cold email that lacks the address or the opt-out line, and one that already waits in Homou is taken back at the next `today`. Until it is saved, the answer says under `footer` that nobody checked. An answer to somebody who wrote needs no footer. AutoGTM adds nothing to a text: write the footer into the body.
+- **Other regions.** The address and the opt-out line are the US rule. Before a Segment in another region goes `active`, check what applies there (GDPR and ePrivacy in the EU and UK, CASL in Canada) and write the result on the `email-footer` card. This is not legal advice; when in doubt, the owner asks a lawyer.
+- **Links to the own website** carry `utm_source`, `utm_medium` and `utm_campaign`, so that Analytics can tell an email from a post. When a draft has such a link without them, the answer lists it under `unlabelledLinks` with a `suggested` address: the channel as source, `email`, `sms` or `social` as medium, the pipeline as campaign. Nothing is refused for this; put the suggested address into the text with `draft.edit`. It works once the project has its website (`--domain` at init, or `gtm seo site.set`).
+
 ## Commands
 
 No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
 
 ```sh
+# 0. Save the sender's postal address once (only on the owner's word)
+pnpm gtm setup footer.set --workspace-id alpha-compute --postal-address "Alpha Compute Inc., 12 Main St, Springfield, IL 62701"
+
 # 1. Save a draft on this computer (pending_approval, or paused_gate when a claim blocks it)
 gtm outreach draft.stage --workspace-id <slug> \
   --pipeline-slug gpu-sales \

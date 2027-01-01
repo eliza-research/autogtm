@@ -48,6 +48,23 @@ export const GROUNDWORK: readonly Groundwork[] = [
     skill: "02-gtm-markets",
   },
   {
+    key: "offer-price",
+    area: "Market",
+    title: "Decide the offer and the price",
+    detail:
+      "What is sold, to whom, at what price, and with what trial or free start is written down and stands on the website. A person signs it off.",
+    skill: "02-gtm-markets",
+    signOff: true,
+  },
+  {
+    key: "messaging-kit",
+    area: "Market",
+    title: "Write the messaging kit",
+    detail:
+      "One sentence, a 50-word description, the tone, a logo, a picture for shared links and a one-page summary exist, and the website and every profile use the same words.",
+    skill: "02-gtm-markets",
+  },
+  {
     key: "competitors",
     area: "Market",
     title: "Compare the alternatives",
@@ -78,11 +95,28 @@ export const GROUNDWORK: readonly Groundwork[] = [
     skill: "02-gtm-markets",
   },
   {
+    key: "social-proof",
+    area: "Proof",
+    title: "Gather testimonials, reviews and a case study",
+    detail:
+      "At least 3 customers allowed a quote with their name, a review profile has its first reviews, and one case study is written. Each is saved as a say claim with its source.",
+    skill: "02-gtm-markets",
+  },
+  {
     key: "thesis",
     area: "Proof",
     title: "Write the thesis and sign it off",
     detail:
       "One sentence names the segment, the channel, the number expected and the number at which to stop, with a market size counted from the bottom up. A person signs it off.",
+    skill: "02-gtm-markets",
+    signOff: true,
+  },
+  {
+    key: "goals-budget",
+    area: "Proof",
+    title: "Set the goals and the budget",
+    detail:
+      "A target for the next 90 days, the visitors, leads, meetings and wins it needs, and what each channel may cost are written down, also whether ads run. A person signs it off.",
     skill: "02-gtm-markets",
     signOff: true,
   },
@@ -110,12 +144,69 @@ export const GROUNDWORK: readonly Groundwork[] = [
     skill: "02-gtm-markets",
   },
   {
+    key: "lead-capture",
+    area: "Website",
+    title: "Catch inbound interest",
+    detail:
+      "A form or a booking link on the website reaches the CRM, one named person answers within a working day, and a test entry went through.",
+    skill: "07-gtm-inbox",
+  },
+  {
+    key: "link-labels",
+    area: "Website",
+    title: "Measure where visitors come from",
+    detail:
+      "Analytics counts the signup or demo request, the website is saved with gtm_seo site.set, and every link to it in a post or a message carries utm_source, utm_medium and utm_campaign.",
+    skill: "10-gtm-seo",
+  },
+  {
     key: "website-signoff",
     area: "Website",
     title: "Sign off the website",
     detail:
       "The top of the homepage says who it is for, what it does and instead of what, with one main button, named proof, a visible price, privacy and terms pages, and analytics that count the button. A person signs it off.",
     skill: "01-gtm-setup",
+    signOff: true,
+  },
+  {
+    key: "profiles",
+    area: "Presence",
+    title: "Claim the profiles and listings",
+    detail:
+      "The name is taken on the platforms the buyers use, the company page is filled in, and the review and directory sites of the category list the product, all with the same one sentence.",
+    skill: "08-gtm-content",
+  },
+  {
+    key: "posting-routine",
+    area: "Presence",
+    title: "Set the posting routine",
+    detail:
+      "Which platforms, how many posts a week, who answers comments every day, and how one piece is used again on the others are written down.",
+    skill: "08-gtm-content",
+  },
+  {
+    key: "email-list",
+    area: "Presence",
+    title: "Start an email list",
+    detail:
+      "A signup form records consent, a welcome email goes out, and the first issue is planned.",
+    skill: "08-gtm-content",
+  },
+  {
+    key: "first-links",
+    area: "Presence",
+    title: "Earn the first links from other websites",
+    detail:
+      "10 fitting websites were asked, such as directories, partners, guest posts and podcasts, and what each one answered is written down.",
+    skill: "10-gtm-seo",
+  },
+  {
+    key: "launch-plan",
+    area: "Presence",
+    title: "Plan the launch",
+    detail:
+      "The day, the places it is announced, the post and the email for it, a press kit and a list for the day itself exist. A person signs it off.",
+    skill: "08-gtm-content",
     signOff: true,
   },
   {
@@ -126,12 +217,36 @@ export const GROUNDWORK: readonly Groundwork[] = [
     skill: "06-gtm-outreach",
   },
   {
+    key: "email-footer",
+    area: "Outreach",
+    title: "Save the postal address for the email footer",
+    detail:
+      "The postal address is saved with gtm_setup footer.set, every cold email carries it and says how to opt out, and the rules of each region written to are checked.",
+    skill: "06-gtm-outreach",
+  },
+  {
     key: "first-segment",
     area: "Outreach",
     title: "Choose the first segment to contact",
     detail: "One segment whose demand was scored is set to active with gtm_markets segment.set_status. A person signs it off.",
     skill: "02-gtm-markets",
     signOff: true,
+  },
+  {
+    key: "sales-kit",
+    area: "Sales",
+    title: "Prepare the sales kit",
+    detail:
+      "Questions for the first call, a demo, a proposal with the price, a booking link and the follow-up after a meeting exist.",
+    skill: "07-gtm-inbox",
+  },
+  {
+    key: "after-yes",
+    area: "Sales",
+    title: "Plan what happens after a yes",
+    detail:
+      "The first steps of a new customer, the moment they first get value, when to ask for a review and a referral, and how lost deals and leavers are looked at are written down.",
+    skill: "07-gtm-inbox",
   },
 ];
 

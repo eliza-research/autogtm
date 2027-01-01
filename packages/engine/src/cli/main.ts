@@ -59,6 +59,7 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  pipeline.upsert       Create or update a campaign track (--workspace-id, --slug, --name, --status active|paused, --goal, --stages)",
     "  pipeline.set_status   Pause or reactivate a track (--workspace-id, --slug, --status active|paused)",
     "  pipeline.list         List tracks in a project (--workspace-id, [--status active|paused])",
+    "  footer.set            Save the sender's postal address (--postal-address). From then on a cold email needs it and a line that says how to opt out",
     "  board.show            The board: a Kanban of the groundwork a new project starts with, drawn as text (--workspace-id). Short: gtm board",
     "  board.move            Move a card (--card <key> --to todo|doing|done|skipped; done needs --result, skipped needs --reason,",
     "                        and a card that a person signs off needs --signed-off-by <name>). Short: gtm board move <key> --to done",

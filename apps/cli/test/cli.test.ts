@@ -37,7 +37,7 @@ function parseJsonRecord(raw: string): Record<string, unknown> {
 }
 
 describe("AutoGTM v2 CLI", () => {
-  test("prints help covering all 10 GTM nouns, Homou domains, and runtime commands", async () => {
+  test("prints help covering all 11 GTM nouns, Homou domains, and runtime commands", async () => {
     const helpText = formatAutoGtmHelp();
     for (const token of [
       "setup",
@@ -50,6 +50,7 @@ describe("AutoGTM v2 CLI", () => {
       "content",
       "sync",
       "seo",
+      "influencer",
       "homou",
       "mcp",
       "connect",
@@ -68,7 +69,7 @@ describe("AutoGTM v2 CLI", () => {
       encoding: "utf8",
     });
     expect(sub.status).toBe(0);
-    expect(sub.stdout).toContain("10 Orthogonal GTM Domain Nouns");
+    expect(sub.stdout).toContain("11 Orthogonal GTM Domain Nouns");
     expect(sub.stdout).toContain("migrate-homou");
     expect(sub.stdout).toContain("deploy");
   });

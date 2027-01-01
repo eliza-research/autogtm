@@ -216,6 +216,7 @@ export function defaultModulesConfig(): WorkspaceModulesConfig {
       multi_pipeline: false,
       sync: false,
       seo: false,
+      influencers: false,
     },
     labels: {
       org: "Account",

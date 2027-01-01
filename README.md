@@ -1,6 +1,6 @@
 # AutoGTM v2
 
-> **Thin Agentic GTM OS + Homou CRM Substrate. 10 Modular Skills. Zero Autonomous Sends.**
+> **Thin Agentic GTM OS + Homou CRM Substrate. 11 Modular Skills. Zero Autonomous Sends.**
 
 AutoGTM v2 is a **thin, local-first, agent-native, multiplayer Go-To-Market Operating System** built to pair seamlessly with **[Homou](https://github.com/tyleruenaka/homou)** as the canonical CRM, Inbox, Cold-Email Automations, Deliverability, and Desktop/Web UI engine.
 
@@ -31,7 +31,7 @@ gtm setup today
 | :--- | :--- |
 | Install | AutoGTM in `~/.local/share/autogtm` and the command `~/.local/bin/gtm`. `AUTOGTM_HOME`, `AUTOGTM_BIN` and `AUTOGTM_NODE` choose another folder or Node.js; give them again when you update or uninstall |
 | `setup init` | Your project in `~/.autogtm/gtm.sqlite` |
-| `repo connect` | `autogtm.workspace` in the `.git/config` of that repository; links to the ten skills in `~/.agents/skills` (Codex, Cursor, Gemini) and, when you have that agent, in the skills folder of `~/.claude`, `~/.gemini/antigravity` and `~/.codeium/windsurf`; the MCP server `autogtm` in Claude Code, for that folder only (`claude mcp add --scope local`); and what it made, in `~/.autogtm/connections.json` |
+| `repo connect` | `autogtm.workspace` in the `.git/config` of that repository; links to the eleven skills in `~/.agents/skills` (Codex, Cursor, Gemini) and, when you have that agent, in the skills folder of `~/.claude`, `~/.gemini/antigravity` and `~/.codeium/windsurf`; the MCP server `autogtm` in Claude Code, for that folder only (`claude mcp add --scope local`); and what it made, in `~/.autogtm/connections.json` |
 
 `repo connect` answers with everything it made, and prints the MCP settings for Homou, treg and the other agents, which you add
 yourself. In a connected repository `gtm` commands are for its project, unless you name another with `--workspace-id`. Its git worktrees share the connection. Tool calls
@@ -132,13 +132,13 @@ only gets a `workers.dev` address, and with `--dry-run` nothing changes.
 | Layer | Owned By | Storage / Transport |
 | :--- | :--- | :--- |
 | **CRM, Projects, Pipelines, Segments, Inbox, Cold-Email Automations, Deliverability, Calendars, Desktop/Web UI** | **Homou** | `~/.homou/default/crm.db` (multi-project) · `homou mcp` (incl. `homou_projects_segments`) · HTTP `:4747` (`X-CRM: 1` or `Bearer hm_live_*`) |
-| **Segments Validation, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Organic Search, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (13 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (10 `gtm_*` + `homou_call`) · `HomouBridge` |
+| **Segments Validation, Claims Truth Guard, Waterfall Enrichment, Signals, Content Studio, Organic Search, Approval Gate** | **AutoGTM v2 (`packages/engine`)** | `~/.autogtm/gtm.sqlite` (16 GTM tables + `_sync` + `fts_gtm`) · `gtm mcp` (10 `gtm_*` + `homou_call`) · `HomouBridge` |
 | **Live Data: work emails, enrichment, keywords, rankings, backlinks, Search Console, Google Analytics (optional)** | **[treg](https://treg.to)** | Remote MCP `https://treg.to/mcp/`. The agent looks up there and records the result and its cost in AutoGTM, which looks nothing up itself |
 | **Team Sharing Between Computers (off by default) & Atomic Claim Leases** | **AutoGTM SyncWorker (`apps/sync-worker`)** | Cloudflare Worker + per-project `ProjectSyncDO` SQLite DO (`autogtm.xyz` default / Alchemy v2 self-host) |
 
 ---
 
-## 10 Modular Skills & Tools
+## 11 Modular Skills & Tools
 
 Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills/) with its AutoGTM tool and native Homou MCP companion:
 
@@ -154,6 +154,7 @@ Each pipeline step pairs one focused skill in [`.agents/skills/`](.agents/skills
 | **08** | [`08-gtm-content`](.agents/skills/08-gtm-content/SKILL.md) | `gtm_content` | `homou_contacts`, `homou_knowledge_files` | Editorial calendar, Main Post + First Reply, Standing Answers, engagers → signals |
 | **09** | [`09-gtm-sync`](.agents/skills/09-gtm-sync/SKILL.md) | `gtm_sync` | `homou_locks_blocklist`, `homou_admin` | Team sharing between computers, off by default (`autogtm.xyz`), WS watch, remote Claim Leases |
 | **10** | [`10-gtm-seo`](.agents/skills/10-gtm-seo/SKILL.md) | `gtm_seo` | `treg` MCP for live search data | Organic search, off by default: keywords, competitors, blog posts and landing pages, indexing, Search Console and Analytics |
+| **11** | [`11-gtm-influencers`](.agents/skills/11-gtm-influencers/SKILL.md) | `gtm_influencer` | `treg` MCP for image, video and voice models | Digital influencers, off by default: AI-generated personas, their channels, videos, blog posts and social posts, a named person's approval, metrics, dashboard |
 
 See [`AGENTS.md`](AGENTS.md) for the full agent operating manual.
 
@@ -197,13 +198,13 @@ feeds them is covered by the tests in `packages/engine/test` and `apps/sync-work
 ```text
 spec/                   Formal specs (index.md, engine/index.md)
 packages/
-  engine/               Thin 13-table SQLite GTM sidecar, HomouBridge, Sync client, Migrator, MCP & CLI
+  engine/               Thin 16-table SQLite GTM sidecar, HomouBridge, Sync client, Migrator, MCP & CLI
 apps/
   cli/                  `gtm` CLI entrypoint & Alchemy v2 deploy command
   sync-worker/          Cloudflare Worker + ProjectSyncDO v2.1 multiplayer sync service
 alchemy.run.ts          Alchemy v2 Cloudflare SyncWorker deployment config
 install.sh              Puts AutoGTM and the `gtm` command on a computer, updates and removes them
-.agents/skills/         10 modular AutoGTM v2 skills + Vibestack engineering skills
+.agents/skills/         11 modular AutoGTM v2 skills + Vibestack engineering skills
 ```
 
 ---

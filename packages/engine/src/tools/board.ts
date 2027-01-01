@@ -250,6 +250,59 @@ export const GROUNDWORK: readonly Groundwork[] = [
   },
 ];
 
+// spec/engine/index.md, "Story: Run digital influencers / A persona says it is AI-generated and is never saved as a real person"
+const INFLUENCER_CARDS: readonly Groundwork[] = [
+  {
+    key: "influencer-persona",
+    area: "Influencers",
+    title: "Create the persona and its likeness",
+    detail:
+      "A persona is saved with gtm_influencer persona.upsert: name, handle, niche, voice rules, intro and sign-off line, the text that says it is AI-generated, the words it never mentions, and a likeness picture that shows no real person. A person signs it off.",
+    skill: "11-gtm-influencers",
+    signOff: true,
+  },
+  {
+    key: "influencer-handles",
+    area: "Influencers",
+    title: "Claim each handle",
+    detail:
+      "A person made the account on every platform the persona uses and keeps its login. Each is recorded as claimed with gtm_influencer channel.upsert and the name of who owns it. AutoGTM creates no account and keeps no password.",
+    skill: "11-gtm-influencers",
+  },
+  {
+    key: "influencer-website",
+    area: "Influencers",
+    title: "Publish the website and the link page",
+    detail:
+      "The persona's website with its blog and a link page are live, both say that the persona is AI-generated, every profile links to the link page, and both channels are recorded as live.",
+    skill: "11-gtm-influencers",
+  },
+  {
+    key: "influencer-first-videos",
+    area: "Influencers",
+    title: "Post the first three videos",
+    detail:
+      "Three videos went from idea to edited, a named person approved each with gtm_influencer piece.approve, a person posted them, and each post is recorded with post.record.",
+    skill: "11-gtm-influencers",
+  },
+  {
+    key: "influencer-cadence",
+    area: "Influencers",
+    title: "Set the posting cadence",
+    detail:
+      "How many videos, blog posts and social posts a week, on which days, who approves and who posts are written down, and the next two weeks of pieces have a due day.",
+    skill: "11-gtm-influencers",
+  },
+  {
+    key: "influencer-metrics",
+    area: "Influencers",
+    title: "Review the metrics",
+    detail:
+      "Followers per channel and views, likes, comments, shares and link clicks per piece are recorded with gtm_influencer metrics.record for two weeks, and what the best hook had in common is written down.",
+    skill: "11-gtm-influencers",
+  },
+];
+
 function readCards(ctx: EngineContext, workspaceId: string): BoardCardRow[] {
   return queryAll<BoardCardRow>(
     ctx.db,
@@ -272,6 +325,11 @@ const NEVER_MOVED = 0;
 
 export function addGroundwork(ctx: EngineContext, workspaceId: string): string[] {
   return GROUNDWORK.filter((card, position) => insertCard(ctx, workspaceId, card, position, NEVER_MOVED)).map((card) => card.key);
+}
+
+export function addInfluencerCards(ctx: EngineContext, workspaceId: string): string[] {
+  const start = readCards(ctx, workspaceId).length;
+  return INFLUENCER_CARDS.filter((card, position) => insertCard(ctx, workspaceId, card, start + position, NEVER_MOVED)).map((card) => card.key);
 }
 
 export interface BoardSummary {
@@ -328,7 +386,7 @@ export function renderBoardText(ws: Pick<WorkspaceRow, "name" | "slug">, cards: 
   ].join("\n");
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
@@ -344,7 +402,7 @@ function cardHtml(card: BoardCardRow): string {
 </li>`;
 }
 
-const PAGE_STYLE = `
+export const PAGE_STYLE = `
 :root { color-scheme: light dark; --bg: #f6f5f1; --panel: #ecebe5; --card: #fff; --ink: #1c1b18; --soft: #6b6960; --line: #dcdad2; --accent: #1f6f5c; --sign: #9a5b12; }
 @media (prefers-color-scheme: dark) { :root { --bg: #161614; --panel: #1f1f1c; --card: #2a2a26; --ink: #efeee9; --soft: #a3a195; --line: #3a3a34; --accent: #6fd0b6; --sign: #e6ad5e; } }
 * { box-sizing: border-box; }

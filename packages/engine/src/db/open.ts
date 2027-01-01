@@ -7,7 +7,7 @@ import { inTransaction, queryOne } from "./database.ts";
 import { SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./schema.ts";
 import { applyStops } from "./suppressions.ts";
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const LOCK_WAIT_MS = 15_000;
 const SQLITE_BUSY = 5;
 const OWNER_ONLY = 0o600;
@@ -118,6 +118,13 @@ export function ensureSchemaMigrations(db: DatabaseSync): void {
     db.exec("ALTER TABLE content_items ADD COLUMN target_keyword TEXT;");
     db.exec("ALTER TABLE content_items ADD COLUMN meta_title TEXT;");
     db.exec("ALTER TABLE content_items ADD COLUMN meta_description TEXT;");
+  }
+  if (hasTable(db, "content_items") && !hasColumn(db, "content_items", "influencer_slug")) {
+    db.exec("ALTER TABLE content_items ADD COLUMN influencer_slug TEXT;");
+    db.exec("ALTER TABLE content_items ADD COLUMN hook TEXT;");
+    db.exec("ALTER TABLE content_items ADD COLUMN asset_path TEXT;");
+    db.exec("ALTER TABLE content_items ADD COLUMN disclosure TEXT;");
+    db.exec("ALTER TABLE content_items ADD COLUMN posts_json TEXT NOT NULL DEFAULT '{}';");
   }
 }
 

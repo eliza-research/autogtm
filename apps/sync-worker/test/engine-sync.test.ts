@@ -435,6 +435,47 @@ describe("AutoGTM engines syncing through the real worker", () => {
     expect(bob.db.prepare("SELECT COUNT(*) AS c FROM keywords").get()).toEqual({ c: 1 });
   });
 
+  // spec/engine/index.md, "Story: Run digital influencers"
+  it("shares personas, channels, pieces with who approved them and what was measured, and brings together a persona both saved", async () => {
+    const alice = teammate("alice");
+    const credentials = await shareProject(alice, "team-emma");
+    await run(alice, "gtm_setup", { op: "modules.enable", workspace_id: "team-emma", module: "influencers" });
+    await sync(alice, "push");
+    const bob = teammate("bob");
+    await joinProject(bob, credentials);
+
+    const url = "https://www.tiktok.com/@emma/video/1";
+    await run(alice, "gtm_influencer", { op: "persona.upsert", name: "Emma", ai_disclosure: "Emma is AI-generated.", never_mention: ["labs"] });
+    await run(bob, "gtm_influencer", { op: "persona.upsert", name: "Emma", ai_disclosure: "Emma is AI-generated.", niche: "AI explained" });
+    await run(alice, "gtm_influencer", { op: "channel.upsert", platform: "tiktok", status: "claimed", owner: "Alice" });
+    const { piece } = await run(alice, "gtm_influencer", { op: "piece.upsert", kind: "social", title: "What is GPT?", script: "A transformer.", status: "edited" });
+    const id = String((piece as Row)["id"]);
+    await run(alice, "gtm_influencer", { op: "piece.approve", id, approved_by: "Alice" });
+    await run(alice, "gtm_influencer", { op: "post.record", id, platform: "tiktok", url, posted_on: "2027-01-06" });
+    await run(alice, "gtm_influencer", { op: "metrics.record", platform: "tiktok", day: "2027-01-07", metrics: { followers: 150 } });
+    await settle(alice, bob);
+
+    const view = async (engine: AutoGtmEngine) => {
+      const [emma] = (await run(engine, "gtm_influencer", { op: "report" }))["personas"] as { persona: Row; channels: Row[]; pieces: { byStatus: Record<string, Row[]> } }[];
+      const [posted] = emma?.pieces.byStatus["posted"] ?? [];
+      return {
+        persona: [emma?.persona["id"], emma?.persona["ai_disclosure"], emma?.persona["never_mention"], emma?.persona["niche"]],
+        channels: emma?.channels.map((channel) => [channel["platform"], channel["status"], channel["owner"], channel["latest"]]),
+        posted: [posted?.["id"], posted?.["approved_by"], posted?.["posts"]],
+      };
+    };
+    const [mine, theirs] = [await view(alice), await view(bob)];
+    expect(mine).toEqual(theirs);
+    expect(mine).toMatchObject({
+      persona: [expect.any(String), "Emma is AI-generated.", ["labs"], "AI explained"],
+      channels: [["tiktok", "claimed", "Alice", { day: "2027-01-07", metrics: { followers: 150 } }]],
+      posted: [id, "Alice", { tiktok: { url, posted_on: "2027-01-06" } }],
+    });
+    expect(bob.db.prepare("SELECT COUNT(*) AS c FROM influencers").get()).toEqual({ c: 1 });
+    const refused = await bob.execute("gtm_influencer", { op: "piece.upsert", title: "Our labs", script: "Hello." });
+    expect(refused.error).toContain("leaves out: labs");
+  });
+
   it("keeps a working key when joining with a wrong one", async () => {
     const alice = teammate("alice");
     const credentials = await shareProject(alice, "team-13");

@@ -110,7 +110,7 @@ describe("a product repository", { timeout: 60_000 }, () => {
     expect(git(product, "status", "--porcelain", "--ignored")).toBe("");
     expect(git(product, "config", "--local", "autogtm.workspace")).toBe("two\n");
     const links = listFiles(home).filter((file) => fs.lstatSync(file).isSymbolicLink() && !file.startsWith(product));
-    expect(links).toHaveLength(19);
+    expect(links).toHaveLength(21);
     for (const folder of [claudeSkills, sharedSkills]) {
       expect(fs.readFileSync(path.join(folder, SKILL, "SKILL.md"), "utf8")).toContain(`name: ${SKILL}`);
       expect(fs.existsSync(path.join(folder, "alchemy"))).toBe(false);

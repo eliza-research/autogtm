@@ -347,8 +347,8 @@ Check lawOwnLinkNeedsAllThree(hasSource of boolean, hasMedium of boolean, hasCam
 
 The core modules (`markets`, `crm`, `outreach_inbox`) are always active and cannot be
 disabled. Optional modules (`signals`, `content`, `claims`, `events`, `scoreboard`,
-`multi_pipeline`, `sync`, `seo`) toggle per project without vertical mode forks. Unknown module
-names are never active.
+`multi_pipeline`, `sync`, `seo`, `influencers`) toggle per project without vertical mode forks.
+Unknown module names are never active.
 
 ```rules
 Check isCoreModule(name of string) when
@@ -362,7 +362,8 @@ Check isOptionalModule(name of string) when
     or name is "scoreboard"
     or name is "multi_pipeline"
     or name is "sync"
-    or name is "seo".
+    or name is "seo"
+    or name is "influencers".
 
 Check isKnownModule(name of string) when
   isCoreModule(name) or isOptionalModule(name).
@@ -424,7 +425,7 @@ Check lawSharingIsOffUntilSwitchedOn(projectId of string, secretKeyPresent of bo
 
 > As a founder, I want to put AutoGTM on my computer once and connect it to the repository of
 > each product with one command, so that I and my agents can use the `gtm` command, the MCP
-> server and the ten skills there, without that repository getting a single file of AutoGTM.
+> server and the eleven skills there, without that repository getting a single file of AutoGTM.
 
 One line puts AutoGTM in one folder on the computer and a `gtm` command on the path. The command
 works in every folder and uses the Node.js it was installed with, whatever that folder uses.
@@ -434,7 +435,7 @@ write, and never throws away changes in its folder.
 ### Connecting changes nothing that git shows
 
 Connecting a repository writes the project's name into the settings git keeps for that copy only,
-adds the MCP server to Claude Code for that folder only, and puts links to the ten skills into the
+adds the MCP server to Claude Code for that folder only, and puts links to the eleven skills into the
 skills folders of the person's own account. A repository's own skills folder is often a link into a
 folder that git tracks, so nothing is written there. The skills therefore show up in every
 repository of that person. What `git status` says is the same before and after, and the answer
@@ -761,4 +762,194 @@ Check lawIndexedPageNeedsNothing(inSitemap of boolean) when
 Check lawIndexingIsAskedOnlyFromTheSitemap(published of boolean, inSitemap of boolean, indexState of string) when
   nextIndexStep(published, inSitemap, indexState) is "request_indexing"
     implies (published and inSitemap and indexState is "not_indexed").
+```
+
+## Story: Run digital influencers
+
+> As a founder, I want AutoGTM to keep the digital influencers I own, which are creator personas
+> that say openly that they are AI-generated, with their channels, their videos, blog posts and
+> social posts, who approved each piece and what was measured, so that my agent and I build an
+> audience and nothing goes out that no person has seen.
+
+### A persona says it is AI-generated and is never saved as a real person
+
+A persona has a slug, a display name, a handle, a niche and topics, voice rules, an intro line
+and a sign-off line, a picture of its likeness and a folder of assets. It is saved only with a
+text that says it is AI-generated, and never as a real person. It is in one of two phases. While
+it builds an `audience`, its pieces leave out the words on its never-mention list and the names
+of the product. Once it is in `promotion` it may name the product, so the product's names have
+to be known by then. Switching the `influencers` module on puts its cards on the project's board
+once: the persona and its likeness, which a person signs off, claiming each handle, the website
+and the link page, the first three videos, the posting cadence and the review of the metrics.
+
+```rules
+Check isInfluencerPhase(phase of string) when
+  phase is "audience" or phase is "promotion".
+
+Check canSavePersona(hasAiDisclosure of boolean, saidToBeRealPerson of boolean, phase of string,
+    productNamed of boolean) when
+  hasAiDisclosure
+    and not(saidToBeRealPerson)
+    and isInfluencerPhase(phase)
+    and (phase is not "promotion" or productNamed).
+
+Check lawNoPersonaWithoutAiDisclosure(saidToBeRealPerson of boolean, phase of string, productNamed of boolean) when
+  not(canSavePersona(false, saidToBeRealPerson, phase, productNamed)).
+
+Check lawNoPersonaAsARealPerson(hasAiDisclosure of boolean, phase of string, productNamed of boolean) when
+  not(canSavePersona(hasAiDisclosure, true, phase, productNamed)).
+
+Check lawPromotionKnowsTheProduct(hasAiDisclosure of boolean, saidToBeRealPerson of boolean) when
+  not(canSavePersona(hasAiDisclosure, saidToBeRealPerson, "promotion", false)).
+```
+
+### A person claims each channel, and AutoGTM keeps no password
+
+A persona has channels on `tiktok`, `instagram`, `youtube`, `x`, `linkedin`, `linktree`, a `blog`
+and a `website`, each with a handle and an address. A channel is `planned`, then `claimed`, then
+`live`. AutoGTM creates no account and keeps no password: a person claims the account, and a
+channel is claimed or live only with the name of who owns its login. A live channel has its
+address.
+
+```rules
+Check isChannelPlatform(platform of string) when
+  platform is "tiktok"
+    or platform is "instagram"
+    or platform is "youtube"
+    or platform is "x"
+    or platform is "linkedin"
+    or platform is "linktree"
+    or platform is "blog"
+    or platform is "website".
+
+Check isChannelStatus(status of string) when
+  status is "planned" or status is "claimed" or status is "live".
+
+Check canSetChannelStatus(status of string, namesOwner of boolean, hasAddress of boolean) when
+  isChannelStatus(status)
+    and (status is "planned" or namesOwner)
+    and (status is not "live" or hasAddress).
+
+Check lawClaimedChannelNamesWhoOwnsIt(hasAddress of boolean) when
+  not(canSetChannelStatus("claimed", false, hasAddress))
+    and not(canSetChannelStatus("live", false, hasAddress)).
+
+Check lawLiveChannelHasAnAddress(namesOwner of boolean) when
+  not(canSetChannelStatus("live", namesOwner, false)).
+```
+
+### A piece leaves out what the persona holds back, and says so when it names the product
+
+A piece is a `video`, a `blog` post or a `social` post with a title, a hook, a script and a
+topic. Its text is checked on every save, before a person approves it and before it is recorded
+as posted. While the persona builds an audience, a piece whose text contains a word from the
+never-mention list or a name of the product is refused. In promotion, a piece that names the
+product is refused unless it carries a disclosure line, which says that the persona belongs to
+the maker of the product or is paid by it.
+
+```rules
+Check isPieceKind(kind of string) when
+  kind is "video" or kind is "blog" or kind is "social".
+
+Check pieceTextAllowed(phase of string, hasHeldBackWord of boolean, namesProduct of boolean,
+    hasDisclosureLine of boolean) when
+  (phase is not "audience" or (not(hasHeldBackWord) and not(namesProduct)))
+    and (phase is not "promotion" or not(namesProduct) or hasDisclosureLine).
+
+Check lawAudiencePhaseHoldsWordsBack(namesProduct of boolean, hasDisclosureLine of boolean) when
+  not(pieceTextAllowed("audience", true, namesProduct, hasDisclosureLine)).
+
+Check lawAudiencePhaseNeverNamesTheProduct(hasHeldBackWord of boolean, hasDisclosureLine of boolean) when
+  not(pieceTextAllowed("audience", hasHeldBackWord, true, hasDisclosureLine)).
+
+Check lawPromotionIsDisclosed(hasHeldBackWord of boolean) when
+  not(pieceTextAllowed("promotion", hasHeldBackWord, true, false)).
+```
+
+### Only a named person approves a piece, and only an approved piece is recorded as posted
+
+A piece is an `idea`, then `scripted`, `recorded`, `edited`, `approved` and `posted`. An agent
+moves it up to `edited`. It becomes `approved` only from `edited`, with the name of the person
+who said yes, a text that passes the check above and has no blocked claim when the Claims
+Register is on, and for a video the file that person watched.
+AutoGTM cannot see who is typing, so that name is a record and no proof: an agent asks the person
+and never approves for them. A text or a file that changes after the yes needs a new yes. AutoGTM posts
+nothing: a person posts the piece on a channel that is claimed, and it is recorded as posted
+there with its address and the day. A posted piece keeps its text.
+
+```rules
+Compute pieceStatusRank(status of string) returning integer using
+  if (status is "idea") 1
+  else if (status is "scripted") 2
+  else if (status is "recorded") 3
+  else if (status is "edited") 4
+  else if (status is "approved") 5
+  else if (status is "posted") 6
+  else 0.
+
+Check isPieceStatus(status of string) when
+  pieceStatusRank(status) is at least 1.
+
+Check isWorkStatus(status of string) when
+  pieceStatusRank(status) is at least 1 and pieceStatusRank(status) is at most 4.
+
+Check canApprovePiece(status of string, namesApprover of boolean, textAllowed of boolean,
+    claimsClean of boolean, isVideo of boolean, hasAsset of boolean) when
+  status is "edited" and namesApprover and textAllowed and claimsClean and (not(isVideo) or hasAsset).
+
+Compute pieceStatusAfterEdit(status of string, textChanged of boolean) returning string using
+  if (textChanged and status is "approved") "edited" else status.
+
+Check canEditPieceText(status of string) when
+  status is not "posted".
+
+Check canRecordPost(status of string, textAllowed of boolean, channelClaimed of boolean, hasAddress of boolean) when
+  (status is "approved" or status is "posted") and textAllowed and channelClaimed and hasAddress.
+
+Check lawNobodyApprovesWithoutAName(status of string, textAllowed of boolean, claimsClean of boolean,
+    isVideo of boolean, hasAsset of boolean) when
+  not(canApprovePiece(status, false, textAllowed, claimsClean, isVideo, hasAsset)).
+
+Check lawRefusedTextIsNeverApproved(status of string, namesApprover of boolean, claimsClean of boolean,
+    isVideo of boolean, hasAsset of boolean) when
+  not(canApprovePiece(status, namesApprover, false, claimsClean, isVideo, hasAsset)).
+
+Check lawBlockedClaimIsNeverApproved(status of string, namesApprover of boolean, textAllowed of boolean,
+    isVideo of boolean, hasAsset of boolean) when
+  not(canApprovePiece(status, namesApprover, textAllowed, false, isVideo, hasAsset)).
+
+Check lawAnAgentNeverSetsApprovedOrPosted(status of string) when
+  (status is "approved" or status is "posted") implies not(isWorkStatus(status)).
+
+Check lawChangedTextNeedsANewYes(status of string) when
+  pieceStatusAfterEdit("approved", true) is "edited"
+    and pieceStatusAfterEdit(status, false) is status.
+
+Check lawUnapprovedPieceIsNeverPosted(status of string, textAllowed of boolean, channelClaimed of boolean, hasAddress of boolean) when
+  isWorkStatus(status) implies not(canRecordPost(status, textAllowed, channelClaimed, hasAddress)).
+```
+
+### What was measured is recorded by day, and an unknown number stays out
+
+Followers, views, likes, comments, shares and link clicks are recorded for a channel or for a
+piece on a channel, with the day they were read. AutoGTM looks nothing up: the agent reads the
+numbers and records them. A number nobody read is left out and is never counted as 0. The report
+and the dashboard, a page written on this computer, show each persona with its channels, its
+pieces by status, what is due next and the latest numbers with their change since the day
+before.
+
+```rules
+Check isInfluencerMetric(name of string) when
+  name is "followers"
+    or name is "views"
+    or name is "likes"
+    or name is "comments"
+    or name is "shares"
+    or name is "link_clicks".
+
+Check canRecordMetric(name of string, value of integer) when
+  isInfluencerMetric(name) and value is at least 0.
+
+Check lawNoNegativeMetric(name of string, value of integer) when
+  value is less than 0 implies not(canRecordMetric(name, value)).
 ```

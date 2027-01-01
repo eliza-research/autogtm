@@ -59,8 +59,8 @@
         "a60f30c220bf"
       ],
       "Story: Configure composable project modules / Core modules stay active while optional modules toggle per project": [
-        "9c8616e85d9b",
-        "e6d55b98dee6"
+        "15fee3ecfc3a",
+        "49fc1d4e7c84"
       ],
       "Story: Configure composable project modules / Sync defaults to autogtm.xyz and allows a custom URL override": [
         "72fe649f939d",
@@ -72,10 +72,10 @@
         "6c45d2cbf3b7"
       ],
       "## Story: Use AutoGTM from a product repository": [
-        "3785f31797e9"
+        "6984132e61da"
       ],
       "Story: Use AutoGTM from a product repository / Connecting changes nothing that git shows": [
-        "90dddeefa4ae",
+        "fb5de401ae3c",
         "b0f594930df4"
       ],
       "Story: Use AutoGTM from a product repository / A command in a connected repository is for its project": [
@@ -119,6 +119,29 @@
       "Story: Grow organic search / A published page is followed until Google has it": [
         "fbf957df0c52",
         "08cb5f78c9bc"
+      ],
+      "## Story: Run digital influencers": [
+        "2e85f199b78b"
+      ],
+      "Story: Run digital influencers / A persona says it is AI-generated and is never saved as a real person": [
+        "80272744ae8b",
+        "7fc2df35a87f"
+      ],
+      "Story: Run digital influencers / A person claims each channel, and AutoGTM keeps no password": [
+        "5e659ee56f89",
+        "f6eb248155b2"
+      ],
+      "Story: Run digital influencers / A piece leaves out what the persona holds back, and says so when it names the product": [
+        "6a3aaab4fb24",
+        "952d98ccec85"
+      ],
+      "Story: Run digital influencers / Only a named person approves a piece, and only an approved piece is recorded as posted": [
+        "f778f44604b7",
+        "cefa3bb6617c"
+      ],
+      "Story: Run digital influencers / What was measured is recorded by day, and an unknown number stays out": [
+        "66a33c50187b",
+        "a1a1bbf851d5"
       ]
     },
     "spec/index.md": {

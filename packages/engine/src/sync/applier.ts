@@ -20,6 +20,9 @@ const NATURAL_KEYS: Readonly<Partial<Record<SyncedTable, readonly string[]>>> = 
   keywords: ["keyword"],
   competitors: ["domain"],
   site_metrics: ["source", "page_url", "period_start", "period_end"],
+  influencers: ["slug"],
+  influencer_channels: ["influencer_slug", "platform"],
+  influencer_metrics: ["influencer_slug", "platform", "piece_id", "day"],
 };
 const REFERENCES: Readonly<Partial<Record<SyncedTable, Readonly<Record<string, "segments" | "signals">>>>> = {
   signals: { segment_id: "segments" },
@@ -50,6 +53,9 @@ function requiredValues(table: SyncedTable, rowId: string): Record<string, SQLIn
     keywords: { keyword: rowId },
     competitors: { domain: rowId },
     site_metrics: { source: "sync", period_start: rowId, period_end: rowId },
+    influencers: { slug: rowId, name: rowId, ai_disclosure: "AI-generated persona", created_by: "sync" },
+    influencer_channels: { influencer_slug: rowId, platform: rowId },
+    influencer_metrics: { influencer_slug: rowId, platform: rowId, day: rowId },
     entity_links: { local_kind: "record", local_key: rowId, homou_table: "companies", homou_id: rowId },
   }[table];
 }

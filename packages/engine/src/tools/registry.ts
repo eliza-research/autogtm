@@ -12,6 +12,7 @@ import { IMPORT_FIELDS, runCrmTool } from "./crm.ts";
 import { runEnrichTool } from "./enrich.ts";
 import { runHomouCallTool } from "./homou.ts";
 import { runInboxTool } from "./inbox.ts";
+import { runInfluencerTool } from "./influencer.ts";
 import { runMarketsTool } from "./markets.ts";
 import { runOutreachTool } from "./outreach.ts";
 import { runSeoTool } from "./seo.ts";
@@ -402,6 +403,61 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     withoutProject: ["site.get", "keyword.list", "competitor.list", "page.list", "report"],
   },
   {
+    name: "gtm_influencer",
+    noun: "influencer",
+    description:
+      "Digital influencers, when the influencers module is on: creator personas the project owns that say openly that they are AI-generated, their channels, their videos, blog posts and social posts from idea to posted, who approved each piece, and what was measured. A persona is never saved as a real person. A piece is refused while its text contains a word the persona holds back, or names the product without a disclosure line. It makes no video, creates no account, keeps no password and posts nothing: a person claims each account, a named person approves each piece (piece.approve with approved_by; ask them and never fill it in yourself), a person posts it, and post.record says where. dashboard writes a page with every persona, its channels, its pieces by status, what is due next and the latest numbers.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        op: {
+          type: "string",
+          enum: [
+            "persona.upsert",
+            "persona.list",
+            "channel.upsert",
+            "channel.list",
+            "piece.upsert",
+            "piece.list",
+            "piece.approve",
+            "post.record",
+            "metrics.record",
+            "report",
+            "dashboard",
+          ],
+        },
+        ...PROJECT,
+        persona: { type: "string", description: "The persona, by its slug such as emma. Left out when the project has only one" },
+        ...texts("name", "handle", "niche", "intro_line", "signoff_line", "likeness_path", "assets_dir"),
+        ai_disclosure: { type: "string", description: "The text that says the persona is AI-generated, as it stands on every profile. A persona is never saved without it" },
+        real_person: { type: "boolean", description: "A persona is never a real person: true is refused" },
+        phase: { type: "string", enum: ["audience", "promotion"], description: "audience: pieces leave out never_mention and product_names. promotion: a piece that names the product needs disclosure" },
+        topics: LIST,
+        voice_rules: LIST,
+        never_mention: { ...LIST, description: "Words no piece contains while the persona builds an audience" },
+        product_names: { ...LIST, description: "What the product is called. Held back in the audience phase; in promotion a piece that contains one needs disclosure" },
+        platform: { type: "string", enum: ["tiktok", "instagram", "youtube", "x", "linkedin", "linktree", "blog", "website"] },
+        owner: { type: "string", description: "The person who made the account and keeps its login. Never a password" },
+        url: { type: "string", description: "channel.upsert: the address of the profile. post.record: the address of the post" },
+        id: { type: "string", description: "A piece, by the id piece.upsert gave" },
+        kind: { type: "string", enum: ["video", "blog", "social"] },
+        status: { type: "string", description: "Channel: planned, claimed, live. Piece: idea, scripted, recorded, edited. approved is set only by piece.approve, posted only by post.record" },
+        ...texts("title", "hook", "script", "topic", "asset_path"),
+        disclosure: { type: "string", description: "The line that says the persona belongs to the maker of the product or is paid by it. Needed once a piece names the product" },
+        due_on: { type: "string", description: "The day a piece is due, such as 2027-01-15" },
+        approved_by: { type: "string", description: "The name of the person who watched or read the piece and said yes. Ask them and never fill it in yourself" },
+        posted_on: { type: "string", description: "The day a person posted it. Left out it is today" },
+        day: { type: "string", description: "The day the numbers were read. Left out it is today" },
+        metrics: { type: "object", description: "Whole numbers for followers, views, likes, comments, shares, link_clicks. Leave out what nobody read" },
+        source_url: { type: "string" },
+        out: { type: "string", description: "Where dashboard writes the page. Left out, it goes next to the database under influencers/" },
+      },
+      required: ["op"],
+      additionalProperties: false,
+    },
+    withoutProject: ["persona.list", "channel.list", "piece.list", "report"],
+  },
+  {
     name: "homou_call",
     noun: "homou",
     description: "Read any Homou /api/* endpoint (everything in that Homou, unless the path has a projectId), and write plain CRM records, locks, new approvals and new cards for other sites (POST /api/ai/approvals and POST /api/social with contactId, site, kind, text and address are checked with canStageToHomou; the same card asked for again is the one that waits). It cannot send a message, approve one, change a card or say what became of it. Use native `homou` MCP for full CRM/projects/segments access (`homou_projects_segments`).",
@@ -436,6 +492,7 @@ const RUN_TOOL: Readonly<Record<ToolName, (ctx: EngineContext, args: JsonObject)
   gtm_content: runContentTool,
   gtm_sync: runSyncTool,
   gtm_seo: runSeoTool,
+  gtm_influencer: runInfluencerTool,
   homou_call: runHomouCallTool,
 };
 

@@ -10,10 +10,10 @@ const mainPath = path.join(repoRoot, "apps/cli/src/main.ts");
 const SKILL = "01-gtm-setup";
 const CLAUDE = `#!/bin/sh
 echo "$PWD | $*" >> "$HOME/claude-calls"
-entry="$HOME/claude-server"
+entry="$HOME/claude-servers$PWD/autogtm"
 case "$2" in
-  add) [ ! -e "$entry" ] || { echo "MCP server autogtm already exists in local config" >&2; exit 1; }; echo "$*" > "$entry" ;;
-  remove) rm "$entry" ;;
+  add) [ ! -e "$entry" ] || { echo "MCP server autogtm already exists in local config" >&2; exit 1; }; mkdir -p "$(dirname "$entry")"; echo "$*" > "$entry" ;;
+  remove) [ -e "$entry" ] || { echo "No local MCP server found with name: autogtm" >&2; exit 1; }; rm "$entry" ;;
 esac
 `;
 
@@ -29,6 +29,17 @@ afterAll(() => {
 function writeProgram(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text, { mode: 0o755 });
+}
+
+function claudeServer(home: string, dir: string): string {
+  return path.join(home, "claude-servers", dir, "autogtm");
+}
+
+function writeClaudeServer(home: string, dir: string, text: string): string {
+  const file = claudeServer(home, dir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+  return file;
 }
 
 function runIn(cwd: string, env: Record<string, string>, command: string, ...args: string[]) {
@@ -206,7 +217,7 @@ describe("a product repository", { timeout: 60_000 }, () => {
     expect(git(second, "status", "--porcelain")).toBe("");
   });
 
-  test("shares one connection between its worktrees, and undoes it after the worktree is gone", () => {
+  test("gives each clean worktree its own Claude Code entry, and disconnects cleanly", () => {
     const { home, git, gtm, createProduct } = createComputer("fay");
     const product = createProduct("product");
     const worktree = path.join(home, "work tree");
@@ -216,25 +227,114 @@ describe("a product repository", { timeout: 60_000 }, () => {
 
     expect(gtm(worktree, "repo", "connect", "--workspace-id", "one").project?.slug).toBe("one");
     expect(git(worktree, "status", "--porcelain", "--ignored")).toBe("");
+    expect(fs.existsSync(claudeServer(home, worktree))).toBe(true);
+    expect(fs.existsSync(claudeServer(home, product))).toBe(false);
+    expect(gtm(worktree, "repo", "status").data).toMatchObject({ connected_to: "one", claude_code: true });
     expect(gtm(product, "markets", "claim.upsert", "--code", "S1", "--text", "Fast").project?.slug).toBe("one");
+    expect(gtm(product, "repo", "status").data).toMatchObject({ connected_to: "one", claude_code: false });
+
+    const second = gtm(product, "repo", "connect");
+    expect(second.data?.created).toEqual([`MCP server autogtm in Claude Code, for ${product} only`]);
+    expect(second.data?.left_alone).toEqual([]);
+    expect(fs.existsSync(claudeServer(home, worktree))).toBe(true);
+    expect(fs.existsSync(claudeServer(home, product))).toBe(true);
     expect(gtm(product, "repo", "status").data).toMatchObject({ connected_to: "one", claude_code: true });
     expect(gtm(product, "repo", "connect").data).toMatchObject({ created: [], left_alone: [] });
+    expect(gtm(worktree, "repo", "connect").data).toMatchObject({ created: [], left_alone: [] });
 
-    gtm(worktree, "repo", "connect");
-    git(product, "worktree", "remove", worktree);
     fs.copyFileSync(path.join(home, "data/gtm.sqlite"), path.join(home, "other.sqlite"));
-    expect(gtm(product, "repo", "connect", "--db", path.join(home, "other.sqlite")).data?.created).toEqual([expect.stringContaining("MCP server autogtm")]);
-    expect(fs.readFileSync(path.join(home, "claude-server"), "utf8")).toContain("other.sqlite");
-    expect(gtm(product, "repo", "disconnect").data?.left_alone).toEqual([]);
-    expect(fs.readFileSync(path.join(home, "claude-calls"), "utf8")).toContain(`${product} | mcp remove --scope local autogtm\n`);
-    expect(fs.existsSync(path.join(home, "claude-server"))).toBe(false);
+    expect(gtm(product, "repo", "connect", "--db", path.join(home, "other.sqlite")).data?.created).toEqual([`MCP server autogtm in Claude Code, for ${product} only`]);
+    expect(fs.readFileSync(claudeServer(home, product), "utf8")).toContain("other.sqlite");
+    expect(fs.readFileSync(claudeServer(home, worktree), "utf8")).toContain("gtm.sqlite");
+
+    const bothGone = gtm(product, "repo", "disconnect");
+    expect(bothGone.data?.left_alone).toEqual([]);
+    expect(bothGone.data?.removed).toEqual(
+      expect.arrayContaining([
+        `MCP server autogtm in Claude Code, for ${worktree}`,
+        `MCP server autogtm in Claude Code, for ${product}`,
+      ]),
+    );
+    expect(fs.existsSync(claudeServer(home, worktree))).toBe(false);
+    expect(fs.existsSync(claudeServer(home, product))).toBe(false);
+
+    expect(gtm(worktree, "repo", "connect", "--workspace-id", "one").ok).toBe(true);
+    expect(gtm(product, "repo", "connect").ok).toBe(true);
+    git(product, "worktree", "remove", worktree);
+    const afterRemove = gtm(product, "repo", "disconnect");
+    expect(afterRemove.data?.removed).toContain(`MCP server autogtm in Claude Code, for ${product}`);
+    expect(afterRemove.data?.left_alone).toEqual([expect.stringContaining(`for ${worktree}: that folder is gone`)]);
+    expect(fs.existsSync(claudeServer(home, product))).toBe(false);
+  });
+
+  test("preserves a foreign Claude Code server and keeps sibling worktrees intact", () => {
+    const { home, git, gtm, createProduct } = createComputer("ivy");
+    const product = createProduct("product");
+    const worktree = path.join(home, "work tree");
+    const otherRepo = createProduct("repo-b");
+    git(product, "worktree", "add", "--quiet", "-b", "side", worktree);
+    gtm(home, "setup", "init", "--name", "One");
+    fs.copyFileSync(path.join(home, "data/gtm.sqlite"), path.join(home, "other.sqlite"));
+
+    const foreignMain = writeClaudeServer(home, product, "foreign main server\n");
+    const foreignRepoB = writeClaudeServer(home, otherRepo, "foreign repo B server\n");
+
+    expect(gtm(worktree, "repo", "connect").data?.left_alone).toEqual([]);
+    const worktreeServer = claudeServer(home, worktree);
+    const worktreeConfig = fs.readFileSync(worktreeServer, "utf8");
+    expect(gtm(worktree, "repo", "status").data?.claude_code).toBe(true);
+    expect(gtm(product, "repo", "status").data?.claude_code).toBe(false);
+
+    const sameDbSibling = gtm(product, "repo", "connect").data;
+    expect(sameDbSibling?.left_alone).toEqual([expect.stringContaining("that this did not make")]);
+    expect(sameDbSibling?.already_there).not.toContain(`MCP server autogtm in Claude Code, for ${product} only`);
+    expect(fs.readFileSync(foreignMain, "utf8")).toBe("foreign main server\n");
+    expect(fs.readFileSync(worktreeServer, "utf8")).toBe(worktreeConfig);
+    expect(gtm(product, "repo", "status").data?.claude_code).toBe(false);
+    expect(gtm(worktree, "repo", "status").data?.claude_code).toBe(true);
+
+    const diffDbSibling = gtm(product, "repo", "connect", "--db", path.join(home, "other.sqlite")).data;
+    expect(diffDbSibling?.left_alone).toEqual([expect.stringContaining("that this did not make")]);
+    expect(fs.readFileSync(foreignMain, "utf8")).toBe("foreign main server\n");
+    expect(fs.readFileSync(worktreeServer, "utf8")).toBe(worktreeConfig);
+    expect(gtm(worktree, "repo", "status").data?.claude_code).toBe(true);
+
+    const sameDbRepoB = gtm(otherRepo, "repo", "connect").data;
+    expect(sameDbRepoB?.left_alone).toEqual([expect.stringContaining("that this did not make")]);
+    expect(fs.readFileSync(foreignRepoB, "utf8")).toBe("foreign repo B server\n");
+    expect(gtm(otherRepo, "repo", "status").data?.claude_code).toBe(false);
+
+    const diffDbRepoB = gtm(otherRepo, "repo", "connect", "--db", path.join(home, "other.sqlite")).data;
+    expect(diffDbRepoB?.left_alone).toEqual([expect.stringContaining("that this did not make")]);
+    expect(fs.readFileSync(foreignRepoB, "utf8")).toBe("foreign repo B server\n");
+    expect(fs.readFileSync(worktreeServer, "utf8")).toBe(worktreeConfig);
+    expect(gtm(worktree, "repo", "status").data?.claude_code).toBe(true);
+    expect(fs.readFileSync(path.join(home, "claude-calls"), "utf8")).not.toContain("mcp remove");
+
+    expect(gtm(otherRepo, "repo", "disconnect").data?.left_alone).toEqual(expect.arrayContaining([expect.stringContaining("still needed by")]));
+    expect(fs.readFileSync(foreignRepoB, "utf8")).toBe("foreign repo B server\n");
+    expect(fs.readFileSync(worktreeServer, "utf8")).toBe(worktreeConfig);
+
+    const disconnected = gtm(product, "repo", "disconnect").data;
+    expect(disconnected?.left_alone).toEqual([]);
+    expect(disconnected?.removed).toContain(`MCP server autogtm in Claude Code, for ${worktree}`);
+    expect(fs.existsSync(worktreeServer)).toBe(false);
+    expect(fs.readFileSync(foreignMain, "utf8")).toBe("foreign main server\n");
+
+    expect(gtm(worktree, "repo", "connect").data?.left_alone).toEqual([]);
+    git(product, "worktree", "remove", worktree);
+    const afterGone = gtm(product, "repo", "disconnect").data;
+    expect(afterGone?.left_alone).toEqual([expect.stringContaining(`for ${worktree}: that folder is gone`)]);
+    expect(fs.readFileSync(foreignMain, "utf8")).toBe("foreign main server\n");
+    const calls = fs.readFileSync(path.join(home, "claude-calls"), "utf8");
+    expect(calls).not.toContain(`${product} | mcp remove`);
+    expect(calls).not.toContain(`${otherRepo} | mcp remove`);
   });
 
   test("says when Claude Code already has another server of that name, and leaves it", () => {
     const { home, gtm, createProduct } = createComputer("gus");
     const product = createProduct("product");
-    const server = path.join(home, "claude-server");
-    fs.writeFileSync(server, "an older AutoGTM\n");
+    const server = writeClaudeServer(home, product, "an older AutoGTM\n");
     gtm(home, "setup", "init", "--name", "One");
     expect(gtm(product, "repo", "connect").data?.left_alone).toEqual([expect.stringContaining("that this did not make")]);
     expect(gtm(product, "repo", "status").data?.claude_code).toBe(false);
@@ -301,7 +401,7 @@ cp "$SOURCE/packages/engine/gen/"*.ts packages/engine/gen/
     const connected = gtm(product, "repo", "connect", "--client", "claude");
     expect(connected.project?.slug).toBe("two-words");
     expect(fs.realpathSync(path.join(home, ".claude/skills", SKILL))).toBe(path.join(autogtm, ".agents/skills", SKILL));
-    expect(fs.readFileSync(path.join(home, "claude-server"), "utf8")).toContain(`-- ${launcher} mcp`);
+    expect(fs.readFileSync(claudeServer(home, product), "utf8")).toContain(`-- ${launcher} mcp`);
     const ping = spawnSync(launcher, ["mcp"], { cwd: product, env, input: '{"jsonrpc":"2.0","id":1,"method":"ping"}\n', encoding: "utf8" });
     expect(JSON.parse(ping.stdout)).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
 
@@ -328,7 +428,7 @@ cp "$SOURCE/packages/engine/gen/"*.ts packages/engine/gen/
     expect(removed.stdout).toContain(`Left ${autogtm}: it has work that is saved nowhere else`);
     expect(fs.existsSync(launcher)).toBe(false);
     expect(fs.existsSync(path.join(home, ".agents"))).toBe(false);
-    expect(fs.existsSync(path.join(home, "claude-server"))).toBe(false);
+    expect(fs.existsSync(claudeServer(home, product))).toBe(false);
     git(autogtm, "reset", "--quiet", "--hard", "origin/main");
     git(autogtm, "checkout", "--quiet", "--detach");
     git(autogtm, "commit", "--quiet", "--allow-empty", "-m", "on no branch");

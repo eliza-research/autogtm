@@ -31,6 +31,7 @@ description: Run AutoGTM v2's digital influencers when the `influencers` module 
 | Recording a talking take from the likeness and the script | The `influencer-video` skill, `gtm/studio/` in the product repository (an image-to-video model with speech) |
 | The edit: jump cuts, full-screen graphics, captions | The same skill and tools |
 | Research: real screenshots, stock video, memes, reaction clips | The same skill and tools. Every borrowed picture or clip is saved with where it comes from and its licence; one without a licence note is left out |
+| The persona's website, its posts, thumbnails and search metadata | The same skill and tools (`yt_thumbs.py`, `seo.py`), published from the persona's folder |
 | Posting | A person, by hand, on the platform |
 
 When the product repository has no `gtm/studio/` yet, say so and stop at the script: do not build a second video pipeline here.
@@ -75,6 +76,16 @@ Read the numbers on the platform (or with treg's social tools) and record them w
 
 ### 9. The Board Cards
 Switching the module on puts six cards on the project's board: the persona and its likeness (a person signs it off), claiming each handle, the website and the link page, the first three videos, the posting cadence, and the review of the metrics. Move each to `done` with what was decided, as in [`01-gtm-setup`](../01-gtm-setup/SKILL.md).
+
+### 10. The Website, Its Posts and Search
+The website is a channel and most of the persona's lasting reach, so build it before the first video is posted and keep it in the persona's folder in the assets repository.
+- **One header, then the posts.** The header holds the persona's picture, a wordmark and one icon for each channel; the home page goes straight to the list of posts, each with its thumbnail beside the title. A link to a channel nobody has claimed leads to an empty profile, so claim the handle first or leave the icon out.
+- **A biography a person wrote down.** Where the persona comes from, what it did before and what it likes outside the topic are decided once, kept with the persona and used everywhere the same way. A post never adds a fact to it.
+- **A post answers one search.** Collect what people type (Google's autocomplete is free; [`10-gtm-seo`](../10-gtm-seo/SKILL.md) keeps the keywords and the competitors) and read the first page for each. A new website wins long questions, not the short head terms. The title starts with the search, the first paragraph answers it, the headings are the next questions, a source is a link on the sentence it supports, and the post ends with three or four questions people ask and the video when there is one. Say that a volume is judged and not measured unless a keyword tool read it.
+- **One spelling.** Pick the spelling of the place the persona is from and keep it in every post.
+- **The thumbnail is the link preview.** The persona in front of a scene that is the joke, with two lines of large text. Look at every one before it goes up.
+- **Metadata after every change of a title:** the canonical address, the tags that make a link preview, the article and question data, the sitemap and the feed. When the website moves to its own domain, stamp it again with the new address, then fetch the home page, a post, the sitemap and a thumbnail from that address before you record the channel as `live`.
+- **A person reads the risky page.** A post about law, money or health says that it is general information, links the authority it rests on, and waits for a person.
 
 ## Commands
 

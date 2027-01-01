@@ -83,9 +83,11 @@ For `channel` `linkedin`, `x`, `instagram`, `facebook`, `threads`, `bluesky`, `t
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Save a draft on this computer (pending_approval, or paused_gate when a claim blocks it)
-pnpm gtm outreach draft.stage --workspace-id <slug> \
+gtm outreach draft.stage --workspace-id <slug> \
   --pipeline-slug gpu-sales \
   --segment-id <active_segment_id> \
   --contact-id <contact_id> \
@@ -97,24 +99,24 @@ pnpm gtm outreach draft.stage --workspace-id <slug> \
   --body $'Dana, saw Acme is hiring 3 GPU infra engineers citing AWS waits. We provision dedicated bare-metal H200 clusters in under 48 hours. Worth a 2-min capacity sheet?\n\nReply STOP to opt out.'
 
 # 2. Look at the queue & edit
-pnpm gtm outreach draft.list --workspace-id <slug> --pipeline-slug gpu-sales --status pending_approval
-pnpm gtm outreach draft.edit --workspace-id <slug> --id <draft_id> --body "..."
+gtm outreach draft.list --workspace-id <slug> --pipeline-slug gpu-sales --status pending_approval
+gtm outreach draft.edit --workspace-id <slug> --id <draft_id> --body "..."
 
 # 3. Put a clean draft into Homou's For review
-pnpm gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id> --owner-id alice
+gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id> --owner-id alice
 
 # 4. A message on another site: the same two steps, then a person sends it by hand
-pnpm gtm outreach draft.stage --workspace-id <slug> --contact-id <contact_id> \
+gtm outreach draft.stage --workspace-id <slug> --contact-id <contact_id> \
   --channel linkedin --message-kind connect \
   --body "Dana, saw Acme is hiring for GPU infra. We help teams skip the cluster wait. Open to connecting?"
-pnpm gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id>
+gtm outreach draft.stage_homou --workspace-id <slug> --id <draft_id>
 
 # 5. Take a draft out of the queue (a card also needs a person who presses Skip in Homou)
-pnpm gtm outreach draft.hold --workspace-id <slug> --id <draft_id>
-pnpm gtm outreach draft.skip --workspace-id <slug> --id <draft_id>
+gtm outreach draft.hold --workspace-id <slug> --id <draft_id>
+gtm outreach draft.skip --workspace-id <slug> --id <draft_id>
 
 # 6. See what still stands in the way of sending (armed, a person's yes, STOP, market, Claims, Lease)
-pnpm gtm outreach dispatch.check --workspace-id <slug> --id <draft_id> --owner-id alice
+gtm outreach dispatch.check --workspace-id <slug> --id <draft_id> --owner-id alice
 ```
 
 As a tool call every flag is an input with `_` for `-`: `gtm_outreach` `{"op": "draft.stage_homou", "workspace_id": "<slug>", "id": "<draft_id>", "owner_id": "alice"}`.

@@ -149,17 +149,19 @@ describe("Story: Configure composable project modules", () => {
     const skills = join(root, ".agents/skills");
     const guides = [join(root, "README.md"), ...readdirSync(skills).filter((name) => /^\d\d-/.test(name)).map((name) => join(skills, name, "SKILL.md"))];
     const shown = guides.flatMap((guide) =>
-      [...readFileSync(guide, "utf8").replaceAll("\\\n", " ").matchAll(/^pnpm gtm (.+)$/gm)].map((match) => (match[1] ?? "").replaceAll(/'[^']*'|"[^"]*"/g, "x")),
+      [...readFileSync(guide, "utf8").replaceAll("\\\n", " ").matchAll(/^(?:pnpm )?gtm (.+)$/gm)].map((match) => (match[1] ?? "").replaceAll(/'[^']*'|"[^"]*"/g, "x")),
     );
     const wrong = shown.flatMap((command) => {
       const [noun = "", op = ""] = command.split(" ");
       const tool = TOOL_DEFINITIONS.find((def) => def.noun === (op === "bootstrap" ? "setup" : noun));
-      if (!tool || (noun === "homou" && op !== "bootstrap")) return ["homou start", "homou status", "migrate-homou --source", "deploy "].some((known) => command.startsWith(known)) ? [] : [command];
+      if (!tool || (noun === "homou" && op !== "bootstrap")) return ["homou start", "homou status", "migrate-homou --source", "deploy ", "repo connect", "repo status", "repo disconnect"].some((known) => command.startsWith(known)) ? [] : [command];
       const { op: ops, ...inputs } = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
       const flags = [...command.matchAll(/ --([a-z0-9-]+)/g)].map((match) => (match[1] ?? "").replaceAll("-", "_"));
       const isKnown = op === "bootstrap" || ops?.enum?.includes(op);
       return isKnown && flags.every((flag) => Object.hasOwn(inputs, flag)) ? [] : [command];
     });
+    const skillTexts = guides.slice(1).map((guide) => readFileSync(guide, "utf8"));
+    expect(skillTexts.filter((text) => /^pnpm gtm /m.test(text) || !text.includes("Write `pnpm gtm` there instead of `gtm`"))).toEqual([]);
     expect(shown.length).toBeGreaterThan(50);
     expect(wrong).toEqual([]);
   });

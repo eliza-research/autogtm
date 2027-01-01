@@ -71,9 +71,11 @@ Most groundwork cards of a new project are done in this skill (`customer`, `inte
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Create or update a Segment
-pnpm gtm markets segment.upsert --workspace-id <slug> \
+gtm markets segment.upsert --workspace-id <slug> \
   --slug ai-infra-ctos \
   --name "Series A–C AI Infra CTOs" \
   --pipeline-slug gpu-sales \
@@ -84,33 +86,33 @@ pnpm gtm markets segment.upsert --workspace-id <slug> \
   --repeat-queries '["H200 waitlist alternative","bare metal GPU cluster quote","AWS p5 capacity shortage"]'
 
 # 2. Change its status, list Segments
-pnpm gtm markets segment.set_status --workspace-id <slug> \
+gtm markets segment.set_status --workspace-id <slug> \
   --slug consumer-cloud-gaming \
   --status ignored \
   --reason "Low ACV consumer demand — out of ICP"
-pnpm gtm markets segment.list --workspace-id <slug> --pipeline-slug gpu-sales
-pnpm gtm markets segment.list --workspace-id <slug> --include-ignored true
+gtm markets segment.list --workspace-id <slug> --pipeline-slug gpu-sales
+gtm markets segment.list --workspace-id <slug> --include-ignored true
 
 # 3. Record demand & AEO scores
-pnpm gtm markets demand.record --workspace-id <slug> \
+gtm markets demand.record --workspace-id <slug> \
   --slug ai-infra-ctos \
   --demand-score 88 \
   --aeo-score 79 \
   --verdict validated
 
 # 4. Claims Register (Say / Don't Say / Standing Answers / Expiring Lessons)
-pnpm gtm markets claim.upsert --workspace-id <slug> --code S1 --polarity say \
+gtm markets claim.upsert --workspace-id <slug> --code S1 --polarity say \
   --text "Dedicated single-tenant bare-metal H200 clusters provision in under 48 hours." \
   --source-url https://alpha-compute.example/benchmarks --evidence-grade A
-pnpm gtm markets claim.upsert --workspace-id <slug> --code D1 --polarity dont_say \
+gtm markets claim.upsert --workspace-id <slug> --code D1 --polarity dont_say \
   --text "Never claim guaranteed uptime above 99.9%, FEDRAMP certification, or SEC approval." \
   --pattern-regex "(guarantee|guaranteed|fedramp\\s+certified|sec-approved|100% uptime)"
-pnpm gtm markets claim.list --workspace-id <slug>
-pnpm gtm markets claim.delete --workspace-id <slug> --code D1
+gtm markets claim.list --workspace-id <slug>
+gtm markets claim.delete --workspace-id <slug> --code D1
 
 # 5. 14-day Go/No-Go Scoreboard
-pnpm gtm markets scoreboard.get --workspace-id <slug>
-pnpm gtm markets scoreboard.set --workspace-id <slug> \
+gtm markets scoreboard.get --workspace-id <slug>
+gtm markets scoreboard.set --workspace-id <slug> \
   --scoreboard '{"betName":"14-Day AI Infra Pilots","sampleFloor":50,"targetPositiveReplies":5,"actualPositiveReplies":3,"verdict":"on_track"}'
 ```
 

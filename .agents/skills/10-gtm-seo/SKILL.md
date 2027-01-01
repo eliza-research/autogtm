@@ -103,19 +103,21 @@ Put the organic numbers that matter for the bet on the scoreboard (`02-gtm-marke
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. The website and where it is measured
-pnpm gtm seo site.set --workspace-id <slug> \
+gtm seo site.set --workspace-id <slug> \
   --site-url https://alpha-compute.example \
   --search-console-property sc-domain:alpha-compute.example \
   --analytics-property 483566226 \
   --repo-path ../alpha-compute-site \
   --content-dir content/blog \
   --sitemap-url https://alpha-compute.example/sitemap.xml
-pnpm gtm seo site.get --workspace-id <slug>
+gtm seo site.get --workspace-id <slug>
 
 # 2. Keywords: record what you looked up, list them best first
-pnpm gtm seo keyword.upsert --workspace-id <slug> \
+gtm seo keyword.upsert --workspace-id <slug> \
   --keyword "h200 waitlist alternative" \
   --intent commercial \
   --volume 480 \
@@ -125,10 +127,10 @@ pnpm gtm seo keyword.upsert --workspace-id <slug> \
   --segment-id ai-infra-ctos \
   --provider treg \
   --source-url https://treg.to/
-pnpm gtm seo keyword.list --workspace-id <slug> --status candidate
+gtm seo keyword.list --workspace-id <slug> --status candidate
 
 # 3. Competitors
-pnpm gtm seo competitor.upsert --workspace-id <slug> \
+gtm seo competitor.upsert --workspace-id <slug> \
   --domain rival.example \
   --name "Rival Cloud" \
   --kind direct \
@@ -137,10 +139,10 @@ pnpm gtm seo competitor.upsert --workspace-id <slug> \
   --weaknesses "Shared tenancy, no private networking" \
   --metrics '{"ranked_keywords":1900,"referring_domains":410}' \
   --source-url https://rival.example/pricing
-pnpm gtm seo competitor.list --workspace-id <slug>
+gtm seo competitor.list --workspace-id <slug>
 
 # 4. A page: save it for a person's yes, then record it as published
-pnpm gtm seo page.upsert --workspace-id <slug> \
+gtm seo page.upsert --workspace-id <slug> \
   --kind comparison \
   --title "H200 waitlist alternative: dedicated clusters in 48 hours" \
   --page-path /blog/h200-waitlist-alternative \
@@ -148,39 +150,39 @@ pnpm gtm seo page.upsert --workspace-id <slug> \
   --meta-description "Stuck on a hyperscaler H200 waitlist? How a dedicated single-tenant cluster is quoted and handed over in 48 hours, with the real timeline." \
   --body-md $'Most AI infra teams wait three weeks for H200 capacity. A dedicated single-tenant cluster is handed over in 48 hours.\n\n## How the 48 hours break down\n\nQuote, provisioning, handover.' \
   --status pending_approval
-pnpm gtm seo page.upsert --workspace-id <slug> --id <page_id> \
+gtm seo page.upsert --workspace-id <slug> --id <page_id> \
   --status published \
   --url https://alpha-compute.example/blog/h200-waitlist-alternative
-pnpm gtm seo page.list --workspace-id <slug> --status published
+gtm seo page.list --workspace-id <slug> --status published
 
 # 5. What Google knows about a published page
-pnpm gtm seo index.record --workspace-id <slug> \
+gtm seo index.record --workspace-id <slug> \
   --url https://alpha-compute.example/blog/h200-waitlist-alternative \
   --index-state not_indexed \
   --in-sitemap true \
   --provider treg
 
 # 6. What was measured, for the website and for one page
-pnpm gtm seo metrics.record --workspace-id <slug> \
+gtm seo metrics.record --workspace-id <slug> \
   --source search_console \
   --period-start 2026-12-01 \
   --period-end 2026-12-28 \
   --metrics '{"clicks":95,"impressions":4300,"ctr":0.022,"position":17.8}'
-pnpm gtm seo metrics.record --workspace-id <slug> \
+gtm seo metrics.record --workspace-id <slug> \
   --source analytics \
   --period-start 2026-12-01 \
   --period-end 2026-12-28 \
   --url https://alpha-compute.example/blog/h200-waitlist-alternative \
   --metrics '{"sessions":64,"signups":3}'
-pnpm gtm seo report --workspace-id <slug>
+gtm seo report --workspace-id <slug>
 
 # 7. A paid lookup: preview, a person's yes, then record what it cost
-pnpm gtm enrich preview --workspace-id <slug> \
+gtm enrich preview --workspace-id <slug> \
   --tier ByokApi \
   --provider treg \
   --estimated-cents 9 \
   --free-exhausted true
-pnpm gtm enrich run --workspace-id <slug> \
+gtm enrich run --workspace-id <slug> \
   --tier ByokApi \
   --provider treg \
   --free-exhausted true \

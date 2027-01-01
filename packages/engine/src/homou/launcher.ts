@@ -18,7 +18,7 @@ export const HOMOU_TOO_OLD =
   "it has no projects, no markets and no review queue other programs can add to. The Homou from its website (up to 1.1.3) does not have them yet; they are in github.com/tyleruenaka/homou/pull/1. Until then use gtm setup homou.connect, which keeps companies, contacts and deals in this Homou.";
 const START_TIMEOUT_MS = 15_000;
 const START_POLL_MS = 250;
-const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
+export const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 
 export interface HomouDetectionResult {
   found: boolean;
@@ -88,6 +88,20 @@ const TREG_MCP_URL = "https://treg.to/mcp/";
 const TREG_NOTE =
   "treg is optional and runs elsewhere: it has the live data AutoGTM records (emails, keywords, rankings, backlinks, Search Console, Analytics). Sign in when the client asks. Where a client names the address of such a server otherwise than url, add https://treg.to/mcp/ in its MCP settings by hand.";
 
+export interface McpServerCommand {
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+}
+
+export function describeAutogtmServer(dbPath: string | undefined): McpServerCommand {
+  const launcher = process.env["AUTOGTM_LAUNCHER"];
+  return {
+    ...(launcher ? { command: launcher, args: ["mcp"] } : { command: process.execPath, args: [join(REPO_ROOT, "apps", "cli", "src", "main.ts"), "mcp"] }),
+    env: dbPath ? { AUTOGTM_DB: resolve(dbPath) } : {},
+  };
+}
+
 export function buildDualMcpConnectTargets(
   requestedClient: string,
   dbPath: string | undefined,
@@ -104,11 +118,7 @@ export function buildDualMcpConnectTargets(
     : { command: homou.binaryPath ?? "homou", args: ["mcp"] };
   const mcpServers = {
     ...(homouUrl ? { [homouName]: { ...homouCommand, env: { CRM_URL: homouUrl } } } : {}),
-    autogtm: {
-      command: process.execPath,
-      args: [join(REPO_ROOT, "apps", "cli", "src", "main.ts"), "mcp"],
-      env: dbPath ? { AUTOGTM_DB: resolve(dbPath) } : {},
-    },
+    autogtm: describeAutogtmServer(dbPath),
     treg: { type: "http", url: TREG_MCP_URL },
   };
   const pathByClient: Record<string, string> = {
@@ -159,7 +169,7 @@ function isValidHomouDir(candidate: string): string | null {
   return null;
 }
 
-function findBinaryOnPath(binaryName: string, env: NodeJS.ProcessEnv): string | null {
+export function findBinaryOnPath(binaryName: string, env: NodeJS.ProcessEnv): string | null {
   const pathVal = env["PATH"] ?? "";
   for (const segment of pathVal.split(delimiter)) {
     if (!segment) continue;

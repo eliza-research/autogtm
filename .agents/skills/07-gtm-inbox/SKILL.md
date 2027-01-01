@@ -72,19 +72,21 @@ After every live conversation, write down three things:
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Hot threads (also shows live Homou conversations when connected)
-pnpm gtm inbox list --workspace-id <slug> --thread-status hot
+gtm inbox list --workspace-id <slug> --thread-status hot
 
 # 2. Save a human reply (--channel email|sms|linkedin|x|telegram|reddit|github)
-pnpm gtm inbox ingest --workspace-id <slug> \
+gtm inbox ingest --workspace-id <slug> \
   --from-addr "dana@acme.example" \
   --channel email \
   --subject "Re: h200 cluster queue" \
   --body-text "Interested — send the benchmark sheet and let us chat Tuesday."
 
 # 3. Save an out-of-office reply
-pnpm gtm inbox ingest --workspace-id <slug> \
+gtm inbox ingest --workspace-id <slug> \
   --from-addr "marcus@modalmesh.example" \
   --channel email \
   --subject "Automatic reply: Out of office" \
@@ -92,16 +94,16 @@ pnpm gtm inbox ingest --workspace-id <slug> \
 
 # 4. Record a STOP nobody can undo (--kind email|domain|handle|phone,
 #    --reason stop|unsubscribe|bounce_hard|do_not_contact|gdpr_forget|competitor_conflict)
-pnpm gtm inbox stop.add --workspace-id <slug> \
+gtm inbox stop.add --workspace-id <slug> \
   --target "optout@acme.example" \
   --kind email \
   --reason stop
 
 # 5. Clear a reply that only looked like an opt-out, after reading it
-pnpm gtm inbox reply.read --workspace-id <slug> --thread-key "email:dana@acme.example"
+gtm inbox reply.read --workspace-id <slug> --thread-key "email:dana@acme.example"
 
 # 6. Draft an answer that waits for a person's yes
-pnpm gtm inbox reply.stage --workspace-id <slug> \
+gtm inbox reply.stage --workspace-id <slug> \
   --thread-key "email:dana@acme.example" \
   --pipeline-slug gpu-sales \
   --body "Here is the benchmark sheet: https://alpha-compute.example/benchmarks. Free Tuesday at 10am or 2pm PT?"

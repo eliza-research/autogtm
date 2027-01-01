@@ -49,12 +49,14 @@ Rebalance weekly from what you measured: clicks, qualified replies, and engagers
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Calendar by pipeline, platform, or status
-pnpm gtm content list --workspace-id <slug> --pipeline-slug gpu-sales --platform x --status pending_approval
+gtm content list --workspace-id <slug> --pipeline-slug gpu-sales --platform x --status pending_approval
 
 # 2. Save a post (--platform x|linkedin|reddit|hn|bluesky|youtube|newsletter, --format post|thread|article|script)
-pnpm gtm content upsert --workspace-id <slug> \
+gtm content upsert --workspace-id <slug> \
   --pipeline-slug gpu-sales \
   --account-handle "@alphacompute" \
   --platform x \
@@ -66,14 +68,14 @@ pnpm gtm content upsert --workspace-id <slug> \
   --status pending_approval
 
 # 3. Standing Answers
-pnpm gtm content standing.upsert --workspace-id <slug> \
+gtm content standing.upsert --workspace-id <slug> \
   --code FAQ1 \
   --category architecture \
   --text "We deploy dedicated single-tenant bare-metal nodes with isolated VLANs and hardware attestation."
-pnpm gtm content standing.list --workspace-id <slug>
+gtm content standing.list --workspace-id <slug>
 
 # 4. Save a high-fit commenter as a signal
-pnpm gtm content engager.promote --workspace-id <slug> \
+gtm content engager.promote --workspace-id <slug> \
   --pipeline-slug gpu-sales \
   --handle "@gpu_architect" \
   --content-id <content_id> \

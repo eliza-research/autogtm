@@ -9,7 +9,7 @@ description: Operate AutoGTM's own team sharing between computers, which is off 
 **Native Homou Companion:** `homou_locks_blocklist`, `homou_admin`  
 **Module Tier:** Toggleable (`sync`)
 
-> **Off by default.** Two people work together best by signing in to one hosted Homou. This older way copies records between computers instead. Switch it on only when the owner asks for it: `pnpm gtm setup modules.enable --workspace-id <slug> --module sync`.
+> **Off by default.** Two people work together best by signing in to one hosted Homou. This older way copies records between computers instead. Switch it on only when the owner asks for it: `gtm setup modules.enable --workspace-id <slug> --module sync`.
 
 ## When to Use
 - The owner wants one project on several computers without a hosted Homou: share it, or join a teammate's with a **`project_id`** + **`secret_key`**.
@@ -24,7 +24,7 @@ description: Operate AutoGTM's own team sharing between computers, which is off 
 
 ### 1. Where the Changes Go
 - **Default:** **`https://autogtm.xyz`** (`defaultSyncUrl` in `spec/engine/index.md`), or `--url` per project, or `AUTOGTM_SYNC_URL` for all.
-- **Your own server:** `pnpm gtm deploy --stage production` puts `apps/sync-worker` into your Cloudflare account (without `--stage` it makes a test copy; `--dry-run` changes nothing). Set `SYNC_DOMAIN=sync.example.com` for that command to give it a domain of that account. Then pass its address with `--url`.
+- **Your own server:** `gtm deploy --stage production` puts `apps/sync-worker` into your Cloudflare account (without `--stage` it makes a test copy; `--dry-run` changes nothing). Set `SYNC_DOMAIN=sync.example.com` for that command to give it a domain of that account. Then pass its address with `--url`.
 - **Homou's own sync is separate, and AutoGTM never switches it on.** It uploads everything in a Homou, every project. Older AutoGTM versions switched it on during bootstrap, share and join, so `share` and `join` refuse while it still points at the same project. Switch it off in Homou: Settings, Team sync, Disconnect. `pull` skips what a Homou uploaded, except its STOPs.
 
 ### 2. Share or Join
@@ -49,31 +49,33 @@ Research, enrichment, scoring, and drafting NEVER need one. Before staging or di
 
 ## Commands
 
+No `gtm` command, but a clone of AutoGTM? Write `pnpm gtm` there instead of `gtm`.
+
 ```sh
 # 1. Switch sharing on, make the key and the line for your teammate, then upload
-pnpm gtm setup modules.enable --workspace-id <slug> --module sync
-pnpm gtm sync share --workspace-id <slug>
-pnpm gtm sync push --workspace-id <slug>
+gtm setup modules.enable --workspace-id <slug> --module sync
+gtm sync share --workspace-id <slug>
+gtm sync push --workspace-id <slug>
 
 # 2. Use your own server (after share)
-pnpm gtm sync config --workspace-id <slug> --url https://sync.example.com --mode cloud_e2e
+gtm sync config --workspace-id <slug> --url https://sync.example.com --mode cloud_e2e
 
 # 3. Join on another computer
-pnpm gtm setup init --id <project_id> --name "Alpha Compute"
-pnpm gtm setup modules.enable --workspace-id <project_id> --module sync
-pnpm gtm sync join <project_id> <secret_key> --e2e true
-pnpm gtm sync join <project_id> <secret_key> --e2e true --url https://sync.example.com
+gtm setup init --id <project_id> --name "Alpha Compute"
+gtm setup modules.enable --workspace-id <project_id> --module sync
+gtm sync join <project_id> <secret_key> --e2e true
+gtm sync join <project_id> <secret_key> --e2e true --url https://sync.example.com
 
 # 4. Status (after a push: credentials_ready true, pending_ops 0), pull, watch
-pnpm gtm sync status --workspace-id <slug>
-pnpm gtm sync pull --workspace-id <slug>
-pnpm gtm sync watch --workspace-id <slug>
+gtm sync status --workspace-id <slug>
+gtm sync pull --workspace-id <slug>
+gtm sync watch --workspace-id <slug>
 
 # 5. Claim Leases
-pnpm gtm sync lease.acquire --workspace-id <slug> --contact-id <contact_id> --owner-id alice
-pnpm gtm sync lease.acquire --workspace-id <slug> --target-key duty:dispatch --owner-id "machine-a" --ttl-seconds 120
-pnpm gtm sync lease.renew --workspace-id <slug> --contact-id <contact_id> --owner-id alice --fencing-token 1
-pnpm gtm sync lease.release --workspace-id <slug> --contact-id <contact_id> --owner-id alice
+gtm sync lease.acquire --workspace-id <slug> --contact-id <contact_id> --owner-id alice
+gtm sync lease.acquire --workspace-id <slug> --target-key duty:dispatch --owner-id "machine-a" --ttl-seconds 120
+gtm sync lease.renew --workspace-id <slug> --contact-id <contact_id> --owner-id alice --fencing-token 1
+gtm sync lease.release --workspace-id <slug> --contact-id <contact_id> --owner-id alice
 ```
 
 As a tool call every flag is an input with `_` for `-`: `gtm_sync` `{"op": "lease.acquire", "workspace_id": "<slug>", "target_key": "contact:<id>", "owner_id": "alice"}`.

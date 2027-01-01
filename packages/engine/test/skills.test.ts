@@ -19,7 +19,7 @@ describe("what the skills tell an agent to do", () => {
       const isKnown = inputs?.["op"]?.enum?.includes(String(op)) && Object.keys(given).every((key) => Object.hasOwn(inputs, key));
       return isKnown ? [] : [call];
     });
-    expect(new Set(calls.map(([name]) => name)).size).toBe(10);
+    expect(new Set(calls.map(([name]) => name)).size).toBe(11);
     expect(wrong).toEqual([]);
   });
 

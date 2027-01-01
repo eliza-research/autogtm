@@ -16,6 +16,7 @@ export const OPTIONAL_MODULES = [
   "multi_pipeline",
   "sync",
   "seo",
+  "influencers",
 ] as const;
 export type OptionalModule = (typeof OPTIONAL_MODULES)[number];
 export type ModuleName = CoreModule | OptionalModule;
@@ -291,9 +292,61 @@ export interface ContentItemRow {
   target_keyword: string | null;
   meta_title: string | null;
   meta_description: string | null;
+  influencer_slug: string | null;
+  hook: string | null;
+  asset_path: string | null;
+  disclosure: string | null;
+  posts_json: string;
   created_by: string;
   updated_at: number;
   deleted_at: number | null;
+}
+
+export interface InfluencerRow {
+  id: string;
+  workspace_id: string;
+  slug: string;
+  name: string;
+  handle: string | null;
+  niche: string | null;
+  topics_json: string | null;
+  voice_rules_json: string | null;
+  intro_line: string | null;
+  signoff_line: string | null;
+  ai_disclosure: string;
+  never_mention_json: string | null;
+  product_names_json: string | null;
+  phase: "audience" | "promotion";
+  likeness_path: string | null;
+  assets_dir: string | null;
+  created_by: string;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export interface InfluencerChannelRow {
+  id: string;
+  workspace_id: string;
+  influencer_slug: string;
+  platform: string;
+  handle: string | null;
+  url: string | null;
+  status: "planned" | "claimed" | "live";
+  owner: string | null;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export interface InfluencerMetricRow {
+  id: string;
+  workspace_id: string;
+  influencer_slug: string;
+  platform: string;
+  piece_id: string;
+  day: string;
+  metrics_json: string;
+  source_url: string | null;
+  updated_at: number;
 }
 
 export interface KeywordRow {
@@ -467,6 +520,7 @@ export type ToolName =
   | "gtm_content"
   | "gtm_sync"
   | "gtm_seo"
+  | "gtm_influencer"
   | "homou_call";
 
 

@@ -29,10 +29,11 @@ import { createHomouBridge } from "../homou/bridge.ts";
 import { bootstrapHomouWorkspace, buildDualMcpConnectTargets, DEFAULT_HOMOU_URL, describeHomouSync, findHomouProject, getHomouStatus } from "../homou/launcher.ts";
 import { forgetDelivery } from "../homou/stops.ts";
 import { homouTokenRef, loadEncryptedSecret, saveEncryptedSecret } from "../sync/secrets.ts";
-import { addGroundwork, runBoardOp, summarizeBoard } from "./board.ts";
+import { addGroundwork, addInfluencerCards, runBoardOp, summarizeBoard } from "./board.ts";
 import type { EngineContext } from "./context.ts";
 import { describeCover, errResponse, listSome, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { catchUpWithHomou } from "./stops.ts";
+import { summarizeInfluencers } from "./influencer.ts";
 import { holdOutdated, pressSkip, readAnswers } from "./review.ts";
 import { summarizeSearch } from "./seo.ts";
 import { listThreads } from "./threads.ts";
@@ -186,11 +187,13 @@ function changeSettings(ctx: EngineContext, ws: WorkspaceRow, op: string, args: 
     const modules = parseWorkspaceModules(ws.modules_json);
     modules.enabled[modName as OptionalModule] = enable;
     saveModules(ctx, ws, modules);
+    const cards = enable && modName === "influencers" ? addInfluencerCards(ctx, ws.id) : [];
     return okResponse("gtm_setup", op, {
       workspace_id: ws.id,
       module: modName,
       active: moduleActive(modName, enable),
       modules,
+      ...(cards.length > 0 ? { boardCardsAdded: cards } : {}),
     });
   }
 
@@ -284,10 +287,12 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
   ];
   const search = modules.enabled.seo ? summarizeSearch(ctx, ws) : null;
   const searchPlay = search && search.pagesAwaitingYes + search.pagesToIndex > 0 ? search.nextAction : null;
+  const personas = modules.enabled.influencers ? summarizeInfluencers(ctx, ws) : null;
+  const personaPlay = personas && personas.piecesAwaitingYes + personas.piecesToPost > 0 ? personas.nextAction : null;
   const board = summarizeBoard(ctx, ws.id);
   const prospecting = "Source or enrich target accounts via gtm_crm / gtm_enrich";
   const groundwork = `Do the next groundwork card on the board first: ${board.next ?? ""}. ${board.todo + board.doing} are open, see gtm_setup board.show. ${prospecting} after that`;
-  const nextAction = plays.find(([waiting]) => waiting > 0)?.[1] ?? searchPlay ?? (board.next ? groundwork : prospecting);
+  const nextAction = plays.find(([waiting]) => waiting > 0)?.[1] ?? searchPlay ?? personaPlay ?? (board.next ? groundwork : prospecting);
 
   return okResponse("gtm_setup", op, {
     workspace: {
@@ -325,6 +330,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
       newSignals,
       suppressions,
       ...(search ? { pagesAwaitingYes: search.pagesAwaitingYes, pagesToIndex: search.pagesToIndex } : {}),
+      ...(personas ? { piecesAwaitingYes: personas.piecesAwaitingYes, piecesToPost: personas.piecesToPost } : {}),
     },
   });
 }

@@ -28,7 +28,7 @@ import {
 } from "../src/index.ts";
 
 describe("Story: Configure composable project modules", () => {
-  it("creates exact 13 focused GTM sidecar tables + _sync + fts_gtm and exposes 11 lean MCP tools + homou/autogtm/treg connect", async () => {
+  it("creates exact 16 focused GTM sidecar tables + _sync + fts_gtm and exposes 12 lean MCP tools + homou/autogtm/treg connect", async () => {
     const db = createInMemoryDatabase();
     const engine = createEngine(db);
     try {
@@ -36,7 +36,7 @@ describe("Story: Configure composable project modules", () => {
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'fts_gtm_%'")
         .all() as Array<{ name: string }>;
       const names = tables.map((t) => t.name);
-      expect(SIDECAR_TABLES).toHaveLength(14);
+      expect(SIDECAR_TABLES).toHaveLength(17);
       for (const expected of SIDECAR_TABLES) {
         expect(names).toContain(expected);
       }
@@ -52,9 +52,10 @@ describe("Story: Configure composable project modules", () => {
       const listResp = await handleMcpRequest(engine, { id: 2, method: "tools/list" });
       const mcpTools = listResp?.result?.["tools"] as Array<{ name: string }>;
       expect(mcpTools).toHaveLength(TOOL_DEFINITIONS.length);
-      expect(mcpTools).toHaveLength(11);
+      expect(mcpTools).toHaveLength(12);
       expect(mcpTools.map((t) => t.name)).toContain("gtm_setup");
       expect(mcpTools.map((t) => t.name)).toContain("gtm_seo");
+      expect(mcpTools.map((t) => t.name)).toContain("gtm_influencer");
       expect(mcpTools.map((t) => t.name)).toContain("homou_call");
 
       const connectRes = await engine.execute("gtm_setup", { op: "connect", client: "all" });
@@ -579,7 +580,7 @@ describe("Story: Configure composable project modules", () => {
       });
       expect(cliRes.exitCode).toBe(0);
       expect(cliRes.output).toContain("promotedDealsDeduplicated");
-      expect(formatCliHelp()).toContain("11 tools: 10 gtm_* + homou_call");
+      expect(formatCliHelp()).toContain("12 tools: 11 gtm_* + homou_call");
       expect(formatNounHelp("homou")).toContain("homou mcp");
     } finally {
       rmSync(dir, { recursive: true, force: true });

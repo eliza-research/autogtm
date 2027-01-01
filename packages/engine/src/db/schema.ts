@@ -171,6 +171,11 @@ CREATE TABLE IF NOT EXISTS content_items (
   target_keyword TEXT,
   meta_title TEXT,
   meta_description TEXT,
+  influencer_slug TEXT,
+  hook TEXT,
+  asset_path TEXT,
+  disclosure TEXT,
+  posts_json TEXT NOT NULL DEFAULT '{}',
   created_by TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   deleted_at INTEGER
@@ -251,6 +256,56 @@ CREATE TABLE IF NOT EXISTS site_metrics (
   UNIQUE(workspace_id, source, page_url, period_start, period_end)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS influencers (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  handle TEXT,
+  niche TEXT,
+  topics_json TEXT,
+  voice_rules_json TEXT,
+  intro_line TEXT,
+  signoff_line TEXT,
+  ai_disclosure TEXT NOT NULL CHECK(length(trim(ai_disclosure)) > 0),
+  never_mention_json TEXT,
+  product_names_json TEXT,
+  phase TEXT NOT NULL DEFAULT 'audience' CHECK(phase IN ('audience', 'promotion')),
+  likeness_path TEXT,
+  assets_dir TEXT,
+  created_by TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  UNIQUE(workspace_id, slug)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS influencer_channels (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  influencer_slug TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  handle TEXT,
+  url TEXT,
+  status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned', 'claimed', 'live')),
+  owner TEXT,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  UNIQUE(workspace_id, influencer_slug, platform)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS influencer_metrics (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  influencer_slug TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  piece_id TEXT NOT NULL DEFAULT '',
+  day TEXT NOT NULL,
+  metrics_json TEXT NOT NULL DEFAULT '{}',
+  source_url TEXT,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(workspace_id, influencer_slug, platform, piece_id, day)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS suppressions (
   digest TEXT PRIMARY KEY,
   scope TEXT NOT NULL DEFAULT 'global',
@@ -329,6 +384,9 @@ export const SIDECAR_TABLES = [
   "keywords",
   "competitors",
   "site_metrics",
+  "influencers",
+  "influencer_channels",
+  "influencer_metrics",
   "suppressions",
   "entity_links",
   "_sync",

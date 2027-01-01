@@ -32,6 +32,9 @@ export function runContentTool(ctx: EngineContext, args: JsonObject): ToolRespon
     }
     const id = readNonEmptyString(args, "id") ?? createUlid(nowMs);
     const existing = queryOne<ContentItemRow>(ctx.db, "SELECT * FROM content_items WHERE id = ? AND workspace_id = ?", id, ws.id);
+    if (existing?.influencer_slug) {
+      return errResponse("gtm_content", op, `"${existing.title ?? id}" is a piece of the persona "${existing.influencer_slug}". Change it with gtm_influencer piece.upsert, which keeps its checks and its approval`);
+    }
     const accountHandle = readNonEmptyString(args, "account_handle") ?? existing?.account_handle ?? `@${ws.slug}`;
     const platform = readNonEmptyString(args, "platform") ?? existing?.platform ?? "x";
     const format = readNonEmptyString(args, "format") ?? existing?.format ?? "post";

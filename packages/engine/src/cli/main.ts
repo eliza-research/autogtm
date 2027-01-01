@@ -37,7 +37,7 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "",
     "Ops (run them inside that repository):",
     "  connect               Connect it to a project (--workspace-id <slug>, once there are several projects; [--client all|claude|codex|cursor|antigravity|windsurf|chatgpt])",
-    "                        Commands run there are for that project unless they name another. Links the ten skills into the skills folders of your account,",
+    "                        Commands run there are for that project unless they name another. Links the eleven skills into the skills folders of your account,",
     "                        adds the MCP server to Claude Code for this folder only, and prints the settings for everything else",
     "  status                Which project it is connected to, and whether every skill is in place",
     "  disconnect            Remove what connect made. The skill links stay while another repository is connected ([--all] for every repository)",
@@ -52,7 +52,7 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  homou.connect         Attach Homou URL and encrypted API token (--workspace-id, --homou-url, [--homou-token])",
     "  homou.bootstrap       One-command Homou setup: project, pipelines, segments, always_ask token, every STOP, dual MCP settings. Stays on this computer",
     "  homou.status          Check live Homou health, whether it is new enough, projects/segments counts, MCP, and whether its own sync is on",
-    "  modules.enable        Enable optional module (--workspace-id, --module signals|content|claims|events|scoreboard|multi_pipeline|sync|seo). sync is team sharing: off until you switch it on",
+    "  modules.enable        Enable optional module (--workspace-id, --module signals|content|claims|events|scoreboard|multi_pipeline|sync|seo|influencers). sync is team sharing: off until you switch it on",
     "  modules.disable       Disable optional module (--workspace-id, --module <name>)",
     "  budget.set            Set what paid lookups may spend in this project (--workspace-id, --budget-cap-cents)",
     "  preset.apply          Apply starter module preset (--workspace-id, --preset product|agency|job_search|creator|fundraise)",
@@ -153,6 +153,25 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  metrics.record        What Search Console or Analytics measured (--source search_console|analytics, --period-start, --period-end, --metrics '{...}', [--id|--url] for one page)",
     "  report                Keywords to go for, pages by status, what waits for Google, and the change since the period before",
   ],
+  influencer: [
+    "gtm influencer — Digital influencers: AI-generated creator personas, their channels, their videos, blog posts and social posts, approvals and metrics. Off until setup modules.enable --module influencers",
+    "",
+    "Ops:",
+    "  persona.upsert        Save a persona (--name, --handle, --niche, --topics '[...]', --voice-rules '[...]', --intro-line, --signoff-line, --ai-disclosure, --never-mention '[...]',",
+    "                        --product-names '[...]', --phase audience|promotion, --likeness-path, --assets-dir). It says it is AI-generated and is never saved as a real person",
+    "  persona.list",
+    "  channel.upsert        Plan or record a channel (--persona, --platform tiktok|instagram|youtube|x|linkedin|linktree|blog|website, --handle, --url, --status planned|claimed|live,",
+    "                        --owner <who keeps the login>). A person claims the account; no password is kept here",
+    "  channel.list          Channels with their latest numbers (--persona)",
+    "  piece.upsert          Save a video, blog post or social post (--persona, --kind video|blog|social, --title, --hook, --script, --topic, --asset-path, --due-on, --disclosure,",
+    "                        --status idea|scripted|recorded|edited, --id to change one). Refused while the text contains a held-back word",
+    "  piece.list            Pieces (--persona, --status, --kind)",
+    "  piece.approve         The yes of a named person for an edited piece (--id, --approved-by <name>). Ask them; never approve for them",
+    "  post.record           Where a person posted an approved piece (--id, --platform, --url, [--posted-on])",
+    "  metrics.record        What was measured on a day (--persona, --platform, [--id for one piece], [--day], --metrics '{\"followers\":120}', [--source-url])",
+    "  report                Each persona with its channels, pieces by status, what is due next and the latest numbers",
+    "  dashboard             Write that as a page and open it in the browser ([--persona], [--out <file>])",
+  ],
   homou: [
     "gtm homou — Homou lifecycle, one-command bootstrap, status check, and guarded /api/* bridge",
     "",
@@ -184,7 +203,7 @@ export function formatCliHelp(): string {
     "  gtm homou status | bootstrap | start | call [--flag value]",
     "  gtm <noun> --help",
     "",
-    "10 Orthogonal GTM Domain Nouns:",
+    "11 Orthogonal GTM Domain Nouns:",
     "  setup      init | list | status | today | homou.connect | modules.enable | modules.disable | budget.set | preset.apply | pipeline.* | connect",
     "  markets    segment.upsert | segment.set_status | segment.list | demand.record | claim.upsert | claim.list | claim.delete | scoreboard.*",
     "  crm        org.* | contact.* | entry.* | workbook.query | import.json | search",
@@ -195,6 +214,7 @@ export function formatCliHelp(): string {
     "  content    upsert | list | standing.upsert | standing.list | engager.promote",
     "  sync       config | share | join | push | pull | watch | lease.acquire | lease.renew | lease.release | status",
     "  seo        site.set | site.get | keyword.upsert | keyword.list | competitor.* | page.upsert | page.list | index.record | metrics.record | report",
+    "  influencer persona.upsert | persona.list | channel.upsert | channel.list | piece.upsert | piece.list | piece.approve | post.record | metrics.record | report | dashboard",
     "",
     "Homou Lifecycle & Guarded Bridge (native CRM/projects/segments MCP runs via `homou mcp`):",
     "  homou      status | bootstrap | start | call",
@@ -206,7 +226,7 @@ export function formatCliHelp(): string {
     "  repo       connect --workspace-id <slug> | status | disconnect [--all]",
     "",
     "Runtime Commands:",
-    "  mcp                       Start AutoGTM stdio JSON-RPC 2.0 MCP server (11 tools: 10 gtm_* + homou_call)",
+    "  mcp                       Start AutoGTM stdio JSON-RPC 2.0 MCP server (12 tools: 11 gtm_* + homou_call)",
     "  connect                   Print Homou + AutoGTM + treg MCP configs (Claude Code / Codex / Cursor / Antigravity / ChatGPT)",
     "  migrate-homou             Copy an old ~/.autogtm/v2.sqlite (read-only) once into ~/.autogtm/gtm.sqlite + Homou",
     "  --help                    Show this help message (or: gtm <noun> --help)",
@@ -355,6 +375,8 @@ async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunRes
             ...flags,
             op,
           });
+    const page = command === "influencer" && op === "dashboard" && response.ok ? readNonEmptyString(response.data ?? {}, "url") : undefined;
+    if (page) (io.openPage ?? openInBrowser)(page);
     const out = `${JSON.stringify(response, null, 2)}\n`;
     if (response.ok) writeOut(out);
     else writeErr(out);

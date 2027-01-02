@@ -118,6 +118,8 @@ export interface WorkspaceRow {
   homou_url: string | null;
   homou_project_id: string | null;
   homou_token_ref: string | null;
+  postiz_url: string | null;
+  postiz_key_ref: string | null;
   brief_json: string;
   modules_json: string;
   safety_json: string;
@@ -333,6 +335,8 @@ export interface InfluencerChannelRow {
   url: string | null;
   status: "planned" | "claimed" | "live";
   owner: string | null;
+  postiz_id: string | null;
+  postiz_name: string | null;
   updated_at: number;
   deleted_at: number | null;
 }

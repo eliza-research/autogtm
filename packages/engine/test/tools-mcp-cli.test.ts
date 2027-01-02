@@ -155,7 +155,7 @@ describe("Story: Configure composable project modules", () => {
     const wrong = shown.flatMap((command) => {
       const [noun = "", op = ""] = command.split(" ");
       const tool = TOOL_DEFINITIONS.find((def) => def.noun === (op === "bootstrap" ? "setup" : noun));
-      if (!tool || (noun === "homou" && op !== "bootstrap")) return ["homou start", "homou status", "migrate-homou --source", "deploy ", "repo connect", "repo status", "repo disconnect"].some((known) => command.startsWith(known)) ? [] : [command];
+      if (!tool || (noun === "homou" && op !== "bootstrap")) return ["homou start", "homou status", "postiz start", "postiz status --workspace-id", "postiz connect --workspace-id", "migrate-homou --source", "deploy ", "repo connect", "repo status", "repo disconnect"].some((known) => command.startsWith(known)) ? [] : [command];
       const { op: ops, ...inputs } = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
       const flags = [...command.matchAll(/ --([a-z0-9-]+)/g)].map((match) => (match[1] ?? "").replaceAll("-", "_"));
       const isKnown = op === "bootstrap" || ops?.enum?.includes(op);

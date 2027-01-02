@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS workspaces (
   homou_project_id TEXT,
   homou_profile_dir TEXT,
   homou_token_ref TEXT,
+  postiz_url TEXT,
+  postiz_key_ref TEXT,
   brief_json TEXT NOT NULL DEFAULT '{}',
   modules_json TEXT NOT NULL DEFAULT '{}',
   safety_json TEXT NOT NULL DEFAULT '{"armed":false,"autoSend":false,"budgetCapCents":2500}',
@@ -288,6 +290,8 @@ CREATE TABLE IF NOT EXISTS influencer_channels (
   url TEXT,
   status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned', 'claimed', 'live')),
   owner TEXT,
+  postiz_id TEXT,
+  postiz_name TEXT,
   updated_at INTEGER NOT NULL,
   deleted_at INTEGER,
   UNIQUE(workspace_id, influencer_slug, platform)

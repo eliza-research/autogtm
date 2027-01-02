@@ -11,10 +11,14 @@ import { createEngine } from "../engine.ts";
 import type { AutoGtmEngine } from "../engine.ts";
 import { startHomouServer } from "../homou/launcher.ts";
 import { startMcpServer } from "../mcp/server.ts";
+import { startPostizStack, stopPostizStack } from "../postiz/launcher.ts";
+import type { RunCommand } from "../postiz/launcher.ts";
 import { connectedProject, runRepoOp } from "../repo/connect.ts";
 import { fillInProject, TOOL_DEFINITIONS } from "../tools/registry.ts";
 
 export interface CliIo {
+  runCommand?: RunCommand;
+  postizDir?: string;
   stdout?: (chunk: string) => void;
   stderr?: (chunk: string) => void;
   fetchImpl?: typeof fetch;
@@ -52,6 +56,8 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  homou.connect         Attach Homou URL and encrypted API token (--workspace-id, --homou-url, [--homou-token])",
     "  homou.bootstrap       One-command Homou setup: project, pipelines, segments, always_ask token, every STOP, dual MCP settings. Stays on this computer",
     "  homou.status          Check live Homou health, whether it is new enough, projects/segments counts, MCP, and whether its own sync is on",
+    "  postiz.connect        Attach the project's Postiz and its encrypted key (--workspace-id, [--postiz-url http://localhost:4007], --postiz-key). Short: gtm postiz connect",
+    "  postiz.status         Whether Postiz runs, whether its key is accepted, and the channels connected in it. Short: gtm postiz status",
     "  modules.enable        Enable optional module (--workspace-id, --module signals|content|claims|events|scoreboard|multi_pipeline|sync|seo|influencers). sync is team sharing: off until you switch it on",
     "  modules.disable       Disable optional module (--workspace-id, --module <name>)",
     "  budget.set            Set what paid lookups may spend in this project (--workspace-id, --budget-cap-cents)",
@@ -160,17 +166,34 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  persona.upsert        Save a persona (--name, --handle, --niche, --topics '[...]', --voice-rules '[...]', --intro-line, --signoff-line, --ai-disclosure, --never-mention '[...]',",
     "                        --product-names '[...]', --phase audience|promotion, --likeness-path, --assets-dir). It says it is AI-generated and is never saved as a real person",
     "  persona.list",
-    "  channel.upsert        Plan or record a channel (--persona, --platform tiktok|instagram|youtube|x|linkedin|linktree|blog|website, --handle, --url, --status planned|claimed|live,",
+    "  channel.upsert        Plan or record a channel (--persona, --platform tiktok|instagram|youtube|x|linkedin|bluesky|threads|linktree|blog|website, --handle, --url, --status planned|claimed|live,",
     "                        --owner <who keeps the login>). A person claims the account; no password is kept here",
     "  channel.list          Channels with their latest numbers (--persona)",
+    "  channel.link          Link a claimed channel to the one its owner connected in Postiz (--persona, --platform, [--postiz-id] when Postiz has several on the platform)",
     "  piece.upsert          Save a video, blog post or social post (--persona, --kind video|blog|social, --title, --hook, --script, --topic, --asset-path, --due-on, --disclosure,",
     "                        --status idea|scripted|recorded|edited, --id to change one). Refused while the text contains a held-back word",
     "  piece.list            Pieces (--persona, --status, --kind)",
     "  piece.approve         The yes of a named person for an edited piece (--id, --approved-by <name>). Ask them; never approve for them",
     "  post.record           Where a person posted an approved piece (--id, --platform, --url, [--posted-on])",
+    "  post.queue            Queue an approved piece in Postiz for a linked channel (--id, --platform, [--at 2027-01-15T17:00:00Z], [--settings '{...}']). Left out, --at is now",
+    "  post.unqueue          Take a queued piece out of Postiz (--id, --platform)",
+    "  post.sync             Ask Postiz what went out: a published post is recorded as posted with its address, a failed one with what the platform answered",
+    "  metrics.pull          Record the numbers Postiz has for a linked channel (--persona, --platform, [--id for one piece], [--days 7])",
     "  metrics.record        What was measured on a day (--persona, --platform, [--id for one piece], [--day], --metrics '{\"followers\":120}', [--source-url])",
     "  report                Each persona with its channels, pieces by status, what is due next and the latest numbers",
     "  dashboard             Write that as a page and open it in the browser ([--persona], [--out <file>])",
+  ],
+  postiz: [
+    "gtm postiz — The project's own Postiz, the open-source scheduler that publishes approved influencer pieces. It runs on this computer in Docker",
+    "",
+    "Ops:",
+    "  start                 Write its files to ~/.autogtm/postiz and start it with Docker at http://localhost:4007 ([--port 4007]). The first start downloads images and takes minutes",
+    "                        Its settings file postiz.env is written once and never changed: put the keys of your own developer apps there, then start again",
+    "  stop                  Stop it. Its data stays",
+    "  status                Whether it runs, whether the key is accepted, the channels connected in it, and which app keys are set (--workspace-id)",
+    "  connect               Save its key for a project (--workspace-id, --postiz-key <key from Settings, Developers, Public API>, [--postiz-url])",
+    "",
+    "Then: gtm influencer channel.link, post.queue, post.sync, metrics.pull",
   ],
   homou: [
     "gtm homou — Homou lifecycle, one-command bootstrap, status check, and guarded /api/* bridge",
@@ -201,6 +224,7 @@ export function formatCliHelp(): string {
     "Usage:",
     "  gtm <noun> <op> [--flag value] [--db path]",
     "  gtm homou status | bootstrap | start | call [--flag value]",
+    "  gtm postiz start | stop | status | connect [--flag value]",
     "  gtm <noun> --help",
     "",
     "11 Orthogonal GTM Domain Nouns:",
@@ -214,7 +238,10 @@ export function formatCliHelp(): string {
     "  content    upsert | list | standing.upsert | standing.list | engager.promote",
     "  sync       config | share | join | push | pull | watch | lease.acquire | lease.renew | lease.release | status",
     "  seo        site.set | site.get | keyword.upsert | keyword.list | competitor.* | page.upsert | page.list | index.record | metrics.record | report",
-    "  influencer persona.upsert | persona.list | channel.upsert | channel.list | piece.upsert | piece.list | piece.approve | post.record | metrics.record | report | dashboard",
+    "  influencer persona.upsert | persona.list | channel.upsert | channel.list | channel.link | piece.upsert | piece.list | piece.approve | post.record | post.queue | post.unqueue | post.sync | metrics.record | metrics.pull | report | dashboard",
+    "",
+    "Postiz, the scheduler that publishes approved influencer pieces, on this computer in Docker:",
+    "  postiz     start | stop | status | connect",
     "",
     "Homou Lifecycle & Guarded Bridge (native CRM/projects/segments MCP runs via `homou mcp`):",
     "  homou      status | bootstrap | start | call",
@@ -281,6 +308,28 @@ async function runHomouCommand(engine: AutoGtmEngine, subOp: string, parsed: Ret
   }
   if (subOp === "call") return engine.execute("homou_call", flags);
   return { ok: false, tool: "homou_call", op: subOp, error: `Unknown homou command "${subOp}"; expected status, bootstrap, start, or call` };
+}
+
+// spec/engine/index.md, "Story: Run digital influencers / An approved piece is queued in Postiz only for a linked channel, and is posted once Postiz says so"
+async function runPostizCommand(engine: AutoGtmEngine, subOp: string, parsed: ReturnType<typeof parseArgv>, io: CliIo): Promise<ToolResponse> {
+  const { flags } = parsed;
+  const port = readNumber(flags, "port");
+  const stack = {
+    ...(port !== undefined ? { port } : {}),
+    ...(io.postizDir ? { dir: io.postizDir } : {}),
+    ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
+    ...(io.runCommand ? { runCommand: io.runCommand } : {}),
+  };
+  if (subOp === "start") {
+    const report = await startPostizStack(stack);
+    return { ok: report.started, tool: "gtm_setup", op: "postiz.start", ...(report.started ? { data: { ...report } } : { error: report.error ?? "Postiz did not start", data: { ...report } }) };
+  }
+  if (subOp === "stop") {
+    const report = await stopPostizStack(stack);
+    return { ok: report.stopped, tool: "gtm_setup", op: "postiz.stop", ...(report.stopped ? { data: { ...report } } : { error: report.error ?? "Postiz did not stop" }) };
+  }
+  if (subOp === "status" || subOp === "connect") return engine.execute("gtm_setup", { ...flags, op: `postiz.${subOp}` });
+  return { ok: false, tool: "gtm_setup", op: subOp, error: `Unknown postiz command "${subOp}"; expected start, stop, status, or connect` };
 }
 
 function openInBrowser(url: string): void {
@@ -357,7 +406,7 @@ async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunRes
 
     if (command === "board") return await runBoardCommand(engine, parsed, io);
 
-    const toolName = command === "connect" || command === "repo" ? "gtm_setup" : NOUN_TO_TOOL[command];
+    const toolName = command === "connect" || command === "repo" || command === "postiz" ? "gtm_setup" : NOUN_TO_TOOL[command];
     if (!toolName) {
       const msg = `Unknown command "${command}". Run "gtm --help" for available commands.\n`;
       writeErr(msg);
@@ -368,6 +417,8 @@ async function runCommand(argv: readonly string[], io: CliIo): Promise<CliRunRes
     const response =
       command === "homou"
         ? await runHomouCommand(engine, op.toLowerCase(), parsed, io)
+        : command === "postiz"
+          ? await runPostizCommand(engine, op.toLowerCase(), parsed, io)
         : command === "repo"
           ? await runRepoOp(opened, op, { ...flags, ...(parsed.dbPath ? { db: parsed.dbPath } : {}) }, process.cwd())
         : await engine.execute(toolName, {

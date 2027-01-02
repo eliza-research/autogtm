@@ -1,5 +1,5 @@
 // spec/engine/index.md, "Story: Configure composable project modules"
-import { canToggleModule, isCoreModule, moduleActive } from "../../gen/engine.ts";
+import { canToggleModule, isCoreModule, isResearchKind, moduleActive, waitsToBePromoted } from "../../gen/engine.ts";
 import { normalizeDomain, parseJsonObject, readNonEmptyString, readNumber, readObject, readString, readStringArray, slugify } from "../core/json.ts";
 import type { JsonObject } from "../core/json.ts";
 import { CORE_MODULES, DEFAULT_SYNC_URL, MODULE_PRESETS, OPTIONAL_MODULES } from "../core/types.ts";
@@ -34,6 +34,7 @@ import type { EngineContext } from "./context.ts";
 import { describeCover, errResponse, listSome, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { catchUpWithHomou } from "./stops.ts";
 import { summarizeInfluencers } from "./influencer.ts";
+import { loadResearch } from "./research.ts";
 import { holdOutdated, pressSkip, readAnswers } from "./review.ts";
 import { summarizeSearch } from "./seo.ts";
 import { listThreads } from "./threads.ts";
@@ -272,7 +273,14 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
   const pendingDrafts = inPipeline("outreach_drafts", `status = 'pending_approval' AND (expires_at IS NULL OR expires_at > ${Date.now()})`);
   const stagedDrafts = inPipeline("outreach_drafts", "status = 'staged'");
   const blockedDrafts = inPipeline("outreach_drafts", "lint_status = 'blocked' AND status <> 'sent'");
-  const newSignals = inPipeline("signals", "status = 'new'");
+  const signals = queryAll<{ kind: string; status: string }>(
+    ctx.db,
+    `SELECT kind, status FROM signals WHERE workspace_id = ? AND deleted_at IS NULL${pipelineSlug ? " AND pipeline_slug = ?" : ""}`,
+    ws.id,
+    ...(pipelineSlug ? [pipelineSlug] : []),
+  );
+  const newSignals = signals.filter(({ kind, status }) => waitsToBePromoted(kind, status)).length;
+  const demandResearch = signals.filter(({ kind, status }) => isResearchKind(kind) && status !== "dismissed").length;
   const linkedEntries = count("entity_links", "workspace_id = ? AND local_kind = 'entry'", ws.id);
   const hotReplies = threads.filter((thread) => thread["thread_status"] === "hot").length;
   const suppressions = count("suppressions", "alias_of IS NULL");
@@ -328,6 +336,7 @@ async function handleTodayStatus(ctx: EngineContext, ws: WorkspaceRow, op: strin
       hotReplies,
       linkedEntries,
       newSignals,
+      demandResearch,
       suppressions,
       ...(search ? { pagesAwaitingYes: search.pagesAwaitingYes, pagesToIndex: search.pagesToIndex } : {}),
       ...(personas ? { piecesAwaitingYes: personas.piecesAwaitingYes, piecesToPost: personas.piecesToPost } : {}),
@@ -546,6 +555,8 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
   if (op === "status" || op === "today") {
     return handleTodayStatus(ctx, ws, op, args);
   }
+
+  if (op === "research.load") return loadResearch(ctx, ws, args);
 
   if (op.startsWith("board.")) return inTransaction(ctx.db, () => runBoardOp(ctx, ws, op, args));
 

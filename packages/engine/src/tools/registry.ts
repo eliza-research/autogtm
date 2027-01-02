@@ -73,7 +73,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_setup",
     noun: "setup",
-    description: "Initialize or inspect AutoGTM v2 projects, bootstrap or inspect Homou servers, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, dual Homou+AutoGTM MCP wiring, and the board: a Kanban of the groundwork every new project starts with (customer, positioning, competitors, keywords, demand, statistics, thesis, claims, website for search and AI search, sign-offs). board.show returns the cards and a text drawing, board.move moves one, board.open writes the page.",
+    description: "Initialize or inspect AutoGTM v2 projects, bootstrap or inspect Homou servers, daily Today summary, tracks/pipelines, Composable Feature Modules, presets, research.load (a project's research files, loaded in one step and never twice), dual Homou+AutoGTM MCP wiring, and the board: a Kanban of the groundwork every new project starts with (customer, positioning, competitors, keywords, demand, statistics, thesis, claims, website for search and AI search, sign-offs). board.show returns the cards and a text drawing, board.move moves one, board.open writes the page.",
     inputSchema: {
       type: "object",
       properties: {
@@ -94,6 +94,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "pipeline.set_status",
             "pipeline.list",
             "footer.set",
+            "research.load",
             "board.show",
             "board.seed",
             "board.add",
@@ -112,6 +113,9 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         signed_off_by: { type: "string", description: "The name of the person who said yes to a card that a person signs off. Ask them and never fill it in yourself" },
         needs_sign_off: FLAG,
         postal_address: { type: "string", description: "For footer.set: the sender's postal address. Once saved, every cold email has to carry it and say how to opt out" },
+        file: { type: "string", description: "For research.load: a JSON file that names the project's research files under keywords_md, competitors_csv, demand_signals, social_watchlist and social_snapshots. Every key is optional" },
+        root: { type: "string", description: "For research.load: the folder the paths are read from. Left out, it is the folder the command runs in" },
+        segment_id: { type: "string", description: "For research.load: the segment, by slug or id, that the keywords and signals belong to" },
         out: { type: "string", description: "Where board.open writes the page. Left out, it goes next to the database under boards/" },
         status: { type: "string", enum: ["active", "paused"] },
         stages: LIST,
@@ -230,7 +234,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "gtm_signals",
     noun: "signals",
-    description: "Record, list, dismiss, and convert live buying signals and T-21d event/CfP deadlines into pending approval outreach drafts and Homou tasks.",
+    description: "Record, list, dismiss, and convert live buying signals and T-21d event/CfP deadlines into pending approval outreach drafts and Homou tasks. Demand research is recorded here too, with kind demand_post (a post in a buyer's own words), social_reel (a top short video for a search) or creator_account (an account to watch), external_id set to its link so that it is saved once, and the theme or search in repeat_query. Research is counted apart and is never a signal to promote.",
     inputSchema: {
       type: "object",
       properties: {
@@ -358,7 +362,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     name: "gtm_seo",
     noun: "seo",
     description:
-      "Organic search, when the seo module is on: the website and its Search Console and Analytics properties, keywords ranked by intent, volume and difficulty, competitors, blog posts and landing pages checked against the Claims Register and the basics a search result needs, what Google has indexed, and what was measured. It looks nothing up and publishes nothing: you look up (treg has keyword, ranking, backlink, Search Console and Analytics data) and record it here with its source; a person puts a page on the website and asks Google for indexing. Record what a paid lookup cost with gtm_enrich.",
+      "Organic search, when the seo module is on: the website and its Search Console and Analytics properties, keywords ranked by intent, volume and difficulty, competitors, blog posts and landing pages checked against the Claims Register and the basics a search result needs, what Google has indexed, and what was measured, from any source: search_console and analytics, and for demand research search_trends, instagram or tiktok with one measurement per day read. It looks nothing up and publishes nothing: you look up (treg has keyword, ranking, backlink, Search Console and Analytics data) and record it here with its source; a person puts a page on the website and asks Google for indexing. Record what a paid lookup cost with gtm_enrich.",
     inputSchema: {
       type: "object",
       properties: {

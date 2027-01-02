@@ -84,7 +84,7 @@ export const GROUNDWORK: readonly Groundwork[] = [
     area: "Market",
     title: "Find where buyers already ask",
     detail:
-      "At least 20 dated, linked signals in the buyers' own words from Reddit, Hacker News, review sites, job posts and search trends, and a demand score on the segment with gtm_markets demand.record.",
+      "At least 20 dated, linked signals in the buyers' own words from Reddit, Hacker News, review sites, job posts and search trends, with hashtag sizes, top short videos and accounts to watch where buyers are on social sites, and a demand score on the segment with gtm_markets demand.record. 05-gtm-signals, section 5, says how each is recorded, and gtm_setup research.load loads a project's research files in one step.",
     skill: "02-gtm-markets",
   },
   {

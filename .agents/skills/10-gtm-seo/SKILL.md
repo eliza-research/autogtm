@@ -1,6 +1,6 @@
 ---
 name: 10-gtm-seo
-description: Run AutoGTM v2's organic search loop when the `seo` module is enabled. Research the keywords buyers type and score them by intent, volume and difficulty, analyze who ranks and why, write blog posts and landing pages for the website with Claims linting and search basics, follow each published page until Google has indexed it, and record what Search Console and Google Analytics measured. Uses treg for live search data when it is connected.
+description: Run AutoGTM v2's organic search loop when the `seo` module is enabled. Research the keywords buyers type and score them by intent, volume and difficulty, analyze who ranks and why, write blog posts and landing pages for the website with Claims linting and search basics, follow each published page until Google has indexed it, and record what Search Console and Google Analytics measured, and what search trends, hashtags and accounts on Instagram or TikTok show week by week. Uses treg for live search data when it is connected.
 ---
 
 # Step 10 — Organic Search: Keywords, Competitors, Pages, Indexing & Analytics (`10-gtm-seo`)
@@ -44,7 +44,7 @@ Save the address, the Search Console property (`sc-domain:example.com` or a URL 
 ### 2. Research Keywords (Free Sources First)
 Collect candidates, then look up numbers only for the ones worth it:
 1. **What the site already gets (free):** Search Console queries from the last 28 days. A query at position 5–30 with real impressions is the cheapest win: a page exists and needs to be better.
-2. **What buyers say:** Each Segment's `repeat_queries`, the wording of pain quotes from `02`, objections from `07-gtm-inbox`, and questions under your posts.
+2. **What buyers say:** The posts, hashtags and searches of the demand research (`gtm signals list --kind demand_post`, [`05-gtm-signals`](../05-gtm-signals/SKILL.md), section 5), each Segment's `repeat_queries`, the wording of pain quotes from `02`, objections from `07-gtm-inbox`, and questions under your posts.
 3. **What competitors rank for:** Their ranked keywords that you have no page for (step 3).
 4. **Numbers:** Volume and difficulty for the shortlist. Give each keyword its **intent**: `transactional` (ready to buy or sign up: "quote", "pricing", "buy"), `commercial` (comparing: "best", "vs", "alternative"), `informational` (learning: "what is", "how to"), `navigational` (looking for one brand).
 
@@ -87,8 +87,9 @@ Days pass between publishing and indexing. Look again after about a week instead
 Every week or two, record the same 28-day period from both sources, for the whole website and for each published page:
 - **Search Console (`--source search_console`):** `clicks`, `impressions`, `ctr`, `position`.
 - **Analytics (`--source analytics`):** `sessions`, the conversion you defined, and organic sessions apart from the rest when you have them.
+- **Demand outside the website (`--source search_trends`, `instagram`, `tiktok`):** A search trend index, the posts under a hashtag, the followers of creator and competitor accounts and what a search for short videos returns, one row per day read. Any source name is taken. The fields, the free treg routes and the weekly snapshot are in [`05-gtm-signals`](../05-gtm-signals/SKILL.md), section 5, and `gtm setup research.load` records a project's research files in one step.
 
-`gtm seo report` shows the keywords to go for next, pages by status, what still waits for Google, and the change since the period before. Use it to decide:
+`gtm seo report` shows the keywords to go for next, pages by status, what still waits for Google, and under `measured` the latest measurement of every source with the change since the one before, also for a number inside a group such as one hashtag. A number that was not read both times has no change. Use it to decide:
 - Impressions without clicks → rewrite the title and description.
 - Position 5–30 → make the page better and link to it.
 - Clicks without conversions → the page answers the query and does not lead anywhere: fix the next step.
@@ -198,3 +199,4 @@ As a tool call every flag is an input with `_` for `-`: `gtm_seo` `{"op": "keywo
 - **A published page to announce:** [`08-gtm-content`](../08-gtm-content/SKILL.md).
 - **A rising query, a lost ranking or a converting page:** [`05-gtm-signals`](../05-gtm-signals/SKILL.md).
 - **What search taught you about demand or claims:** [`02-gtm-markets`](../02-gtm-markets/SKILL.md).
+- **Forum posts, search trends, hashtags, short videos and accounts to watch:** [`05-gtm-signals`](../05-gtm-signals/SKILL.md), section 5.

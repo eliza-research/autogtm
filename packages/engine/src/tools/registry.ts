@@ -86,6 +86,8 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "homou.connect",
             "homou.bootstrap",
             "homou.status",
+            "postiz.connect",
+            "postiz.status",
             "modules.enable",
             "modules.disable",
             "budget.set",
@@ -105,7 +107,8 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         },
         ...PROJECT,
         ...texts("name", "slug", "id", "project_name", "domain", "preset", "module", "goal", "pipeline_slug", "client", "db"),
-        ...texts("homou_url", "url", "homou_token", "token", "token_name", "homou_dir"),
+        ...texts("homou_url", "url", "homou_token", "token", "token_name", "homou_dir", "postiz_url"),
+        postiz_key: { type: "string", description: "postiz.connect: the key from Postiz under Settings, Developers, Public API. Kept encrypted on this computer" },
         card: { type: "string", description: "A card on the board, by its key such as website-signoff, or by id" },
         to: { type: "string", enum: ["todo", "doing", "done", "skipped"], description: "The column a card moves to. done needs result, skipped needs reason" },
         ...texts("title", "detail", "area", "skill", "result", "reason"),
@@ -406,7 +409,7 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
     name: "gtm_influencer",
     noun: "influencer",
     description:
-      "Digital influencers, when the influencers module is on: creator personas the project owns that say openly that they are AI-generated, their channels, their videos, blog posts and social posts from idea to posted, who approved each piece, and what was measured. A persona is never saved as a real person. A piece is refused while its text contains a word the persona holds back, or names the product without a disclosure line. It makes no video, creates no account, keeps no password and posts nothing: a person claims each account, a named person approves each piece (piece.approve with approved_by; ask them and never fill it in yourself), a person posts it, and post.record says where. dashboard writes a page with every persona, its channels, its pieces by status, what is due next and the latest numbers.",
+      "Digital influencers, when the influencers module is on: creator personas the project owns that say openly that they are AI-generated, their channels, their videos, blog posts and social posts from idea to posted, who approved each piece, and what was measured. A persona is never saved as a real person. A piece is refused while its text contains a word the persona holds back, or names the product without a disclosure line. It makes no video, creates no account and keeps no password, and nothing goes out without a person's yes: a person claims each account, a named person approves each piece (piece.approve with approved_by; ask them and never fill it in yourself). Then a person posts it and post.record says where, or post.queue puts it in the project's Postiz for a channel that channel.link linked, post.sync records what Postiz published, post.unqueue takes it out, and metrics.pull reads the numbers Postiz has. dashboard writes a page with every persona, its channels, its pieces by status, what is due next and the latest numbers.",
     inputSchema: {
       type: "object",
       properties: {
@@ -420,8 +423,13 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
             "piece.upsert",
             "piece.list",
             "piece.approve",
+            "channel.link",
             "post.record",
+            "post.queue",
+            "post.unqueue",
+            "post.sync",
             "metrics.record",
+            "metrics.pull",
             "report",
             "dashboard",
           ],
@@ -436,7 +444,11 @@ export const TOOL_DEFINITIONS: readonly ToolDefinition[] = [
         voice_rules: LIST,
         never_mention: { ...LIST, description: "Words no piece contains while the persona builds an audience" },
         product_names: { ...LIST, description: "What the product is called. Held back in the audience phase; in promotion a piece that contains one needs disclosure" },
-        platform: { type: "string", enum: ["tiktok", "instagram", "youtube", "x", "linkedin", "linktree", "blog", "website"] },
+        platform: { type: "string", enum: ["tiktok", "instagram", "youtube", "x", "linkedin", "bluesky", "threads", "linktree", "blog", "website"] },
+        postiz_id: { type: "string", description: "channel.link: the channel in Postiz, by the id gtm postiz status lists. Left out when Postiz has one channel on the platform" },
+        at: { type: "string", description: "post.queue: when Postiz publishes, such as 2027-01-15T17:00:00Z. Left out it goes out now" },
+        settings: { type: "object", description: "post.queue: what the platform asks besides the text, such as {\"type\":\"unlisted\"} on youtube. The mark that says made with AI stays on" },
+        days: NUMBER,
         owner: { type: "string", description: "The person who made the account and keeps its login. Never a password" },
         url: { type: "string", description: "channel.upsert: the address of the profile. post.record: the address of the post" },
         id: { type: "string", description: "A piece, by the id piece.upsert gave" },
@@ -499,6 +511,7 @@ const RUN_TOOL: Readonly<Record<ToolName, (ctx: EngineContext, args: JsonObject)
 const NAMED_OTHERWISE: ReadonlyMap<string, readonly string[]> = new Map([
   ["homou.bootstrap", ["slug", "project_name", "name"]],
   ["homou.status", ["homou_url", "url"]],
+  ["postiz.status", ["postiz_url"]],
   ["connect", ["homou_url"]],
 ]);
 const NOT_GIVEN: ReadonlySet<unknown> = new Set([undefined, null, ""]);

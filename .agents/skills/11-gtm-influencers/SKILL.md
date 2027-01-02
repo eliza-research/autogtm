@@ -1,15 +1,16 @@
 ---
 name: 11-gtm-influencers
-description: Run AutoGTM v2's digital influencers when the `influencers` module is enabled. Keep creator personas the project owns that say openly that they are AI-generated, plan and record their channels (TikTok, Instagram, YouTube, X, LinkedIn, link page, blog, website), take videos, blog posts and social posts from idea to posted with a named person's approval, record followers, views, likes, comments, shares and link clicks by day, and write the dashboard. The videos themselves are made by the `influencer-video` skill and the tools under `gtm/studio/` in the product repository.
+description: Run AutoGTM v2's digital influencers when the `influencers` module is enabled. Keep creator personas the project owns that say openly that they are AI-generated, plan and record their channels (TikTok, Instagram, YouTube, X, LinkedIn, Bluesky, Threads, link page, blog, website), take videos, blog posts and social posts from idea to posted with a named person's approval, queue approved pieces in the project's own Postiz (`gtm postiz start`), record followers, views, likes, comments, shares and link clicks by day, and write the dashboard. The videos themselves are made by the `influencer-video` skill and the tools under `gtm/studio/` in the product repository.
 ---
 
 # Step 11 — Digital Influencers: Personas, Channels, Pieces, Approvals & Metrics (`11-gtm-influencers`)
 
 **Primary Tool:** `gtm_influencer` (`gtm influencer ...`)  
 **Making Companion:** the `influencer-video` skill and the Python tools under `gtm/studio/` in the product repository (they make the videos); `treg` MCP for image, video and voice models and for reading a channel's numbers  
+**Posting Companion:** the project's own [Postiz](https://github.com/gitroomhq/postiz-app) (`gtm postiz start | stop | status | connect`), an open-source scheduler that runs on this computer in Docker and holds the channel logins  
 **Module Tier:** Toggleable (`influencers`; switch on with `gtm setup modules.enable --module influencers`)
 
-> **`gtm influencer` makes no video, creates no account, keeps no password and posts nothing.** It keeps who the persona is, which channels it has, where every piece stands, who approved it and what was measured. A person claims each account, a named person approves each piece, and a person posts it.
+> **`gtm influencer` makes no video, creates no account and keeps no password, and nothing goes out without a person's yes.** It keeps who the persona is, which channels it has, where every piece stands, who approved it and what was measured. A person claims each account and a named person approves each piece. Then the piece is queued in the project's Postiz, which publishes it at its time, or a person posts it by hand.
 
 ## Three Rules That Hold Without Exception
 1. **Every persona is AI-generated and says so.** A persona is saved only with `--ai-disclosure`, the text that stands on every profile and on the website ("Emma is an AI-generated character"). It is never saved as a real person, never given a real person's name, face or voice, and never claims a job, a degree or an experience it cannot have. Platforms that have a label for AI-generated content get that label on every upload.
@@ -32,7 +33,7 @@ description: Run AutoGTM v2's digital influencers when the `influencers` module 
 | The edit: jump cuts, full-screen graphics, captions | The same skill and tools |
 | Research: real screenshots, stock video, memes, reaction clips | The same skill and tools. Every borrowed picture or clip is saved with where it comes from and its licence; one without a licence note is left out |
 | The persona's website, its posts, thumbnails and search metadata | The same skill and tools (`yt_thumbs.py`, `seo.py`), published from the persona's folder |
-| Posting | A person, by hand, on the platform |
+| Posting | The project's Postiz, for a channel its owner connected there (`post.queue`), or a person, by hand, on the platform (`post.record`) |
 
 When the product repository has no `gtm/studio/` yet, say so and stop at the script: do not build a second video pipeline here.
 
@@ -63,11 +64,17 @@ Hand the script and the likeness to the `influencer-video` skill in the product 
 ### 5. Ask a Person for the Yes
 Show the person the file or the text, and the piece's hook and due day. After their yes, record it with their name. A video is approved only with its `--asset-path`, an edited piece only, and never with a blocked claim. If anything changes afterwards (text, disclosure or file), the piece is `edited` again and the yes is asked again.
 
-### 6. A Person Posts, You Record Where
-The person uploads the piece on each channel and switches on the platform's AI-generated label. Then record each post with its address and the day. Only an approved piece can be recorded as posted, and only on a channel that is claimed. A posted piece keeps its text; what comes next is a new piece.
+### 6. Queue It in Postiz, or a Person Posts and You Record Where
+**Once per computer:** `gtm postiz start` writes Postiz's files to `~/.autogtm/postiz` and starts it with Docker at `http://localhost:4007` (the first start downloads images and takes minutes; it wants 4 GB of memory for Docker). A person signs up there once, which makes them its owner, and copies the key under Settings, Developers, Public API. Save it with `gtm postiz connect --postiz-key <key>`; it is kept encrypted and never in the database. You do not sign up for them and you do not type their password.
+
+**Once per channel:** The person who owns the login connects it in Postiz under Add Channel. Bluesky needs only an app password. X, LinkedIn, YouTube, Instagram, Threads and TikTok each need the keys of a developer app that person made; they go into `~/.autogtm/postiz/postiz.env`, which AutoGTM writes once and never changes, and then `gtm postiz start` again. TikTok and Instagram fetch a video from a public address, so they also need the `CLOUDFLARE_` values and `STORAGE_PROVIDER=cloudflare` there. `gtm postiz status` says what is running, which keys are set and which channels Postiz has. Then link each claimed channel with `channel.link`.
+
+**Every piece:** `post.queue` sends an approved piece to Postiz for one linked channel, at `--at` or now. What goes out is the text the person approved (the script of a social post, the hook of a video or a blog post, then the disclosure line) with its file, marked as made with AI where the platform has such a mark. A queued piece keeps its text; `post.unqueue` takes it out. `post.sync` asks Postiz what happened: a published post is recorded as posted with its address, a failed one with what the platform answered, and it stays approved so it can be queued again. Run `post.sync` after every time a post was due.
+
+**By hand instead:** The person uploads the piece and switches on the platform's AI-generated label. Then record the post with its address and the day (`post.record`). Only an approved piece can be queued or recorded as posted, and only on a channel that is claimed. A posted piece keeps its text; what comes next is a new piece.
 
 ### 7. Record What Was Measured
-Read the numbers on the platform (or with treg's social tools) and record them with the day you read them: `followers` and `link_clicks` for the channel, `views`, `likes`, `comments` and `shares` for a piece on a channel (`--id`). Leave out what you did not read; nothing is ever counted as `0`. Once a week is enough at the start.
+For a channel that is linked to Postiz, `metrics.pull` records the numbers Postiz has (for the channel, or with `--id` for a piece that went out through it); what it names that AutoGTM does not know is listed as left out. Otherwise read the numbers on the platform (or with treg's social tools) and record them with the day you read them: `followers` and `link_clicks` for the channel, `views`, `likes`, `comments` and `shares` for a piece on a channel (`--id`). Leave out what you did not read; nothing is ever counted as `0`. Once a week is enough at the start.
 
 ### 8. Read the Report, Open the Dashboard
 `gtm influencer report` gives each persona with its channels, its pieces by status, what is due next, the latest numbers with the change since the time before, and the one next step. `gtm influencer dashboard` writes the same as a page on this computer and opens it. Show the person the page when you ask for a yes or review the week.
@@ -140,6 +147,16 @@ gtm influencer post.record --workspace-id <slug> --id <piece_id> \
   --platform tiktok \
   --url https://www.tiktok.com/@emma.explains/video/7300000000000000000 \
   --posted-on 2027-01-15
+
+# 4b. Or queue it in the project's Postiz (start and connect once, link each channel once)
+gtm postiz start
+gtm postiz connect --workspace-id <slug> --postiz-key <key>
+gtm postiz status --workspace-id <slug>
+gtm influencer channel.link --workspace-id <slug> --persona emma --platform tiktok
+gtm influencer post.queue --workspace-id <slug> --id <piece_id> --platform tiktok --at 2027-01-15T17:00:00Z
+gtm influencer post.sync --workspace-id <slug>
+gtm influencer post.unqueue --workspace-id <slug> --id <piece_id> --platform tiktok
+gtm influencer metrics.pull --workspace-id <slug> --persona emma --platform tiktok --days 7
 
 # 5. What was measured: the channel, then one piece on it
 gtm influencer metrics.record --workspace-id <slug> --persona emma \

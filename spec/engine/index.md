@@ -768,8 +768,9 @@ Check lawIndexingIsAskedOnlyFromTheSitemap(published of boolean, inSitemap of bo
 
 > As a founder, I want AutoGTM to keep the digital influencers I own, which are creator personas
 > that say openly that they are AI-generated, with their channels, their videos, blog posts and
-> social posts, who approved each piece and what was measured, so that my agent and I build an
-> audience and nothing goes out that no person has seen.
+> social posts, who approved each piece and what was measured, and to queue an approved piece in
+> my own Postiz, so that my agent and I build an audience and nothing goes out that no person has
+> seen.
 
 ### A persona says it is AI-generated and is never saved as a real person
 
@@ -805,11 +806,13 @@ Check lawPromotionKnowsTheProduct(hasAiDisclosure of boolean, saidToBeRealPerson
 
 ### A person claims each channel, and AutoGTM keeps no password
 
-A persona has channels on `tiktok`, `instagram`, `youtube`, `x`, `linkedin`, `linktree`, a `blog`
-and a `website`, each with a handle and an address. A channel is `planned`, then `claimed`, then
-`live`. AutoGTM creates no account and keeps no password: a person claims the account, and a
-channel is claimed or live only with the name of who owns its login. A live channel has its
-address.
+A persona has channels on `tiktok`, `instagram`, `youtube`, `x`, `linkedin`, `bluesky`, `threads`,
+`linktree`, a `blog` and a `website`, each with a handle and an address. A channel is `planned`,
+then `claimed`, then `live`. AutoGTM creates no account and keeps no password: a person claims
+the account, and a channel is claimed or live only with the name of who owns its login. A live
+channel has its address. The person who owns the login may connect it in the project's Postiz,
+the scheduler AutoGTM starts on this computer. A channel is linked to that Postiz channel only
+once it is claimed, and only when the Postiz channel is on the same platform.
 
 ```rules
 Check isChannelPlatform(platform of string) when
@@ -818,6 +821,8 @@ Check isChannelPlatform(platform of string) when
     or platform is "youtube"
     or platform is "x"
     or platform is "linkedin"
+    or platform is "bluesky"
+    or platform is "threads"
     or platform is "linktree"
     or platform is "blog"
     or platform is "website".
@@ -836,6 +841,20 @@ Check lawClaimedChannelNamesWhoOwnsIt(hasAddress of boolean) when
 
 Check lawLiveChannelHasAnAddress(namesOwner of boolean) when
   not(canSetChannelStatus("live", namesOwner, false)).
+
+Check postizNameFits(platform of string, postizName of string) when
+  postizName is platform
+    or (platform is "instagram" and postizName is "instagram-standalone")
+    or (platform is "linkedin" and postizName is "linkedin-page").
+
+Check canLinkChannel(status of string, platform of string, postizName of string) when
+  isChannelStatus(status) and status is not "planned" and postizNameFits(platform, postizName).
+
+Check lawPlannedChannelIsNeverLinked(platform of string, postizName of string) when
+  not(canLinkChannel("planned", platform, postizName)).
+
+Check lawAChannelIsLinkedOnlyOnItsOwnPlatform(status of string) when
+  not(canLinkChannel(status, "instagram", "tiktok")) and not(canLinkChannel(status, "x", "linkedin")).
 ```
 
 ### A piece leaves out what the persona holds back, and says so when it names the product
@@ -873,9 +892,10 @@ moves it up to `edited`. It becomes `approved` only from `edited`, with the name
 who said yes, a text that passes the check above and has no blocked claim when the Claims
 Register is on, and for a video the file that person watched.
 AutoGTM cannot see who is typing, so that name is a record and no proof: an agent asks the person
-and never approves for them. A text or a file that changes after the yes needs a new yes. AutoGTM posts
-nothing: a person posts the piece on a channel that is claimed, and it is recorded as posted
-there with its address and the day. A posted piece keeps its text.
+and never approves for them. A text or a file that changes after the yes needs a new yes. Nothing
+goes out without that yes: a person posts the approved piece on a channel that is claimed, or it
+is queued in Postiz as the next rule says, and it is recorded as posted there with its address
+and the day. A posted piece keeps its text.
 
 ```rules
 Compute pieceStatusRank(status of string) returning integer using
@@ -929,11 +949,61 @@ Check lawUnapprovedPieceIsNeverPosted(status of string, textAllowed of boolean, 
   isWorkStatus(status) implies not(canRecordPost(status, textAllowed, channelClaimed, hasAddress)).
 ```
 
+### An approved piece is queued in Postiz only for a linked channel, and is posted once Postiz says so
+
+A project is connected to one Postiz with its address and its key, which is kept encrypted on
+this computer. An approved piece is queued there for a channel that is linked, for a time that
+is still ahead or for now, and a video only with its file. What goes out is the text the person
+approved: the script of a social post, the hook of a video or of a blog post, and the disclosure
+line when the piece has one. Every queued post is marked as made with AI where the platform has
+such a mark, because every persona is AI-generated. A queued piece keeps its text until it is
+taken out of the queue. Postiz publishes at the time, and the piece counts as posted on that
+channel only once Postiz says it was published and gives its address. A post Postiz could not
+publish is failed, with what the platform answered, and is never counted as posted.
+
+```rules
+Check canQueuePost(status of string, textAllowed of boolean, channelLinked of boolean, postizConnected of boolean,
+    timeAhead of boolean, mediaReady of boolean) when
+  (status is "approved" or status is "posted")
+    and textAllowed
+    and channelLinked
+    and postizConnected
+    and timeAhead
+    and mediaReady.
+
+Compute postStateFromPostiz(reported of string, hasAddress of boolean) returning string using
+  if (reported is "PUBLISHED" and hasAddress) "posted"
+  else if (reported is "ERROR") "failed"
+  else "queued".
+
+Check canChangeQueuedPiece(isQueued of boolean) when
+  not(isQueued).
+
+Check lawUnapprovedPieceIsNeverQueued(status of string, textAllowed of boolean, channelLinked of boolean,
+    postizConnected of boolean, timeAhead of boolean, mediaReady of boolean) when
+  isWorkStatus(status) implies not(canQueuePost(status, textAllowed, channelLinked, postizConnected, timeAhead, mediaReady)).
+
+Check lawRefusedTextIsNeverQueued(status of string, channelLinked of boolean, postizConnected of boolean,
+    timeAhead of boolean, mediaReady of boolean) when
+  not(canQueuePost(status, false, channelLinked, postizConnected, timeAhead, mediaReady)).
+
+Check lawNothingIsQueuedForAnUnlinkedChannel(status of string, textAllowed of boolean, postizConnected of boolean,
+    timeAhead of boolean, mediaReady of boolean) when
+  not(canQueuePost(status, textAllowed, false, postizConnected, timeAhead, mediaReady)).
+
+Check lawOnlyAPublishedPostWithItsAddressIsPosted(reported of string, hasAddress of boolean) when
+  postStateFromPostiz(reported, hasAddress) is "posted" implies (reported is "PUBLISHED" and hasAddress).
+
+Check lawAFailedPostIsNeverPosted(hasAddress of boolean) when
+  postStateFromPostiz("ERROR", hasAddress) is "failed".
+```
+
 ### What was measured is recorded by day, and an unknown number stays out
 
 Followers, views, likes, comments, shares and link clicks are recorded for a channel or for a
-piece on a channel, with the day they were read. AutoGTM looks nothing up: the agent reads the
-numbers and records them. A number nobody read is left out and is never counted as 0. The report
+piece on a channel, with the day they were read. The agent reads the numbers and records them,
+or AutoGTM takes them from the project's Postiz for a linked channel, under the name Postiz
+gives each number. A number nobody read is left out and is never counted as 0. The report
 and the dashboard, a page written on this computer, show each persona with its channels, its
 pieces by status, what is due next and the latest numbers with their change since the day
 before.
@@ -952,4 +1022,16 @@ Check canRecordMetric(name of string, value of integer) when
 
 Check lawNoNegativeMetric(name of string, value of integer) when
   value is less than 0 implies not(canRecordMetric(name, value)).
+
+Compute metricFromPostizLabel(label of string) returning string using
+  if (label is "followers" or label is "subscribers") "followers"
+  else if (label is "views" or label is "impressions" or label is "plays") "views"
+  else if (label is "likes") "likes"
+  else if (label is "comments" or label is "replies") "comments"
+  else if (label is "shares" or label is "reposts" or label is "retweets") "shares"
+  else if (label is "clicks" or label is "link clicks") "link_clicks"
+  else "".
+
+Check lawAnUnknownPostizNumberStaysOut(label of string) when
+  metricFromPostizLabel(label) is "" or isInfluencerMetric(metricFromPostizLabel(label)).
 ```

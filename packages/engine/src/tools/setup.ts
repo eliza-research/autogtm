@@ -34,6 +34,7 @@ import type { EngineContext } from "./context.ts";
 import { describeCover, errResponse, listSome, okResponse, resolveHomouBridge, resolveWorkspace } from "./context.ts";
 import { catchUpWithHomou } from "./stops.ts";
 import { summarizeInfluencers } from "./influencer.ts";
+import { connectPostiz, describePostiz } from "./postiz.ts";
 import { holdOutdated, pressSkip, readAnswers } from "./review.ts";
 import { summarizeSearch } from "./seo.ts";
 import { listThreads } from "./threads.ts";
@@ -475,6 +476,12 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
     return okResponse("gtm_setup", op, { ...status });
   }
 
+  if (op === "postiz.status") {
+    const known = resolveWorkspace(ctx.db, args);
+    if (!known && readNonEmptyString(args, "workspace_id")) return errResponse("gtm_setup", op, "Workspace not found");
+    return describePostiz(ctx, known, op, args);
+  }
+
   if (op === "homou.bootstrap") {
     const bootWs = ensureWorkspaceForBootstrap(ctx, args);
     if (!bootWs) {
@@ -501,6 +508,8 @@ export async function runSetupTool(ctx: EngineContext, args: JsonObject): Promis
   if (!ws) {
     return errResponse("gtm_setup", op, "No workspace found; run gtm_setup init first");
   }
+
+  if (op === "postiz.connect") return connectPostiz(ctx, ws, op, args);
 
   if (op === "homou.connect") {
     const homouUrl = chooseHomouUrl(args, ws.homou_url);

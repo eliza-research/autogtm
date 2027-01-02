@@ -121,27 +121,32 @@
         "08cb5f78c9bc"
       ],
       "## Story: Run digital influencers": [
-        "2e85f199b78b"
+        "16c6b2b7c4f6"
       ],
       "Story: Run digital influencers / A persona says it is AI-generated and is never saved as a real person": [
         "80272744ae8b",
         "7fc2df35a87f"
       ],
       "Story: Run digital influencers / A person claims each channel, and AutoGTM keeps no password": [
-        "5e659ee56f89",
-        "f6eb248155b2"
+        "984961bc6fb6",
+        "ce6ad3a1346f"
       ],
       "Story: Run digital influencers / A piece leaves out what the persona holds back, and says so when it names the product": [
         "6a3aaab4fb24",
         "952d98ccec85"
       ],
       "Story: Run digital influencers / Only a named person approves a piece, and only an approved piece is recorded as posted": [
-        "f778f44604b7",
+        "4d7b1edaac16",
         "cefa3bb6617c"
       ],
+      "Story: Run digital influencers / An approved piece is queued in Postiz only for a linked channel, and is posted once Postiz says so": [
+        "612e786f3abb",
+        "9956a444df51",
+        "9f4dd9501254"
+      ],
       "Story: Run digital influencers / What was measured is recorded by day, and an unknown number stays out": [
-        "66a33c50187b",
-        "a1a1bbf851d5"
+        "eef06543e4d5",
+        "e6b7015422a2"
       ]
     },
     "spec/index.md": {

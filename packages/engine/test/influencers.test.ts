@@ -183,7 +183,7 @@ describe("Story: Run digital influencers", () => {
 
     await saved("piece.upsert", "--id", id, "--asset-path", "gtm/influencers/emma/videos/what-is-gpt.mp4");
     const approved = await saved("piece.approve", "--id", id, "--approved-by", "Shaw");
-    expect(approved).toMatchObject({ piece: { status: "approved", approved_by: "Shaw" }, note: expect.stringContaining("AutoGTM posts nothing") as string });
+    expect(approved).toMatchObject({ piece: { status: "approved", approved_by: "Shaw" }, note: expect.stringContaining("Nothing went out yet") as string });
 
     const changed = await saved("piece.upsert", "--id", id, "--hook", "Nobody told you what GPT stands for", "--status", "approved");
     expect(changed).toMatchObject({ piece: { status: "edited", approved_by: null, approved_at: null }, note: expect.stringContaining("needs a new yes") as string });

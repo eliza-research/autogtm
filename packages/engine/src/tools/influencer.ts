@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   canApprovePiece,
+  canChangeQueuedPiece,
   canEditPieceText,
   canRecordMetric,
   canRecordPost,
@@ -29,10 +30,11 @@ import { parseWorkspaceModules, queryAll, queryOne } from "../db/database.ts";
 import { escapeHtml, PAGE_STYLE } from "./board.ts";
 import type { EngineContext } from "./context.ts";
 import { disabledModule, errResponse, getWorkspaceClaims, okResponse, resolveWorkspace } from "./context.ts";
+import { POSTIZ_OPS, runPostizOp } from "./influencer-postiz.ts";
 
-const TOOL = "gtm_influencer";
+export const TOOL = "gtm_influencer";
 const STORY = 'spec/engine/index.md, "Story: Run digital influencers"';
-const PLATFORMS = "tiktok, instagram, youtube, x, linkedin, linktree, blog, website";
+const PLATFORMS = "tiktok, instagram, youtube, x, linkedin, bluesky, threads, linktree, blog, website";
 const PIECE_STATUSES = ["idea", "scripted", "recorded", "edited", "approved", "posted"] as const;
 const METRICS = "followers, views, likes, comments, shares, link_clicks";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -40,12 +42,12 @@ const DAY_LENGTH = 10;
 const DUE_SHOWN = 5;
 const NO_PASSWORD = "AutoGTM creates no account and keeps no password: a person claims the account and keeps its login";
 
-type PieceRow = Omit<ContentItemRow, "status" | "influencer_slug"> & { status: string; influencer_slug: string };
-type Failure = { error: string };
-type Persona = ReturnType<typeof showPersona>;
+export type PieceRow = Omit<ContentItemRow, "status" | "influencer_slug"> & { status: string; influencer_slug: string };
+export type Failure = { error: string };
+export type Persona = ReturnType<typeof showPersona>;
 type Piece = ReturnType<typeof showPiece>;
 
-function toDay(ms: number): string {
+export function toDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, DAY_LENGTH);
 }
 
@@ -69,7 +71,7 @@ function showPersona(row: InfluencerRow) {
   };
 }
 
-function showPiece(row: PieceRow) {
+export function showPiece(row: PieceRow) {
   return {
     id: row.id,
     persona: row.influencer_slug,
@@ -94,7 +96,7 @@ function listPersonas(ctx: EngineContext, ws: WorkspaceRow): Persona[] {
   return queryAll<InfluencerRow>(ctx.db, "SELECT * FROM influencers WHERE workspace_id = ? AND deleted_at IS NULL ORDER BY slug", ws.id).map(showPersona);
 }
 
-function findPersona(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Persona | Failure {
+export function findPersona(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Persona | Failure {
   const personas = listPersonas(ctx, ws);
   const slug = readNonEmptyString(args, "persona");
   const found = slug ? personas.find((persona) => persona.slug === slugify(slug)) : personas.length === 1 ? personas[0] : undefined;
@@ -103,7 +105,7 @@ function findPersona(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): Pe
   return { error: `Say which persona: persona is one of ${personas.map((persona) => persona.slug).join(", ")}` };
 }
 
-function listChannels(ctx: EngineContext, ws: WorkspaceRow, slug: string): InfluencerChannelRow[] {
+export function listChannels(ctx: EngineContext, ws: WorkspaceRow, slug: string): InfluencerChannelRow[] {
   return queryAll<InfluencerChannelRow>(
     ctx.db,
     "SELECT * FROM influencer_channels WHERE workspace_id = ? AND influencer_slug = ? AND deleted_at IS NULL ORDER BY platform",
@@ -112,7 +114,11 @@ function listChannels(ctx: EngineContext, ws: WorkspaceRow, slug: string): Influ
   );
 }
 
-function listPieces(ctx: EngineContext, ws: WorkspaceRow, slug: string): PieceRow[] {
+export function listQueued(posts: JsonObject): string[] {
+  return Object.entries(posts).flatMap(([platform, post]) => (isJsonObject(post) && readString(post, "reported") === "queued" ? [platform] : []));
+}
+
+export function listPieces(ctx: EngineContext, ws: WorkspaceRow, slug: string): PieceRow[] {
   return queryAll<PieceRow>(
     ctx.db,
     "SELECT * FROM content_items WHERE workspace_id = ? AND influencer_slug = ? AND deleted_at IS NULL ORDER BY scheduled_for IS NULL, scheduled_for, updated_at DESC",
@@ -121,7 +127,7 @@ function listPieces(ctx: EngineContext, ws: WorkspaceRow, slug: string): PieceRo
   );
 }
 
-function findPiece(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): PieceRow | undefined {
+export function findPiece(ctx: EngineContext, ws: WorkspaceRow, args: JsonObject): PieceRow | undefined {
   return queryOne<PieceRow>(
     ctx.db,
     "SELECT * FROM content_items WHERE workspace_id = ? AND id = ? AND influencer_slug IS NOT NULL AND deleted_at IS NULL",
@@ -136,7 +142,7 @@ function findWords(text: string, words: readonly string[]): string[] {
   return words.filter((word) => new RegExp(`(?<![a-z0-9])${literal(word)}(?![a-z0-9])`).test(lower));
 }
 
-function checkText(persona: Persona, piece: Pick<Piece, "title" | "hook" | "script" | "topic" | "disclosure">) {
+export function checkText(persona: Persona, piece: Pick<Piece, "title" | "hook" | "script" | "topic" | "disclosure">) {
   const text = [piece.title, piece.hook, piece.script, piece.topic ?? ""].join("\n");
   const heldBack = findWords(text, persona.never_mention);
   const productNames = findWords(text, persona.product_names);
@@ -284,6 +290,10 @@ function savePiece(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonO
   if ((textChanged || moved) && !canEditPieceText(before)) {
     return errResponse(TOOL, op, "A posted piece keeps its text and its status. Save what comes next as a new piece. Nothing was saved");
   }
+  const queuedOn = existing ? listQueued(showPiece(existing).posts) : [];
+  if ((textChanged || moved) && !canChangeQueuedPiece(queuedOn.length > 0)) {
+    return errResponse(TOOL, op, `This piece is queued in Postiz for ${queuedOn.join(", ")} and keeps its text until it is taken out with post.unqueue. Nothing was saved`);
+  }
   const check = checkText(persona, piece);
   if (check.why) return errResponse(TOOL, op, check.why, { found: { never_mention: check.heldBack, product_names: check.productNames } });
   const due = readNonEmptyString(args, "due_on");
@@ -359,7 +369,7 @@ function approvePiece(ctx: EngineContext, ws: WorkspaceRow, op: string, args: Js
   ctx.db.prepare("UPDATE content_items SET status = 'approved', approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?").run(approvedBy ?? null, nowMs, nowMs, row.id);
   return okResponse(TOOL, op, {
     piece: { ...piece, status: "approved", approved_by: approvedBy, approved_at: nowMs },
-    note: "AutoGTM posts nothing. A person posts the piece, then record where with post.record (platform, url)",
+    note: "Nothing went out yet. Queue it in Postiz with post.queue (platform, at), or a person posts it and you record where with post.record (platform, url)",
   });
 }
 
@@ -391,7 +401,7 @@ function recordPost(ctx: EngineContext, ws: WorkspaceRow, op: string, args: Json
 }
 
 // spec/engine/index.md, "Story: Run digital influencers / What was measured is recorded by day, and an unknown number stays out"
-function recordMetrics(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): ToolResponse {
+export function recordMetrics(ctx: EngineContext, ws: WorkspaceRow, op: string, args: JsonObject): ToolResponse {
   const row = readNonEmptyString(args, "id") ? findPiece(ctx, ws, args) : undefined;
   if (readNonEmptyString(args, "id") && !row) return errResponse(TOOL, op, "No such piece. Give its id from piece.list, or leave id out for the numbers of the channel");
   const persona = findPersona(ctx, ws, row ? { persona: row.influencer_slug } : args);
@@ -474,7 +484,8 @@ function describePersona(ctx: EngineContext, ws: WorkspaceRow, persona: Persona)
     pieces: {
       byStatus: Object.fromEntries(PIECE_STATUSES.map((status) => [status, pieces.filter((piece) => piece.status === status)])),
       awaitingYes: pieces.filter((piece) => piece.status === "edited").length,
-      toPost: pieces.filter((piece) => piece.status === "approved").length,
+      toPost: pieces.filter((piece) => piece.status === "approved" && listQueued(piece.posts).length === 0).length,
+      queued: pieces.filter((piece) => listQueued(piece.posts).length > 0).length,
       dueNext: open.slice(0, DUE_SHOWN).map(({ id, title, kind, status, due_on }) => ({ id, title, kind, status, due_on })),
       total: pieces.length,
     },
@@ -492,7 +503,8 @@ function chooseNextAction(personas: readonly Described[]): string {
   const plays: readonly [boolean, string][] = [
     [personas.length === 0, "Create the persona with gtm_influencer persona.upsert (name, handle, ai_disclosure, never_mention)"],
     [awaitingYes > 0, `A person has to watch or read the pieces that wait for a yes, then gtm_influencer piece.approve with approved_by: ${awaitingYes}`],
-    [toPost > 0, `A person posts the approved pieces, then record each with gtm_influencer post.record: ${toPost}`],
+    [toPost > 0, `Queue the approved pieces in Postiz with gtm_influencer post.queue, or a person posts them and you record each with post.record: ${toPost}`],
+    [sum((persona) => persona.pieces.queued) > 0, "Ask Postiz what went out with gtm_influencer post.sync"],
     [personas.some(({ channels }) => channels.length === 0), "Plan the channels with gtm_influencer channel.upsert (platform, handle)"],
     [planned.length > 0, `A person claims the accounts that are still planned: ${planned.join(", ")}`],
     [personas.some(({ pieces }) => pieces.total === 0), "Write the first piece with gtm_influencer piece.upsert (kind, title, hook, script)"],
@@ -549,6 +561,11 @@ function pieceHtml(piece: Piece & { latest: Record<string, ReturnType<typeof lat
     const url = isJsonObject(post) ? readString(post, "url") : undefined;
     return url ? [`<a href="${escapeHtml(url)}">${escapeHtml(platform)}</a>`] : [];
   });
+  const waiting = Object.entries(piece.posts).flatMap(([platform, post]) => {
+    const reported = isJsonObject(post) ? readString(post, "reported") : undefined;
+    const when = isJsonObject(post) ? (readString(post, "queued_for") ?? "") : "";
+    return reported === "queued" || reported === "failed" ? [`${escapeHtml(platform)} ${reported}${reported === "queued" && when ? ` for ${escapeHtml(when)}` : ""}`] : [];
+  });
   const measured = Object.entries(piece.latest).map(([platform, latest]) => `<p class="meta">${escapeHtml(platform)}: ${showCounts(latest)}</p>`);
   return `<li class="card" data-piece="${escapeHtml(piece.id)}">
   <p class="tags"><span>${escapeHtml(piece.kind)}</span>${piece.due_on ? `<span>due ${escapeHtml(piece.due_on)}</span>` : ""}</p>
@@ -557,6 +574,7 @@ function pieceHtml(piece: Piece & { latest: Record<string, ReturnType<typeof lat
   ${piece.approved_by ? `<p class="signed"><b>Approved by</b> ${escapeHtml(piece.approved_by)}</p>` : ""}
   ${piece.disclosure ? `<p class="result">${escapeHtml(piece.disclosure)}</p>` : ""}
   ${posts.length > 0 ? `<p class="meta">Posted on ${posts.join(", ")}</p>` : ""}
+  ${waiting.length > 0 ? `<p class="meta" data-queue>In Postiz: ${waiting.join(", ")}</p>` : ""}
   ${measured.join("\n  ")}
 </li>`;
 }
@@ -568,6 +586,7 @@ function personaHtml({ persona, channels, pieces }: Described): string {
   <td>${channel.url ? `<a href="${escapeHtml(channel.url)}">${escapeHtml(channel.handle ?? channel.url)}</a>` : escapeHtml(channel.handle ?? "")}</td>
   <td><span class="status" data-status="${channel.status}">${channel.status}</span></td>
   <td>${escapeHtml(channel.owner ?? "nobody yet")}</td>
+  <td>${channel.postiz_id ? escapeHtml(channel.postiz_name ?? "linked") : "not linked"}</td>
   <td>${showCounts(channel.latest)}</td>
 </tr>`,
   );
@@ -589,7 +608,7 @@ ${mine.length > 0 ? `<ul>\n${mine.map(pieceHtml).join("\n")}\n</ul>` : '<p class
 </header>
 <section aria-label="Channels">
 <h2>Channels</h2>
-${channelRows.length > 0 ? `<table>\n<tr><th>Platform</th><th>Handle</th><th>Status</th><th>Login owned by</th><th>Latest</th></tr>\n${channelRows.join("\n")}\n</table>` : '<p class="empty">No channel yet</p>'}
+${channelRows.length > 0 ? `<table>\n<tr><th>Platform</th><th>Handle</th><th>Status</th><th>Login owned by</th><th>Postiz</th><th>Latest</th></tr>\n${channelRows.join("\n")}\n</table>` : '<p class="empty">No channel yet</p>'}
 </section>
 <section aria-label="Due next">
 <h2>Due next</h2>
@@ -621,7 +640,7 @@ function renderDashboard(ws: Pick<WorkspaceRow, "name" | "slug">, personas: read
 <main data-story='${STORY}'>
 ${personas.length > 0 ? personas.map(personaHtml).join("\n") : '<p class="empty">No persona yet</p>'}
 </main>
-<footer>This page is a copy. Every persona here is AI-generated and says so. AutoGTM posts nothing: a named person approves each piece and a person posts it. <code>gtm influencer dashboard</code> writes the page again.</footer>
+<footer>This page is a copy. Every persona here is AI-generated and says so. Nothing goes out without a named person's yes: an approved piece is queued in the project's Postiz or posted by a person. <code>gtm influencer dashboard</code> writes the page again.</footer>
 </body>
 </html>
 `;
@@ -637,7 +656,7 @@ function writeDashboard(ctx: EngineContext, ws: WorkspaceRow, op: string, args: 
   return okResponse(TOOL, op, { path, url: pathToFileURL(path).href, ...all });
 }
 
-export function runInfluencerTool(ctx: EngineContext, args: JsonObject): ToolResponse {
+export async function runInfluencerTool(ctx: EngineContext, args: JsonObject): Promise<ToolResponse> {
   const op = readNonEmptyString(args, "op") ?? "report";
   const ws = resolveWorkspace(ctx.db, args);
   if (!ws) return errResponse(TOOL, op, "Workspace not found");
@@ -652,6 +671,7 @@ export function runInfluencerTool(ctx: EngineContext, args: JsonObject): ToolRes
   if (op === "post.record") return recordPost(ctx, ws, op, args);
   if (op === "metrics.record") return recordMetrics(ctx, ws, op, args);
   if (op === "dashboard") return writeDashboard(ctx, ws, op, args);
+  if (POSTIZ_OPS.has(op)) return runPostizOp(ctx, ws, op, args);
   if (op === "channel.list" || op === "piece.list" || op === "report") {
     const all = describeAll(ctx, ws, args);
     if ("error" in all) return errResponse(TOOL, op, all.error);

@@ -126,6 +126,14 @@ export function ensureSchemaMigrations(db: DatabaseSync): void {
     db.exec("ALTER TABLE content_items ADD COLUMN disclosure TEXT;");
     db.exec("ALTER TABLE content_items ADD COLUMN posts_json TEXT NOT NULL DEFAULT '{}';");
   }
+  if (hasTable(db, "workspaces") && !hasColumn(db, "workspaces", "postiz_url")) {
+    db.exec("ALTER TABLE workspaces ADD COLUMN postiz_url TEXT;");
+    db.exec("ALTER TABLE workspaces ADD COLUMN postiz_key_ref TEXT;");
+  }
+  if (hasTable(db, "influencer_channels") && !hasColumn(db, "influencer_channels", "postiz_id")) {
+    db.exec("ALTER TABLE influencer_channels ADD COLUMN postiz_id TEXT;");
+    db.exec("ALTER TABLE influencer_channels ADD COLUMN postiz_name TEXT;");
+  }
 }
 
 export function defaultDbPath(): string {

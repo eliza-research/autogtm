@@ -41,6 +41,8 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_LENGTH = 10;
 const DUE_SHOWN = 5;
 const NO_PASSWORD = "AutoGTM creates no account and keeps no password: a person claims the account and keeps its login";
+const OWN_PROFILE =
+  "Sign in to every account of this persona in one browser profile of its own (in Chrome: the profile picture, Add, name it after the persona), with nothing else in it. You switch to it with one click, and an agent works in that profile or imports the cookies of the persona's sites from it";
 
 export type PieceRow = Omit<ContentItemRow, "status" | "influencer_slug"> & { status: string; influencer_slug: string };
 export type Failure = { error: string };
@@ -249,7 +251,7 @@ function saveChannel(ctx: EngineContext, ws: WorkspaceRow, op: string, args: Jso
     .run(existing?.id ?? createUlid(nowMs), ws.id, persona.slug, platform, readNonEmptyString(args, "handle") ?? existing?.handle ?? persona.handle, url, status, owner, nowMs);
   return okResponse(TOOL, op, {
     channel: listChannels(ctx, ws, persona.slug).find((channel) => channel.platform === platform),
-    ...(status === "planned" ? { note: `${NO_PASSWORD}. Then record it as claimed with owner` } : {}),
+    ...(status === "planned" ? { note: `${NO_PASSWORD}. ${OWN_PROFILE}. Then record it as claimed with owner` } : {}),
   });
 }
 
@@ -506,7 +508,7 @@ function chooseNextAction(personas: readonly Described[]): string {
     [toPost > 0, `Queue the approved pieces in Postiz with gtm_influencer post.queue, or a person posts them and you record each with post.record: ${toPost}`],
     [sum((persona) => persona.pieces.queued) > 0, "Ask Postiz what went out with gtm_influencer post.sync"],
     [personas.some(({ channels }) => channels.length === 0), "Plan the channels with gtm_influencer channel.upsert (platform, handle)"],
-    [planned.length > 0, `A person claims the accounts that are still planned: ${planned.join(", ")}`],
+    [planned.length > 0, `A person claims the accounts that are still planned: ${planned.join(", ")}. ${OWN_PROFILE}`],
     [personas.some(({ pieces }) => pieces.total === 0), "Write the first piece with gtm_influencer piece.upsert (kind, title, hook, script)"],
     [personas.some(({ measured }) => !measured), "Record what the channels measured with gtm_influencer metrics.record"],
   ];

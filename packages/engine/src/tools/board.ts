@@ -266,7 +266,7 @@ const INFLUENCER_CARDS: readonly Groundwork[] = [
     area: "Influencers",
     title: "Claim each handle",
     detail:
-      "A person made the account on every platform the persona uses and keeps its login. Each is recorded as claimed with gtm_influencer channel.upsert and the name of who owns it. AutoGTM creates no account and keeps no password.",
+      "A person made the account on every platform the persona uses and keeps its login, signed in to all of them in one browser profile that belongs to this persona alone, so an agent can work there or import its cookies. Each is recorded as claimed with gtm_influencer channel.upsert and the name of who owns it. AutoGTM creates no account and keeps no password.",
     skill: "11-gtm-influencers",
   },
   {

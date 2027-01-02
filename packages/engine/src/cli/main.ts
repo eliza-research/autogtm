@@ -168,6 +168,7 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  persona.list",
     "  channel.upsert        Plan or record a channel (--persona, --platform tiktok|instagram|youtube|x|linkedin|bluesky|threads|linktree|blog|website, --handle, --url, --status planned|claimed|live,",
     "                        --owner <who keeps the login>). A person claims the account; no password is kept here",
+    "                        Keep all logins of one persona in a browser profile of its own, so an agent can work there or import its cookies",
     "  channel.list          Channels with their latest numbers (--persona)",
     "  channel.link          Link a claimed channel to the one its owner connected in Postiz (--persona, --platform, [--postiz-id] when Postiz has several on the platform)",
     "  piece.upsert          Save a video, blog post or social post (--persona, --kind video|blog|social, --title, --hook, --script, --topic, --asset-path, --due-on, --disclosure,",

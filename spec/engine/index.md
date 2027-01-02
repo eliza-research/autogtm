@@ -764,6 +764,34 @@ Check lawIndexingIsAskedOnlyFromTheSitemap(published of boolean, inSitemap of bo
     implies (published and inSitemap and indexState is "not_indexed").
 ```
 
+### Demand research is recorded once, measured by day, and is no buying signal
+
+Where buyers already ask and watch is research: a post in a buyer's own words on a forum, on
+Reddit or under a review (`demand_post`), a short video that is among the top results of a
+search (`social_reel`), and an account of a creator or a competitor with its followers
+(`creator_account`). Each is recorded with its link, and the same link is saved only once, so
+loading a project's research files a second time adds nothing. Research shows demand and names
+nobody to write to: it is counted apart from the new signals that wait to be promoted, and it
+never makes promoting signals the next thing to do. Numbers that are read again every week,
+such as the posts under a hashtag, the followers of an account and a search trend index, are
+measurements from any source, one for each day or period they were read. The report shows the
+latest of each source with the change since the one before, also for a number inside a group,
+and a number that was not read both times has no change.
+
+```rules
+Check isResearchKind(kind of string) when
+  kind is "demand_post" or kind is "social_reel" or kind is "creator_account".
+
+Check waitsToBePromoted(kind of string, status of string) when
+  status is "new" and not(isResearchKind(kind)).
+
+Check lawResearchIsNeverPromoted(kind of string, status of string) when
+  isResearchKind(kind) implies not(waitsToBePromoted(kind, status)).
+
+Check lawOnlyNewSignalsWait(kind of string, status of string) when
+  waitsToBePromoted(kind, status) implies status is "new".
+```
+
 ## Story: Run digital influencers
 
 > As a founder, I want AutoGTM to keep the digital influencers I own, which are creator personas

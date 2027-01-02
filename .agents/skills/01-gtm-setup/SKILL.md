@@ -87,7 +87,7 @@ Creating a project puts 28 cards on its board (`todo | doing | done | skipped`).
 | `messaging-kit` | One sentence, a 50-word description, tone, logo, share picture, one-page summary; the same words everywhere | `02` |
 | `competitors` | At least 5 alternatives, doing nothing among them, with price and top 3 complaints | `10`, `02` |
 | `keywords` | 30 to 50 terms by intent with volume and difficulty, 5 chosen, switching ones as `repeat_queries` | `10`, `02` |
-| `demand-signals` | At least 20 dated, linked signals in buyers' own words, and a `demand_score` | `02`, `05` |
+| `demand-signals` | At least 20 dated, linked posts in buyers' own words, with search trends, hashtag sizes, top short videos and accounts to watch where buyers are on social sites, and a `demand_score`. `05`, section 5, says how each is recorded; `gtm setup research.load --file <research.json>` loads a project's research files in one step | `02`, `05` |
 | `stats` | At least 5 numbers, each with its year and a link to the page that states it | `02` |
 | `social-proof` | 3 quotes with permission, a review profile with first reviews, one case study, each a `say` claim | `02` |
 | `thesis` ✍ | Segment, channel, expected number, stop number, bottom-up market size | `02` |

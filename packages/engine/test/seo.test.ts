@@ -1,4 +1,7 @@
 // spec/engine/index.md, "Story: Grow organic search"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEngine, createInMemoryDatabase, ensureSchemaMigrations, runCli } from "../src/index.ts";
@@ -190,6 +193,106 @@ describe("Story: Grow organic search", () => {
     expect((await run({ op: "metrics.record", metrics: { clicks: 1 } }))["error"]).toContain("requires source");
   });
 
+  // spec/engine/index.md, "Story: Grow organic search / Demand research is recorded once, measured by day, and is no buying signal"
+  it("loads a project's research files in one step, adds nothing the second time, and keeps research apart from signals to promote", async () => {
+    const root = mkdtempSync(join(tmpdir(), "autogtm-research-"));
+    const write = (name: string, text: string) => {
+      writeFileSync(join(root, name), text);
+    };
+    const video = (id: string, views: number) => ({ url: `https://www.instagram.com/reel/${id}/`, username: "gpu.dana", views, likes: 40, shares: null, seconds: 21, caption: "Three weeks on a waitlist" });
+    const snapshot = (date: string, posts: number, followers: number | null) =>
+      JSON.stringify({
+        date,
+        hashtags: { gpucluster: posts, mlops: 5100 },
+        accounts: { "gpu.dana": { followers, posts: 88 }, rivalcloud: { followers: 9000 } },
+        reel_searches: { "gpu waitlist": { returned: 20, on_topic: 2, median_views: 700, top: [video("A1", 900), video("B2", 500)] } },
+      });
+    write("research.json", JSON.stringify({ keywords_md: "keywords.md", keywords_provider: "treg", competitors_csv: "competitors.csv", demand_signals: "demand.json", social_watchlist: "watchlist.json", social_snapshots: "snapshots.jsonl" }));
+    write("keywords.md", "# Keywords\n\n| Phrase | Monthly searches | Difficulty | CPC |\n|---|---|---|---|\n| GPU cluster pricing | 1,300 | 22 | $4.10 |\n| what is bare metal | 480 | no data | |\n| never looked up | no data | 10 | |\n\nText between.\n\n| Article | Target phrase | Monthly searches |\n|---|---|---|\n| Guide | best gpu cloud | 880 |\n");
+    write("competitors.csv", 'company,product,url,strengths,weaknesses_from_reviews,monthly_price,source_date\nRival Inc.,Rival Cloud,https://www.rival.example/pricing,"Cheap, fast","Shared ""noisy"" tenancy",$99,2026-12-15\nRival Inc.,Rival Edge,https://rival.example/edge,Edge,None,$49,2026-12-15\n,Alpha,https://alpha-compute.example,,,,\n');
+    write(
+      "demand.json",
+      JSON.stringify({
+        signals: [
+          { url: "https://reddit.example/r/mlops/1", source: "Reddit r/mlops", date: "2026-11-03", quote: "Three weeks for a quote.", theme: "waitlist", upvotes: 41 },
+          { url: "https://reviews.example/rival", source: "G2 (review)", date: "2026-10", quote: "Noisy neighbours.", theme: "tenancy" },
+          { url: "https://reviews.example/rival", source: "G2 (review)", date: "2026-09", quote: "Support took a week.", theme: "support" },
+          { source: "Forum", quote: "No link to open." },
+        ],
+        search_trends: { source: "Trends through treg, weekly, 2026-01-04 to 2026-12-31", note: "Index 0 to 100", groups: { pain: { "gpu waitlist": { mean: 2.7, peak: 100 } } } },
+      }),
+    );
+    write("watchlist.json", JSON.stringify({ platform: "instagram", accounts: { creators: ["gpu.dana"], competitors: ["rivalcloud"] } }));
+    write("snapshots.jsonl", `${snapshot("2026-12-21", 1000, null)}\n${snapshot("2026-12-28", 1180, 2400)}\n`);
+    const load = async (args: Row = {}) => {
+      const answer = await engine.execute("gtm_setup", { op: "research.load", file: "research.json", root, ...args });
+      return { ok: answer.ok, error: answer.error, ...answer.data };
+    };
+
+    await switchOn();
+    await engine.execute("gtm_setup", { op: "modules.disable", module: "signals" });
+    await engine.execute("gtm_setup", { op: "modules.disable", module: "events" });
+    const first = await load();
+    expect(first).toMatchObject({
+      ok: false,
+      read: { keywords: 3, competitors: 2, search_trends: 1, snapshots: 2 },
+      added: { keywords: 3, competitors: 1, signals: 0, measurements: 3 },
+      skipped: [expect.stringContaining('gtm_setup modules.enable (module: "signals")') as string],
+      sharedLinks: ["competitors rival.example (2 rows, kept as one)", "demand_posts https://reviews.example/rival (2 rows, kept as one)"],
+      failed: ["competitors: alpha-compute.example is this project's own website, not a competitor", expect.stringContaining("without a link") as string],
+    });
+    expect(await run({ op: "keyword.list" })).toMatchObject({
+      keywords: [
+        { keyword: "gpu cluster pricing", intent: "transactional", volume: 1300, difficulty: 22, cpc_cents: 410, provider: "treg", source_url: "keywords.md" },
+        { keyword: "best gpu cloud", intent: "commercial", volume: 880, difficulty: null, status: "targeted" },
+        { keyword: "what is bare metal", intent: "informational", volume: 480, difficulty: null, status: "candidate" },
+      ],
+    });
+    expect(await run({ op: "competitor.list" })).toMatchObject({ competitors: [{ domain: "rival.example", name: "Rival Edge (Rival Inc.)", weaknesses: "None", metrics_json: JSON.stringify({ monthly_price: "$49", checked: "2026-12-15" }) }] });
+
+    await engine.execute("gtm_setup", { op: "modules.enable", module: "signals" });
+    expect(await load()).toMatchObject({ read: { demand_posts: 3, accounts: 2, videos: 2 }, added: { keywords: 0, competitors: 0, signals: 6, measurements: 0 }, skipped: [] });
+    expect(await load()).toMatchObject({ added: { keywords: 0, competitors: 0, signals: 0, measurements: 0 } });
+
+    const listed = async (kind: string) => ((await engine.execute("gtm_signals", { op: "list", kind })).data?.["signals"] ?? []) as Row[];
+    expect(await listed("demand_post")).toMatchObject([
+      { summary: "Three weeks for a quote. (Reddit r/mlops, 2026-11-03)", source_adapter: "reddit", external_id: "https://reddit.example/r/mlops/1", repeat_query: "waitlist", observed_at: Date.UTC(2026, 10, 3), lane: "hook" },
+      { summary: "Noisy neighbours. (G2 (review), 2026-10)", source_adapter: "g", repeat_query: "tenancy" },
+    ]);
+    expect(await listed("social_reel")).toMatchObject([{ source_adapter: "instagram_reel", repeat_query: "gpu waitlist", summary: expect.stringContaining("900 views, 21 s, @gpu.dana") as string }, { external_id: "https://www.instagram.com/reel/B2/" }]);
+    expect((await listed("creator_account")).map((account) => [account["external_id"], account["source_url"], account["summary"]])).toEqual(
+      expect.arrayContaining([["gpu.dana", "https://www.instagram.com/gpu.dana", "@gpu.dana: 2400 followers on 2026-12-28 (creators)"]]),
+    );
+
+    const { measured } = (await run({ op: "report" })) as { measured: Row[] };
+    expect(measured).toEqual([
+      {
+        source: "instagram",
+        period_start: "2026-12-28",
+        period_end: "2026-12-28",
+        metrics: { hashtag_posts: { gpucluster: 1180, mlops: 5100 }, account_followers: { "gpu.dana": 2400, rivalcloud: 9000 }, reel_searches: { "gpu waitlist": { returned: 20, on_topic: 2, median_views: 700 } } },
+        previous: expect.objectContaining({ period_end: "2026-12-21" }) as Row,
+        change: { hashtag_posts: { gpucluster: 180, mlops: 0 }, account_followers: { rivalcloud: 0 }, reel_searches: { "gpu waitlist": { returned: 0, on_topic: 0, median_views: 0 } } },
+      },
+      { source: "search_trends", period_start: "2026-01-04", period_end: "2026-12-31", metrics: { note: "Index 0 to 100", pain: { "gpu waitlist": { mean: 2.7, peak: 100 } } } },
+    ]);
+
+    await engine.execute("gtm_signals", { op: "record", kind: "hiring", summary: "Hiring 3 GPU engineers", source_adapter: "jobs", external_id: "job-1" });
+    const today = (await engine.execute("gtm_setup", { op: "today" })).data ?? {};
+    expect(today).toMatchObject({ counts: { newSignals: 1, demandResearch: 6 }, summaryLine: expect.stringContaining("1 new signals") as string });
+    await engine.execute("gtm_signals", { op: "dismiss", id: String(((await listed("hiring"))[0] ?? {})["id"]) });
+    expect((await engine.execute("gtm_setup", { op: "today" })).data).toMatchObject({ counts: { newSignals: 0, demandResearch: 6 }, nextAction: expect.not.stringContaining("Promote") as string });
+
+    write("wrong.json", JSON.stringify({ keyword_md: "keywords.md" }));
+    expect((await load({ file: "wrong.json" })).error).toContain("keyword_md, which research.load does not know");
+    write("gone.json", JSON.stringify({ competitors_csv: "none.csv" }));
+    expect((await load({ file: "gone.json" })).error).toContain("named under competitors_csv");
+    expect((await load({ file: "none.json" })).error).toContain("Nothing was loaded");
+    expect((await load({ segment_id: "nobody" })).error).toContain('Segment "nobody" not found');
+    expect((await engine.execute("gtm_setup", { op: "research.load" })).error).toContain("requires file");
+    rmSync(root, { recursive: true });
+  });
+
   it("takes the same commands from the command line and adds the new columns to an older database", async () => {
     const old = new DatabaseSync(":memory:");
     old.exec("CREATE TABLE content_items (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, pipeline_slug TEXT NOT NULL DEFAULT 'default', body_md TEXT NOT NULL) STRICT;");
@@ -206,5 +309,7 @@ describe("Story: Grow organic search", () => {
     };
     expect(await cli("seo", "--help")).toContain("gtm seo — Organic search");
     expect(await cli("seo", "report")).toContain("Workspace not found");
+    expect(await cli("setup", "--help")).toContain("research.load");
+    expect(await cli("setup", "research.load", "--file", "research.json")).toContain("No workspace found");
   });
 });

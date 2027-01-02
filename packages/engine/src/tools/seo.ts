@@ -318,7 +318,7 @@ function recordMetrics(ctx: EngineContext, ws: WorkspaceRow, op: string, args: J
   const start = readNonEmptyString(args, "period_start");
   const end = readNonEmptyString(args, "period_end");
   const metrics = readObject(args, "metrics");
-  if (!source || !start || !end) return errResponse(TOOL, op, "metrics.record requires source (search_console, analytics, ...), period_start and period_end");
+  if (!source || !start || !end) return errResponse(TOOL, op, "metrics.record requires source (search_console, analytics, search_trends, instagram, tiktok, ...), period_start and period_end");
   if (!DAY.test(start) || !DAY.test(end) || start > end) return errResponse(TOOL, op, "period_start and period_end are days such as 2026-12-01, the start first");
   if (Object.keys(metrics).length === 0) return errResponse(TOOL, op, "metrics.record requires metrics, such as {\"clicks\": 120, \"impressions\": 4300}. Leave out what you did not measure");
   const isForPage = Boolean(readNonEmptyString(args, "id") ?? readNonEmptyString(args, "url"));
@@ -356,17 +356,24 @@ function groupBy<Item>(items: readonly Item[], keyOf: (item: Item) => string): M
   return groups;
 }
 
+// spec/engine/index.md, "Story: Grow organic search / Demand research is recorded once, measured by day, and is no buying signal"
+function changeSince(now: JsonObject, before: JsonObject): JsonObject {
+  return Object.fromEntries(
+    Object.entries(now).flatMap(([name, value]): [string, unknown][] => {
+      const earlier = before[name];
+      if (typeof value === "number" && typeof earlier === "number") return [[name, value - earlier]];
+      const inside = isJsonObject(value) && isJsonObject(earlier) ? changeSince(value, earlier) : {};
+      return Object.keys(inside).length > 0 ? [[name, inside]] : [];
+    }),
+  );
+}
+
 function compareSnapshots(rows: readonly SiteMetricRow[]): Record<string, unknown>[] {
   const bySource = groupBy(rows, (row) => row.source);
   return [...bySource].map(([source, [latest, previous]]) => {
     const now = parseJsonObject(latest?.metrics_json);
     const before = parseJsonObject(previous?.metrics_json);
-    const change = Object.fromEntries(
-      Object.entries(now).flatMap(([name, value]) => {
-        const earlier = before[name];
-        return typeof value === "number" && typeof earlier === "number" ? [[name, value - earlier]] : [];
-      }),
-    );
+    const change = changeSince(now, before);
     return {
       source,
       period_start: latest?.period_start,

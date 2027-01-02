@@ -60,6 +60,8 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "  pipeline.set_status   Pause or reactivate a track (--workspace-id, --slug, --status active|paused)",
     "  pipeline.list         List tracks in a project (--workspace-id, [--status active|paused])",
     "  footer.set            Save the sender's postal address (--postal-address). From then on a cold email needs it and a line that says how to opt out",
+    "  research.load         Load a project's research files in one step (--file research.json, [--segment-id <slug>], [--root <folder>]). The file names them under",
+    "                        keywords_md, competitors_csv, demand_signals, social_watchlist, social_snapshots. Loading it again adds nothing; nothing is looked up or sent",
     "  board.show            The board: a Kanban of the groundwork a new project starts with, drawn as text (--workspace-id). Short: gtm board",
     "  board.move            Move a card (--card <key> --to todo|doing|done|skipped; done needs --result, skipped needs --reason,",
     "                        and a card that a person signs off needs --signed-off-by <name>). Short: gtm board move <key> --to done",
@@ -105,6 +107,8 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "",
     "Ops:",
     "  record | list | dismiss | stage_draft | event.upsert",
+    "",
+    "Demand research is recorded with --kind demand_post | social_reel | creator_account, --external-id <link> and --repeat-query <theme or search>",
   ],
   outreach: [
     "gtm outreach — Claims-linted drafting, staging for a person's yes in Homou (For review) & dispatch checks (armed=false default)",
@@ -150,8 +154,8 @@ const NOUN_HELP: Readonly<Record<string, string[]>> = {
     "                        A person puts it on the website; then --status published --url https://...",
     "  page.list             Pages and each one's next step towards Google (--status, --kind)",
     "  index.record          What Google knows about a published page (--id|--url, --index-state unknown|not_indexed|indexed|excluded, --in-sitemap true|false)",
-    "  metrics.record        What Search Console or Analytics measured (--source search_console|analytics, --period-start, --period-end, --metrics '{...}', [--id|--url] for one page)",
-    "  report                Keywords to go for, pages by status, what waits for Google, and the change since the period before",
+    "  metrics.record        What was measured, from any source (--source search_console|analytics|search_trends|instagram|tiktok|..., --period-start, --period-end, --metrics '{...}', [--id|--url] for one page)",
+    "  report                Keywords to go for, pages by status, what waits for Google, and the latest measurement of every source with the change since the one before",
   ],
   influencer: [
     "gtm influencer — Digital influencers: AI-generated creator personas, their channels, their videos, blog posts and social posts, approvals and metrics. Off until setup modules.enable --module influencers",

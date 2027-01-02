@@ -67,7 +67,7 @@ These rules are checked automatically in `06`, `07`, `08` and before anything is
 - Record what you learned as expiring `lesson` claims (`L1`, `--expires-at` in 30–90 days, in ms), so that old lessons do not become dogma.
 
 ### 6. Move the Cards on the Board
-Most groundwork cards of a new project are done in this skill (`customer`, `interviews`, `positioning`, `competitors`, `keywords`, `demand-signals`, `stats`, `thesis`, `claims`, `website-search`, `website-ai-search`, `first-segment`). After each piece of work, move its card with `gtm setup board.move` and a `--result` that says what was found and where it is. `thesis` and `first-segment` are a person's decision: ask, and pass their name as `--signed-off-by`. See `01-gtm-setup`, section 7.
+Most groundwork cards of a new project are done in this skill (`customer`, `interviews`, `positioning`, `competitors`, `keywords`, `demand-signals`, `stats`, `thesis`, `claims`, `website-search`, `website-ai-search`, `first-segment`). After each piece of work, move its card with `gtm setup board.move` and a `--result` that says what was found and where it is. For `demand-signals`, record each dated, linked post, search trend, hashtag size, top short video and account to watch as [`05-gtm-signals`](../05-gtm-signals/SKILL.md), section 5, says (`gtm signals record --kind demand_post`, `gtm seo metrics.record --source search_trends`, or all of a project's research files at once with `gtm setup research.load`), then score the demand here with `demand.record`. `thesis` and `first-segment` are a person's decision: ask, and pass their name as `--signed-off-by`. See `01-gtm-setup`, section 7.
 
 ## Commands
 

@@ -33,7 +33,7 @@ description: Run AutoGTM v2's digital influencers when the `influencers` module 
 | The edit: jump cuts, full-screen graphics, captions | The same skill and tools |
 | Research: real screenshots, stock video, memes, reaction clips | The same skill and tools. Every borrowed picture or clip is saved with where it comes from and its licence; one without a licence note is left out |
 | The persona's website, its posts, thumbnails and search metadata | The same skill and tools (`yt_thumbs.py`, `seo.py`), published from the persona's folder |
-| Posting | The project's Postiz, for a channel its owner connected there (`post.queue`), or a person, by hand, on the platform (`post.record`) |
+| Posting | A person on the platform, or on their word an agent in the persona's browser profile, then `post.record`; or the project's Postiz, for a channel its owner connected there (`post.queue`) |
 
 When the product repository has no `gtm/studio/` yet, say so and stop at the script: do not build a second video pipeline here.
 
@@ -47,6 +47,15 @@ Write down who the persona is before anything is generated: the name, the handle
 
 ### 2. Plan the Channels, Then a Person Claims Them
 Save every channel as `planned` with the handle you want. Then a person makes each account: they pick the password, pass the phone or email check and keep the login in their own password manager. You do not make accounts, you do not type passwords, and no password is saved here: `--password` is refused.
+
+**First, one browser profile for each persona.** Tell the person to do this before the first account, and give them these steps as they stand:
+1. **Make the profile.** In Chrome, click the profile picture at the top right, then **Add**, then **Continue without an account**. Name it after the persona ("Emma") and give it its own colour. A profile has its own cookies, so two personas stay signed in side by side and nothing of the person's own accounts is in it.
+2. **Sign in there, and only there.** In that profile, sign in to the persona's email first, then make or sign in to every account of the persona and choose to stay signed in. Never sign in to a personal account in it.
+3. **Switch with one click.** The profile picture, then the persona's name, opens its window. On a Mac a terminal does the same: `open -na "Google Chrome" --args --profile-directory="Profile 1"`; the folder name is the last part of "Profile Path" on `chrome://version` in that profile.
+4. **Let the agent in, one of two ways.** *Work in the profile:* install the agent's browser extension (Claude in Chrome, for one) in that profile and sign in to the extension; an extension belongs to one profile, so it has to be added there again. *Or import its cookies:* where the agent has a browser of its own that can import cookies, the person imports them from that profile and ticks only the persona's sites (`instagram.com`, `tiktok.com`, `x.com`, `linkedin.com`, `youtube.com` with `google.com`). When a site signs the agent's browser out, the person imports again; the agent does not sign in.
+5. **Check before you go on.** Open each platform in the browser you will work in. A login page means the step above is not done for that site: say which one and wait.
+
+A password, a code sent by mail or phone, a CAPTCHA and a "yes" to terms stay with the person, in the profile as anywhere else.
 - After that, record the channel as `claimed` with `--owner`, the name of the person who keeps the login.
 - When the profile is filled in (picture, one-sentence bio, the AI disclosure, the link to the link page), record it as `live` with its `--url`.
 - The link page and the website are channels too (`linktree`, `website`, `blog`). Both say that the persona is AI-generated.
@@ -70,6 +79,8 @@ Show the person the file or the text, and the piece's hook and due day. After th
 **Once per channel:** The person who owns the login connects it in Postiz under Add Channel. Bluesky needs only an app password. X, LinkedIn, YouTube, Instagram, Threads and TikTok each need the keys of a developer app that person made; they go into `~/.autogtm/postiz/postiz.env`, which AutoGTM writes once and never changes, and then `gtm postiz start` again. TikTok and Instagram fetch a video from a public address, so they also need the `CLOUDFLARE_` values and `STORAGE_PROVIDER=cloudflare` there. `gtm postiz status` says what is running, which keys are set and which channels Postiz has. Then link each claimed channel with `channel.link`.
 
 **Every piece:** `post.queue` sends an approved piece to Postiz for one linked channel, at `--at` or now. What goes out is the text the person approved (the script of a social post, the hook of a video or a blog post, then the disclosure line) with its file, marked as made with AI where the platform has such a mark. A queued piece keeps its text; `post.unqueue` takes it out. `post.sync` asks Postiz what happened: a published post is recorded as posted with its address, a failed one with what the platform answered, and it stays approved so it can be queued again. Run `post.sync` after every time a post was due.
+
+**In the persona's browser profile, without Postiz:** Once the person says which approved pieces go out and when, open the platform in the persona's profile (step 2) and load each one into the platform's own scheduler: TikTok Studio, Meta Business Suite for Instagram, YouTube Studio, and the schedule button on X and LinkedIn. Use the text as approved and its file, switch on the platform's AI-generated label, and show the person the filled-in form before the last click the first time on each platform. No developer app and no server are needed, and the platform publishes at the time even when no agent is running. Work like a person would: one sitting for the week, not a post every few minutes, and stop at a CAPTCHA or a login page. Then record each post with its address (`post.record`) once it is out.
 
 **By hand instead:** The person uploads the piece and switches on the platform's AI-generated label. Then record the post with its address and the day (`post.record`). Only an approved piece can be queued or recorded as posted, and only on a channel that is claimed. A posted piece keeps its text; what comes next is a new piece.
 

@@ -810,7 +810,10 @@ A persona has channels on `tiktok`, `instagram`, `youtube`, `x`, `linkedin`, `bl
 `linktree`, a `blog` and a `website`, each with a handle and an address. A channel is `planned`,
 then `claimed`, then `live`. AutoGTM creates no account and keeps no password: a person claims
 the account, and a channel is claimed or live only with the name of who owns its login. A live
-channel has its address. The person who owns the login may connect it in the project's Postiz,
+channel has its address. That person keeps every login of one persona in a browser profile of
+its own, which holds nothing else, so the person switches to it with one click and an agent
+that works in that browser, or in one that took the cookies of the persona's sites from it,
+reaches the accounts without a password passing through AutoGTM. The person who owns the login may connect it in the project's Postiz,
 the scheduler AutoGTM starts on this computer. A channel is linked to that Postiz channel only
 once it is claimed, and only when the Postiz channel is on the same platform.
 
@@ -893,8 +896,9 @@ who said yes, a text that passes the check above and has no blocked claim when t
 Register is on, and for a video the file that person watched.
 AutoGTM cannot see who is typing, so that name is a record and no proof: an agent asks the person
 and never approves for them. A text or a file that changes after the yes needs a new yes. Nothing
-goes out without that yes: a person posts the approved piece on a channel that is claimed, or it
-is queued in Postiz as the next rule says, and it is recorded as posted there with its address
+goes out without that yes: a person posts the approved piece on a channel that is claimed, by
+hand or by telling an agent that works in the persona's browser profile, or it is queued in
+Postiz as the next rule says, and it is recorded as posted there with its address
 and the day. A posted piece keeps its text.
 
 ```rules

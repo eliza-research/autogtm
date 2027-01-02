@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { runCli } from "../src/index.ts";
+import { openDatabase, runCli } from "../src/index.ts";
 import { createFakePostiz } from "./fake-postiz.ts";
 import type { FakePostiz } from "./fake-postiz.ts";
 
@@ -177,6 +177,25 @@ describe("Story: Run digital influencers, with the project's own Postiz", () => 
     const changed = await saved("influencer", "piece.upsert", "--id", id, "--hook", "A new hook nobody approved");
     expect(changed["piece"]).toMatchObject({ status: "edited", posts: {} });
     expect(await refused("influencer", "post.queue", "--id", id, "--platform", "instagram")).toContain("only a piece that a named person approved");
+  });
+
+  it("links and queues in a database that an older version made, before it knew Postiz", async () => {
+    const old = openDatabase(db);
+    old.exec(`
+      ALTER TABLE workspaces DROP COLUMN postiz_url;
+      ALTER TABLE workspaces DROP COLUMN postiz_key_ref;
+      ALTER TABLE influencer_channels DROP COLUMN postiz_id;
+      ALTER TABLE influencer_channels DROP COLUMN postiz_name;
+      PRAGMA user_version = 7;
+    `);
+    old.close();
+
+    const id = await draft("--asset-path", "gpt.mp4");
+    await linkInstagram();
+    await approve(id);
+    await saved("influencer", "post.queue", "--id", id, "--platform", "instagram", "--at", AHEAD);
+    expect(await piece(id)).toMatchObject({ posts: { instagram: { reported: "queued", postiz_id: "post-1" } } });
+    expect(((await saved("influencer", "channel.list"))["channels"] as Row[])[0]).toMatchObject({ postiz_id: "ig-1" });
   });
 
   it("queues a video only with its file", async () => {

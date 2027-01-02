@@ -7,7 +7,7 @@ import { inTransaction, queryOne } from "./database.ts";
 import { SCHEMA_DDL, SCHEMA_INDEXES_DDL } from "./schema.ts";
 import { applyStops } from "./suppressions.ts";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const LOCK_WAIT_MS = 15_000;
 const SQLITE_BUSY = 5;
 const OWNER_ONLY = 0o600;
